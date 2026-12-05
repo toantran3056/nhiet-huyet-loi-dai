@@ -11,6 +11,7 @@ import {
 } from '../src/net/protocol';
 import { SYSTEM_CLOCK, wrapFaultyConnection, type NetConnection } from '../src/net/transport';
 import { createLobbyManager } from './lobby';
+import { NET_PERF, perfStats, startPerfLog } from './perf';
 import { createGameRoom, type GameRoom } from './room';
 
 function parseEnvNumber(key: string, fallback: number): number {
@@ -40,6 +41,7 @@ function adaptWsConnection(ws: WebSocket): NetConnection {
   let closeHandler: (() => void) | null = null;
 
   ws.on('message', (buf) => {
+    if (NET_PERF) perfStats.msgsIn += 1;
     msgHandler?.(typeof buf === 'string' ? buf : buf.toString('utf8'));
   });
   ws.on('close', () => {
@@ -52,6 +54,10 @@ function adaptWsConnection(ws: WebSocket): NetConnection {
   return {
     send(data: string): void {
       if (ws.readyState === ws.OPEN) {
+        if (NET_PERF) {
+          perfStats.msgsOut += 1;
+          perfStats.bytesOut += data.length;
+        }
         ws.send(data);
       }
     },
@@ -124,6 +130,7 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
     }
   }, PING_INTERVAL_MS);
   pingTimer.unref?.();
+  startPerfLog(() => wss.clients.size);
   const rooms = new Map<string, GameRoom>();
   const lobby = createLobbyManager({ onActivity: () => scheduleNextLoop() });
   let loopTimer: ReturnType<typeof setTimeout> | null = null;

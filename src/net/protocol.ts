@@ -68,7 +68,7 @@ export const MSG_S_LEFT = 43; // [43, 'left'|'kicked'|'closed']
 export const MSG_S_LOBBY_ERR = 44; // [44, code, message]
 
 export const LOBBY_MAX_ROOMS = 50;
-export const LOBBY_RECONNECT_GRACE_MS = 30_000;
+export const LOBBY_RECONNECT_GRACE_MS = 90_000;
 export const LOBBY_NICK_MAX = 16;
 export const LOBBY_ROOM_NAME_MAX = 24;
 export const LOBBY_PASSWORD_MAX = 32;

@@ -116,6 +116,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
 
   const rooms = new Map<string, LobbyRoom>();
   const playersByToken = new Map<string, Player>();
+  /** Changes on every server start so clients can tell "server restarted" from "session expired". */
+  const bootId = randomBytes(4).toString('hex');
   let pidCounter = 0;
   let matchCounter = 0;
   let listDirty = false;
@@ -342,7 +344,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
   const sendHello = (p: Player): void => {
     const room = p.roomId ? rooms.get(p.roomId) : undefined;
     const resume = !room ? 'none' : room.stage === 'playing' ? 'match' : 'room';
-    rawSend(p, [MSG_S_HELLO, p.token, p.nick, resume]);
+    rawSend(p, [MSG_S_HELLO, p.token, p.nick, resume, bootId]);
     if (room) {
       rawSend(p, [MSG_S_ROOM, viewFor(room, p)]);
       if (room.stage === 'playing') {
@@ -361,9 +363,27 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (ctx.player) return;
     const nick = sanitizeText(msg[1], 16);
     const tokenIn = typeof msg[2] === 'string' ? msg[2] : '';
-    const existing = tokenIn ? playersByToken.get(tokenIn) : undefined;
-    if (existing && existing.conn === null) {
+    let existing = tokenIn ? playersByToken.get(tokenIn) : undefined;
+    if (!existing && nick.length > 0) {
+      // Token lost (cleared session): a same-name player still parked in a room within grace is the same person.
+      for (const cand of playersByToken.values()) {
+        if (cand.conn === null && cand.roomId !== null && cand.nick === nick) {
+          existing = cand;
+          break;
+        }
+      }
+    }
+    if (existing) {
+      // A half-dead old socket may still look connected: the newest hello wins.
+      const old = existing.conn;
       existing.conn = ctx.conn;
+      if (old && old !== ctx.conn) {
+        try {
+          old.close();
+        } catch {
+          /* already closed */
+        }
+      }
       existing.disconnectedAtMs = null;
       existing.rateTokens = LOBBY_RATE_BURST;
       existing.rateStampMs = clock.now();

@@ -24,10 +24,16 @@ import {
 } from './protocol';
 import { createBrowserWsConnection, type NetConnection } from './transport';
 
+/** Silence thresholds while in a match (server heartbeats/pongs arrive at least every ~250ms). */
+const WATCHDOG_STALL_MS = 2000;
+const WATCHDOG_DEAD_MS = 6000;
+
 export type LobbyResume = 'none' | 'room' | 'match';
 
 export interface LobbyClientHandlers {
-  onHello?: (info: { token: string; nick: string; resume: LobbyResume }) => void;
+  onHello?: (info: { token: string; nick: string; resume: LobbyResume; bootId: string }) => void;
+  /** In a match: true after >2s without any server message, false when traffic resumes. */
+  onStall?: (stalled: boolean) => void;
   onRooms?: (rooms: readonly LobbyRoomSummary[]) => void;
   onRoom?: (room: LobbyRoomView) => void;
   onLeft?: (reason: string) => void;
@@ -44,6 +50,8 @@ export interface LobbyClientOptions {
   readonly fault?: NetFaultConfig;
   /** Test hook: supply a connection instead of opening a browser WebSocket. */
   readonly connection?: NetConnection;
+  /** Test hook: virtual clock for the silence watchdog. */
+  readonly now?: () => number;
 }
 
 export interface LobbyClient {
@@ -53,6 +61,8 @@ export interface LobbyClient {
   readonly rooms: readonly LobbyRoomSummary[];
   readonly match: NetMatchClient | null;
   setHandlers(h: LobbyClientHandlers): void;
+  /** Runs the silence watchdog now (it also runs on its own timer). */
+  watchdogTick(): void;
   list(): void;
   createRoom(name: string, password: string, size: number, rounds: number): void;
   joinRoom(id: string, password: string): void;
@@ -86,6 +96,29 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
   let match: NetMatchClient | null = null;
   let gameHandler: ((raw: string) => void) | null = null;
   let disposed = false;
+  const nowMs = (): number => (opts.now ? opts.now() : Date.now());
+  let lastRecvMs = nowMs();
+  let stalled = false;
+  const watchdogTick = (): void => {
+    if (disposed || !match || (typeof document !== 'undefined' && document.hidden)) {
+      lastRecvMs = nowMs();
+      return;
+    }
+    const quiet = nowMs() - lastRecvMs;
+    if (quiet >= WATCHDOG_DEAD_MS) {
+      disposed = true;
+      clearInterval(watchdog);
+      dropMatch();
+      conn.close();
+      handlers.onStall?.(false);
+      handlers.onClose?.();
+    } else if (quiet >= WATCHDOG_STALL_MS && !stalled) {
+      stalled = true;
+      handlers.onStall?.(true);
+    }
+  };
+  const watchdog = setInterval(watchdogTick, 500);
+  (watchdog as unknown as { unref?: () => void }).unref?.();
 
   const send = (payload: unknown[]): void => {
     if (!disposed) conn.send(JSON.stringify(payload));
@@ -112,6 +145,11 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
 
   conn.onMessage((raw) => {
     if (disposed) return;
+    lastRecvMs = nowMs();
+    if (stalled) {
+      stalled = false;
+      handlers.onStall?.(false);
+    }
     const type = peekType(raw);
     if (type === MSG_S_MATCH_START) {
       dropMatch();
@@ -135,7 +173,7 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
         token = String(msg[1] ?? '');
         nick = String(msg[2] ?? nick);
         const resume = (msg[3] === 'room' || msg[3] === 'match' ? msg[3] : 'none') as LobbyResume;
-        handlers.onHello?.({ token, nick, resume });
+        handlers.onHello?.({ token, nick, resume, bootId: String(msg[4] ?? '') });
         return;
       }
       case MSG_S_ROOMS:
@@ -180,6 +218,7 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
     get match() {
       return match;
     },
+    watchdogTick,
     setHandlers(h): void {
       handlers = h;
     },
@@ -201,6 +240,7 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
       if (disposed) return;
       dropMatch();
       disposed = true;
+      clearInterval(watchdog);
       conn.close();
     },
   };

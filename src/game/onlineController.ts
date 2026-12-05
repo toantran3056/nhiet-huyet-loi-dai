@@ -40,6 +40,7 @@ function isLocalServerUrl(url: string): boolean {
 const NICK_KEY = 'hkgh.nick';
 const SESSION_KEY = 'hkgh.online.session';
 const RECONNECT_RETRY_MS = 1500;
+const RECONNECT_RETRY_MAX_MS = 8000;
 
 export type OnlineUiState = 'nick' | 'connecting' | 'lobby' | 'room' | 'match' | 'reconnecting';
 
@@ -47,6 +48,7 @@ interface SavedSession {
   readonly url: string;
   readonly token: string;
   readonly nick: string;
+  readonly boot?: string;
 }
 
 function safeStorage(kind: 'local' | 'session'): Storage | null {
@@ -68,7 +70,7 @@ export function readSavedOnlineSession(serverUrl: string): SavedSession | null {
   try {
     const v = JSON.parse(raw) as Partial<SavedSession>;
     if (v.url === serverUrl && typeof v.token === 'string' && typeof v.nick === 'string') {
-      return { url: v.url, token: v.token, nick: v.nick };
+      return { url: v.url, token: v.token, nick: v.nick, boot: typeof v.boot === 'string' ? v.boot : undefined };
     }
   } catch {
     // ignore corrupt entry
@@ -123,6 +125,9 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
   let inRoomBeforeDrop = false;
   let disposed = false;
   let reconnectDeadlineMs = 0;
+  let reconnectAttempt = 0;
+  let lastBoot = '';
+  let stallBanner: HTMLDivElement | null = null;
   let wakeDeadlineMs = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -153,6 +158,25 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
     overlay.textContent = text;
   };
 
+  const showStall = (on: boolean): void => {
+    if (!on) {
+      stallBanner?.remove();
+      stallBanner = null;
+      return;
+    }
+    if (stallBanner) return;
+    const el = document.createElement('div');
+    el.dataset.testid = 'online-stall-banner';
+    el.textContent = t('online.stalled');
+    el.setAttribute(
+      'style',
+      'position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:60;padding:6px 14px;border-radius:8px;' +
+        'background:rgba(20,14,10,0.85);color:#ffd36b;font:700 0.9rem sans-serif;pointer-events:none;'
+    );
+    document.body.appendChild(el);
+    stallBanner = el;
+  };
+
   const unmountMenus = (): void => {
     nickScreen?.unmount();
     nickScreen = null;
@@ -179,7 +203,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
   };
 
   const saveSession = (token: string, name: string): void => {
-    session?.setItem(SESSION_KEY, JSON.stringify({ url: serverUrl, token, nick: name }));
+    session?.setItem(SESSION_KEY, JSON.stringify({ url: serverUrl, token, nick: name, boot: lastBoot }));
   };
 
   const exit = (): void => {
@@ -356,15 +380,18 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
       return;
     }
     showMessage(t('online.reconnecting', { s: left }));
+    reconnectAttempt += 1;
+    const delay = Math.min(RECONNECT_RETRY_MAX_MS, RECONNECT_RETRY_MS * 1.4 ** (reconnectAttempt - 1));
     reconnectTimer = setTimeout(() => {
       reconnectTimer = null;
       if (!disposed) connect(lastToken || undefined);
-    }, RECONNECT_RETRY_MS);
+    }, delay);
   };
 
   const handleDrop = (mine: LobbyClient): void => {
     if (disposed || mine !== lc) return;
     lc = null;
+    showStall(false);
     disposeMatch();
     unmountMenus();
     if (!everHello) {
@@ -393,19 +420,30 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
     const mine = createLobbyClient({ url: serverUrl, nickname: nick, token, fault: opts.fault });
     lc = mine;
     mine.setHandlers({
-      onHello: ({ token: tk, nick: nm, resume }) => {
+      onStall: (stalled) => {
+        if (mine === lc) showStall(stalled);
+      },
+      onHello: ({ token: tk, nick: nm, resume, bootId }) => {
         if (mine !== lc) return;
         const resumed = lastToken !== '' && tk === lastToken;
         const wasInRoom = inRoomBeforeDrop;
+        const restarted = bootId !== '' && lastBoot !== '' && bootId !== lastBoot;
         everHello = true;
         wakeDeadlineMs = 0;
         reconnectDeadlineMs = 0;
+        reconnectAttempt = 0;
         lastToken = tk;
+        lastBoot = bootId;
         nick = nm;
+        showStall(false);
         saveSession(tk, nm);
         if (resume === 'none') {
           inRoomBeforeDrop = false;
-          showLobby(!resumed && wasInRoom ? t('online.sessionExpired') : undefined);
+          showLobby(
+            !resumed && (wasInRoom || restarted)
+              ? t(restarted ? 'online.serverRestarted' : 'online.sessionExpired')
+              : undefined
+          );
         } else if (resume === 'room') {
           inRoomBeforeDrop = true;
           showMessage(t('online.connecting'));
@@ -438,6 +476,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
   if (saved) {
     nick = saved.nick;
     lastToken = saved.token;
+    lastBoot = saved.boot ?? '';
     state = 'connecting';
     showMessage(t('online.connecting'));
     connect(saved.token);
@@ -485,6 +524,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
       disposeMatch();
       unmountMenus();
       showMessage(null);
+      showStall(false);
       lc?.dispose();
       lc = null;
     },

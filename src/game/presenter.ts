@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getSharedAudioEngine, type AudioEngineHandle } from '../audio';
 import { SIM_TICK_RATE } from '../sim/config';
 import { getSkill } from '../sim/skills';
+import { createVisualActionClock } from './visualActionClock';
 import type { FighterState, SimEvent, World } from '../sim/types';
 import {
   ANIM_TICK_LENGTHS,
@@ -303,6 +304,7 @@ export function createMatchPresenter(
 
   const animLodActive = options.animLod ?? ((): boolean => false);
   let frameSerial = 0;
+  const visualClock = createVisualActionClock();
   const lodPendingDt: number[] = [];
   const pickCache = new Map<number, { frame: number; bounds: FighterPickBounds }>();
 
@@ -903,6 +905,7 @@ export function createMatchPresenter(
 
         // Animation state synchronization
         let activeSkillTick = -1;
+        if (f.cast === null) visualClock.update(f.id, null, 0, 0, true);
         // Thấp: remote fighters drop the back-weapon fan (4 draw calls each).
         v.model.backWeapons.backGroup.visible = !lodOn || f.id === localPlayerId;
         const lodSkip = lodOn && f.id !== localPlayerId && f.state !== 'dead' && ((frameSerial + i) & 1) === 1;
@@ -922,7 +925,13 @@ export function createMatchPresenter(
           v.controller.update(animDt);
         } else if (f.cast !== null) {
           const skillAnim = skillToAnim(f.cast.skillId);
-          const skillTick = f.cast.tick + alpha;
+          const skillTick = visualClock.update(
+            f.id,
+            f.cast.skillId,
+            f.cast.tick + alpha,
+            dt * SIM_TICK_RATE,
+            f.id !== localPlayerId
+          );
           activeSkillTick = skillTick;
           if (v.controller.currentAnim !== skillAnim) {
             const target = world.fighters.find((item) => item.id === f.cast!.targetId);

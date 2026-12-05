@@ -8,9 +8,9 @@ import {
   type WorldSnapshot,
 } from '../sim/world';
 import type { Command, FighterInit, SimConfig, SimEvent, World } from '../sim/types';
+import { createClockSync, createTickPacer } from './clockSync';
 import {
   HISTORY_BUFFER_TICKS,
-  LEAD_BUFFER_TICKS,
   MAX_ROLLBACK_TICKS,
   MSG_C_CMD,
   MSG_C_LOADED,
@@ -29,9 +29,7 @@ import {
   MSG_S_ROOM_INFO,
   MSG_S_SNAP,
   MSG_S_WELCOME,
-  RTT_FILTER_SAMPLES,
   compressConfigOverrides,
-  computeMedian,
   decodeCommand,
   decompressConfigOverrides,
   decompressSnapshot,
@@ -204,11 +202,9 @@ export function createNetMatchClient(
   const unackedLocalCmds: UnackedLocalCmd[] = [];
 
   // Clock sync state
-  const rttSamples: number[] = [];
-  const originSamples: number[] = [];
+  const clockSync = createClockSync();
+  const pacer = createTickPacer();
   let filteredRttMs = 0;
-  let filteredOriginTick = 0;
-  let hasClockSync = false;
   let lastPingSentMs = -10_000;
   let initialPingsSent = 0;
   let lastResendReqMs = -10_000;
@@ -258,10 +254,10 @@ export function createNetMatchClient(
   };
 
   const computeServerTickEstimate = (nowMs: number): number => {
-    if (!hasClockSync) {
+    if (!clockSync.hasSync) {
       return expectedNextConfirmedTick;
     }
-    return Math.max(0, filteredOriginTick + nowMs / SIM_TICK_MS);
+    return clockSync.serverTickEstimate(nowMs);
   };
 
   const pruneHistory = (currentTick: number): void => {
@@ -473,8 +469,7 @@ export function createNetMatchClient(
       confirmedSnapshots.set(0, snapshotWorld(world));
       confirmedHashes.set(0, hashWorld(world));
 
-      filteredOriginTick = payload.currentTick - nowMs / SIM_TICK_MS;
-      hasClockSync = true;
+      clockSync.anchorAt(payload.currentTick, nowMs);
       gateWaiting = payload.gate === 1;
       stage = 'playing';
 
@@ -493,9 +488,7 @@ export function createNetMatchClient(
       if (gateWaiting) {
         gateWaiting = false;
         // The server clock starts at tick 0 right now: re-anchor the clock estimate on the one-way latency.
-        originSamples.length = 0;
-        filteredOriginTick = (filteredRttMs * 0.5) / SIM_TICK_MS - nowMs / SIM_TICK_MS;
-        hasClockSync = true;
+        clockSync.anchorStart(nowMs);
         goCb?.();
       }
       return;
@@ -505,23 +498,9 @@ export function createNetMatchClient(
       const sentMs = Number(msg[1]);
       const srvTick = Number(msg[2]);
       const srvSubTickMs = Number(msg[3] ?? 0);
-      const rtt = Math.max(0, nowMs - sentMs);
-
-      rttSamples.push(rtt);
-      if (rttSamples.length > RTT_FILTER_SAMPLES) {
-        rttSamples.shift();
-      }
-      filteredRttMs = computeMedian(rttSamples);
-      if (gateWaiting) return;
-
-      const estTickAtRecv = srvTick + (srvSubTickMs + rtt * 0.5) / SIM_TICK_MS;
-      const originTick = estTickAtRecv - nowMs / SIM_TICK_MS;
-      originSamples.push(originTick);
-      if (originSamples.length > RTT_FILTER_SAMPLES) {
-        originSamples.shift();
-      }
-      filteredOriginTick = computeMedian(originSamples);
-      hasClockSync = true;
+      // While the server clock is held (load gate) only the RTT is meaningful.
+      clockSync.addPong(nowMs, sentMs, srvTick, srvSubTickMs, !gateWaiting);
+      filteredRttMs = clockSync.rttMs;
       return;
     }
 
@@ -739,7 +718,7 @@ export function createNetMatchClient(
 
   const tickSync = (nowMs: number = clock.now()): void => {
     if (disposed) return;
-    const pingInterval = initialPingsSent < 3 ? 80 : 1000;
+    const pingInterval = initialPingsSent < 3 ? 80 : 500;
     if (nowMs - lastPingSentMs >= pingInterval) {
       sendPing(nowMs);
     }
@@ -828,11 +807,9 @@ export function createNetMatchClient(
         return { stepsRun: 0, reconciled: false };
       }
 
-      const estServer = computeServerTickEstimate(nowMs);
-      const oneWayTicks = Math.ceil((filteredRttMs * 0.5) / SIM_TICK_MS);
       const desiredTick = Math.min(
         confirmedWorld.tick + 32,
-        Math.max(confirmedWorld.tick, Math.round(estServer + oneWayTicks + LEAD_BUFFER_TICKS))
+        Math.max(confirmedWorld.tick, Math.round(clockSync.targetTick(nowMs)))
       );
 
       if (predictedWorld.tick < confirmedWorld.tick) {
@@ -840,8 +817,11 @@ export function createNetMatchClient(
         rebuildPredictedWorld(callbacks);
       }
 
+      const budget = clockSync.hasSync
+        ? pacer.plan(nowMs, predictedWorld.tick, desiredTick, maxSteps)
+        : 0;
       let stepsRun = 0;
-      while (predictedWorld.tick < desiredTick && stepsRun < maxSteps) {
+      while (stepsRun < budget) {
         callbacks?.onBeforePredictedStep?.(predictedWorld);
         const curTick = predictedWorld.tick;
         const produced = callbacks?.produceLocalCommands?.(predictedWorld) ?? [];

@@ -1,4 +1,5 @@
 import { createAiController, type AiController } from '../src/game/ai';
+import { NET_PERF, perfNow, perfStats } from './perf';
 import type { AiDifficulty } from '../src/game/flow';
 import { formatTeamBotDisplayName } from '../src/i18n';
 import {
@@ -162,6 +163,11 @@ function sanitizePlayerName(raw: string, fallback: string): string {
  * Decoupled from `ws` via `NetConnection` and `NetClock` so real WebSocket servers,
  * unit tests, and `tools/net-sim.mjs` execute identical server logic.
  */
+/** Ticks cost ~0.25ms, so a stalled host catches up fully; only a much longer stall slips the clock. */
+const MAX_CATCHUP_TICKS = 90;
+/** Empty command batches are skipped; one light batch per interval keeps clients' clocks/acks alive. */
+const HEARTBEAT_MS = 250;
+
 export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
   const size = Math.max(1, Math.min(5, Math.floor(opts.size)));
   const clock = opts.clock ?? SYSTEM_CLOCK;
@@ -301,14 +307,27 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     return entries;
   };
 
-  const flushBatchUpTo = (uptoTick: number): void => {
+  const sentAckKey = new WeakMap<RoomClient, string>();
+  let lastBatchSentMs = -1e9;
+  const flushBatchUpTo = (uptoTick: number, force = true): void => {
     if (uptoTick <= lastBatchSentTick) return;
     const fromTick = lastBatchSentTick + 1;
     const entries = buildCmdEntries(fromTick, uptoTick);
+    const nowMs = clock.now();
+    if (!force && entries.length === 0 && nowMs - lastBatchSentMs < HEARTBEAT_MS) {
+      let ackChanged = false;
+      for (const c of clients) {
+        if (c.connected && sentAckKey.get(c) !== c.lastAckedSeq + ':' + c.lastAppliedTick) ackChanged = true;
+      }
+      if (!ackChanged) return;
+    }
+    const head = '[' + MSG_S_CMDS + ',' + fromTick + ',' + uptoTick + ',' + JSON.stringify(entries) + ',';
     for (const c of clients) {
       if (!c.connected) continue;
-      sendToClient(c, [MSG_S_CMDS, fromTick, uptoTick, entries, c.lastAckedSeq, c.lastAppliedTick]);
+      sentAckKey.set(c, c.lastAckedSeq + ':' + c.lastAppliedTick);
+      c.conn.send(head + c.lastAckedSeq + ',' + c.lastAppliedTick + ']');
     }
+    lastBatchSentMs = nowMs;
     lastBatchSentTick = uptoTick;
   };
 
@@ -473,7 +492,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
 
     const phaseAfter = world.phase as MatchPhase;
     if (phaseAfter === 'matchEnd' || world.tick - 1 - lastBatchSentTick >= BATCH_INTERVAL_TICKS) {
-      flushBatchUpTo(world.tick - 1);
+      flushBatchUpTo(world.tick - 1, phaseAfter === 'matchEnd');
     }
 
     if (phaseAfter === 'matchEnd') {
@@ -830,13 +849,21 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
           openLoadGate(nowMs);
         }
         let catchup = 0;
-        while (nowMs >= nextTickMs && catchup < 10 && stage === 'playing') {
+        if (NET_PERF && nowMs - nextTickMs > SIM_TICK_MS) perfStats.behind += 1;
+        while (nowMs >= nextTickMs && catchup < MAX_CATCHUP_TICKS && stage === 'playing') {
+          const pt0 = NET_PERF ? perfNow() : 0;
           stepServerTick();
+          if (NET_PERF) {
+            const d = perfNow() - pt0;
+            perfStats.tickCount += 1;
+            perfStats.tickSumMs += d;
+            if (d > perfStats.tickMaxMs) perfStats.tickMaxMs = d;
+          }
           ticksRun += 1;
           nextTickMs = matchStartMs + (ticksRun + 1) * SIM_TICK_MS;
           catchup += 1;
         }
-        if (catchup >= 10 && nowMs >= nextTickMs) {
+        if (catchup >= MAX_CATCHUP_TICKS && nowMs >= nextTickMs) {
           matchStartMs = nowMs - ticksRun * SIM_TICK_MS;
           nextTickMs = nowMs + SIM_TICK_MS;
         }

@@ -294,7 +294,7 @@ describe('lobby rooms', () => {
     expect(a.room!.slots.filter((s) => s.kind === 'human')).toHaveLength(1);
   });
 
-  it('keeps a dropped player slot for 30 s (reconnect by token) and frees it afterwards', () => {
+  it('keeps a dropped player slot for 90 s (reconnect by token) and frees it afterwards', () => {
     const { hello, advance, lobby } = setup();
     const a = hello('An');
     const b = hello('Binh');
@@ -305,7 +305,7 @@ describe('lobby rooms', () => {
     b.drop();
     expect(a.room!.slots[bSlot]).toMatchObject({ kind: 'human', connected: false, ready: false });
 
-    advance(29_000);
+    advance(89_000);
     const b2 = hello('whatever', b.token);
     expect(b2.room!.id).toBe(id);
     expect(b2.room!.mySlot).toBe(bSlot);
@@ -314,7 +314,7 @@ describe('lobby rooms', () => {
 
     // second drop; this time the grace period runs out
     b2.drop();
-    advance(29_000);
+    advance(89_000);
     expect(a.room!.slots[bSlot]!.kind).toBe('human');
     advance(1_500);
     expect(a.room!.slots[bSlot]!.kind).toBe('empty');
@@ -324,13 +324,34 @@ describe('lobby rooms', () => {
     expect(lobby.getRoomCount()).toBe(1);
   });
 
+  it('a new hello takes over a half-dead session, and a same-name hello re-adopts a parked slot', () => {
+    const { hello, advance } = setup();
+    const a = hello('An');
+    const b = hello('Binh');
+    const id = create(a, 'R', '', 2);
+    b.send(MSG_C_ROOM_JOIN, id, '');
+    advance(300);
+    const slot = b.room!.mySlot;
+    // old socket never reported closed: newest hello with the token wins
+    const b2 = hello('Binh', b.token);
+    expect(b2.token).toBe(b.token);
+    expect(b2.room!.id).toBe(id);
+    expect(b2.room!.mySlot).toBe(slot);
+    // session token lost (cleared storage): same name gets the parked seat back
+    b2.drop();
+    const b3 = hello('Binh');
+    expect(b3.token).toBe(b.token);
+    expect(b3.room!.id).toBe(id);
+    expect(b3.room!.mySlot).toBe(slot);
+  });
+
   it('deletes the room when its last (dropped) human exceeds the grace period', () => {
     const { hello, advance, lobby } = setup();
     const a = hello('An');
     create(a, 'R', '', 1);
     a.drop();
     expect(lobby.getRoomCount()).toBe(1);
-    advance(31_000);
+    advance(91_000);
     expect(lobby.getRoomCount()).toBe(0);
   });
 
@@ -345,7 +366,7 @@ describe('lobby rooms', () => {
     expect(b.room!.isHost).toBe(true);
   });
 
-  it('reconnecting mid-match re-seats the human and sends MATCH_START plus a snapshot; slot freed after 30 s', () => {
+  it('reconnecting mid-match re-seats the human and sends MATCH_START plus a snapshot; slot freed after 90 s', () => {
     const { hello, advance, lobby } = setup();
     const a = hello('An');
     const b = hello('Binh');
@@ -371,7 +392,7 @@ describe('lobby rooms', () => {
     expect(lobby.getGame(id)).not.toBeNull();
 
     b2.drop();
-    advance(31_000);
+    advance(91_000);
     expect(a.room!.slots[1]!.kind).toBe('empty');
   });
 

@@ -30,8 +30,9 @@ function createLink(sim, { lagMs, jitterMs, loss }, seed) {
   };
   let closeCb = { c: null, s: null };
   let closed = false;
+  let blackoutUntil = 0;
   const push = (d, data) => {
-    if (closed) return;
+    if (closed || sim.now < blackoutUntil) return;
     if (oneWayLoss > 0 && rnd() < oneWayLoss) return;
     const base = lagMs * 0.5 + (jitterMs > 0 ? (rnd() * 2 - 1) * jitterMs * 0.5 : 0);
     let at = sim.now + Math.max(0, base);
@@ -54,6 +55,9 @@ function createLink(sim, { lagMs, jitterMs, loss }, seed) {
   const link = {
     client: mkConn(dirs.c2s, dirs.s2c, 'c'),
     server: mkConn(dirs.s2c, dirs.c2s, 's'),
+    blackout(untilMs) {
+      blackoutUntil = Math.max(blackoutUntil, untilMs);
+    },
     stall(dir, untilMs) {
       dirs[dir].hold = Math.max(dirs[dir].hold, untilMs);
     },
@@ -64,6 +68,7 @@ function createLink(sim, { lagMs, jitterMs, loss }, seed) {
       for (const d of Object.values(dirs)) {
         while (d.queue.length > 0 && d.queue[0].at <= now) {
           const m = d.queue.shift();
+          if (closed || now < blackoutUntil) continue;
           d.handler?.(m.data);
         }
       }
@@ -189,11 +194,19 @@ async function main() {
       let nextFrame = 0;
       const totalMs = o.durationMs;
       const stalls = [...(o.stalls ?? [])];
+      const freeze = o.freeze ?? null; // { everyMs, holdMs, fromMs }
+      let frozenUntil = 0;
+      let nextFreeze = freeze ? freeze.fromMs : Infinity;
       const run = (untilMs) => {
         while (sim.now < untilMs) {
           sim.now += STEP_MS;
           for (const l of links) l.pump(sim.now);
-          room.update(sim.now);
+          if (freeze && sim.now >= nextFreeze) {
+            frozenUntil = sim.now + freeze.holdMs;
+            nextFreeze += freeze.everyMs;
+            for (const c of clients) c.link.stall('c2s', frozenUntil);
+          }
+          if (sim.now >= frozenUntil) room.update(sim.now);
           for (const st of stalls) {
             if (!st.done && sim.now >= st.atMs) {
               st.done = true;
@@ -202,7 +215,10 @@ async function main() {
           }
           if (sim.now >= nextFrame) {
             nextFrame += FRAME_MS;
-            for (const c of clients) c.client.stepPrediction(sim.now, callbacksFor(c), 3);
+            for (const c of clients) {
+              c.client.stepPrediction(sim.now, callbacksFor(c), 3);
+              o.onFrame?.(c, sim.now);
+            }
           }
           if (room.stage === 'ended' && clients.every((c) => c.client.stage === 'ended')) break;
         }
@@ -404,6 +420,235 @@ async function main() {
         pass,
       });
     }
+
+    const only = process.env.NET_SIM_ONLY ?? '';
+    const extraLines = (globalThis.__extra = []);
+
+    // ---------- (d) server stalls: 75±30ms, server freezes 300ms every 2s, 2v2 (2 humans + 2 bots) ----------
+    if (only === '' || only.includes('d')) {
+      const { createVisualActionClock } = await vite.ssrLoadModule('/src/game/visualActionClock.ts');
+      const trackers = new Map();
+      const m = { prevTick: new Map(), maxJump: 0, jumpFrames: 0, naivePops: 0, keptPops: 0, starts: 0, frames: 0, prevCast: new Map() };
+      const r = runScenario({
+        size: 2,
+        seed: 13,
+        rounds: 5,
+        net: { lagMs: 75, jitterMs: 60, loss: 0 },
+        durationMs: 90_000,
+        freeze: { fromMs: 5000, everyMs: 2000, holdMs: 300 },
+        humans: [
+          { team: 0, driver: () => createHumanDriver(303) },
+          { team: 1, driver: () => createHumanDriver(404) },
+        ],
+        onFrame(c, now) {
+          const pw = c.client.predictedWorld;
+          if (!pw || now < 4000) return;
+          const id = c.client.localFighterId;
+          const prev = m.prevTick.get(id);
+          m.prevTick.set(id, pw.tick);
+          if (prev !== undefined) {
+            const jump = pw.tick - prev;
+            if (jump > m.maxJump) m.maxJump = jump;
+            if (jump > 2) m.jumpFrames += 1;
+          }
+          m.frames += 1;
+          let tr = trackers.get(id);
+          if (!tr) {
+            tr = createVisualActionClock((_i, simTick, visualTick) => {
+              m.starts += 1;
+              if (simTick <= 20 && visualTick > 3) m.keptPops += 1;
+            });
+            trackers.set(id, tr);
+          }
+          for (const f of pw.fighters) {
+            if (f.id === id) continue;
+            const pc = m.prevCast.get(id * 100 + f.id) ?? null;
+            const sk = f.cast ? f.cast.skillId : null;
+            if (sk !== null && sk !== pc && f.cast.tick > 3 && f.cast.tick <= 20) m.naivePops += 1;
+            m.prevCast.set(id * 100 + f.id, sk);
+            tr.update(f.id, sk, f.cast ? f.cast.tick : 0, 1, true);
+          }
+        },
+      });
+      const room = r.room;
+      for (const c of r.clients) c.link.setLoss(0);
+      r.run(r.sim.now + 3000);
+      const st = room.getStats();
+      const stats = r.clients.map((c) => c.client.getDebugStats(r.sim.now));
+      let hashOk = true;
+      for (const c of r.clients) if (!clientFinalCheck(room, c).ok) hashOk = false;
+      const rep = replayLog(room, 13, fightersOf(room));
+      const replayOk = rep.hash === room.getWorldHash();
+      const unrec = stats.reduce((a, s) => a + s.unrecoveredDesyncs, 0);
+      const disconnects = r.clients.filter((c) => c.client.stage === 'error').length;
+      const simDur = r.sim.now / 1000;
+      const pass = hashOk && replayOk && unrec === 0 && disconnects === 0 && m.maxJump <= 2 && m.keptPops === 0 && room.world.tick >= 3000;
+      if (!pass) failed = true;
+      rows.push({
+        name: `(d) 2v2 75±30ms, srv freeze 300ms/2s (${simDur.toFixed(0)}s, tick ${room.world.tick})`,
+        rtt: Math.round(stats.reduce((a, s) => a + s.rttMs, 0) / stats.length),
+        kep: '-',
+        rbps: (stats.reduce((a, s) => a + s.rollbackTotal, 0) / stats.length / simDur).toFixed(2),
+        maxResim: Math.max(st.maxResimTicks, ...stats.map((s) => s.maxResimTicks)),
+        desync: `${stats.reduce((a, s) => a + s.desyncCount, 0)} (unrec ${unrec}, final ${hashOk && replayOk ? 'ok' : 'BAD'}, disc ${disconnects})`,
+        kbs: `${(stats.reduce((a, s) => a + s.bytesInNormal, 0) / stats.length / 1024 / simDur).toFixed(2)}↓ ${(stats.reduce((a, s) => a + s.bytesOutTotal, 0) / stats.length / 1024 / simDur).toFixed(2)}↑`,
+        pass,
+      });
+      extraLines.push(
+        `(d) predicted-tick max jump/frame=${m.maxJump} (frames>2: ${m.jumpFrames}/${m.frames}); remote action starts=${m.starts}; ` +
+          `naive mid-action pops (start>3 ticks in, N<=20)=${m.naivePops}; with start-preservation=${m.keptPops}`
+      );
+    }
+
+    // ---------- (e) 8s full blackout for one client mid-match: auto-reconnect into the same match ----------
+    if (only === '' || only.includes('e')) {
+      const { createLobbyManager } = await vite.ssrLoadModule('/server/lobby.ts');
+      const { createLobbyClient } = await vite.ssrLoadModule('/src/net/lobbyClient.ts');
+      const sim = { now: 0 };
+      const clock = { now: () => sim.now };
+      const lobby = createLobbyManager({ clock });
+      const NET = { lagMs: 75, jitterMs: 30, loss: 0 };
+      const BLACKOUT_FROM = 20_000;
+      const BLACKOUT_MS = 8000;
+      let blackoutEnd = 0;
+      const players = [0, 1].map((i) => ({
+        i,
+        nick: `E${i}`,
+        token: undefined,
+        lc: null,
+        link: null,
+        match: null,
+        matchGen: 0,
+        runner: createHumanDriver(500 + i),
+        retryAt: -1,
+        attempt: 0,
+        reconnects: 0,
+        stalls: 0,
+        everMatch: false,
+      }));
+      const connectPlayer = (p) => {
+        const link = createLink(sim, NET, 777 + p.i * 13 + p.attempt);
+        if (sim.now < blackoutEnd && p.i === 0) link.blackout(blackoutEnd);
+        lobby.connect(link.server);
+        p.link = link;
+        const lc = createLobbyClient({ url: 'sim', nickname: p.nick, token: p.token, connection: link.client, now: () => sim.now });
+        p.lc = lc;
+        lc.setHandlers({
+          onHello: ({ token }) => {
+            p.token = token;
+            p.attempt = 0;
+          },
+          onMatch: (mc) => {
+            p.match = mc;
+            p.matchGen += 1;
+            p.everMatch = true;
+            if (mc.startInfo) mc.markLoaded();
+            mc.onMatchStart(() => mc.markLoaded());
+          },
+          onStall: (s) => {
+            if (s) p.stalls += 1;
+          },
+          onClose: () => {
+            p.lc = null;
+            p.match = null;
+            p.reconnects += 1;
+            p.retryAt = sim.now + Math.min(8000, 1500 * 1.4 ** p.attempt);
+            p.attempt += 1;
+          },
+        });
+      };
+      for (const p of players) connectPlayer(p);
+      let step = 0;
+      let roomId = null;
+      let blackoutDone = false;
+      let preHashTick = -1;
+      const END = 50_000;
+      while (sim.now < END) {
+        sim.now += STEP_MS;
+        for (const p of players) p.link?.pump(sim.now);
+        lobby.update(sim.now);
+        if (!blackoutDone && sim.now >= BLACKOUT_FROM && players[0].match) {
+          blackoutDone = true;
+          blackoutEnd = sim.now + BLACKOUT_MS;
+          players[0].link.blackout(blackoutEnd);
+        }
+        for (const p of players) {
+          if (p.lc === null && p.retryAt >= 0 && sim.now >= p.retryAt) {
+            p.retryAt = -1;
+            if (sim.now < blackoutEnd && p.i === 0) {
+              // network still down: the attempt fails fast, back off again
+              p.retryAt = sim.now + Math.min(8000, 1500 * 1.4 ** p.attempt);
+              p.attempt += 1;
+            } else {
+              connectPlayer(p);
+            }
+          }
+        }
+        if (step === 0 && sim.now > 200) {
+          players[0].lc.createRoom('E', '', 1, 3);
+          step = 1;
+        } else if (step === 1 && players[0].lc.room) {
+          roomId = players[0].lc.room.id;
+          players[1].lc.joinRoom(roomId, '');
+          step = 2;
+        } else if (step === 2 && players[1].lc.room && players[0].lc.room) {
+          players[0].lc.setReady(true);
+          players[1].lc.setReady(true);
+          step = 3;
+        } else if (step === 3 && players[0].lc.room?.canStart) {
+          players[0].lc.start();
+          step = 4;
+        }
+        if (sim.now >= nextFrameE(sim.now)) {
+          for (const p of players) {
+            p.lc?.watchdogTick();
+            if (p.match) {
+              const c = p;
+              p.match.stepPrediction(sim.now, { produceLocalCommands: (w) => c.runner.nextCommands(w, c.match.localFighterId) }, 3);
+            }
+          }
+        }
+      }
+      function nextFrameE(now) {
+        const f = Math.floor(now / FRAME_MS) * FRAME_MS;
+        return Math.abs(now - f) < STEP_MS ? 0 : Infinity;
+      }
+      // settle
+      const game = lobby.getGame(roomId);
+      const p0 = players[0];
+      const p1 = players[1];
+      let hashOk = true;
+      let why = '';
+      for (const p of players) {
+        const cw = p.match?.confirmedWorld;
+        if (!cw || !game) {
+          hashOk = false;
+          why = 'no world';
+          continue;
+        }
+        const mine = p.match.getConfirmedHash(cw.tick);
+        const srv = game.getHashAt(cw.tick);
+        if (mine === undefined || srv === undefined || mine !== srv) {
+          hashOk = false;
+          why = `hash ${mine} vs ${srv} @${cw.tick}`;
+        }
+      }
+      const pass = hashOk && p0.reconnects >= 1 && p0.matchGen >= 2 && p1.reconnects === 0 && p0.stalls >= 1;
+      if (!pass) failed = true;
+      const gs = game?.getStats();
+      rows.push({
+        name: `(e) 8s blackout client0 (reconnects ${p0.reconnects}, rejoined matches ${p0.matchGen}, srv tick ${game?.world?.tick})`,
+        rtt: p0.match ? p0.match.getDebugStats(sim.now).rttMs : 0,
+        kep: '-',
+        rbps: '-',
+        maxResim: gs ? gs.maxResimTicks : 0,
+        desync: `final ${hashOk ? 'ok' : 'BAD ' + why}`,
+        kbs: '-',
+        pass,
+      });
+      lobby.dispose();
+      for (const p of players) p.lc?.dispose();
+    }
   } finally {
     await vite.close();
   }
@@ -417,6 +662,7 @@ async function main() {
       `${pad(r.name, 62)} ${pad(r.rtt, 5, true)}  ${pad(r.kep, 40)} ${pad(r.rbps, 6, true)} ${pad(r.maxResim, 6, true)}  ${pad(r.desync, 44)} ${pad(r.kbs, 14)} ${r.pass ? 'PASS' : 'FAIL'}`
     );
   }
+  for (const l of globalThis.__extra ?? []) console.log(l);
   console.log('');
   console.log(failed ? 'NET-SIM: FAIL' : 'NET-SIM: PASS');
   process.exit(failed ? 1 : 0);
