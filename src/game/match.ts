@@ -1108,16 +1108,43 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     stepFrame(rawDt: number, fps: number, firstMatchElapsedSec: number): void {
       if (disposed) return;
       ensureHudMounted();
-      const world = getWorld();
+      let world = getWorld();
 
       const renderDt = paused ? 0 : Math.min(Math.max(0, rawDt), 0.1);
+
+      if (online && onlineCallbacks) {
+        // Keep clock sync / resend alive even while hidden or loading.
+        online.client.tickSync(performance.now());
+      }
 
       if (modelsReady && !paused && !document.hidden) {
         if (fightBannerTimer > 0) {
           fightBannerTimer = Math.max(0, fightBannerTimer - renderDt);
         }
 
-        const alpha = accumulator.advance(rawDt, stepOneTick);
+        let alpha = 1;
+        if (online && onlineCallbacks) {
+          online.client.stepPrediction(performance.now(), onlineCallbacks, 8);
+          world = getWorld();
+          let hadTeleport = false;
+          for (let i = 0; i < world.fighters.length; i += 1) {
+            const f = world.fighters[i]!;
+            currPoses[i]!.x = f.x;
+            currPoses[i]!.z = f.z;
+            currPoses[i]!.facing = f.facing;
+            if (Math.hypot(f.x - prevPoses[i]!.x, f.z - prevPoses[i]!.z) > 2.5) hadTeleport = true;
+          }
+          if (hadTeleport) {
+            for (let i = 0; i < world.fighters.length; i += 1) {
+              prevPoses[i]!.x = currPoses[i]!.x;
+              prevPoses[i]!.z = currPoses[i]!.z;
+              prevPoses[i]!.facing = currPoses[i]!.facing;
+            }
+          }
+          syncPhaseAndInput(world);
+        } else {
+          alpha = accumulator.advance(rawDt, stepOneTick);
+        }
 
         if (world.phase === 'countdown' && world.config.countdownTicks > 0) {
           const progress = 1 - world.phaseTicksLeft / Math.max(1, world.config.countdownTicks);
@@ -1225,6 +1252,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           scriptMode,
           scriptDone: scriptRunner?.done ?? false,
           recentEvents,
+          net: online ? online.client.getDebugStats(performance.now()) : null,
         });
       } else if (matchHud) {
         matchHud.update(
@@ -1268,7 +1296,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 /**
  * Mounts standalone match directly (used by `?debug=1`, `?debug=1&script=kep|chay`, and `?dummy=pot`).
  */
-export function mountArenaMatch(searchParams: URLSearchParams): () => void {
+function mountArenaMatchLocal(searchParams: URLSearchParams, online?: OnlineMatchBinding): () => void {
   const isDebug = searchParams.get('debug') === '1';
   const scriptMode = parseScriptParam(searchParams);
   const opponentPotions = searchParams.get('dummy') === 'pot';
@@ -1305,6 +1333,7 @@ export function mountArenaMatch(searchParams: URLSearchParams): () => void {
     countdownTicks: 0,
     isDebug,
     scriptMode,
+    online,
     settingsStore,
     uiAudio,
     initialYaw: parseNumberParam(searchParams, 'yaw', 0),
@@ -1343,6 +1372,13 @@ export function mountArenaMatch(searchParams: URLSearchParams): () => void {
     },
     get sim() {
       return session.simDebugState;
+    },
+    get net() {
+      return online ? online.client.getDebugStats() : null;
+    },
+    get confirmedHash() {
+      const cw = online?.client.confirmedWorld;
+      return cw ? (online?.client.getConfirmedHash(cw.tick) ?? null) : null;
     },
   });
 
@@ -1424,5 +1460,82 @@ export function mountArenaMatch(searchParams: URLSearchParams): () => void {
     session.dispose();
     uiAudio.dispose();
     sceneHandle.dispose();
+  };
+}
+
+function parseIntParam(params: URLSearchParams, key: string, fallback: number, lo: number, hi: number): number {
+  const v = Math.round(parseNumberParam(params, key, fallback));
+  return Math.max(lo, Math.min(hi, v));
+}
+
+/**
+ * `?online=ws://host:port&room=&team=0|1&size=1..5&name=` joins an authoritative server room.
+ * Waiting overlay is temporary (9c replaces it with the lobby UI): host presses B to fill empty slots with bots
+ * (the server also fills them automatically after 10s).
+ */
+export function mountArenaMatch(searchParams: URLSearchParams): () => void {
+  const onlineUrl = searchParams.get('online');
+  if (!onlineUrl) return mountArenaMatchLocal(searchParams);
+
+  const roomId = (searchParams.get('room') ?? 'test').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'test';
+  const team = (parseIntParam(searchParams, 'team', 0, 0, 1) === 1 ? 1 : 0) as 0 | 1;
+  const size = parseIntParam(searchParams, 'size', 1, 1, 5);
+  const name = (searchParams.get('name') ?? '').slice(0, 24);
+  const fault = parseNetFaultParams(searchParams);
+
+  const overlay = document.createElement('div');
+  overlay.dataset.testid = 'online-wait';
+  overlay.style.cssText =
+    'position:fixed;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;' +
+    'gap:8px;background:#0b1220;color:#e5e7eb;font:16px sans-serif;z-index:50;text-align:center';
+  overlay.textContent = 'Đang kết nối máy chủ...';
+  document.body.appendChild(overlay);
+
+  let disposeMatch: (() => void) | null = null;
+  let disposed = false;
+  const conn = createBrowserWsConnection(onlineUrl, fault);
+  const client = createNetMatchClient(conn, {
+    roomId,
+    team,
+    size,
+    name,
+    noCountdown: searchParams.get('countdown') === '0',
+  });
+
+  const onKey = (ev: KeyboardEvent): void => {
+    if ((ev.key === 'b' || ev.key === 'B') && client.stage === 'waiting' && client.isHost) {
+      client.requestStartBots();
+    }
+  };
+  window.addEventListener('keydown', onKey);
+
+  client.onRoomInfo((info) => {
+    overlay.textContent =
+      `Phòng ${info.roomId}: ${info.humanCount}/${info.totalSlots} người` +
+      (info.secondsLeft > 0 ? ` - máy tự vào sau ${info.secondsLeft}s` : '') +
+      (info.isHost ? ' - bấm B để thêm máy ngay' : '');
+  });
+  client.onError((msg) => {
+    overlay.textContent = `Lỗi mạng: ${msg}`;
+    overlay.style.display = 'flex';
+  });
+  client.onMatchStart((info) => {
+    if (disposed || disposeMatch) return;
+    overlay.remove();
+    disposeMatch = mountArenaMatchLocal(searchParams, {
+      client,
+      localFighterId: info.localFighterId,
+      fighters: info.fighters,
+      seed: info.seed,
+      config: info.config,
+    });
+  });
+
+  return () => {
+    disposed = true;
+    window.removeEventListener('keydown', onKey);
+    overlay.remove();
+    disposeMatch?.();
+    client.dispose();
   };
 }

@@ -74,6 +74,9 @@ export interface NetDebugStats {
   readonly unrecoveredDesyncs: number;
   readonly kbps: number;
   readonly totalKbps: number;
+  readonly rollbackTotal: number;
+  readonly bytesInNormal: number;
+  readonly bytesOutTotal: number;
   readonly confirmedTick: number;
   readonly predictedTick: number;
   readonly serverTickEst: number;
@@ -125,6 +128,7 @@ interface UnackedLocalCmd {
   readonly cmd: Command;
   lastSentMs: number;
   retries: number;
+  acked: boolean;
 }
 
 interface FutureBatch {
@@ -209,6 +213,9 @@ export function createNetMatchClient(
   let maxResimTicks = 0;
   let desyncCount = 0;
   let unrecoveredDesyncs = 0;
+  let rollbackTotal = 0;
+  let bytesInNormal = 0;
+  let bytesOutTotal = 0;
   const normalByteEvents: Array<{ t: number; bytes: number }> = [];
   const totalByteEvents: Array<{ t: number; bytes: number }> = [];
 
@@ -237,6 +244,7 @@ export function createNetMatchClient(
     if (disposed) return;
     const raw = JSON.stringify(payload);
     recordBytes(raw.length, false, nowMs);
+    bytesOutTotal += raw.length;
     conn.send(raw);
   };
 
@@ -330,7 +338,7 @@ export function createNetMatchClient(
 
   const pruneExpiredUnacked = (): void => {
     if (!confirmedWorld) return;
-    const minValidTick = confirmedWorld.tick - MAX_ROLLBACK_TICKS;
+    const minValidTick = confirmedWorld.tick;
     for (let i = unackedLocalCmds.length - 1; i >= 0; i -= 1) {
       if (unackedLocalCmds[i]!.tick < minValidTick) {
         unackedLocalCmds.splice(i, 1);
@@ -396,6 +404,7 @@ export function createNetMatchClient(
     if (!Array.isArray(msg) || msg.length === 0) return;
     const msgType = msg[0];
     recordBytes(raw.length, msgType === MSG_S_SNAP, nowMs);
+    if (msgType !== MSG_S_SNAP) bytesInNormal += raw.length;
 
     if (msgType === MSG_S_WELCOME) {
       const playerId = Number(msg[1]);
@@ -504,10 +513,8 @@ export function createNetMatchClient(
       const ackSeq = Number(msg[4] ?? 0);
 
       if (ackSeq > 0) {
-        for (let i = unackedLocalCmds.length - 1; i >= 0; i -= 1) {
-          if (unackedLocalCmds[i]!.seq <= ackSeq) {
-            unackedLocalCmds.splice(i, 1);
-          }
+        for (const u of unackedLocalCmds) {
+          if (u.seq <= ackSeq) u.acked = true;
         }
       }
 
@@ -555,10 +562,8 @@ export function createNetMatchClient(
       const ackSeq = msg[4] !== undefined ? Number(msg[4]) : undefined;
 
       if (ackActor === localFighterId && ackSeq !== undefined) {
-        for (let i = unackedLocalCmds.length - 1; i >= 0; i -= 1) {
-          if (unackedLocalCmds[i]!.seq <= ackSeq) {
-            unackedLocalCmds.splice(i, 1);
-          }
+        for (const u of unackedLocalCmds) {
+          if (u.seq <= ackSeq) u.acked = true;
         }
       }
 
@@ -589,6 +594,7 @@ export function createNetMatchClient(
             advanceConfirmedTick(t, activeCallbacks, true);
           }
           rollbackTimestamps.push(nowMs);
+          rollbackTotal += 1;
           const resimSpan = Math.max(1, Math.max(curConfirmedTick, predictedWorld.tick) - amendTick);
           if (resimSpan > maxResimTicks) {
             maxResimTicks = resimSpan;
@@ -599,6 +605,7 @@ export function createNetMatchClient(
       } else {
         if (amendTick < predictedWorld.tick) {
           rollbackTimestamps.push(nowMs);
+          rollbackTotal += 1;
           const resimSpan = Math.max(1, predictedWorld.tick - amendTick);
           if (resimSpan > maxResimTicks) {
             maxResimTicks = resimSpan;
@@ -695,6 +702,7 @@ export function createNetMatchClient(
     const retryWaitMs = Math.max(85, filteredRttMs * 0.85 + 25);
     for (const u of unackedLocalCmds) {
       if (
+        !u.acked &&
         u.retries < 2 &&
         nowMs - u.lastSentMs >= retryWaitMs &&
         confirmedWorld.tick <= u.tick + MAX_ROLLBACK_TICKS
@@ -723,7 +731,7 @@ export function createNetMatchClient(
       const cmd = normalizeCommand(rawCmd);
       const seq = nextCmdSeq;
       nextCmdSeq += 1;
-      unackedLocalCmds.push({ tick, seq, cmd, lastSentMs: nowMs, retries: 0 });
+      unackedLocalCmds.push({ tick, seq, cmd, lastSentMs: nowMs, retries: 0, acked: false });
       sendJson([MSG_C_CMD, tick, seq, encodeCommand(cmd)], nowMs);
     }
   };
@@ -855,6 +863,9 @@ export function createNetMatchClient(
         unrecoveredDesyncs,
         kbps: Math.round((normalBytes / 1024) * 100) / 100,
         totalKbps: Math.round((totalBytes / 1024) * 100) / 100,
+        rollbackTotal,
+        bytesInNormal,
+        bytesOutTotal,
         confirmedTick: confirmedWorld?.tick ?? 0,
         predictedTick,
         serverTickEst: Math.round(serverEst * 10) / 10,

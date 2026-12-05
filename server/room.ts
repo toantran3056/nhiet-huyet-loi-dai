@@ -65,6 +65,8 @@ export interface CreateGameRoomOptions {
   readonly defaultBotDifficulty?: AiDifficulty;
   readonly configOverrides?: Partial<SimConfig>;
   readonly clock?: NetClock;
+  /** Keep every authoritative tick command list (tests / net-sim replay verification). */
+  readonly keepCommandLog?: boolean;
 }
 
 export interface RoomStats {
@@ -115,6 +117,9 @@ export interface GameRoom {
   getClientCount(): number;
   getStats(): RoomStats;
   getWorldHash(): number | null;
+  getHashAt(tick: number): number | undefined;
+  getCommandLog(): ReadonlyMap<number, readonly Command[]>;
+  getMatchConfig(): SimConfig | null;
   dispose(): void;
 }
 
@@ -182,6 +187,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
   const hashes = new Map<number, number>();
   const tickCmds = new Map<number, Command[]>();
   const queuedFutureCmds = new Map<number, Command[]>();
+  const commandLog = new Map<number, Command[]>();
 
   // Telemetry stats
   let rollbackCount = 0;
@@ -379,6 +385,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     } else {
       tickCmds.delete(curTick);
     }
+    if (opts.keepCommandLog) commandLog.set(curTick, sortedCmds);
 
     const events = step(world, sortedCmds);
     for (const ai of aiControllers) {
@@ -466,6 +473,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         const list = tickCmds.get(cmdTick) ?? [];
         list.push(cmd);
         tickCmds.set(cmdTick, sortCommandsCanonical(list));
+        if (opts.keepCommandLog) commandLog.set(cmdTick, sortCommandsCanonical(list));
 
         world = restoreWorld(snap);
         for (let t = cmdTick; t < curTick; t += 1) {
@@ -721,6 +729,16 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     },
     getWorldHash(): number | null {
       return world ? hashWorld(world) : null;
+    },
+    getHashAt(tick: number): number | undefined {
+      if (world && tick === world.tick) return hashWorld(world);
+      return hashes.get(tick);
+    },
+    getCommandLog(): ReadonlyMap<number, readonly Command[]> {
+      return commandLog;
+    },
+    getMatchConfig(): SimConfig | null {
+      return matchConfig;
     },
     dispose(): void {
       for (const c of clients) {
