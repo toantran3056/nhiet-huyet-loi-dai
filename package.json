@@ -1,0 +1,38 @@
+{
+  "name": "hkghpvp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:server": "vite build --config vite.server.config.mjs",
+    "server": "vite build --config vite.server.config.mjs && node dist-server/index.js",
+    "build:character": "node tools/optimize-character.mjs",
+    "build:weapon": "node tools/optimize-weapon.mjs",
+    "build:anims": "node tools/retarget-mixamo.mjs",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "postprocessing": "^6.39.6",
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
+    "@types/three": "^0.187.0",
+    "@types/ws": "^8.18.2",
+    "meshoptimizer": "^1.3.0",
+    "sharp": "^0.35.6",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

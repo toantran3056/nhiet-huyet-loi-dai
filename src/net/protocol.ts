@@ -1,0 +1,516 @@
+import { DEFAULT_CONFIG, resolveConfig } from '../sim/config';
+import { getSkill } from '../sim/skills';
+import type {
+  ActiveCast,
+  Command,
+  FighterInit,
+  FighterPhaseState,
+  FighterState,
+  KepBank,
+  MatchPhase,
+  PendingHit,
+  SimConfig,
+  TeamId,
+} from '../sim/types';
+import type { WorldSnapshot } from '../sim/world';
+
+export const PROTOCOL_VERSION = 1;
+export const DEFAULT_SERVER_PORT = 8787;
+export const MAX_ROLLBACK_TICKS = 12;
+export const HASH_INTERVAL_TICKS = 30;
+export const SNAPSHOT_INTERVAL_TICKS = 120;
+export const BATCH_INTERVAL_TICKS = 3;
+export const MAX_COMMANDS_PER_SECOND = 30;
+export const LEAD_BUFFER_TICKS = 2;
+export const RTT_FILTER_SAMPLES = 5;
+export const HISTORY_BUFFER_TICKS = 360;
+export const BOT_FILL_WAIT_MS = 10_000;
+export const ROLLBACK_SMOOTH_THRESHOLD_M = 0.05;
+export const ROLLBACK_SMOOTH_DURATION_SEC = 0.1;
+
+export const MSG_C_JOIN = 0;
+export const MSG_C_PING = 1;
+export const MSG_C_CMD = 2;
+export const MSG_C_START_BOTS = 3;
+export const MSG_C_RESEND = 4;
+export const MSG_C_DESYNC = 5;
+
+export const MSG_S_WELCOME = 10;
+export const MSG_S_ROOM_INFO = 11;
+export const MSG_S_MATCH_START = 12;
+export const MSG_S_PONG = 13;
+export const MSG_S_CMDS = 14;
+export const MSG_S_AMEND = 15;
+export const MSG_S_HASH = 16;
+export const MSG_S_SNAP = 17;
+export const MSG_S_ERROR = 18;
+
+export type WireCmd =
+  | readonly [0, number, number, number]
+  | readonly [1, number, number, 0 | 1]
+  | readonly [2, number, number | string]
+  | readonly [3, number, 0 | 1];
+
+export interface WireFighterInit {
+  readonly id: number;
+  readonly teamId: TeamId;
+  readonly name: string;
+  readonly isBot: boolean;
+}
+
+export type WirePendingHit = readonly [
+  id: number,
+  attackerId: number,
+  targetId: number,
+  skillCode: number | string,
+  hitIndex: number,
+  triggerTick: number,
+  baseDamage: number,
+  multiplier?: number,
+  critChance?: number,
+];
+
+export interface WireFighterSparse {
+  readonly hp?: number;
+  readonly mp?: number;
+  readonly maxHp?: number;
+  readonly maxMp?: number;
+  readonly ms?: number;
+  readonly cc?: number | null;
+  readonly ev?: number | null;
+  readonly st?: FighterPhaseState;
+  readonly tid?: number | null;
+  readonly aa?: 1;
+  readonly mt?: readonly [number, number];
+  readonly rm?: readonly [number, number];
+  readonly cs?: number | string;
+  readonly ca?: readonly [number | string, number, number, 0 | 1];
+  readonly kb?: readonly [number, number, number];
+  readonly qs?: number | string;
+  readonly cd?: Readonly<Record<string, number>>;
+  readonly hpp?: number;
+  readonly mpp?: number;
+  readonly hpc?: number;
+  readonly mpc?: number;
+  readonly hr?: number;
+}
+
+export type WireFighterEntry =
+  | readonly [id: number, x: number, z: number, facing: number]
+  | readonly [id: number, x: number, z: number, facing: number, sparse: WireFighterSparse];
+
+export interface CompactWorldSnapshot {
+  readonly t: number;
+  readonly r?: number;
+  readonly p?: MatchPhase;
+  readonly ptl?: number;
+  readonly rse?: 0;
+  readonly lrd?: 1;
+  readonly sc?: readonly [number, number];
+  readonly w?: number | null;
+  readonly rng: number;
+  readonly nhi?: number;
+  readonly f: readonly WireFighterEntry[];
+  readonly ph?: readonly WirePendingHit[];
+}
+
+export interface CompactConfigOverrides {
+  readonly rounds?: number;
+  readonly countdownTicks?: number;
+  readonly roundEndWaitTicks?: number;
+  readonly critChance?: number;
+  readonly evadeChance?: number;
+  readonly maxHp?: number;
+  readonly maxMp?: number;
+  readonly unlimitedMp?: boolean;
+  readonly hpPotionsPerRound?: number;
+  readonly mpPotionsPerRound?: number;
+}
+
+export interface MatchStartPayload {
+  readonly seed: number;
+  readonly localFighterId: number;
+  readonly config: CompactConfigOverrides;
+  readonly fighters: readonly WireFighterInit[];
+  readonly currentTick: number;
+}
+
+export interface RoomInfoPayload {
+  readonly roomId: string;
+  readonly size: number;
+  readonly humanCount: number;
+  readonly totalSlots: number;
+  readonly secondsLeft: number;
+  readonly isHost: boolean;
+  readonly fighters: readonly WireFighterInit[];
+}
+
+export interface NetFaultConfig {
+  readonly lagMs: number;
+  readonly jitterMs: number;
+  readonly lossRate: number;
+}
+
+export const ZERO_FAULT_CONFIG: NetFaultConfig = {
+  lagMs: 0,
+  jitterMs: 0,
+  lossRate: 0,
+};
+
+/** Round coordinates to 1mm (1e-3) before prediction & wire send so client/server share identical numbers. */
+export function quantizeCoord(v: number): number {
+  const r = Math.round(v * 1000) / 1000;
+  return r === 0 ? 0 : r;
+}
+
+/** Normalize incoming command coordinates & fields before applying/sending. */
+export function normalizeCommand(cmd: Command): Command {
+  if (cmd.type === 'move') {
+    return {
+      actor: cmd.actor,
+      type: 'move',
+      x: quantizeCoord(cmd.x),
+      z: quantizeCoord(cmd.z),
+    };
+  }
+  return cmd;
+}
+
+function encodeSkillRef(skillId: string): number | string {
+  if (skillId === 'normal') return 0;
+  if (skillId === 'phongLoi') return 1;
+  return skillId;
+}
+
+function decodeSkillRef(ref: number | string): string {
+  if (ref === 0) return 'normal';
+  if (ref === 1) return 'phongLoi';
+  return String(ref);
+}
+
+/** Encode a sim Command into a compact wire array. */
+export function encodeCommand(cmd: Command): WireCmd {
+  switch (cmd.type) {
+    case 'move':
+      return [0, cmd.actor, quantizeCoord(cmd.x), quantizeCoord(cmd.z)];
+    case 'target':
+      return [1, cmd.actor, cmd.targetId, cmd.autoAttack === false ? 0 : 1];
+    case 'skill':
+      return [2, cmd.actor, encodeSkillRef(cmd.skillId)];
+    case 'potion':
+      return [3, cmd.actor, cmd.kind === 'hp' ? 0 : 1];
+  }
+}
+
+/** Validate and decode a compact wire array into a sim Command (returns null if invalid). */
+export function decodeCommand(raw: unknown): Command | null {
+  if (!Array.isArray(raw) || raw.length < 3) return null;
+  const kind = raw[0];
+  const actor = raw[1];
+  if (typeof actor !== 'number' || !Number.isInteger(actor) || actor < 0) return null;
+
+  if (kind === 0 && raw.length >= 4) {
+    const x = raw[2];
+    const z = raw[3];
+    if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(x) || !Number.isFinite(z)) {
+      return null;
+    }
+    return { actor, type: 'move', x, z };
+  }
+  if (kind === 1 && raw.length >= 4) {
+    const targetId = raw[2];
+    const aa = raw[3];
+    if (typeof targetId !== 'number' || !Number.isInteger(targetId) || targetId < 0) {
+      return null;
+    }
+    return { actor, type: 'target', targetId, autoAttack: aa !== 0 };
+  }
+  if (kind === 2) {
+    const skillId = decodeSkillRef(raw[2] as number | string);
+    if (!getSkill(skillId)) return null;
+    return { actor, type: 'skill', skillId };
+  }
+  if (kind === 3) {
+    const potKind = raw[2] === 1 ? 'mp' : raw[2] === 0 ? 'hp' : null;
+    if (!potKind) return null;
+    return { actor, type: 'potion', kind: potKind };
+  }
+  return null;
+}
+
+/** Stable canonical sort of commands by `actor` ascending so replay order never depends on arrival order. */
+export function sortCommandsCanonical(cmds: readonly Command[]): Command[] {
+  if (cmds.length <= 1) return cmds.slice();
+  return cmds.slice().sort((a, b) => a.actor - b.actor);
+}
+
+function encodeInfinity(n: number): number {
+  return n === Infinity ? -1 : n;
+}
+
+function decodeInfinity(n: number): number {
+  return n === -1 ? Infinity : n;
+}
+
+/** Extract only non-default SimConfig overrides for compact MATCH_START payload. */
+export function compressConfigOverrides(cfg: SimConfig): CompactConfigOverrides {
+  const out: Record<string, unknown> = {};
+  if (cfg.rounds !== DEFAULT_CONFIG.rounds) out.rounds = cfg.rounds;
+  if (cfg.countdownTicks !== DEFAULT_CONFIG.countdownTicks) out.countdownTicks = cfg.countdownTicks;
+  if (cfg.roundEndWaitTicks !== DEFAULT_CONFIG.roundEndWaitTicks) {
+    out.roundEndWaitTicks = cfg.roundEndWaitTicks;
+  }
+  if (cfg.critChance !== DEFAULT_CONFIG.critChance) out.critChance = cfg.critChance;
+  if (cfg.evadeChance !== DEFAULT_CONFIG.evadeChance) out.evadeChance = cfg.evadeChance;
+  if (cfg.maxHp !== DEFAULT_CONFIG.maxHp) out.maxHp = cfg.maxHp;
+  if (cfg.maxMp !== DEFAULT_CONFIG.maxMp) out.maxMp = cfg.maxMp;
+  if (cfg.unlimitedMp !== DEFAULT_CONFIG.unlimitedMp) out.unlimitedMp = cfg.unlimitedMp;
+  if (cfg.hpPotionsPerRound !== DEFAULT_CONFIG.hpPotionsPerRound) {
+    out.hpPotionsPerRound = encodeInfinity(cfg.hpPotionsPerRound);
+  }
+  if (cfg.mpPotionsPerRound !== DEFAULT_CONFIG.mpPotionsPerRound) {
+    out.mpPotionsPerRound = encodeInfinity(cfg.mpPotionsPerRound);
+  }
+  return out as CompactConfigOverrides;
+}
+
+/** Reconstruct full SimConfig from compact overrides. */
+export function decompressConfigOverrides(overrides?: CompactConfigOverrides): SimConfig {
+  if (!overrides) return resolveConfig();
+  return resolveConfig({
+    rounds: overrides.rounds,
+    countdownTicks: overrides.countdownTicks,
+    roundEndWaitTicks: overrides.roundEndWaitTicks,
+    critChance: overrides.critChance,
+    evadeChance: overrides.evadeChance,
+    maxHp: overrides.maxHp,
+    maxMp: overrides.maxMp,
+    unlimitedMp: overrides.unlimitedMp,
+    hpPotionsPerRound:
+      overrides.hpPotionsPerRound !== undefined
+        ? decodeInfinity(overrides.hpPotionsPerRound)
+        : undefined,
+    mpPotionsPerRound:
+      overrides.mpPotionsPerRound !== undefined
+        ? decodeInfinity(overrides.mpPotionsPerRound)
+        : undefined,
+  });
+}
+
+function normNum(v: number): number {
+  return v === 0 ? 0 : v;
+}
+
+/** Compress a WorldSnapshot for wire transmission, omitting fields equal to defaults. */
+export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
+  const cfg = snap.config;
+  const fighters: WireFighterEntry[] = snap.fighters.map((f) => {
+    const sp: Record<string, unknown> = {};
+    if (f.hp !== f.maxHp) sp.hp = f.hp;
+    if (f.mp !== f.maxMp) sp.mp = f.mp;
+    if (f.maxHp !== cfg.maxHp) sp.maxHp = f.maxHp;
+    if (f.maxMp !== cfg.maxMp) sp.maxMp = f.maxMp;
+    if (f.moveSpeed !== cfg.moveSpeed) sp.ms = f.moveSpeed;
+    if (f.critChance !== null) sp.cc = f.critChance;
+    if (f.evadeChance !== null) sp.ev = f.evadeChance;
+    if (f.state !== 'idle') sp.st = f.state;
+    if (f.targetId !== null) sp.tid = f.targetId;
+    if (f.autoAttack) sp.aa = 1;
+    if (f.moveTarget !== null) sp.mt = [normNum(f.moveTarget.x), normNum(f.moveTarget.z)];
+    if (f.rememberedMove !== null) sp.rm = [normNum(f.rememberedMove.x), normNum(f.rememberedMove.z)];
+    if (f.chaseSkillId !== null) sp.cs = encodeSkillRef(f.chaseSkillId);
+    if (f.cast !== null) {
+      sp.ca = [encodeSkillRef(f.cast.skillId), f.cast.targetId, f.cast.tick, f.cast.committed ? 1 : 0];
+    }
+    if (f.kepBank !== null) {
+      sp.kb = [f.kepBank.targetId, f.kepBank.count, f.kepBank.lastKepTick];
+    }
+    if (f.queuedSkillId !== null) sp.qs = encodeSkillRef(f.queuedSkillId);
+    if (Object.keys(f.cooldowns).length > 0) sp.cd = f.cooldowns;
+    if (f.hpPotions !== cfg.hpPotionsPerRound) sp.hpp = encodeInfinity(f.hpPotions);
+    if (f.mpPotions !== cfg.mpPotionsPerRound) sp.mpp = encodeInfinity(f.mpPotions);
+    if (f.hpPotionCd !== 0) sp.hpc = f.hpPotionCd;
+    if (f.mpPotionCd !== 0) sp.mpc = f.mpPotionCd;
+    if (f.hitReactTicks !== 0) sp.hr = f.hitReactTicks;
+
+    const hasSparse = Object.keys(sp).length > 0;
+    return hasSparse
+      ? ([f.id, normNum(f.x), normNum(f.z), normNum(f.facing), sp as WireFighterSparse] as const)
+      : ([f.id, normNum(f.x), normNum(f.z), normNum(f.facing)] as const);
+  });
+
+  const out: Record<string, unknown> = {
+    t: snap.tick,
+    rng: snap.rngState >>> 0,
+    f: fighters,
+  };
+  if (snap.round !== 1) out.r = snap.round;
+  if (snap.phase !== 'fighting') out.p = snap.phase;
+  if (snap.phaseTicksLeft !== 0) out.ptl = snap.phaseTicksLeft;
+  if (!snap.roundStartEmitted) out.rse = 0;
+  if (snap.lastRoundDraw) out.lrd = 1;
+  if (snap.scores[0] !== 0 || snap.scores[1] !== 0) out.sc = [snap.scores[0], snap.scores[1]];
+  if (snap.winner !== null) out.w = snap.winner;
+  if (snap.nextHitId !== 1) out.nhi = snap.nextHitId;
+  if (snap.pendingHits.length > 0) {
+    out.ph = snap.pendingHits.map((h) => {
+      if (h.critChance === cfg.critChance && h.multiplier === 1) {
+        return [
+          h.id,
+          h.attackerId,
+          h.targetId,
+          encodeSkillRef(h.skillId),
+          h.hitIndex,
+          h.triggerTick,
+          h.baseDamage,
+        ] as const;
+      }
+      if (h.critChance === cfg.critChance) {
+        return [
+          h.id,
+          h.attackerId,
+          h.targetId,
+          encodeSkillRef(h.skillId),
+          h.hitIndex,
+          h.triggerTick,
+          h.baseDamage,
+          h.multiplier,
+        ] as const;
+      }
+      return [
+        h.id,
+        h.attackerId,
+        h.targetId,
+        encodeSkillRef(h.skillId),
+        h.hitIndex,
+        h.triggerTick,
+        h.baseDamage,
+        h.multiplier,
+        h.critChance,
+      ] as const;
+    });
+  }
+  return out as unknown as CompactWorldSnapshot;
+}
+
+/** Decompress a wire snapshot back into a full WorldSnapshot using the match config and fighter roster. */
+export function decompressSnapshot(
+  wire: CompactWorldSnapshot,
+  config: SimConfig,
+  roster: readonly WireFighterInit[]
+): WorldSnapshot {
+  const rosterById = new Map<number, WireFighterInit>();
+  for (const r of roster) {
+    rosterById.set(r.id, r);
+  }
+
+  const fightersList: FighterState[] = wire.f.map((entry, idx) => {
+    const id = entry[0];
+    const x = normNum(entry[1]);
+    const z = normNum(entry[2]);
+    const facing = normNum(entry[3]);
+    const sp: WireFighterSparse = entry.length > 4 ? entry[4]! : {};
+    const meta = rosterById.get(id);
+    const maxHp = sp.maxHp ?? config.maxHp;
+    const maxMp = sp.maxMp ?? config.maxMp;
+
+    const cast: ActiveCast | null = sp.ca
+      ? {
+          skillId: decodeSkillRef(sp.ca[0]),
+          targetId: sp.ca[1],
+          tick: sp.ca[2],
+          committed: sp.ca[3] === 1,
+        }
+      : null;
+
+    const kepBank: KepBank | null = sp.kb
+      ? {
+          targetId: sp.kb[0],
+          count: sp.kb[1],
+          lastKepTick: sp.kb[2],
+        }
+      : null;
+
+    return {
+      id,
+      teamId: meta?.teamId ?? (idx === 0 ? 0 : 1),
+      name: meta?.name ?? `Fighter ${id + 1}`,
+      x,
+      z,
+      facing,
+      hp: sp.hp ?? maxHp,
+      maxHp,
+      mp: sp.mp ?? maxMp,
+      maxMp,
+      moveSpeed: sp.ms ?? config.moveSpeed,
+      critChance: sp.cc ?? null,
+      evadeChance: sp.ev ?? null,
+      state: sp.st ?? 'idle',
+      targetId: sp.tid ?? null,
+      autoAttack: sp.aa === 1,
+      moveTarget: sp.mt ? { x: normNum(sp.mt[0]), z: normNum(sp.mt[1]) } : null,
+      rememberedMove: sp.rm ? { x: normNum(sp.rm[0]), z: normNum(sp.rm[1]) } : null,
+      chaseSkillId: sp.cs !== undefined ? decodeSkillRef(sp.cs) : null,
+      cast,
+      kepBank,
+      queuedSkillId: sp.qs !== undefined ? decodeSkillRef(sp.qs) : null,
+      cooldowns: sp.cd ? { ...sp.cd } : {},
+      hpPotions: sp.hpp !== undefined ? decodeInfinity(sp.hpp) : config.hpPotionsPerRound,
+      mpPotions: sp.mpp !== undefined ? decodeInfinity(sp.mpp) : config.mpPotionsPerRound,
+      hpPotionCd: sp.hpc ?? 0,
+      mpPotionCd: sp.mpc ?? 0,
+      hitReactTicks: sp.hr ?? 0,
+    };
+  });
+
+  const pendingHits: PendingHit[] = (wire.ph ?? []).map((arr) => ({
+    id: arr[0],
+    attackerId: arr[1],
+    targetId: arr[2],
+    skillId: decodeSkillRef(arr[3]),
+    hitIndex: arr[4],
+    triggerTick: arr[5],
+    baseDamage: arr[6],
+    multiplier: arr[7] ?? 1,
+    critChance: arr[8] ?? config.critChance,
+  }));
+
+  return {
+    tick: wire.t,
+    round: wire.r ?? 1,
+    phase: wire.p ?? 'fighting',
+    phaseTicksLeft: wire.ptl ?? 0,
+    roundStartEmitted: wire.rse !== 0,
+    lastRoundDraw: wire.lrd === 1,
+    scores: wire.sc ? [wire.sc[0], wire.sc[1]] : [0, 0],
+    winner: wire.w ?? null,
+    rngState: wire.rng >>> 0,
+    nextHitId: wire.nhi ?? 1,
+    config,
+    fighters: fightersList as [FighterState, FighterState, ...FighterState[]],
+    pendingHits,
+  };
+}
+
+/** Parse client `?netlag=...&jitter=...&loss=...` URL query parameters (default disabled). */
+export function parseNetFaultParams(params: URLSearchParams): NetFaultConfig {
+  const lagRaw = Number(params.get('netlag'));
+  const jitterRaw = Number(params.get('jitter'));
+  const lossRaw = Number(params.get('loss'));
+  return {
+    lagMs: Number.isFinite(lagRaw) && lagRaw > 0 ? lagRaw : 0,
+    jitterMs: Number.isFinite(jitterRaw) && jitterRaw > 0 ? jitterRaw : 0,
+    lossRate: Number.isFinite(lossRaw) && lossRaw > 0 ? Math.min(1, lossRaw) : 0,
+  };
+}
+
+/** Compute median of a non-empty numeric array. */
+export function computeMedian(values: readonly number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = values.slice().sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  if (sorted.length % 2 === 1) {
+    return sorted[mid]!;
+  }
+  return (sorted[mid - 1]! + sorted[mid]!) * 0.5;
+}

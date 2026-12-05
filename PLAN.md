@@ -1,0 +1,236 @@
+# PLAN — Nhiệt Huyết Lôi Đài
+
+> TRẠNG THÁI: Cơ chế chiến đấu **ĐÃ CHỐT**. Phần nhân vật/bản đồ chờ chốt hướng thiết kế nguyên bản.
+
+## Mục tiêu
+Game web 3D đối kháng 1v1 phong cách võ hiệp châu Á, tỉ lệ bán thực (cảm giác của MMORPG võ hiệp Hàn những năm 2006–2008): sáng sủa, mềm mại, trau chuốt, không máu me. Điểm cốt lõi là **kẹp skill** (animation cancel) được thiết kế có chủ đích. Bản đầu: màn chọn nhân vật → đấu 1v1 với máy trên một quảng trường thành. Chạy trên trình duyệt, không cần cài đặt. Kiến trúc sẵn cho online 1v1/5v5 về sau.
+
+**Sở hữu trí tuệ:** nhân vật, tên, bản đồ, UI và âm thanh đều là **thiết kế mới**, chỉ lấy *cảm hứng phong cách*. Không dùng tên, logo, model, texture, âm thanh hay bố cục sao chép từ game gốc.
+
+## Kiến trúc
+```
+src/
+  sim/        LÕI MÔ PHỎNG — TypeScript thuần, KHÔNG import three/DOM. Tất định, tick cố định 60Hz.
+    types.ts      Entity, Command, SkillDef, Event
+    skills.ts     dữ liệu chiêu (frame data)
+    entity.ts     máy trạng thái: Idle/Move/Startup/Active/Recovery/HitStun/Dead
+    combat.ts     tầm, trúng, sát thương, hồi máu theo tick, bình máu
+    world.ts      step(world, commands[]) -> events[]
+  game/       Nối sim ↔ người chơi: input.ts (chuột/phím → Command), ai.ts (sinh Command như người),
+              match.ts (đếm ngược, thắng/thua, đấu lại), camera.ts
+  render/     three.js: scene.ts, post.ts (hậu kỳ), arena/ (bản đồ thủ tục), character/ (model+rig+anim thủ tục),
+              vfx/ (hạt, vệt chém, vòng sáng, số sát thương)
+  audio/      WebAudio tổng hợp âm thủ tục (không file âm thanh nặng)
+  ui/         HTML/CSS overlay: màn chọn nhân vật, HUD (máu/nội lực, thanh skill F1–F10, bình máu), kết quả
+```
+Luồng: Input/AI → `Command{tick, actor, type, ...}` → `sim.step` → `Event[]` (hit, cancel, whiff, heal, death) → render/audio/ui chỉ **đọc** state + event.
+Vì sim tất định và chỉ nhận Command nên khi làm online chỉ cần đặt sim lên server (server-authoritative), client gửi Command. Không phải viết lại.
+
+### Phương pháp đồ họa (tiết kiệm token, vẫn đẹp)
+"100% bằng code", giống các bài đăng tham khảo: hình học thủ tục + shader + hậu kỳ, không cần file model lớn.
+- **Nhân vật — KHÔNG chibi trẻ con** (người dùng đã bác bản 1:2.2). Mục tiêu là tỉ lệ **bán thực của MMO võ hiệp Hàn**: cao ~4.5 đầu, vai rộng, thân và chân cân xứng, vũ khí lớn. Chi tiết dày đặc kiểu giáp trụ chạm trổ (xem mục "Chuẩn thẩm mỹ nhân vật").
+  - Thân, mặt, tóc dựng bằng **SDF smooth-union → marching cubes** (khối hữu cơ mềm, liền mạch).
+  - Giáp và vũ khí là hard-surface: Extrude/Lathe có bevel, viền nổi, cộng normal map chạm hoa văn.
+  - Rig dùng Skeleton three.js dựng bằng code, animation keyframe trong code cộng secondary motion.
+- **Chất liệu:** toon shading mềm (gradient ramp 3–4 bậc, rim light ấm), viền mảnh (inverted hull), texture họa tiết vẽ thủ tục bằng Canvas2D (hoa văn mây, viền áo, gạch lát).
+- **Bản đồ:** quảng trường thành châu Á có tường bao giới hạn. Gồm cổng tam quan, mái cong ngói, đèn lồng, cờ, cây cổ thụ, chậu lửa, sân lát đá hoa văn. Các vật lặp dùng InstancedMesh.
+- **Ánh sáng/hậu kỳ:** HemisphereLight + Directional có shadow mềm, sương nhẹ, `postprocessing` (Bloom chọn lọc, SMAA, color grading ấm sáng, vignette nhẹ).
+- **VFX:** sprite/mesh hạt bằng shader (vệt kiếm ribbon, vòng ấn pháp, tia sáng, cánh hoa), số sát thương nhảy kiểu cổ điển. Không máu.
+- Ngân sách: 60fps trên laptop tầm trung, `dist/` < 3MB (gzip), tải < 3s.
+
+## Cơ chế chiến đấu (ĐÃ CHỐT theo QUESTIONS.md, số liệu tinh chỉnh sau)
+Thông số đo bằng **tick (60/s)**, tất cả nằm trong `sim/config.ts` + `sim/skills.ts` (dữ liệu, không hard-code trong logic). Đơn vị khoảng cách: mét.
+
+**Điều khiển**
+- Click trái **hoặc click phải** vào đối thủ = chọn mục tiêu (vòng tròn dưới chân); click trái còn bắt đầu đánh thường tự lặp. Tên nhân vật hiện trên đầu.
+- Click trái / giữ chuột trái trên mặt đất = chạy tới điểm / chạy theo con trỏ.
+- F1–F10 = chiêu; phím `1` = bình máu, `2` = bình nội lực (sâm).
+- Giữ chuột phải kéo **trên khoảng trống** = xoay camera 360° và chỉnh góc nghiêng; cuộn = zoom. Góc nghiêng mặc định 40°.
+- Không WASD. Hai nhân vật **đi xuyên qua nhau**, chỉ va chạm tường và ranh giới.
+
+**Lệnh chiêu / đánh thường**
+- Có mục tiêu nhưng ngoài tầm → tự chạy lại đến tầm rồi mới ra chiêu.
+- Đánh trúng theo **lock-on**: đã ra chiêu thì đối thủ chạy đi vẫn trúng, không có trượt do vị trí.
+- Đánh thường chu kỳ 60 tick (1.0s).
+
+**Vòng đời chiêu:** `Startup → [Cửa sổ kẹp] → Commit (hit đầu) → Hoạt động + Recovery`.
+- Từ tick Commit, chiêu diễn **trọn vẹn, không ngắt được**. Mọi hit nổ theo lịch.
+- Lệnh di chuyển nhận trong lúc chiêu đang diễn (từ Commit trở đi) được **nhớ lại** (giữ lệnh cuối) và thực hiện ngay khi chiêu kết thúc. Lệnh chiêu mới thì xếp hàng chờ (1 ô).
+
+**Kẹp (LUẬT MỚI 2026-12-05, thay luật cũ) — chỉ áp dụng cho chiêu (skill)**
+- **Cửa sổ kẹp** = `KEP_WINDOW_TICKS` (mặc định 8 tick = 0.13s) **liền trước** hit đầu: tick `[commit−8, commit−1]` (Phong Lôi: 22–29).
+- Lệnh di chuyển **trong cửa sổ** = **kẹp thành công**:
+  - Chiêu bị ngắt, không gây sát thương lúc đó.
+  - Số đếm combo của **"kho kẹp"** (gắn với **mục tiêu hiện tại**) tăng thêm 1. Kho chỉ lưu số lần kẹp (`count`), không lưu sát thương.
+- Lệnh di chuyển **trước cửa sổ** = **xịt**: mất chiêu, 0 sát thương, và **mất luôn kho kẹp** (`kepLost{reason:'whiff'}`), phải kẹp lại từ đầu (luật bổ sung 2026-12-05).
+- Kẹp và xịt đều **tốn nội lực và chạy cooldown** như ra chiêu thật (20 MP, 48 tick).
+- **Xả (luật 2026-12-05 bản 2):** khi một chiêu được để chạy tới hit đầu (Commit) vào **đúng mục tiêu của kho**, chiêu đó trở thành **chiêu xả** với hệ số `×(count+1)`: **từng hit** của chiêu vẫn nổ theo lịch riêng, mỗi hit nhân hệ số (crit tung từng hit lúc nổ). Ví dụ kẹp 4 lần rồi để lần 5 chạy: mỗi hit 40 → 200, hit cuối 80 → 400. Phát `kepRelease{count, multiplier}` tại Commit; mỗi sự kiện `hit` của chiêu xả mang `multiplier`. Kho về 0 ngay tại Commit. Người bị xả có khe giữa các hit để uống máu.
+- **Xóa kho** (sự kiện `kepLost{reason}`):
+  - kẹp thành công lên **mục tiêu khác** (kho cũ bị xóa, kho mới bắt đầu cho mục tiêu mới);
+  - chiêu nổ hit đầu vào mục tiêu khác mục tiêu của kho;
+  - quá **8 giây (480 tick) kể từ lần kẹp gần nhất** mà chưa xả;
+  - mục tiêu hoặc người kẹp chết, hoặc hết hiệp.
+- Không có global cooldown. Chiêu có cooldown 48 tick (0.8s).
+- **Đánh thường** không có kho kẹp. Đánh thường vẫn hủy được bằng di chuyển bất cứ lúc nào (dùng làm mồi). Hủy sau tick Commit thì hit vẫn trúng, hủy trước thì không có sát thương.
+
+**Máu, nội lực, bình**
+- Bình máu hồi **ngay** một lượng cố định (200); cooldown ẩn **10 tick** (gần như uống liên tục); **không giới hạn số bình** (cấu hình `hpPotions = Infinity`, HUD hiện ∞).
+- Bình sâm: tạm ẩn (không dùng).
+- Uống bình không hủy Recovery, nhưng uống được trong lúc chạy.
+- **Cơ chế sốc:** chiêu xả combo cao làm mỗi hit vượt lượng hồi của bình → người bị xả phải uống liên tục và vẫn có thể chết. Cân bằng HP/sát thương để sau khi có nhiều nhân vật.
+
+**RNG** (seed, tất định)
+- Chí mạng 10%, sát thương ×1.75.
+- Né: mặc định 0%, chỉ số theo nhân vật.
+
+**Trúng đòn**
+- Giật nhẹ về sau, thuần hình ảnh (~12 tick). **Không khóa điều khiển.** Chưa có khống chế cứng.
+
+**Trận đấu**
+- HP = 0 là thua hiệp, kể cả bị chết bởi hit còn đang nổ.
+- Số hiệp chọn được (1/3/5, mặc định 3), thắng đủ quá bán là thắng trận.
+- Hai bên cùng chết trong cùng tick → hòa hiệp, đánh lại hiệp đó.
+
+**Chiêu thử nghiệm duy nhất** (tên do bạn đặt), 6 hit, tổng 150 tick (2.5s):
+- Startup 0–29. Commit = tick 30.
+- Các hit nổ ở tick 30, 36, 42, 48, 54 và 66 (hit cuối ×2). Tầm 3m. Cooldown 48 tick.
+- Chiêu thường 280 tổng (40×5 + 80). Kẹp ×4 rồi xả: ×5 → 200×5 + 400 = 1400, rải qua 6 hit trong 36 tick.
+
+**Đánh thường** (dùng làm mồi): 60 tick, Commit ở tick 24, tầm 2.5m.
+
+**Phản hồi nhịp:** mỗi hit hiện một con số riêng. Tại Commit có âm thanh và tia sáng rõ để người chơi luyện tay. Không canh theo con số.
+
+**Ngôn ngữ:** chuỗi UI lấy qua `t('key')` từ `src/i18n/vi.ts`, thêm ngôn ngữ = thêm file. Nhạc nền sau này bỏ vào `public/audio/`; trước mắt chỉ dùng hiệu ứng âm thanh tổng hợp bằng WebAudio.
+
+## Chuẩn thẩm mỹ nhân vật (ưu tiên CAO NHẤT — thay thế mọi mô tả "chibi" bên dưới)
+- **Tỉ lệ:**
+  - Tổng cao 1.8m ≈ 4.5 đầu: đầu ~0.40m (22%), cổ ngắn.
+  - Vai rộng ~0.62m (≈ 1.6 lần bề ngang đầu), ngực nở, eo thon, chân dài ~47% chiều cao.
+  - Bàn tay và bàn chân to vừa, dáng đứng thẳng oai vệ. Không bụng tròn, không chân ngắn.
+- **Khuôn mặt:** nam thanh niên anh hùng.
+  - Mày rậm xếch, mắt dài sắc, tròng nhỏ vừa, có viền mi đậm. Mũi thanh, cằm V gọn.
+  - Biểu cảm cương nghị. KHÔNG mắt tròn to kiểu búp bê, KHÔNG má hồng.
+- **Tóc:** dày, bồng, nhiều chỏm nhọn xếp lớp vuốt ngược và dựng lên, có highlight theo chỏm. Không phải mũ tóc tròn.
+- **Mật độ chi tiết** (điểm quyết định chất lượng):
+  - Mọi tấm giáp có **viền nổi kim loại vàng** chạy quanh mép, mặt tấm có hoa văn chạm nổi qua normal map.
+  - Vai giáp gồm ≥3 lớp chồng nhau có gắn đá quý. Ngực giáp có biểu tượng nổi ở giữa.
+  - Có hộ cổ tay, ống quyển và giày giáp nhiều tấm.
+  - Vạt trước và vạt sau dài tới gối, có dải viền thêu hoa văn, chồng 2–3 lớp vải khác màu.
+  - Vải có nếp gấp (normal map), không phải mảng phẳng.
+- **Chất liệu:**
+  - Kim loại vàng có highlight specular sắc và phản chiếu môi trường (env map thủ tục).
+  - Men màu lam hoặc đỏ trên giáp, da thuộc nâu, vải thêu.
+  - Toon chỉ dùng nhẹ cho da. Giáp phải "lấp lánh trau chuốt", không lì.
+- **Vũ khí:** cao ~2.4m, đầu kích bạc lớn (~0.6m), chạm khắc, chuôi đầu rồng vàng, tua đỏ. Tạo uy thế khi đứng cạnh nhân vật.
+- **Bóng dáng nhận diện:** vai rộng, tóc dựng, vũ khí lớn, vạt áo dài.
+- **Bản vẽ tham chiếu đã duyệt:** `docs/concept/thiet-thuong-turnaround.webp` (theo ảnh; bộ 4 vũ khí xòe sau lưng GIỮ theo motif cờ lưng tuồng cổ, đầu mỗi cây là lưỡi đao cong bạc thu nhỏ đồng bộ vũ khí chính).
+- **Sở hữu trí tuệ:** chi tiết cụ thể của bộ giáp, mũ, vật trang trí sau lưng và hình lưỡi kích phải là thiết kế riêng, không sao chép trang bị của game nào.
+
+## Nhân vật đầu tiên — thiết kế nguyên bản (tên tạm "Thiết Thương", key `char.thuong`)
+Archetype: **võ tướng dùng trường binh (thương/kích cán dài)**, uy mãnh nhưng nhanh. Đây là thiết kế mới, không sao chép nhân vật nào.
+- **Tỉ lệ:** theo "Chuẩn thẩm mỹ nhân vật" (1.8m, ~4.5 đầu).
+- **Tóc và đầu:** tóc dày dựng chỏm nhọn xếp lớp vuốt ngược; vương miện kim loại mảnh hình mây cuộn ôm trán, 2 dải lụa đỏ dài bay sau đầu (secondary motion).
+- **Trang phục:** áo giáp vải nhiều lớp.
+  - Nền **xanh chàm đậm + trắng ngà**, điểm **vàng kim và đỏ son**.
+  - Vai giáp hình vảy sen, đai lưng có ngọc bội và tua rua.
+  - Áo choàng ngắn phía sau, ống quần rộng bó ống, giày giáp.
+  - Hoa văn mây cuộn vẽ thủ tục.
+- **Vũ khí:** **Long Nguyệt Kích**, cán đỏ son quấn vàng, dài hơn người, đầu kích lưỡi trăng khuyết + mũi thương thẳng, tua đỏ dưới đầu kích. Tư thế idle là cầm chéo thân.
+- **Phong thái:** xoay kích rộng vòng, đâm liên hoàn, quét ngang. Ánh kích màu **vàng kim – lam băng**.
+- **Chiêu thử nghiệm "Phong Lôi Liên Hoàn Kích"** (6 hit), theo frame data ở mục Cơ chế:
+  - 3 cú đâm nhanh, mỗi cú để lại vệt sáng.
+  - 2 vòng quét xoáy, vòng sáng trên đất.
+  - Cú bổ cuối từ trên xuống, nổ vầng sáng hình bát quái cùng cánh hoa tuyết.
+  - Sáng, đẹp, không máu.
+
+## Bản đồ "Quảng Trường Tuyết Thành" — bố cục nguyên bản
+- Sân 40×40m lát đá xám ấm, có các vòng hoa văn đồng tâm ở tâm (vùng đấu). Tường thành thấp bao 4 phía, mái ngói đỏ cong.
+- **Bắc:** điện chính có bậc thềm. **Nam:** cổng tam quan.
+- **Đông và Tây:** dãy sạp hàng mái vải đỏ/trắng.
+- **Trang trí:**
+  - Cây tùng lớn phủ tuyết ở tâm phía bắc, treo dải lụa và đèn lồng.
+  - Chậu lửa đồng, cột cờ phướn đỏ.
+  - Tượng sư tử đá đôi ở cổng.
+- **Không khí:** ban ngày, tuyết rơi nhẹ, mặt đất có lớp tuyết loang mềm.
+
+## Công nghệ / thư viện bắt buộc
+- Node 22, **Vite + TypeScript strict**, `three` (bản mới nhất), `postprocessing`, `vitest`.
+- UI bằng HTML/CSS thuần (không React). Tự host mọi thứ, không gọi CDN lúc chạy.
+- Lệnh chuẩn: `npm run dev`, `npm run build`, `npm test`, `npm run typecheck`.
+- Chế độ debug: `?debug=1` hiện FPS, tick, trạng thái máy trạng thái, khung kẹp. Lộ `window.__game` (đọc state) để Quản lý kiểm tra tự động.
+
+## CẤM
+- Không ghi thông tin cá nhân (IP, tên user/máy, email, token) vào repo.
+- Không dùng tài nguyên lấy từ game thương mại (model, texture, âm thanh, UI, font có bản quyền, tên nhân vật/địa danh gốc).
+- Không máu, không bạo lực ghê rợn.
+- `src/sim/` không được import `three`, DOM hay `Math.random` (dùng RNG có seed trong sim).
+- Không thêm thư viện ngoài danh sách khi chưa hỏi. Không gọi mạng lúc chạy.
+- Không chỉnh frame data để "cho test qua". Frame data chỉ đổi khi task yêu cầu.
+
+## Phase
+| # | Nội dung | Tiêu chí xong (lệnh + kết quả) |
+|---|---|---|
+| 0 | Khung dự án Vite+TS+three+vitest, cấu trúc thư mục, cảnh trống có lưới + FPS | `npm run typecheck && npm test && npm run build` exit 0 |
+| 1 | **Lõi sim**: máy trạng thái, frame data, lock-on + tự chạy vào tầm, commit/kẹp chỉ bằng move, kẹp xịt, hàng chờ lệnh, cooldown, nội lực, bình (hồi ngay + cooldown + giới hạn), crit RNG seed, hiệp/trận | `npm test` ≥20 test, gồm: kẹp sau commit vẫn nổ đủ 6 hit; kẹp trước commit = 0; F1→F1 không move phải chờ hết Recovery; chuỗi kẹp giết đối thủ đang uống máu tối ưu còn đánh chay thì không; tất định (cùng seed + lệnh → state giống hệt) |
+| 2 | **Bản đồ** quảng trường thành thủ tục + ánh sáng + hậu kỳ, camera orbit | build exit 0; Quản lý chụp màn hình qua preview và duyệt; ≥55fps (`?debug=1`) |
+| 3 | **Nhân vật** thủ tục + rig + anim: idle, chạy, đánh thường, chiêu, trúng đòn, chết, thắng | build exit 0; trang `?view=char` xoay xem model, chọn từng anim; Quản lý duyệt hình |
+| 4 | **Ghép**: input, di chuyển trên bản đồ (va chạm tường), mục tiêu, chiêu chạy theo sim, đồng bộ anim với tick (cancel cắt anim ngay) | `npm test` + kịch bản `?debug=1&script=kep` tự chạy chuỗi kẹp; `__game` báo đúng số hit |
+| 4b | **Tinh chỉnh động tác**: hướng lưỡi kích, tay nắm khớp cán (2 tay); idle/run/hit/death/victory từ mocap Mixamo (miễn phí) retarget sang rig; chiêu phongLoi giữ code, chỉnh theo dáng mới | Người dùng duyệt dáng đứng/chạy; ảnh cận tay nắm cán; lưỡi luôn hướng ra trước |
+| 5 | **VFX + âm thanh** cho chiêu/hit/kẹp/bình máu, số sát thương | Quản lý duyệt hình/âm; FPS ≥55 lúc nổ chiêu |
+| 6 | **HUD + màn chọn nhân vật + luồng trận** (đếm ngược, thắng/thua, đấu lại) | Chơi trọn 1 trận qua UI không lỗi console |
+| 7 | **AI đối thủ** 3 mức (Dễ: không kẹp; Thường: kẹp lúc được lúc không; Khó: kẹp chuẩn + uống máu đúng lúc) | test sim: AI Khó thắng AI Dễ ≥80% trên 50 trận seed cố định |
+| 8 | Tối ưu + đóng gói tĩnh (deploy được lên host tĩnh) | `dist/` < 3MB gzip; Lighthouse perf ≥ 70 |
+| 9 | **Online tới 5v5** (chi tiết ở mục "Online" bên dưới; Phase 8 gộp vào 9d) | xem 9a–9e |
+
+## Online (ĐÃ CHỐT 2026-12-05 với người dùng)
+- **Mục tiêu:** bạn bè vào cùng lúc, PK chia 2 team, tối đa **5v5**, chủ phòng thêm máy (AI) vào ô trống cho cân bằng.
+- **Phòng:** danh sách phòng; tạo phòng có/không mật khẩu; chọn cỡ 1v1…5v5; chọn team Xanh/Đỏ; chủ phòng thêm/bớt AI từng ô + độ khó; sẵn sàng → chủ phòng bắt đầu.
+- **Máy chủ:** dùng gói **miễn phí** trước, ưu tiên độ trễ thấp (gần Việt Nam, ví dụ Singapore). Code server không phụ thuộc nhà cung cấp.
+- **Phát hành:** **chưa đưa lên GitHub** cho tới khi chơi online được với nhau. Khi đưa: client lên GitHub Pages, server lên host miễn phí. Repo công khai không chứa FBX Mixamo gốc (`docs/anims/mixamo/`), kiểm điều khoản âm thanh AI.
+- **Hướng kỹ thuật (để task chi tiết hóa):**
+  - server Node (`server/`), WebSocket; dùng lại `src/sim` nguyên vẹn;
+  - client gửi Command kèm tick; server là trọng tài, chạy AI bot;
+  - client đoán trước (predict) và cuộn lại (rollback) để thao tác của mình không trễ;
+  - server gửi ảnh chụp trạng thái định kỳ để sửa lệch;
+  - **cửa sổ kẹp 8 tick (0.13s) phải được xét theo thời điểm người chơi thực sự bấm** (bù trễ), test với độ trễ giả lập 100ms ± 30ms.
+- **Ngoại lệ CẤM:** được phép gọi mạng tới **máy chủ game của dự án** (chỉ ở chế độ online). Thư viện thêm được phép: `ws` (server). Thư viện khác phải hỏi.
+- **Các bước:**
+  | # | Nội dung | Tiêu chí xong |
+  |---|---|---|
+  | 9a | Sim chế độ team (teamId, thắng theo team, 10 nhân vật, vị trí xuất phát 5v5), AI chọn mục tiêu khi đông người; chơi offline "Đấu đội" 5v5 với máy | test sim team; ai-sim 5v5; trận 5v5 offline chạy qua UI |
+  | 9b | Mạng lõi: `server/` + giao thức + đồng bộ tick + predict/rollback + sửa lệch | 2–10 tab trên máy local đánh nhau được; độ trễ giả lập 100ms vẫn kẹp được; không lệch trạng thái |
+  | 9c | Sảnh + phòng (tên, mật khẩu, team, AI, sẵn sàng, rời phòng, đổi chủ phòng, vào lại khi rớt mạng) | kịch bản CDP nhiều tab qua UI |
+  | 9d | Tối ưu cho 10 nhân vật (Phase 8 cũ: FPS tụt lúc tia chớp, draw call, nén model, dung lượng) | ≥55 FPS với 10 nhân vật; `dist/` gzip < 3MB |
+  | 9e | Triển khai: client GitHub Pages, server host miễn phí; người dùng chơi thử với bạn bè | link chơi được từ máy khác mạng |
+
+## Test thủ công trên môi trường thật
+- Cảm giác tay khi kẹp (độ nhạy cửa sổ kẹp, độ "đã" của hit): người dùng chơi thử và cho ý kiến sau Phase 4 và 5.
+- Độ "đúng chất" về phong cách đồ họa: người dùng duyệt sau Phase 2 và 3.
+
+## PROGRESS
+- 2026-12-04: Khởi tạo agbridge, viết PLAN bản nháp, chờ trả lời QUESTIONS.md.
+- 2026-12-04: Phase 0 ĐẠT (typecheck/test/build exit 0; three 0.187, vite 8.4). Quản lý xem cảnh trên preview: không lỗi console.
+- 2026-12-04: Phase 1 ĐẠT (29 test pass, Quản lý chạy lại). Kẹp giết đối thủ uống máu tối ưu trong 7.4s (crit 10%) / 9.6s (crit 0); đánh chay không giết được sau 30s. Hàng chờ skill kiểm MP khi thực thi.
+- 2026-12-04: Phase 2 ĐẠT (Quản lý xem ảnh: 60fps, ~100 draw call, gzip 242KB). Ghi chú polish sau: cây tùng trung tâm còn nhỏ so với mô tả; lửa chậu đồng còn phẳng; nền đá hơi đơn điệu. Chờ người dùng duyệt phong cách.
+- 2026-12-04: Task 02b ĐẠT (texture height/normal/AO, SSAO, Neutral tonemap, shadow 4096, 60fps, gzip 258KB). Còn: vòng hoa văn vàng trên sân bị nhòe khi nhìn gần; tuyết mặt đất còn trắng phẳng; viên đá lát còn trơn.
+- 2026-12-04: Task 03 (chibi) bị người dùng bác. Task 03b (SDF + hard-surface theo concept) xong kỹ thuật (34 test, 22 DC, 68k tris, 55–60fps) nhưng CHƯA ĐẠT thẩm mỹ theo Quản lý: mặt phẳng thô, tóc thành búi bông, lưỡi kích/kích lưng thành "cánh" xanh trong suốt quá to, viền cam dày như giấy cắt, tay chân gầy. Chờ người dùng chọn hướng: tiếp tục thủ tục hay dựng mesh từ concept bằng công cụ image-to-3D.
+- 2026-12-04: Người dùng tạo mesh từ concept bằng Tencent Hunyuan 3D (docs/concept/views/front_white.glb, 2M tris, PBR). Quản lý xem: đạt. Hướng mới: thân nhân vật = mesh AI tối ưu + auto-skin offline; rig/anim/vũ khí/bản đồ vẫn bằng code. Task 03c.
+- 2026-12-04: Task 03c ĐẠT (Quản lý kiểm): GLB 59k tris 2.7MB, auto-skin 33 bone, variant đỏ bằng shader, vũ khí bạc đặc; 60fps thật trên preview (GTX 1650) với 2 nhân vật. Polish sau: bộ kích lưng cán quá dài/mảnh (rút ~0.8m, dày hơn, xòe rộng hơn); tổng cảnh ~1M tam giác, 245 draw call — tối ưu bản đồ ở phase polish.
+- 2026-12-04: Task 03d ĐẠT (Quản lý kiểm): vũ khí = mesh AI đầu kích 12k + chuôi 4k (0.9MB) + cán code dây quấn X; quạt lưng dùng lại đầu kích (InstancedMesh). 9 draw call/nhân vật, 60fps thật. Polish sau: tua đỏ dưới đầu rồng còn nhỏ so với concept.
+- 2026-12-04: Phase 4 ĐẠT (Quản lý kiểm trên trình duyệt thật, 60fps): script kẹp giết dummy uống máu tối ưu ở tick 491 (52 hit, 9 cancel, 0 whiff, 2610 sát thương); script chạy 1468 sát thương, không giết được. Cầm kích 2 tay (IK tay trái) đạt. 41 test pass.
+- 2026-12-04: 04b-1 ĐẠT: hai tay nắm ôm cán (bán kính 2cm, 2 điểm nắm cách 0.45m), cạnh sắc BLADE_EDGE_LOCAL hướng ra ngoài; script build:anims retarget Mixamo. 42 test.
+- 2026-12-04: 04b-2 xong (42 test): idle/run/normal/victory từ Mixamo + lớp dáng oai + IK 2 tay; phongLoi biên đạo mới (lướt, 3 đâm, 2 xoáy, phi thân 0.88m, bổ); cut hạ offset trong 4 tick. Chờ người dùng duyệt cảm giác động tác.
+- 2026-12-05: 04b-5/04b-6 ĐẠT (Phong Lôi lao xuyên zigzag + nhảy bổ theo video tham khảo, đứng thẳng/đầu nhìn thẳng, chạy ổn định thân trên, số sát thương bay, dummy không uống bình mặc định, ẩn sâm). Động tác skill sẽ trau chuốt lại sau khi xong game chính.
+- 2026-12-05: 05a ĐẠT — luật kẹp mới (kho kẹp, cửa sổ 8 tick, xả 1 lần, mất kho khi đổi mục tiêu/8s). Quản lý chạy lại: 50 test, 33/33 đo anim, build OK. script=kep hạ dummy tick 281 (kẹp ×4, xả 1180).
+- 2026-12-05: Phase 5 (05b) xong kỹ thuật: VFX pool + WebAudio tổng hợp, nút loa/M, chỗ bgm.mp3. Quản lý chạy lại: 57 test, 33/33 đo, build OK; FPS 60 ổn định, +11..21 draw call. Ghi chú Phase 8: giật ~1s lúc tải do biên dịch shader (cần warmup). Số sát thương các hit liền nhau còn chồng lên nhau.
+- 2026-12-05: Người dùng duyệt Phase 5 (cơ bản). Hoãn sang ĐỢT TRAU CHUỐT (sau Phase 7): hiệu ứng bổ sung cho skill (tóe lửa, lốc xoáy, tia chớp + âm tương ứng), nâng cấp âm thanh va chạm và bước chân (người dùng chê không giống), chỉnh lại động tác skill.
+- 2026-12-05: Phase 6 xong kỹ thuật (UI võ hiệp, luồng tiêu đề→chọn→tải→trận→kết quả, Esc, cài đặt, font OFL Noto Serif + Be Vietnam Pro). Quản lý chạy lại: 62 test, 33/33 đo, build OK; giây đầu trận 61 FPS (hết giật shader). Ghi chú: camera xem nhân vật ở màn chọn hơi gần/cắt mũi kích.
+- 2026-12-05: Phase 7 ĐẠT (xịt mất kho kẹp; AI Dễ/Thường/Khó). Quản lý chạy lại: 68 test, 33/33 đo, ai-sim 10/10 PASS (Khó>Dễ 100%, Khó>Thường 100%, Thường>Dễ 100%; kẹp trúng Thường 58.6%, Khó 95.3%). Lưu ý cân bằng: hiệp với AI Khó chỉ ~5-6s (kẹp ×4 xả hạ 1000 HP) — cần xem lại HP/sát thương ở đợt trau chuốt.
+- 2026-12-05: 07b ĐẠT — đầu thương mới của người dùng (weapon_head_white_2.glb → weapon-head.glb 13.8k tam giác, 727KB, dài 0.62m, ngang 0.33m), quạt sau lưng đổi theo. Quản lý chạy lại: 69 test, 33/33 đo, ai-sim PASS, build OK. Tên vũ khí vẫn 'Long Nguyệt Kích' (chờ người dùng đổi nếu muốn).
+- 2026-12-05: 08a ĐẠT (chặn contextmenu, camera 5°/2.5m + điểm nhìn nâng ngực + chống xuyên, màn chọn thấy trọn thương, âm thanh chuyển sang file người dùng qua audio-manifest + sfxTable + volumes.json; prompt âm thanh ở docs/audio-prompts.md). 75 test, đo/ai-sim PASS. Dev server khởi động lại để nạp vite.config.mjs.
+- 2026-12-05: 08b ĐẠT (xả từng hit ×(combo+1), bình vô hạn 10 tick, chuột phải chọn mục tiêu/kéo xoay, tên trên đầu + thanh máu mục tiêu, số sát thương xếp tầng). Người dùng chọn GIỮ luật dù Dễ/Thường bế tắc (không kẹp thì không thắng). 79 test, ai-sim 7/7 PASS, build OK.
+- 2026-12-05: 08c xong kỹ thuật (Phong Lôi time-warp 6 clip mocap + 2H IK, VFX lửa/lốc xoáy/tia chớp/nứt đất, bóng ảnh đầu thương mới, thống nhất tên đối thủ). Quản lý chạy lại: 80 test, 33/33 đo, ai-sim, build OK, normal.json không đổi. FPS tụt ~46 lúc tia chớp + xả (ngưỡng min 45) — theo dõi ở Phase 8. Chờ người dùng duyệt động tác live.
+- 2026-12-05: 08d ĐẠT (vùng chọn: capsule 0.75m + chiếu màn hình ±16px + click tên; hover đổi con trỏ, vòng vàng, sáng model; cờ unlimitedMp=true mặc định — MP không bao giờ hết, TẠM THỜI theo yêu cầu người dùng). 84 test, ai-sim 7/7, build OK. Âm khởi chiêu = attack_voice (người dùng tự thay file).
+- 2026-12-05: 08e (Quản lý tự sửa): chạy — thân trên + tay + thương xoắn phải 25° (`RUN_UPPER_BODY_YAW_DEG`, đã thử 90° xác nhận code tác động; khung cầm thương run xoay theo, lần 1 quên nên không thấy đổi) và đổ trước thêm 8° (`RUN_UPPER_BODY_EXTRA_LEAN_DEG`, thân 10.5°→16.7°, chậu hông 25.6°), đầu khóa nhìn thẳng. measure 34/34, 84 test, build OK.
+- 2026-12-05: 09a ĐẠT (Quản lý chạy lại: 91 test, typecheck, build, measure, ai-sim exit 0; normal.json không đổi; xem 3 ảnh). Đấu đội offline 1v1–5v5, thắng khi loại hết đội địch, không giới hạn giờ, đi xuyên nhau. Tồn: Thường×5 vs Thường×5 chạm 300s 25/25 trận (hiệp không kết thúc); tên trên đầu chồng nhau khi đông, trùng tên "Máy Thường 3" ở 2 đội.
+- 2026-12-05: 09b DỞ DANG: Antigravity hết token giữa chừng (đã có server/, src/net/, snapshot sim, refactor match.ts; chưa có báo cáo, chưa net-sim). Quản lý vá lỗi biên dịch match.ts (biến `world` → getWorld()) để game offline chạy lại: typecheck 0, 94 test, build, measure, ai-sim OK, trận kep chạy không lỗi console. Tiếp tục bằng `agb send 2612051108-ecf4` khi có token.

@@ -1,0 +1,1144 @@
+import * as THREE from 'three';
+import { t } from '../../i18n';
+import type { SimEvent, World } from '../../sim/types';
+
+export const COMBAT_POPUP_POOL_SIZE = 40;
+export const NAMETAG_POOL_SIZE = 10;
+export const DEFAULT_FIGHTER_HEAD_TOP_Y = 1.80;
+export const NAMETAG_HEAD_OFFSET_M = 0.35;
+export const NAMETAG_WORLD_Y = DEFAULT_FIGHTER_HEAD_TOP_Y + NAMETAG_HEAD_OFFSET_M;
+export const DAMAGE_START_WORLD_Y = 2.65;
+export const NAMETAG_MIN_FONT_PX = 12;
+export const NAMETAG_MAX_FONT_PX = 18;
+
+export const POPUP_PRIORITY_NORMAL = 1;
+export const POPUP_PRIORITY_CRIT = 2;
+export const POPUP_PRIORITY_RELEASE = 3;
+
+export const BASE_DAMAGE_FONT_PX = 24;
+export const MAX_RELEASE_FONT_SCALE = 2.2;
+
+export const DAMAGE_POPUP_DURATION = 0.9;
+export const RELEASE_HIT_POPUP_DURATION = 1.15;
+export const KEP_POPUP_DURATION = 0.75;
+export const KEP_LOST_POPUP_DURATION = 0.8;
+export const ROUND_BANNER_DURATION = 2.0;
+
+// 3-column staggered cascade (>=142px across columns, >=75px vertical on same column after 3 pushes)
+const STACK_LANES_X: readonly number[] = [-32, 124, -184, -18, 138, -170];
+
+export type CombatPopupKind =
+  | 'damage'
+  | 'crit'
+  | 'evade'
+  | 'heal'
+  | 'kep'
+  | 'release'
+  | 'kepLost'
+  | 'whiff';
+
+export type FighterPosResolver = (actorId: number) => {
+  readonly x: number;
+  readonly z: number;
+  readonly topY?: number;
+};
+
+export interface CombatPopupSlotState {
+  active: boolean;
+  age: number;
+  duration: number;
+  kind: CombatPopupKind;
+  priority: number;
+  targetId: number | null;
+  text: string;
+  critPrefix: string;
+  badgeText: string;
+  multiplier: number;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  riseMeters: number;
+  offsetPxX: number;
+  stackPushPxY: number;
+  fontSizePx: number;
+  color: string;
+  strokeCss: string;
+  textShadow: string;
+}
+
+export interface NametagSlotState {
+  active: boolean;
+  fighterId: number;
+  name: string;
+  isAlly: boolean;
+  isSelected: boolean;
+  isHovered: boolean;
+  hpRatio: number;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  screenX: number;
+  screenY: number;
+  fontSizePx: number;
+  depth: number;
+  visibleOnScreen: boolean;
+}
+
+export interface NametagHitRect {
+  readonly fighterId: number;
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+  readonly depth: number;
+}
+
+export interface CombatBannerState {
+  visible: boolean;
+  age: number;
+  duration: number;
+  title: string;
+  subtitle: string;
+  accentColor: string;
+}
+
+export interface CombatOverlayState {
+  readonly localPlayerId: number;
+  readonly slots: readonly CombatPopupSlotState[];
+  readonly nametags: readonly NametagSlotState[];
+  readonly banner: CombatBannerState;
+  readonly targetStackSeq: Record<number, number>;
+  kepCombo: number;
+  lastKepTick: number;
+  lastKepText: string;
+  lastReleaseText: string;
+  visualRngState: number;
+  scatterSeq: number;
+}
+
+export interface CombatOverlayHandle {
+  onTickEvents(events: readonly SimEvent[], world: World, getFighterPos: FighterPosResolver): void;
+  syncNametags(
+    world: Pick<World, 'fighters'>,
+    getFighterPos: FighterPosResolver,
+    playerId?: number,
+    hoveredFighterId?: number | null
+  ): void;
+  getOpponentNametagRects(): readonly NametagHitRect[];
+  update(camera: THREE.Camera, deltaSeconds: number, viewportWidth?: number, viewportHeight?: number): void;
+  getActiveCount(): number;
+  dispose(): void;
+}
+
+function createEmptySlot(): CombatPopupSlotState {
+  return {
+    active: false,
+    age: 0,
+    duration: DAMAGE_POPUP_DURATION,
+    kind: 'damage',
+    priority: POPUP_PRIORITY_NORMAL,
+    targetId: null,
+    text: '',
+    critPrefix: '',
+    badgeText: '',
+    multiplier: 1,
+    worldX: 0,
+    worldY: 0,
+    worldZ: 0,
+    riseMeters: 0.65,
+    offsetPxX: 0,
+    stackPushPxY: 0,
+    fontSizePx: BASE_DAMAGE_FONT_PX,
+    color: '#ff6b2b',
+    strokeCss: '3px #140804',
+    textShadow: '',
+  };
+}
+
+function createEmptyNametagSlot(): NametagSlotState {
+  return {
+    active: false,
+    fighterId: -1,
+    name: '',
+    isAlly: false,
+    isSelected: false,
+    isHovered: false,
+    hpRatio: 1,
+    worldX: 0,
+    worldY: NAMETAG_WORLD_Y,
+    worldZ: 0,
+    screenX: 0,
+    screenY: 0,
+    fontSizePx: NAMETAG_MIN_FONT_PX,
+    depth: 0,
+    visibleOnScreen: false,
+  };
+}
+
+/**
+ * Pure simulation-free combat overlay state manager.
+ * Keeps fixed-capacity pools for popup numbers (40) and overhead nametags (10, 5v5-ready),
+ * and uses a dedicated visual PRNG so match simulation RNG is never perturbed.
+ */
+export function createCombatOverlayState(
+  poolSize: number = COMBAT_POPUP_POOL_SIZE,
+  nametagPoolSize: number = NAMETAG_POOL_SIZE,
+  localPlayerId: number = 0
+): CombatOverlayState {
+  const slots: CombatPopupSlotState[] = [];
+  for (let i = 0; i < poolSize; i += 1) {
+    slots.push(createEmptySlot());
+  }
+  const nametags: NametagSlotState[] = [];
+  for (let i = 0; i < nametagPoolSize; i += 1) {
+    nametags.push(createEmptyNametagSlot());
+  }
+  return {
+    localPlayerId,
+    slots,
+    nametags,
+    banner: {
+      visible: false,
+      age: 0,
+      duration: ROUND_BANNER_DURATION,
+      title: '',
+      subtitle: '',
+      accentColor: '#fde047',
+    },
+    targetStackSeq: {},
+    kepCombo: 0,
+    lastKepTick: -9999,
+    lastKepText: '',
+    lastReleaseText: '',
+    visualRngState: 0x9e3779b9,
+    scatterSeq: 0,
+  };
+}
+
+/**
+ * Computes distance-compensated overhead nametag font size clamped strictly to [12, 18] px
+ * so text stays legible at 22m+ without blowing up at 2.5m close-up.
+ */
+export function computeNametagFontSizePx(distanceMeters: number): number {
+  const tNorm = Math.max(0, Math.min(1, (distanceMeters - 2.5) / (22.0 - 2.5)));
+  return Math.round(NAMETAG_MAX_FONT_PX - tNorm * (NAMETAG_MAX_FONT_PX - NAMETAG_MIN_FONT_PX));
+}
+
+function isStackablePopup(kind: CombatPopupKind): boolean {
+  return (
+    kind === 'damage' ||
+    kind === 'crit' ||
+    kind === 'release' ||
+    kind === 'evade' ||
+    kind === 'heal'
+  );
+}
+
+function allocateSlot(state: CombatOverlayState, incomingPriority: number): CombatPopupSlotState {
+  let victimIdx = 0;
+  let lowestPrio = Infinity;
+  let oldestProgress = -1;
+
+  for (let i = 0; i < state.slots.length; i += 1) {
+    const s = state.slots[i]!;
+    if (!s.active) {
+      return s;
+    }
+    const progress = s.duration > 0 ? s.age / s.duration : 1;
+    if (s.priority < lowestPrio || (s.priority === lowestPrio && progress > oldestProgress)) {
+      lowestPrio = s.priority;
+      oldestProgress = progress;
+      victimIdx = i;
+    }
+  }
+
+  // Only preserve higher-priority active slots ahead of lower-priority ones
+  void incomingPriority;
+  return state.slots[victimIdx]!;
+}
+
+function stackPopupOnTarget(
+  state: CombatOverlayState,
+  targetId: number,
+  newSlot: CombatPopupSlotState
+): void {
+  let hasActiveForTarget = false;
+  for (const s of state.slots) {
+    if (s.active && s !== newSlot && s.targetId === targetId && isStackablePopup(s.kind)) {
+      hasActiveForTarget = true;
+      break;
+    }
+  }
+  if (!hasActiveForTarget) {
+    state.targetStackSeq[targetId] = 0;
+  }
+
+  const seq = state.targetStackSeq[targetId] ?? 0;
+  newSlot.offsetPxX = STACK_LANES_X[seq % STACK_LANES_X.length]!;
+  state.targetStackSeq[targetId] = seq + 1;
+  newSlot.stackPushPxY = 0;
+
+  for (const existing of state.slots) {
+    if (!existing.active || existing === newSlot || existing.targetId !== targetId) continue;
+    if (!isStackablePopup(existing.kind)) continue;
+
+    const baseStep = Math.max(20, Math.round(Math.max(existing.fontSizePx, newSlot.fontSizePx) * 0.54));
+    const critPad = existing.critPrefix || newSlot.critPrefix ? 3 : 0;
+    const stepPx = baseStep + critPad;
+    // Priority on same tick: release > crit > normal keeps higher priority at prominent base slot
+    if (newSlot.priority < existing.priority && existing.age < 0.02) {
+      newSlot.stackPushPxY = Math.max(newSlot.stackPushPxY, existing.stackPushPxY + stepPx);
+    } else {
+      existing.stackPushPxY += stepPx;
+    }
+  }
+}
+
+const DARK_OUTLINE_SHADOW =
+  '-2px 0 2px #140804, 2px 0 2px #140804, 0 -2px 2px #140804, 0 2px 2px #140804, 0 2px 6px rgba(0,0,0,0.85)';
+
+const CRIT_OUTLINE_SHADOW =
+  '-2px 0 3px #1c1002, 2px 0 3px #1c1002, 0 -2px 3px #1c1002, 0 2px 3px #1c1002, 0 3px 8px rgba(0,0,0,0.9)';
+
+const KEP_OUTLINE_SHADOW =
+  '-2px 0 2px #1a1200, 2px 0 2px #1a1200, 0 -2px 2px #1a1200, 0 2px 2px #1a1200, 0 0 10px rgba(254, 240, 138, 0.65)';
+
+const RELEASE_OUTLINE_SHADOW =
+  '-3px 0 3px #991b1b, 3px 0 3px #991b1b, 0 -3px 3px #991b1b, 0 3px 3px #991b1b, 0 0 18px rgba(251, 146, 60, 0.9)';
+
+const NAMETAG_OUTLINE_SHADOW =
+  '-1.5px 0 2px #0b0706, 1.5px 0 2px #0b0706, 0 -1.5px 2px #0b0706, 0 1.5px 2px #0b0706, 0 2px 5px rgba(0,0,0,0.92)';
+
+const NAMETAG_SELECTED_SHADOW =
+  '-1.5px 0 2px #1a0605, 1.5px 0 2px #1a0605, 0 -1.5px 2px #1a0605, 0 1.5px 2px #1a0605, 0 0 10px rgba(255, 136, 118, 0.75)';
+
+const NAMETAG_HOVER_SHADOW =
+  '-1.5px 0 2px #1a0605, 1.5px 0 2px #1a0605, 0 -1.5px 2px #1a0605, 0 1.5px 2px #1a0605, 0 0 12px rgba(254, 240, 138, 0.92)';
+
+/**
+ * Computes screen-space hit rectangle for a `translate(-50%, -100%)` nametag anchored at `(screenX, screenY)`.
+ */
+export function computeNametagScreenRect(
+  fighterId: number,
+  screenX: number,
+  screenY: number,
+  fontSizePx: number,
+  name: string,
+  showHpBar: boolean,
+  depth: number = 0
+): NametagHitRect {
+  const estWidth = Math.max(showHpBar ? 70 : 54, Math.ceil(name.length * fontSizePx * 0.62 + 8));
+  const estHeight = Math.ceil(fontSizePx * 1.2 + (showHpBar ? 9 : 2));
+  const halfW = estWidth * 0.5;
+  return {
+    fighterId,
+    left: screenX - halfW,
+    right: screenX + halfW,
+    top: screenY - estHeight,
+    bottom: screenY,
+    depth,
+  };
+}
+
+function setRoundBanner(
+  state: CombatOverlayState,
+  winner: number | null,
+  localTeamId: number = 0
+): void {
+  const banner = state.banner;
+  banner.visible = true;
+  banner.age = 0;
+  banner.duration = ROUND_BANNER_DURATION;
+  banner.title = t('combat.ko');
+  if (winner === localTeamId) {
+    banner.subtitle = t('combat.roundWin');
+    banner.accentColor = '#fde047';
+  } else if (winner !== null) {
+    banner.subtitle = t('combat.roundLose');
+    banner.accentColor = '#f87171';
+  } else {
+    banner.subtitle = t('combat.roundDraw');
+    banner.accentColor = '#e2e8f0';
+  }
+}
+
+/**
+ * Synchronizes the pooled nametag state from all fighters (5v5-ready).
+ * Dead fighters are hidden; opponents targeted by `playerId` are brightened with a mini HP bar.
+ */
+export function syncNametagPoolState(
+  state: CombatOverlayState,
+  world: Pick<World, 'fighters'>,
+  getFighterPos: FighterPosResolver,
+  playerId: number = 0,
+  hoveredFighterId: number | null = null
+): void {
+  const localPlayer = world.fighters.find((f) => f.id === playerId);
+  const localTeamId = localPlayer?.teamId ?? 0;
+  const selectedTargetId = localPlayer?.targetId ?? null;
+
+  for (let i = 0; i < state.nametags.length; i += 1) {
+    const slot = state.nametags[i]!;
+    const f = world.fighters[i];
+    if (!f || f.state === 'dead' || f.hp <= 0) {
+      slot.active = false;
+      slot.isHovered = false;
+      slot.visibleOnScreen = false;
+      continue;
+    }
+
+    const pos = getFighterPos(f.id);
+    const headTopY = pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y;
+    const isAlly = f.teamId === localTeamId;
+    const isSelected = !isAlly && selectedTargetId === f.id;
+    const isHovered = !isAlly && hoveredFighterId === f.id;
+
+    slot.active = true;
+    slot.fighterId = f.id;
+    slot.name = f.name;
+    slot.isAlly = isAlly;
+    slot.isSelected = isSelected;
+    slot.isHovered = isHovered;
+    slot.hpRatio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
+    slot.worldX = pos.x;
+    slot.worldY = headTopY + NAMETAG_HEAD_OFFSET_M;
+    slot.worldZ = pos.z;
+  }
+}
+
+/**
+ * Feeds deterministic sim events from one fixed tick into the combat popup & banner state.
+ */
+export function feedCombatOverlayEvents(
+  state: CombatOverlayState,
+  events: readonly SimEvent[],
+  world: Pick<World, 'fighters'>,
+  getFighterPos: FighterPosResolver
+): void {
+  const localId = state.localPlayerId;
+  const localFighter = world.fighters.find((f) => f.id === localId);
+  const localTeamId = localFighter?.teamId ?? 0;
+
+  for (const ev of events) {
+    switch (ev.type) {
+      case 'roundStart': {
+        state.kepCombo = 0;
+        state.lastKepTick = -9999;
+        state.lastKepText = '';
+        state.lastReleaseText = '';
+        state.banner.visible = false;
+        state.banner.age = 0;
+        for (const k of Object.keys(state.targetStackSeq)) {
+          delete state.targetStackSeq[Number(k)];
+        }
+        break;
+      }
+      case 'hit': {
+        const pos = getFighterPos(ev.targetId);
+        const baseY = Math.max(
+          DAMAGE_START_WORLD_Y,
+          (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.50
+        );
+        const isReleaseHit = !ev.evaded && ev.multiplier > 1;
+        const priority = isReleaseHit
+          ? POPUP_PRIORITY_RELEASE
+          : !ev.evaded && ev.crit
+            ? POPUP_PRIORITY_CRIT
+            : POPUP_PRIORITY_NORMAL;
+
+        const slot = allocateSlot(state, priority);
+        slot.active = true;
+        slot.age = 0;
+        slot.priority = priority;
+        slot.targetId = ev.targetId;
+        slot.multiplier = ev.multiplier;
+        slot.worldX = pos.x;
+        slot.worldZ = pos.z;
+        slot.strokeCss = '3px #140804';
+        state.scatterSeq += 1;
+
+        if (ev.evaded) {
+          slot.kind = 'evade';
+          slot.duration = 0.75;
+          slot.worldY = baseY;
+          slot.riseMeters = 0.52;
+          slot.fontSizePx = 19;
+          slot.color = '#cbd5e1';
+          slot.textShadow = DARK_OUTLINE_SHADOW;
+          slot.critPrefix = '';
+          slot.badgeText = '';
+          slot.text = t('combat.evade');
+        } else if (isReleaseHit) {
+          const multScale = Math.min(
+            MAX_RELEASE_FONT_SCALE,
+            1.35 + (ev.multiplier - 2) * 0.17 + (ev.crit ? 0.12 : 0)
+          );
+          slot.kind = 'release';
+          slot.duration = RELEASE_HIT_POPUP_DURATION;
+          slot.worldY = baseY;
+          slot.riseMeters = 0.22;
+          slot.fontSizePx = Math.min(
+            BASE_DAMAGE_FONT_PX * MAX_RELEASE_FONT_SCALE,
+            Math.round(BASE_DAMAGE_FONT_PX * multScale * 10) / 10
+          );
+          slot.color = '#ffb020';
+          slot.strokeCss = '3.5px #991b1b';
+          slot.textShadow = RELEASE_OUTLINE_SHADOW;
+          slot.critPrefix = ev.crit ? t('combat.crit') : '';
+          slot.badgeText = `×${ev.multiplier}`;
+          slot.text = String(ev.dmg);
+          state.lastReleaseText = `${ev.dmg} ×${ev.multiplier}`;
+        } else if (ev.crit) {
+          slot.kind = 'crit';
+          slot.duration = DAMAGE_POPUP_DURATION;
+          slot.worldY = baseY + 0.04;
+          slot.riseMeters = 0.58;
+          slot.fontSizePx = 34; // 34 / 24 = 1.417x (> 1.4x)
+          slot.color = '#fde047';
+          slot.textShadow = CRIT_OUTLINE_SHADOW;
+          slot.critPrefix = t('combat.crit');
+          slot.badgeText = '';
+          slot.text = String(ev.dmg);
+        } else {
+          slot.kind = 'damage';
+          slot.duration = DAMAGE_POPUP_DURATION;
+          slot.worldY = baseY;
+          slot.riseMeters = 0.55;
+          slot.fontSizePx = BASE_DAMAGE_FONT_PX;
+          slot.color = ev.actor === localId ? '#ff6b2b' : '#f87171';
+          slot.textShadow = DARK_OUTLINE_SHADOW;
+          slot.critPrefix = '';
+          slot.badgeText = '';
+          slot.text = String(ev.dmg);
+        }
+
+        stackPopupOnTarget(state, ev.targetId, slot);
+        break;
+      }
+      case 'potion': {
+        if (ev.kind === 'hp') {
+          const pos = getFighterPos(ev.actor);
+          const baseY = Math.max(
+            DAMAGE_START_WORLD_Y,
+            (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.33
+          );
+          const slot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
+          slot.active = true;
+          slot.age = 0;
+          slot.duration = DAMAGE_POPUP_DURATION;
+          slot.kind = 'heal';
+          slot.priority = POPUP_PRIORITY_NORMAL;
+          slot.targetId = ev.actor;
+          slot.multiplier = 1;
+          slot.worldX = pos.x;
+          slot.worldY = baseY;
+          slot.worldZ = pos.z;
+          slot.riseMeters = 0.55;
+          slot.fontSizePx = 23;
+          slot.color = '#4ade80';
+          slot.strokeCss = '3px #140804';
+          slot.textShadow = DARK_OUTLINE_SHADOW;
+          slot.critPrefix = '';
+          slot.badgeText = '';
+          slot.text = `+${ev.amount}`;
+          stackPopupOnTarget(state, ev.actor, slot);
+        }
+        break;
+      }
+      case 'kep': {
+        if (ev.actor === localId) {
+          state.kepCombo = ev.count;
+          state.lastKepTick = ev.tick;
+          const label = t('combat.kepCombo', { count: ev.count });
+          state.lastKepText = label;
+
+          const pos = getFighterPos(ev.actor);
+          const slot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
+          slot.active = true;
+          slot.age = 0;
+          slot.duration = KEP_POPUP_DURATION;
+          slot.kind = 'kep';
+          slot.priority = POPUP_PRIORITY_NORMAL;
+          slot.targetId = null;
+          slot.multiplier = 1;
+          slot.worldX = pos.x;
+          slot.worldY = DAMAGE_START_WORLD_Y + 0.05;
+          slot.worldZ = pos.z;
+          slot.riseMeters = 0.45;
+          slot.offsetPxX = 0;
+          slot.stackPushPxY = 0;
+          slot.fontSizePx = 27;
+          slot.color = '#fef08a';
+          slot.strokeCss = '3px #1a1200';
+          slot.textShadow = KEP_OUTLINE_SHADOW;
+          slot.critPrefix = '';
+          slot.badgeText = '';
+          slot.text = label;
+        }
+        break;
+      }
+      case 'kepRelease': {
+        if (ev.actor === localId) {
+          state.kepCombo = 0;
+          state.lastKepText = '';
+        }
+        state.lastReleaseText = `×${ev.multiplier}`;
+        break;
+      }
+      case 'kepLost': {
+        if (ev.actor === localId) {
+          state.kepCombo = 0;
+          state.lastKepText = '';
+          const pos = getFighterPos(ev.actor);
+          const slot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
+          slot.active = true;
+          slot.age = 0;
+          slot.duration = KEP_LOST_POPUP_DURATION;
+          slot.kind = 'kepLost';
+          slot.priority = POPUP_PRIORITY_NORMAL;
+          slot.targetId = null;
+          slot.multiplier = 1;
+          slot.worldX = pos.x;
+          slot.worldY = ev.reason === 'switch' ? DAMAGE_START_WORLD_Y - 0.06 : DAMAGE_START_WORLD_Y;
+          slot.worldZ = pos.z;
+          slot.riseMeters = 0.38;
+          slot.offsetPxX = ev.reason === 'switch' ? -46 : 0;
+          slot.stackPushPxY = 0;
+          slot.fontSizePx = 17;
+          slot.color = '#94a3b8';
+          slot.strokeCss = '2.5px #0f172a';
+          slot.textShadow = DARK_OUTLINE_SHADOW;
+          slot.critPrefix = '';
+          slot.badgeText = '';
+          slot.text = t('combat.kepLost');
+        }
+        break;
+      }
+      case 'whiff': {
+        if (ev.actor === localId) {
+          const pos = getFighterPos(ev.actor);
+          const slot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
+          slot.active = true;
+          slot.age = 0;
+          slot.duration = KEP_POPUP_DURATION;
+          slot.kind = 'whiff';
+          slot.priority = POPUP_PRIORITY_NORMAL;
+          slot.targetId = null;
+          slot.multiplier = 1;
+          slot.worldX = pos.x;
+          slot.worldY = DAMAGE_START_WORLD_Y;
+          slot.worldZ = pos.z;
+          slot.riseMeters = 0.42;
+          slot.offsetPxX = 0;
+          slot.stackPushPxY = 0;
+          slot.fontSizePx = 20;
+          slot.color = '#94a3b8';
+          slot.strokeCss = '3px #140804';
+          slot.textShadow = DARK_OUTLINE_SHADOW;
+          slot.critPrefix = '';
+          slot.badgeText = '';
+          slot.text = t('combat.whiff');
+        }
+        break;
+      }
+      case 'death': {
+        if (!state.banner.visible) {
+          const aliveT0 = world.fighters.some((f) => f.teamId === 0 && f.state !== 'dead' && f.hp > 0);
+          const aliveT1 = world.fighters.some((f) => f.teamId === 1 && f.state !== 'dead' && f.hp > 0);
+          if (!aliveT0 || !aliveT1) {
+            const winTeam = aliveT0 ? 0 : aliveT1 ? 1 : null;
+            setRoundBanner(state, winTeam, localTeamId);
+          }
+        }
+        break;
+      }
+      case 'roundEnd': {
+        const winTeam =
+          ev.winnerTeam !== undefined
+            ? ev.winnerTeam
+            : ev.winner !== null
+              ? (world.fighters.find((f) => f.id === ev.winner)?.teamId ??
+                (ev.winner === 0 || ev.winner === 1 ? ev.winner : null))
+              : null;
+        setRoundBanner(state, winTeam, localTeamId);
+        break;
+      }
+    }
+  }
+}
+
+export function advanceCombatOverlayState(state: CombatOverlayState, deltaSeconds: number): void {
+  const dt = Math.max(0, deltaSeconds);
+  for (let i = 0; i < state.slots.length; i += 1) {
+    const slot = state.slots[i]!;
+    if (!slot.active) continue;
+    slot.age += dt;
+    if (slot.age >= slot.duration) {
+      slot.active = false;
+    }
+  }
+  if (state.banner.visible) {
+    state.banner.age += dt;
+    if (state.banner.age >= state.banner.duration) {
+      state.banner.visible = false;
+    }
+  }
+}
+
+function evalSlotVisual(slot: CombatPopupSlotState): { riseY: number; scale: number; opacity: number } {
+  const tNorm = slot.duration > 0 ? Math.max(0, Math.min(1, slot.age / slot.duration)) : 1;
+  const easeOut = 1 - Math.pow(1 - tNorm, 3);
+  const riseY = slot.worldY + slot.riseMeters * easeOut;
+
+  let scale = 1.0;
+  const peakScale = slot.kind === 'release' ? 1.24 : 1.26;
+  if (tNorm < 0.14) {
+    scale = 0.68 + (peakScale - 0.68) * (tNorm / 0.14);
+  } else if (tNorm < 0.28) {
+    scale = peakScale - (peakScale - 1.0) * ((tNorm - 0.14) / 0.14);
+  }
+
+  const fadeStart =
+    slot.kind === 'release'
+      ? 0.72
+      : slot.kind === 'kep' || slot.kind === 'whiff' || slot.kind === 'kepLost'
+        ? 0.58
+        : 0.68;
+  const opacity =
+    tNorm < fadeStart ? 1 : Math.max(0, Math.min(1, 1 - (tNorm - fadeStart) / (1 - fadeStart)));
+
+  return { riseY, scale, opacity };
+}
+
+interface PopupSlotDom {
+  readonly root: HTMLDivElement;
+  readonly prefixEl: HTMLDivElement;
+  readonly valueEl: HTMLSpanElement;
+  readonly badgeEl: HTMLSpanElement;
+}
+
+interface NametagSlotDom {
+  readonly root: HTMLDivElement;
+  readonly nameEl: HTMLDivElement;
+  readonly hpBarEl: HTMLDivElement;
+  readonly hpFillEl: HTMLDivElement;
+}
+
+/**
+ * Mounts a zero-churn pooled DOM overlay for overhead character nametags (10 slots, 5v5-ready),
+ * floating damage numbers (40 slots, non-overlapping stack), "Kẹp!" / "Xịt" cues, and KO banners.
+ */
+export function createCombatOverlay(
+  parent: HTMLElement,
+  localPlayerId: number = 0
+): CombatOverlayHandle {
+  const state = createCombatOverlayState(COMBAT_POPUP_POOL_SIZE, NAMETAG_POOL_SIZE, localPlayerId);
+
+  const root = document.createElement('div');
+  root.dataset.testid = 'combat-overlay';
+  root.dataset.poolSize = String(COMBAT_POPUP_POOL_SIZE);
+  root.dataset.nametagPoolSize = String(NAMETAG_POOL_SIZE);
+  root.style.position = 'fixed';
+  root.style.inset = '0';
+  root.style.overflow = 'hidden';
+  root.style.pointerEvents = 'none';
+  root.style.userSelect = 'none';
+  root.style.zIndex = '25';
+  root.style.fontFamily = 'var(--font-body, "Be Vietnam Pro", system-ui, sans-serif)';
+
+  // 1. Nametag Pool (zIndex 1, below popups)
+  const nametagPoolEl = document.createElement('div');
+  nametagPoolEl.dataset.testid = 'nametag-pool';
+  nametagPoolEl.style.position = 'absolute';
+  nametagPoolEl.style.inset = '0';
+  nametagPoolEl.style.zIndex = '1';
+  root.appendChild(nametagPoolEl);
+
+  const nametagNodes: NametagSlotDom[] = [];
+  for (let i = 0; i < NAMETAG_POOL_SIZE; i += 1) {
+    const el = document.createElement('div');
+    el.dataset.testid = `nametag-slot-${i}`;
+    el.style.position = 'absolute';
+    el.style.left = '0';
+    el.style.top = '0';
+    el.style.display = 'none';
+    el.style.flexDirection = 'column';
+    el.style.alignItems = 'center';
+    el.style.gap = '3px';
+    el.style.pointerEvents = 'none';
+    el.style.willChange = 'transform';
+
+    const nameEl = document.createElement('div');
+    nameEl.dataset.testid = 'nametag-name';
+    nameEl.style.fontFamily = 'var(--font-body, "Be Vietnam Pro", system-ui, sans-serif)';
+    nameEl.style.fontWeight = '700';
+    nameEl.style.lineHeight = '1.15';
+    nameEl.style.whiteSpace = 'nowrap';
+    nameEl.style.webkitTextStroke = '2.6px #0b0706';
+    nameEl.style.paintOrder = 'stroke fill';
+
+    const hpBarEl = document.createElement('div');
+    hpBarEl.dataset.testid = 'nametag-hp-bar';
+    hpBarEl.style.display = 'none';
+    hpBarEl.style.width = '68px';
+    hpBarEl.style.height = '5px';
+    hpBarEl.style.background = 'rgba(12, 8, 6, 0.88)';
+    hpBarEl.style.border = '1px solid rgba(255, 224, 178, 0.72)';
+    hpBarEl.style.borderRadius = '999px';
+    hpBarEl.style.overflow = 'hidden';
+    hpBarEl.style.boxShadow = '0 1px 4px rgba(0, 0, 0, 0.85)';
+
+    const hpFillEl = document.createElement('div');
+    hpFillEl.dataset.testid = 'nametag-hp-fill';
+    hpFillEl.style.height = '100%';
+    hpFillEl.style.width = '100%';
+    hpFillEl.style.background = 'linear-gradient(90deg, #ef4444 0%, #ff7a6b 100%)';
+
+    hpBarEl.appendChild(hpFillEl);
+    el.append(nameEl, hpBarEl);
+    nametagPoolEl.appendChild(el);
+    nametagNodes.push({ root: el, nameEl, hpBarEl, hpFillEl });
+  }
+
+  // 2. Floating Damage Popup Pool (zIndex 2, above nametags)
+  const popupPoolEl = document.createElement('div');
+  popupPoolEl.dataset.testid = 'combat-popup-pool';
+  popupPoolEl.style.position = 'absolute';
+  popupPoolEl.style.inset = '0';
+  popupPoolEl.style.zIndex = '2';
+  root.appendChild(popupPoolEl);
+
+  const popupNodes: PopupSlotDom[] = [];
+  for (let i = 0; i < COMBAT_POPUP_POOL_SIZE; i += 1) {
+    const el = document.createElement('div');
+    el.style.position = 'absolute';
+    el.style.left = '0';
+    el.style.top = '0';
+    el.style.display = 'none';
+    el.style.fontWeight = '900';
+    el.style.lineHeight = '1.05';
+    el.style.textAlign = 'center';
+    el.style.whiteSpace = 'nowrap';
+    el.style.webkitTextStroke = '3px #140804';
+    el.style.paintOrder = 'stroke fill';
+    el.style.willChange = 'transform, opacity';
+    el.style.fontVariantNumeric = 'tabular-nums';
+
+    const prefixEl = document.createElement('div');
+    prefixEl.style.fontSize = '14px';
+    prefixEl.style.fontWeight = '900';
+    prefixEl.style.letterSpacing = '0.04em';
+    prefixEl.style.color = '#fde047';
+    prefixEl.style.display = 'none';
+
+    const rowEl = document.createElement('div');
+    rowEl.style.display = 'inline-flex';
+    rowEl.style.alignItems = 'baseline';
+    rowEl.style.justifyContent = 'center';
+    rowEl.style.gap = '3px';
+
+    const valueEl = document.createElement('span');
+    const badgeEl = document.createElement('span');
+    badgeEl.style.fontSize = '0.45em';
+    badgeEl.style.fontWeight = '900';
+    badgeEl.style.color = '#fef08a';
+    badgeEl.style.display = 'none';
+
+    rowEl.append(valueEl, badgeEl);
+    el.append(prefixEl, rowEl);
+    popupPoolEl.appendChild(el);
+    popupNodes.push({ root: el, prefixEl, valueEl, badgeEl });
+  }
+
+  // 3. Round KO Banner
+  const bannerBox = document.createElement('div');
+  bannerBox.dataset.testid = 'round-banner';
+  bannerBox.style.position = 'absolute';
+  bannerBox.style.left = '50%';
+  bannerBox.style.top = '19%';
+  bannerBox.style.transform = 'translate(-50%, -50%)';
+  bannerBox.style.zIndex = '3';
+  bannerBox.style.display = 'none';
+  bannerBox.style.textAlign = 'center';
+  bannerBox.style.padding = '14px 36px';
+  bannerBox.style.borderRadius = '14px';
+  bannerBox.style.background =
+    'radial-gradient(ellipse at center, rgba(12, 16, 28, 0.84) 0%, rgba(12, 16, 28, 0.56) 72%, rgba(12, 16, 28, 0) 100%)';
+
+  const bannerTitle = document.createElement('div');
+  bannerTitle.style.fontSize = '52px';
+  bannerTitle.style.fontWeight = '900';
+  bannerTitle.style.letterSpacing = '0.03em';
+  bannerTitle.style.lineHeight = '1.08';
+  bannerTitle.style.textShadow =
+    '-3px 0 4px #090604, 3px 0 4px #090604, 0 -3px 4px #090604, 0 3px 4px #090604, 0 6px 20px rgba(0,0,0,0.9)';
+
+  const bannerSubtitle = document.createElement('div');
+  bannerSubtitle.style.marginTop = '6px';
+  bannerSubtitle.style.fontSize = '24px';
+  bannerSubtitle.style.fontWeight = '800';
+  bannerSubtitle.style.color = '#f8fafc';
+  bannerSubtitle.style.textShadow = DARK_OUTLINE_SHADOW;
+
+  bannerBox.append(bannerTitle, bannerSubtitle);
+  root.appendChild(bannerBox);
+  parent.appendChild(root);
+
+  const projVec = new THREE.Vector3();
+  const worldVec = new THREE.Vector3();
+  const nametagHitRects: NametagHitRect[] = [];
+
+  return {
+    onTickEvents(events: readonly SimEvent[], world: World, getFighterPos: FighterPosResolver): void {
+      feedCombatOverlayEvents(state, events, world, getFighterPos);
+    },
+    syncNametags(
+      world: Pick<World, 'fighters'>,
+      getFighterPos: FighterPosResolver,
+      playerId: number = 0,
+      hoveredFighterId: number | null = null
+    ): void {
+      syncNametagPoolState(state, world, getFighterPos, playerId, hoveredFighterId);
+    },
+    getOpponentNametagRects(): readonly NametagHitRect[] {
+      nametagHitRects.length = 0;
+      for (let i = 0; i < state.nametags.length; i += 1) {
+        const tag = state.nametags[i]!;
+        const dom = nametagNodes[i]!;
+        if (!tag.active || tag.isAlly || !tag.visibleOnScreen) continue;
+        if (typeof dom.root.getBoundingClientRect === 'function') {
+          const r = dom.root.getBoundingClientRect();
+          if (r.width > 0 && r.height > 0) {
+            nametagHitRects.push({
+              fighterId: tag.fighterId,
+              left: r.left,
+              right: r.right,
+              top: r.top,
+              bottom: r.bottom,
+              depth: tag.depth,
+            });
+            continue;
+          }
+        }
+        nametagHitRects.push(
+          computeNametagScreenRect(
+            tag.fighterId,
+            tag.screenX,
+            tag.screenY,
+            tag.fontSizePx,
+            tag.name,
+            !tag.isAlly,
+            tag.depth
+          )
+        );
+      }
+      return nametagHitRects;
+    },
+    update(
+      camera: THREE.Camera,
+      deltaSeconds: number,
+      viewportWidth: number = window.innerWidth || 1280,
+      viewportHeight: number = window.innerHeight || 720
+    ): void {
+      advanceCombatOverlayState(state, deltaSeconds);
+
+      let nametagVisible = 0;
+      for (let i = 0; i < state.nametags.length; i += 1) {
+        const tag = state.nametags[i]!;
+        const dom = nametagNodes[i]!;
+        if (!tag.active) {
+          tag.visibleOnScreen = false;
+          if (dom.root.style.display !== 'none') {
+            dom.root.style.display = 'none';
+          }
+          continue;
+        }
+
+        worldVec.set(tag.worldX, tag.worldY, tag.worldZ);
+        const dist = camera.position.distanceTo(worldVec);
+        projVec.copy(worldVec).project(camera);
+
+        if (projVec.z < -1 || projVec.z > 1) {
+          tag.visibleOnScreen = false;
+          dom.root.style.display = 'none';
+          continue;
+        }
+
+        nametagVisible += 1;
+        const fontSize = computeNametagFontSizePx(dist);
+        const screenX = (projVec.x * 0.5 + 0.5) * viewportWidth;
+        const screenY = (-projVec.y * 0.5 + 0.5) * viewportHeight;
+
+        tag.visibleOnScreen = true;
+        tag.screenX = screenX;
+        tag.screenY = screenY;
+        tag.fontSizePx = fontSize;
+        tag.depth = dist;
+
+        dom.root.style.display = 'flex';
+        dom.root.dataset.fighterId = String(tag.fighterId);
+        dom.root.dataset.ally = tag.isAlly ? 'true' : 'false';
+        dom.root.dataset.selected = tag.isSelected ? 'true' : 'false';
+        dom.root.dataset.hovered = tag.isHovered ? 'true' : 'false';
+        dom.root.dataset.fontPx = String(fontSize);
+        dom.root.style.transform = `translate3d(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px, 0) translate(-50%, -100%)${tag.isSelected || tag.isHovered ? ' scale(1.07)' : ''}`;
+
+        if (dom.nameEl.textContent !== tag.name) {
+          dom.nameEl.textContent = tag.name;
+        }
+        dom.nameEl.style.fontSize = `${fontSize}px`;
+        if (tag.isAlly) {
+          dom.nameEl.style.color = '#4ce3c4';
+          dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
+          dom.nameEl.style.filter = 'none';
+        } else if (tag.isHovered) {
+          dom.nameEl.style.color = '#ffe58f';
+          dom.nameEl.style.textShadow = NAMETAG_HOVER_SHADOW;
+          dom.nameEl.style.filter = 'brightness(1.24)';
+        } else if (tag.isSelected) {
+          dom.nameEl.style.color = '#ffb4a2';
+          dom.nameEl.style.textShadow = NAMETAG_SELECTED_SHADOW;
+          dom.nameEl.style.filter = 'brightness(1.18)';
+        } else {
+          dom.nameEl.style.color = '#f05446';
+          dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
+          dom.nameEl.style.filter = 'none';
+        }
+
+        if (!tag.isAlly) {
+          dom.hpBarEl.style.display = 'block';
+          dom.hpFillEl.style.width = `${(tag.hpRatio * 100).toFixed(1)}%`;
+          if (tag.isSelected) {
+            dom.hpBarEl.style.width = '74px';
+            dom.hpBarEl.style.height = '6px';
+            dom.hpBarEl.style.border = '1.5px solid #fde047';
+            dom.hpBarEl.style.boxShadow = '0 0 9px rgba(253, 224, 71, 0.78)';
+            dom.hpBarEl.style.opacity = '1';
+          } else {
+            dom.hpBarEl.style.width = '54px';
+            dom.hpBarEl.style.height = '4px';
+            dom.hpBarEl.style.border = '1px solid rgba(255, 224, 178, 0.48)';
+            dom.hpBarEl.style.boxShadow = '0 1px 3px rgba(0, 0, 0, 0.85)';
+            dom.hpBarEl.style.opacity = '0.9';
+          }
+        } else if (dom.hpBarEl.style.display !== 'none') {
+          dom.hpBarEl.style.display = 'none';
+        }
+      }
+
+      let activeCount = 0;
+      let damageVisible = 0;
+      let kepVisible = 0;
+      let releaseVisible = 0;
+      let kepLostVisible = 0;
+
+      for (let i = 0; i < state.slots.length; i += 1) {
+        const slot = state.slots[i]!;
+        const dom = popupNodes[i]!;
+        if (!slot.active) {
+          if (dom.root.style.display !== 'none') {
+            dom.root.style.display = 'none';
+          }
+          continue;
+        }
+
+        activeCount += 1;
+        if (slot.kind === 'kep') kepVisible += 1;
+        if (slot.kind === 'release') releaseVisible += 1;
+        if (slot.kind === 'kepLost') kepLostVisible += 1;
+        if (slot.kind === 'damage' || slot.kind === 'crit' || slot.kind === 'heal' || slot.kind === 'release') {
+          damageVisible += 1;
+        }
+
+        const { riseY, scale, opacity } = evalSlotVisual(slot);
+        projVec.set(slot.worldX, riseY, slot.worldZ).project(camera);
+
+        if (projVec.z < -1 || projVec.z > 1) {
+          dom.root.style.display = 'none';
+          continue;
+        }
+
+        const shakeAmp = slot.kind === 'release' ? Math.max(0, 1 - slot.age / 0.28) : 0;
+        const shakeX = shakeAmp > 0 ? Math.sin(slot.age * 84) * 3.5 * shakeAmp : 0;
+        const shakeY = shakeAmp > 0 ? Math.cos(slot.age * 102) * 2.5 * shakeAmp : 0;
+
+        const screenX = (projVec.x * 0.5 + 0.5) * viewportWidth + slot.offsetPxX + shakeX;
+        const screenY = (-projVec.y * 0.5 + 0.5) * viewportHeight - slot.stackPushPxY + shakeY;
+
+        dom.root.style.display = 'block';
+        dom.root.style.zIndex = String(slot.priority * 4);
+        dom.root.dataset.kind = slot.kind;
+        dom.root.dataset.multiplier = String(slot.multiplier);
+        dom.root.dataset.screenX = screenX.toFixed(1);
+        dom.root.dataset.screenY = screenY.toFixed(1);
+
+        if (slot.critPrefix) {
+          dom.prefixEl.style.display = 'block';
+          if (dom.prefixEl.textContent !== slot.critPrefix) {
+            dom.prefixEl.textContent = slot.critPrefix;
+          }
+        } else if (dom.prefixEl.style.display !== 'none') {
+          dom.prefixEl.style.display = 'none';
+        }
+
+        if (dom.valueEl.textContent !== slot.text) {
+          dom.valueEl.textContent = slot.text;
+        }
+
+        if (slot.badgeText) {
+          dom.badgeEl.style.display = 'inline';
+          if (dom.badgeEl.textContent !== slot.badgeText) {
+            dom.badgeEl.textContent = slot.badgeText;
+          }
+        } else if (dom.badgeEl.style.display !== 'none') {
+          dom.badgeEl.style.display = 'none';
+        }
+
+        dom.root.style.color = slot.color;
+        dom.root.style.fontSize = `${slot.fontSizePx}px`;
+        dom.root.style.webkitTextStroke = slot.strokeCss;
+        dom.root.style.textShadow = slot.textShadow;
+        dom.root.style.opacity = opacity.toFixed(3);
+        dom.root.style.transform = `translate3d(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
+      }
+
+      if (state.banner.visible) {
+        const tNorm = state.banner.duration > 0 ? Math.min(1, state.banner.age / state.banner.duration) : 1;
+        const popScale = tNorm < 0.12 ? 0.72 + (1.1 - 0.72) * (tNorm / 0.12) : tNorm < 0.24 ? 1.1 - 0.1 * ((tNorm - 0.12) / 0.12) : 1.0;
+        const alpha = tNorm > 0.8 ? Math.max(0, 1 - (tNorm - 0.8) / 0.2) : 1.0;
+        bannerBox.style.display = 'block';
+        bannerBox.style.opacity = alpha.toFixed(3);
+        bannerBox.style.transform = `translate(-50%, -50%) scale(${popScale.toFixed(3)})`;
+        bannerTitle.style.color = state.banner.accentColor;
+        bannerTitle.textContent = state.banner.title;
+        bannerSubtitle.textContent = state.banner.subtitle;
+      } else if (bannerBox.style.display !== 'none') {
+        bannerBox.style.display = 'none';
+      }
+
+      root.dataset.nametagVisible = String(nametagVisible);
+      root.dataset.activeCount = String(activeCount);
+      root.dataset.damageVisible = String(damageVisible);
+      root.dataset.kepVisible = String(kepVisible);
+      root.dataset.releaseVisible = String(releaseVisible);
+      root.dataset.kepLostVisible = String(kepLostVisible);
+      root.dataset.kepCombo = String(state.kepCombo);
+      root.dataset.lastKepText = state.lastKepText;
+      root.dataset.lastReleaseText = state.lastReleaseText;
+      root.dataset.bannerVisible = state.banner.visible ? 'true' : 'false';
+      root.dataset.bannerText = state.banner.visible
+        ? `${state.banner.title} ${state.banner.subtitle}`
+        : '';
+    },
+    getActiveCount(): number {
+      let n = 0;
+      for (const slot of state.slots) {
+        if (slot.active) n += 1;
+      }
+      return n;
+    },
+    dispose(): void {
+      root.remove();
+    },
+  };
+}

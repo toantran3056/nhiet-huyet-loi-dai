@@ -1,0 +1,41 @@
+import { SIM_TICK_RATE, SIM_TICK_MS } from './config';
+
+export {
+  SIM_TICK_RATE,
+  SIM_TICK_MS,
+  MAX_FIGHTERS,
+  ARENA_PROP_POSITIONS,
+  ARENA_OBSTACLES,
+  DEFAULT_CONFIG,
+  resolveConfig,
+} from './config';
+export { NORMAL_SKILL, PHONG_LOI_SKILL, SKILLS, getSkill } from './skills';
+export { createWorld, step, snapshot, snapshotWorld, restoreWorld, hashWorld } from './world';
+export type { CreateWorldOptions, WorldSnapshot } from './world';
+export { deterministicAtan2 } from './entity';
+export type {
+  ActiveCast,
+  ArenaObstacle,
+  Command,
+  FighterInit,
+  FighterPhaseState,
+  FighterState,
+  KepBank,
+  KepLostReason,
+  MatchPhase,
+  PendingHit,
+  SimConfig,
+  SimEvent,
+  SkillDef,
+  SkillHitDef,
+  TeamId,
+  World,
+} from './types';
+
+export interface SimModuleInfo {
+  readonly tickRate: number;
+}
+
+export const simInfo: SimModuleInfo = {
+  tickRate: SIM_TICK_RATE,
+};

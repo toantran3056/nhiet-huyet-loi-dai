@@ -1,0 +1,1259 @@
+import * as THREE from 'three';
+import { getSharedAudioEngine, type AudioEngineHandle } from '../audio';
+import { SIM_TICK_RATE } from '../sim/config';
+import { getSkill } from '../sim/skills';
+import type { FighterState, SimEvent, World } from '../sim/types';
+import {
+  ANIM_TICK_LENGTHS,
+  WEAPON_BLADE_BASE_LOCAL_Y,
+  WEAPON_HEAD_CENTER_LOCAL_Y,
+  type CharacterAnimController,
+  type CharacterAnimName,
+  type CharacterModelHandle,
+} from '../render/character';
+import { createVfxSystem, type VfxStatsSnapshot, type VfxSystemHandle } from '../render/vfx';
+
+export interface FighterPoseSample {
+  x: number;
+  z: number;
+  facing: number;
+}
+
+export interface FighterPickBounds {
+  readonly x: number;
+  readonly z: number;
+  readonly yOffset: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export interface MatchPresenterOptions {
+  readonly scene?: THREE.Object3D;
+  readonly vfx?: VfxSystemHandle;
+  readonly audio?: AudioEngineHandle;
+  readonly localPlayerId?: number;
+}
+
+interface MaterialEmissiveSnapshot {
+  readonly material: THREE.MeshStandardMaterial;
+  readonly baseColorHex: number;
+  readonly baseIntensity: number;
+}
+
+interface FighterVisualState {
+  readonly idx: number;
+  readonly id: number;
+  readonly model: CharacterModelHandle;
+  readonly controller: CharacterAnimController;
+  readonly materials: MaterialEmissiveSnapshot[];
+  readonly weaponHeadSnap: MaterialEmissiveSnapshot;
+  renderX: number;
+  renderZ: number;
+  renderFacing: number;
+  smoothErrX: number;
+  smoothErrZ: number;
+  smoothErrTimer: number;
+  smoothErrDuration: number;
+  flashTimer: number;
+  flashDuration: number;
+  flashColorHex: number;
+  flashIntensity: number;
+  knockbackTimer: number;
+  knockbackDirX: number;
+  knockbackDirZ: number;
+  inVictory: boolean;
+  inKepWindow: boolean;
+  wasInKepWindow: boolean;
+  isCut: boolean;
+  lastSkillTick: number;
+  activeDashSeg: number;
+  dashStreakSpawnedSeg: number;
+  dashStopDustSeg: number;
+  dashDistSinceGhost: number;
+  dashGhostCount: number;
+  slamWhooshTriggered: boolean;
+  whirlwindTriggered: boolean;
+  heavyWhooshIdx: number;
+  jumpTriggered: boolean;
+  landSlamTriggered: boolean;
+  jumpLandDustTriggered: boolean;
+  hurtVoiceCd: number;
+  hasPrevTip: boolean;
+  prevTipPos: THREE.Vector3;
+  hasPrevHips: boolean;
+  prevHipsPos: THREE.Vector3;
+  hasPrevFootL: boolean;
+  prevFootLY: number;
+  prevFootLDy: number;
+  footLCd: number;
+  hasPrevFootR: boolean;
+  prevFootRY: number;
+  prevFootRDy: number;
+  footRCd: number;
+}
+
+export interface MatchPresenterHandle {
+  onTickEvents(events: readonly SimEvent[], world: World): void;
+  update(
+    world: World,
+    prevPoses: readonly FighterPoseSample[],
+    currPoses: readonly FighterPoseSample[],
+    alpha: number,
+    deltaSeconds: number,
+    camera?: THREE.Camera
+  ): void;
+  getRenderPos(fighterId: number): { readonly x: number; readonly z: number };
+  getFighterPickBounds(fighterId: number): FighterPickBounds;
+  getHeadTopY(fighterId: number): number;
+  getCurrentAnim(fighterId: number): CharacterAnimName;
+  isKepWindowActive(fighterId: number): boolean;
+  setHoveredTarget(fighterId: number | null): void;
+  applyPositionCorrection(fighterId: number, dx: number, dz: number, durationSec?: number): void;
+  getVfxStats(): VfxStatsSnapshot;
+  dispose(): void;
+}
+
+const HIT_FLASH_SECONDS = 0.14;
+const HIT_FLASH_COLOR = 0xffd2a6;
+const HIT_FLASH_INTENSITY = 0.42;
+const RELEASE_FLASH_SECONDS = 0.18;
+const RELEASE_FLASH_COLOR = 0xffffff;
+const RELEASE_FLASH_INTENSITY = 0.55;
+const KEP_WINDOW_COLOR = 0xa8ecff;
+const KEP_WINDOW_BASE_INTENSITY = 1.45;
+const KEP_WINDOW_PEAK_BOOST = 0.55;
+const HOVER_GLOW_COLOR = 0xffd98a;
+const HOVER_GLOW_INTENSITY = 0.16;
+const BODY_BONE_PAD_XZ = 0.20;
+const BODY_MIN_HALF_XZ = 0.48;
+const PICK_BODY_BONES = [
+  'hips',
+  'spine',
+  'chest',
+  'neck',
+  'head',
+  'shoulder_L',
+  'upperArm_L',
+  'forearm_L',
+  'hand_L',
+  'shoulder_R',
+  'upperArm_R',
+  'forearm_R',
+  'hand_R',
+  'thigh_L',
+  'shin_L',
+  'foot_L',
+  'thigh_R',
+  'shin_R',
+  'foot_R',
+  'back_weapons',
+] as const;
+const HIT_KNOCKBACK_SECONDS = 12 / SIM_TICK_RATE;
+const HIT_KNOCKBACK_DIST = 0.18;
+const FACING_DAMPING = 38; // ~98% convergence within 0.10s
+
+const BLADE_TRAIL_SPEED_THRESHOLD = 8.0; // m/s required to emit golden-orange blade trail
+const DASH_AFTERIMAGE_SPEED_THRESHOLD = 10.0; // m/s hips speed during Phong Lôi dashes
+const DASH_AFTERIMAGE_STEP_METERS = 0.72;
+const DASH_AFTERIMAGE_MAX_PER_DASH = 6;
+const FOOT_CONTACT_MAX_Y = 0.22;
+const FOOT_STEP_COOLDOWN_SEC = 0.20;
+const HURT_VOICE_COOLDOWN_SEC = 0.60;
+const PHONG_LOI_HEAVY_WHOOSH_TICKS: readonly number[] = [27.5, 34.2, 40.2, 45.8, 51.8, 61.5];
+
+const PHONG_LOI_DASH_WINDOWS: ReadonlyArray<{
+  readonly id: number;
+  readonly startTick: number;
+  readonly endTick: number;
+}> = [
+  { id: 1, startTick: 24.5, endTick: 31.2 },
+  { id: 2, startTick: 33.0, endTick: 37.2 },
+  { id: 3, startTick: 39.0, endTick: 43.1 },
+  { id: 4, startTick: 43.5, endTick: 49.1 },
+  { id: 5, startTick: 49.4, endTick: 55.2 },
+];
+
+function shortestAngleDiff(from: number, to: number): number {
+  let diff = (to - from) % (Math.PI * 2);
+  if (diff > Math.PI) diff -= Math.PI * 2;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
+function collectStandardMaterials(
+  root: THREE.Object3D,
+  excludeMat: THREE.MeshStandardMaterial
+): MaterialEmissiveSnapshot[] {
+  const seen = new Set<THREE.MeshStandardMaterial>([excludeMat]);
+  const list: MaterialEmissiveSnapshot[] = [];
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m instanceof THREE.MeshStandardMaterial && !seen.has(m)) {
+          seen.add(m);
+          list.push({
+            material: m,
+            baseColorHex: m.emissive.getHex(),
+            baseIntensity: m.emissiveIntensity,
+          });
+        }
+      }
+    }
+  });
+  return list;
+}
+
+function applyFlashToMaterials(
+  snapshots: readonly MaterialEmissiveSnapshot[],
+  intensity01: number,
+  colorHex: number = HIT_FLASH_COLOR,
+  maxBoost: number = HIT_FLASH_INTENSITY
+): void {
+  for (const snap of snapshots) {
+    if (intensity01 > 0.001) {
+      snap.material.emissive.setHex(colorHex);
+      snap.material.emissiveIntensity = snap.baseIntensity + intensity01 * maxBoost;
+    } else {
+      snap.material.emissive.setHex(snap.baseColorHex);
+      snap.material.emissiveIntensity = snap.baseIntensity;
+    }
+  }
+}
+
+function applyHoverGlowToMaterials(
+  snapshots: readonly MaterialEmissiveSnapshot[],
+  colorHex: number,
+  intensity: number
+): void {
+  for (const snap of snapshots) {
+    const baseEff = snap.baseColorHex === 0 ? 0 : snap.baseIntensity;
+    snap.material.emissive.setHex(colorHex);
+    snap.material.emissiveIntensity = baseEff + intensity;
+  }
+}
+
+function applyFlashToSingleMaterial(
+  snap: MaterialEmissiveSnapshot,
+  intensity01: number,
+  colorHex: number,
+  maxBoost: number
+): void {
+  if (intensity01 > 0.001) {
+    snap.material.emissive.setHex(colorHex);
+    snap.material.emissiveIntensity = snap.baseIntensity + intensity01 * maxBoost;
+  } else {
+    snap.material.emissive.setHex(snap.baseColorHex);
+    snap.material.emissiveIntensity = snap.baseIntensity;
+  }
+}
+
+function applyHoverGlowToSingleMaterial(
+  snap: MaterialEmissiveSnapshot,
+  colorHex: number,
+  intensity: number
+): void {
+  const baseEff = snap.baseColorHex === 0 ? 0 : snap.baseIntensity;
+  snap.material.emissive.setHex(colorHex);
+  snap.material.emissiveIntensity = baseEff + intensity;
+}
+
+function skillToAnim(skillId: string): CharacterAnimName {
+  return skillId === 'phongLoi' ? 'phongLoi' : 'normal';
+}
+
+function findDashWindow(tick: number): { readonly id: number; readonly startTick: number; readonly endTick: number } | null {
+  for (const w of PHONG_LOI_DASH_WINDOWS) {
+    if (tick >= w.startTick && tick <= w.endTick) {
+      return w;
+    }
+  }
+  return null;
+}
+
+function computeKepWindowActive(f: FighterState, world: World): boolean {
+  if (f.cast === null || f.state === 'dead') return false;
+  const castSkill = getSkill(f.cast.skillId);
+  if (!castSkill || !castSkill.canKep || f.cast.committed) return false;
+  const windowStart = Math.max(0, castSkill.commitTick - world.config.kepWindowTicks);
+  return f.cast.tick >= windowStart && f.cast.tick < castSkill.commitTick;
+}
+
+/**
+ * Synchronizes both 3D character models, smooth interpolated transforms, ≤0.1s facing turns,
+ * exact skill tick scrubbing, instant `cut()` cancels, hit flinch + flash, pooled 3D VFX,
+ * and synthesized WebAudio cues.
+ */
+export function createMatchPresenter(
+  models: readonly CharacterModelHandle[],
+  controllers: readonly CharacterAnimController[],
+  initialFighters: readonly FighterState[],
+  options: MatchPresenterOptions = {}
+): MatchPresenterHandle {
+  const ownsVfx = !options.vfx;
+  const vfx = options.vfx ?? createVfxSystem();
+  const audio = options.audio ?? getSharedAudioEngine();
+  const localPlayerId = options.localPlayerId ?? 0;
+
+  let sceneAttached = false;
+  let warmedUp = false;
+  const ensureSceneAttachment = (): void => {
+    if (!sceneAttached && models.length > 0) {
+      const targetParent = options.scene ?? models[0]!.group.parent;
+      if (targetParent) {
+        targetParent.add(vfx.group);
+        sceneAttached = true;
+      }
+    }
+    if (sceneAttached && !warmedUp) {
+      vfx.warmup(models);
+      warmedUp = true;
+    }
+  };
+  ensureSceneAttachment();
+
+  const makeVisual = (idx: number): FighterVisualState => {
+    const f = initialFighters[idx]!;
+    const model = models[idx]!;
+    const headMat = model.weapon.headMaterial;
+    return {
+      idx,
+      id: f.id,
+      model,
+      controller: controllers[idx]!,
+      materials: collectStandardMaterials(model.group, headMat),
+      weaponHeadSnap: {
+        material: headMat,
+        baseColorHex: headMat.emissive.getHex(),
+        baseIntensity: headMat.emissiveIntensity,
+      },
+      renderX: f.x,
+      renderZ: f.z,
+      renderFacing: f.facing,
+      smoothErrX: 0,
+      smoothErrZ: 0,
+      smoothErrTimer: 0,
+      smoothErrDuration: 0.1,
+      flashTimer: 0,
+      flashDuration: HIT_FLASH_SECONDS,
+      flashColorHex: HIT_FLASH_COLOR,
+      flashIntensity: HIT_FLASH_INTENSITY,
+      knockbackTimer: 0,
+      knockbackDirX: 0,
+      knockbackDirZ: 0,
+      inVictory: false,
+      inKepWindow: false,
+      wasInKepWindow: false,
+      isCut: false,
+      lastSkillTick: 0,
+      activeDashSeg: -1,
+      dashStreakSpawnedSeg: -1,
+      dashStopDustSeg: 0,
+      dashDistSinceGhost: 0,
+      dashGhostCount: 0,
+      slamWhooshTriggered: false,
+      whirlwindTriggered: false,
+      heavyWhooshIdx: 0,
+      jumpTriggered: false,
+      landSlamTriggered: false,
+      jumpLandDustTriggered: false,
+      hurtVoiceCd: 0,
+      hasPrevTip: false,
+      prevTipPos: new THREE.Vector3(),
+      hasPrevHips: false,
+      prevHipsPos: new THREE.Vector3(),
+      hasPrevFootL: false,
+      prevFootLY: 0,
+      prevFootLDy: 0,
+      footLCd: 0,
+      hasPrevFootR: false,
+      prevFootRY: 0,
+      prevFootRDy: 0,
+      footRCd: 0,
+    };
+  };
+
+  const visuals: FighterVisualState[] = [];
+  const visualById = new Map<number, FighterVisualState>();
+  const count = Math.min(models.length, controllers.length, initialFighters.length);
+  for (let i = 0; i < count; i += 1) {
+    const vis = makeVisual(i);
+    visuals.push(vis);
+    visualById.set(vis.id, vis);
+  }
+
+  // Scratch vectors (zero per-frame allocations)
+  const _bladeBaseLocal = new THREE.Vector3(0, WEAPON_BLADE_BASE_LOCAL_Y, 0);
+  const _weaponHeadLocal = new THREE.Vector3(0, WEAPON_HEAD_CENTER_LOCAL_Y, 0);
+  const _bladeBaseWorld = new THREE.Vector3();
+  const _tipWorld = new THREE.Vector3();
+  const _hipsWorld = new THREE.Vector3();
+  const _chestWorld = new THREE.Vector3();
+  const _weaponHeadWorld = new THREE.Vector3();
+  const _footPos = new THREE.Vector3();
+  const _headPos = new THREE.Vector3();
+  const _bonePos = new THREE.Vector3();
+  const _dashDir = new THREE.Vector3();
+
+  const findVisual = (id: number): FighterVisualState | undefined => visualById.get(id);
+
+  const resetSkillVfxTracking = (v: FighterVisualState): void => {
+    v.isCut = false;
+    v.lastSkillTick = 0;
+    v.activeDashSeg = -1;
+    v.dashStreakSpawnedSeg = -1;
+    v.dashStopDustSeg = 0;
+    v.dashDistSinceGhost = 0;
+    v.dashGhostCount = 0;
+    v.slamWhooshTriggered = false;
+    v.whirlwindTriggered = false;
+    v.heavyWhooshIdx = 0;
+    v.jumpTriggered = false;
+    v.landSlamTriggered = false;
+    v.jumpLandDustTriggered = false;
+    v.hasPrevTip = false;
+    v.hasPrevHips = false;
+  };
+
+  const triggerKepWindowCue = (v: FighterVisualState, fighter: FighterState): void => {
+    v.model.group.updateMatrixWorld(true);
+    _weaponHeadWorld.copy(_weaponHeadLocal).applyMatrix4(v.model.rig.boneMap.weapon.matrixWorld);
+    vfx.triggerKepWindowRing(
+      _weaponHeadWorld.x,
+      _weaponHeadWorld.y,
+      _weaponHeadWorld.z,
+      v.model.rig.boneMap.weapon
+    );
+    if (fighter.id === localPlayerId) {
+      audio.playSfx('kep_window');
+    }
+  };
+
+  const syncKepWindowSignal = (v: FighterVisualState, fighter: FighterState, world: World): void => {
+    const active = computeKepWindowActive(fighter, world);
+    v.inKepWindow = active;
+    if (active && !v.wasInKepWindow) {
+      v.wasInKepWindow = true;
+      triggerKepWindowCue(v, fighter);
+    } else if (!active) {
+      v.wasInKepWindow = false;
+    }
+  };
+
+  const applyHitReaction = (
+    actorId: number,
+    targetId: number,
+    world: World,
+    flashDuration: number,
+    flashColorHex: number,
+    flashIntensity: number,
+    preserveWhiteFlash: boolean
+  ): { dirX: number; dirZ: number } => {
+    const targetVis = findVisual(targetId);
+    const targetFighter = world.fighters.find((f) => f.id === targetId);
+    const atkFighter = world.fighters.find((f) => f.id === actorId);
+    if (!targetVis || !targetFighter) return { dirX: 0, dirZ: 1 };
+
+    if (
+      !preserveWhiteFlash ||
+      targetVis.flashColorHex !== RELEASE_FLASH_COLOR ||
+      targetVis.flashTimer <= 0.02
+    ) {
+      targetVis.flashDuration = flashDuration;
+      targetVis.flashTimer = flashDuration;
+      targetVis.flashColorHex = flashColorHex;
+      targetVis.flashIntensity = flashIntensity;
+    }
+
+    let dirX = -Math.sin(targetFighter.facing);
+    let dirZ = -Math.cos(targetFighter.facing);
+    if (atkFighter) {
+      const dx = targetFighter.x - atkFighter.x;
+      const dz = targetFighter.z - atkFighter.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 1e-5) {
+        dirX = dx / d;
+        dirZ = dz / d;
+      }
+      targetVis.knockbackDirX = dirX;
+      targetVis.knockbackDirZ = dirZ;
+      targetVis.knockbackTimer = HIT_KNOCKBACK_SECONDS;
+    }
+    if (
+      targetFighter.state !== 'dead' &&
+      targetFighter.cast === null &&
+      targetFighter.state === 'idle' &&
+      !targetVis.inVictory
+    ) {
+      targetVis.controller.play('hit', 0);
+    }
+    return { dirX, dirZ };
+  };
+
+  for (let i = 0; i < visuals.length; i += 1) {
+    const v = visuals[i]!;
+    v.model.group.position.set(v.renderX, 0, v.renderZ);
+    v.model.group.rotation.y = v.renderFacing;
+  }
+
+  let lastKoSfxTick = -1;
+  let lastFireSfxTick = -10;
+  let hoveredTargetId: number | null = null;
+
+  return {
+    onTickEvents(events: readonly SimEvent[], world: World): void {
+      ensureSceneAttachment();
+
+      const localFighter = world.fighters.find((f) => f.id === localPlayerId);
+      const localTeam = localFighter?.teamId ?? 0;
+
+      for (const ev of events) {
+        switch (ev.type) {
+          case 'roundStart': {
+            vfx.resetRound();
+            lastKoSfxTick = -1;
+            lastFireSfxTick = -10;
+            for (let i = 0; i < visuals.length; i += 1) {
+              const v = visuals[i]!;
+              const f = world.fighters.find((item) => item.id === v.id) ?? world.fighters[i];
+              if (!f) continue;
+              v.inVictory = false;
+              v.inKepWindow = false;
+              v.wasInKepWindow = false;
+              v.flashTimer = 0;
+              v.knockbackTimer = 0;
+              v.hurtVoiceCd = 0;
+              v.renderX = f.x;
+              v.renderZ = f.z;
+              v.renderFacing = f.facing;
+              v.smoothErrX = 0;
+              v.smoothErrZ = 0;
+              v.smoothErrTimer = 0;
+              v.hasPrevFootL = false;
+              v.hasPrevFootR = false;
+              resetSkillVfxTracking(v);
+              applyFlashToMaterials(v.materials, 0);
+              applyFlashToSingleMaterial(v.weaponHeadSnap, 0, HIT_FLASH_COLOR, 0);
+              v.controller.cut('idle');
+            }
+            break;
+          }
+          case 'castStart': {
+            const v = findVisual(ev.actor);
+            if (v) {
+              v.inVictory = false;
+              resetSkillVfxTracking(v);
+              const caster = world.fighters.find((item) => item.id === ev.actor);
+              const target = world.fighters.find((item) => item.id === ev.targetId);
+              if (caster && target) {
+                v.controller.setSkillTarget(
+                  Math.hypot(target.x - caster.x, target.z - caster.z)
+                );
+              }
+              v.controller.play(skillToAnim(ev.skillId), 0);
+              audio.playSfx(ev.skillId === 'phongLoi' ? 'attack_voice' : 'whoosh_light');
+            }
+            break;
+          }
+          case 'kep': {
+            const v = findVisual(ev.actor);
+            const f = world.fighters.find((item) => item.id === ev.actor);
+            if (v) {
+              v.inKepWindow = false;
+              v.wasInKepWindow = false;
+              v.isCut = true;
+              vfx.clearActorAttackVfx(v.idx);
+              vfx.triggerKepSparkles(f ? f.x : v.renderX, f ? f.z : v.renderZ);
+              const nextAnim: 'idle' | 'run' =
+                f && (f.state === 'move' || f.state === 'chase') ? 'run' : 'idle';
+              v.controller.cut(nextAnim);
+            }
+            audio.playSfx('kep');
+            break;
+          }
+          case 'cancel': {
+            const v = findVisual(ev.actor);
+            const f = world.fighters.find((item) => item.id === ev.actor);
+            if (v) {
+              v.inKepWindow = false;
+              v.wasInKepWindow = false;
+              v.isCut = true;
+              vfx.clearActorAttackVfx(v.idx);
+              const nextAnim: 'idle' | 'run' =
+                f && (f.state === 'move' || f.state === 'chase') ? 'run' : 'idle';
+              v.controller.cut(nextAnim);
+            }
+            break;
+          }
+          case 'whiff': {
+            const v = findVisual(ev.actor);
+            const f = world.fighters.find((item) => item.id === ev.actor);
+            if (v) {
+              v.inKepWindow = false;
+              v.wasInKepWindow = false;
+              v.isCut = true;
+              vfx.clearActorAttackVfx(v.idx);
+              const nextAnim: 'idle' | 'run' =
+                f && (f.state === 'move' || f.state === 'chase') ? 'run' : 'idle';
+              v.controller.cut(nextAnim);
+            }
+            audio.playSfx('whiff');
+            break;
+          }
+          case 'kepLost': {
+            if (ev.actor === localPlayerId) {
+              audio.playSfx('kep_lost');
+            }
+            break;
+          }
+          case 'kepRelease': {
+            applyHitReaction(
+              ev.actor,
+              ev.targetId,
+              world,
+              RELEASE_FLASH_SECONDS,
+              RELEASE_FLASH_COLOR,
+              RELEASE_FLASH_INTENSITY,
+              false
+            );
+            const targetVis = findVisual(ev.targetId);
+            const targetFighter = world.fighters.find((f) => f.id === ev.targetId);
+            const tx = targetVis ? targetVis.renderX : targetFighter?.x ?? 0;
+            const tz = targetVis ? targetVis.renderZ : targetFighter?.z ?? 0;
+            vfx.triggerKepRelease(tx, tz);
+            vfx.triggerLightning(tx, tz, true);
+            audio.playSfx('kep_release');
+            audio.playSfx('fx_lightning');
+            break;
+          }
+          case 'hit': {
+            if (ev.evaded) break;
+            const skill = getSkill(ev.skillId);
+            const isReleaseLastHit =
+              ev.multiplier > 1 &&
+              skill !== undefined &&
+              ev.hitIndex === skill.hits.length - 1;
+            const { dirX, dirZ } = isReleaseLastHit
+              ? applyHitReaction(
+                  ev.actor,
+                  ev.targetId,
+                  world,
+                  RELEASE_FLASH_SECONDS * 1.15,
+                  RELEASE_FLASH_COLOR,
+                  RELEASE_FLASH_INTENSITY * 1.35,
+                  false
+                )
+              : applyHitReaction(
+                  ev.actor,
+                  ev.targetId,
+                  world,
+                  HIT_FLASH_SECONDS,
+                  HIT_FLASH_COLOR,
+                  HIT_FLASH_INTENSITY,
+                  true
+                );
+            const targetVis = findVisual(ev.targetId);
+            const targetFighter = world.fighters.find((f) => f.id === ev.targetId);
+            const tx = targetVis ? targetVis.renderX : targetFighter?.x ?? 0;
+            const tz = targetVis ? targetVis.renderZ : targetFighter?.z ?? 0;
+            vfx.triggerHit(tx, 1.16, tz, dirX, dirZ, ev.crit || isReleaseLastHit);
+            if (ev.skillId === 'phongLoi') {
+              vfx.triggerHitFire(tx, 1.16, tz, dirX, dirZ);
+              if (ev.tick - lastFireSfxTick >= 6) {
+                lastFireSfxTick = ev.tick;
+                audio.playSfx('fx_fire');
+              }
+            }
+
+            const isSlam66 = ev.skillId === 'phongLoi' && ev.hitIndex === 5;
+            if (isSlam66) {
+              vfx.triggerSlam66(tx, tz);
+              vfx.triggerLightning(tx, tz, true);
+              if (ev.multiplier >= 3) {
+                vfx.triggerGroundCracks(tx, tz);
+              }
+              audio.playSfx('slam');
+              audio.playSfx('fx_lightning');
+            }
+            if (isReleaseLastHit) {
+              vfx.triggerReleaseLastHitFlash(tx, tz);
+            }
+            audio.playSfx(ev.crit ? 'hit_crit' : 'hit');
+            if (
+              targetVis &&
+              targetFighter &&
+              targetFighter.hp > 0 &&
+              targetFighter.state !== 'dead' &&
+              targetVis.hurtVoiceCd <= 0
+            ) {
+              audio.playSfx('hurt_voice');
+              targetVis.hurtVoiceCd = HURT_VOICE_COOLDOWN_SEC;
+            }
+            break;
+          }
+          case 'potion': {
+            if (ev.kind === 'hp') {
+              const actorVis = findVisual(ev.actor);
+              const actorFighter = world.fighters.find((f) => f.id === ev.actor);
+              const ax = actorVis ? actorVis.renderX : actorFighter?.x ?? 0;
+              const az = actorVis ? actorVis.renderZ : actorFighter?.z ?? 0;
+              vfx.triggerHealAura(ax, az);
+              audio.playSfx('potion');
+            }
+            break;
+          }
+          case 'death': {
+            const v = findVisual(ev.actor);
+            const f = world.fighters.find((item) => item.id === ev.actor);
+            if (v) {
+              v.inVictory = false;
+              v.inKepWindow = false;
+              v.wasInKepWindow = false;
+              v.isCut = true;
+              vfx.clearActorAttackVfx(v.idx);
+              vfx.triggerDeathDissolve(f ? f.x : v.renderX, f ? f.z : v.renderZ);
+              v.controller.play('death', 0);
+            }
+            audio.playSfx('death_voice');
+            if (lastKoSfxTick !== ev.tick) {
+              lastKoSfxTick = ev.tick;
+              audio.playSfx('ko');
+            }
+            break;
+          }
+          case 'roundEnd': {
+            const winTeam =
+              ev.winnerTeam !== undefined
+                ? ev.winnerTeam
+                : ev.winner !== null
+                  ? (world.fighters.find((f) => f.id === ev.winner)?.teamId ??
+                    (ev.winner === 0 || ev.winner === 1 ? ev.winner : null))
+                  : null;
+            if (winTeam !== null) {
+              audio.playSfx(winTeam === localTeam ? 'round_win' : 'round_lose');
+              for (const f of world.fighters) {
+                if (f.teamId === winTeam && f.state !== 'dead') {
+                  const winnerVis = findVisual(f.id);
+                  if (winnerVis && !winnerVis.inVictory) {
+                    winnerVis.inVictory = true;
+                    winnerVis.controller.play('victory', 0);
+                  }
+                }
+              }
+              if (lastKoSfxTick !== ev.tick) {
+                lastKoSfxTick = ev.tick;
+                audio.playSfx('ko');
+              }
+            }
+            break;
+          }
+          case 'matchEnd': {
+            const winTeam =
+              ev.winnerTeam !== undefined
+                ? ev.winnerTeam
+                : ev.winner !== null
+                  ? (world.fighters.find((f) => f.id === ev.winner)?.teamId ??
+                    (ev.winner === 0 || ev.winner === 1 ? ev.winner : null))
+                  : null;
+            if (winTeam !== null) {
+              for (const f of world.fighters) {
+                if (f.teamId === winTeam && f.state !== 'dead') {
+                  const winnerVis = findVisual(f.id);
+                  if (winnerVis && !winnerVis.inVictory) {
+                    winnerVis.inVictory = true;
+                    winnerVis.controller.play('victory', 0);
+                  }
+                }
+              }
+              if (lastKoSfxTick !== ev.tick) {
+                lastKoSfxTick = ev.tick;
+                audio.playSfx('ko');
+              }
+            }
+            break;
+          }
+        }
+      }
+
+      // Immediately signal kẹp window opening within the same sim tick (latency <= 1 frame)
+      for (let i = 0; i < visuals.length; i += 1) {
+        const v = visuals[i]!;
+        const f = world.fighters.find((item) => item.id === v.id) ?? world.fighters[i];
+        if (f) {
+          syncKepWindowSignal(v, f, world);
+        }
+      }
+    },
+
+    update(
+      world: World,
+      prevPoses: readonly FighterPoseSample[],
+      currPoses: readonly FighterPoseSample[],
+      alpha: number,
+      deltaSeconds: number,
+      camera?: THREE.Camera
+    ): void {
+      ensureSceneAttachment();
+
+      const dt = Math.max(0, deltaSeconds);
+      const turnAlpha = 1 - Math.exp(-FACING_DAMPING * dt);
+
+      for (let i = 0; i < visuals.length; i += 1) {
+        const v = visuals[i]!;
+        const f = world.fighters[i];
+        const prev = prevPoses[i];
+        const curr = currPoses[i];
+        if (!f || !prev || !curr) continue;
+
+        if (v.hurtVoiceCd > 0) {
+          v.hurtVoiceCd = Math.max(0, v.hurtVoiceCd - dt);
+        }
+
+        const baseX = prev.x + (curr.x - prev.x) * alpha;
+        const baseZ = prev.z + (curr.z - prev.z) * alpha;
+
+        if (v.smoothErrTimer > 0) {
+          v.smoothErrTimer = Math.max(0, v.smoothErrTimer - dt);
+        }
+        const smoothFrac =
+          v.smoothErrTimer > 0 && v.smoothErrDuration > 0 ? v.smoothErrTimer / v.smoothErrDuration : 0;
+        const smoothedX = baseX + v.smoothErrX * smoothFrac;
+        const smoothedZ = baseZ + v.smoothErrZ * smoothFrac;
+
+        let kbOffsetX = 0;
+        let kbOffsetZ = 0;
+        if (v.knockbackTimer > 0) {
+          v.knockbackTimer = Math.max(0, v.knockbackTimer - dt);
+          const frac = 1 - v.knockbackTimer / HIT_KNOCKBACK_SECONDS;
+          const impulse = Math.sin(frac * Math.PI) * HIT_KNOCKBACK_DIST;
+          kbOffsetX = v.knockbackDirX * impulse;
+          kbOffsetZ = v.knockbackDirZ * impulse;
+        }
+
+        v.renderX = smoothedX;
+        v.renderZ = smoothedZ;
+
+        // Smooth facing: face target when casting, else follow sim movement facing
+        let desiredFacing = curr.facing;
+        if (f.cast !== null) {
+          const target = world.fighters.find((item) => item.id === f.cast!.targetId);
+          if (target) {
+            const dx = target.x - f.x;
+            const dz = target.z - f.z;
+            if (Math.hypot(dx, dz) > 1e-5) {
+              desiredFacing = Math.atan2(dx, dz);
+            }
+          }
+        }
+        v.renderFacing += shortestAngleDiff(v.renderFacing, desiredFacing) * turnAlpha;
+
+        v.model.group.position.set(smoothedX + kbOffsetX, 0, smoothedZ + kbOffsetZ);
+        v.model.group.rotation.y = v.renderFacing;
+
+        // Temporary hit / release flash decay, or subtle hover highlight on aimed opponent
+        let flash01 = 0;
+        const isHovered = hoveredTargetId === f.id && f.state !== 'dead';
+        if (v.flashTimer > 0) {
+          v.flashTimer = Math.max(0, v.flashTimer - dt);
+          flash01 = v.flashDuration > 0 ? v.flashTimer / v.flashDuration : 0;
+          applyFlashToMaterials(v.materials, flash01, v.flashColorHex, v.flashIntensity);
+        } else if (isHovered) {
+          applyHoverGlowToMaterials(v.materials, HOVER_GLOW_COLOR, HOVER_GLOW_INTENSITY);
+        } else {
+          applyFlashToMaterials(v.materials, 0);
+        }
+
+        // Weapon head emissive flash + rising-edge ring during kẹp window [commit - kepWindowTicks, commit - 1]
+        syncKepWindowSignal(v, f, world);
+        const castSkill = f.cast !== null ? getSkill(f.cast.skillId) : undefined;
+        const windowStart =
+          castSkill !== undefined
+            ? Math.max(0, castSkill.commitTick - world.config.kepWindowTicks)
+            : 0;
+
+        if (v.inKepWindow && castSkill && f.cast) {
+          const winLen = Math.max(1, castSkill.commitTick - windowStart);
+          const winProgress = Math.max(
+            0,
+            Math.min(1, (f.cast.tick + alpha - windowStart) / winLen)
+          );
+          const boost =
+            KEP_WINDOW_BASE_INTENSITY + KEP_WINDOW_PEAK_BOOST * Math.sin(winProgress * Math.PI);
+          applyFlashToSingleMaterial(v.weaponHeadSnap, 1, KEP_WINDOW_COLOR, boost);
+        } else if (flash01 > 0.001) {
+          applyFlashToSingleMaterial(v.weaponHeadSnap, flash01, v.flashColorHex, v.flashIntensity);
+        } else if (isHovered) {
+          applyHoverGlowToSingleMaterial(v.weaponHeadSnap, HOVER_GLOW_COLOR, HOVER_GLOW_INTENSITY);
+        } else {
+          applyFlashToSingleMaterial(v.weaponHeadSnap, 0, HIT_FLASH_COLOR, 0);
+        }
+
+        // Animation state synchronization
+        let activeSkillTick = -1;
+        if (f.state === 'dead') {
+          if (v.controller.currentAnim !== 'death') {
+            v.controller.play('death', 0);
+          }
+          v.controller.update(dt);
+        } else if (v.inVictory) {
+          if (v.controller.currentAnim !== 'victory') {
+            v.controller.play('victory', 0);
+          }
+          v.controller.update(dt);
+        } else if (f.cast !== null) {
+          const skillAnim = skillToAnim(f.cast.skillId);
+          const skillTick = f.cast.tick + alpha;
+          activeSkillTick = skillTick;
+          if (v.controller.currentAnim !== skillAnim) {
+            const target = world.fighters.find((item) => item.id === f.cast!.targetId);
+            if (target) {
+              v.controller.setSkillTarget(Math.hypot(target.x - f.x, target.z - f.z));
+            }
+            v.isCut = false;
+            v.controller.play(skillAnim, skillTick);
+          } else {
+            v.controller.setTick(skillTick);
+          }
+        } else if (f.state === 'move' || f.state === 'chase') {
+          if (v.controller.currentAnim !== 'run') {
+            v.controller.play('run');
+          }
+          v.controller.update(dt);
+        } else {
+          if (
+            v.controller.currentAnim === 'hit' &&
+            v.controller.currentTick < ANIM_TICK_LENGTHS.hit - 0.1
+          ) {
+            v.controller.update(dt);
+          } else {
+            if (v.controller.currentAnim !== 'idle') {
+              v.controller.play('idle');
+            }
+            v.controller.update(dt);
+          }
+        }
+
+        // ===================================================================
+        // Per-frame animation-driven VFX & Audio
+        // ===================================================================
+        const isActuallyAttacking = f.cast !== null && f.state !== 'dead' && !v.isCut;
+        if (isActuallyAttacking && activeSkillTick >= 0) {
+          v.model.group.updateMatrixWorld(true);
+          const weaponBone = v.model.rig.boneMap.weapon;
+          const hipsBone = v.model.rig.boneMap.hips;
+          const chestBone = v.model.rig.boneMap.chest;
+
+          // 1. Blade trail (activated strictly when spear tip world speed > 8 m/s)
+          v.model.weaponTip.getWorldPosition(_tipWorld);
+          _bladeBaseWorld.copy(_bladeBaseLocal).applyMatrix4(weaponBone.matrixWorld);
+
+          if (v.hasPrevTip && dt > 1e-5) {
+            const tipSpeed = v.prevTipPos.distanceTo(_tipWorld) / dt;
+            if (tipSpeed > BLADE_TRAIL_SPEED_THRESHOLD) {
+              vfx.pushBladeTrailSample(v.idx, _bladeBaseWorld, _tipWorld);
+            }
+          }
+          v.prevTipPos.copy(_tipWorld);
+          v.hasPrevTip = true;
+
+          // 2. Phong Lôi dashes (afterimages, dash streak, torso ribbon, dash stops & jump landing dust)
+          if (f.cast!.skillId === 'phongLoi') {
+            const prevSkillTick = v.lastSkillTick;
+            hipsBone.getWorldPosition(_hipsWorld);
+
+            while (
+              v.heavyWhooshIdx < PHONG_LOI_HEAVY_WHOOSH_TICKS.length &&
+              activeSkillTick >= PHONG_LOI_HEAVY_WHOOSH_TICKS[v.heavyWhooshIdx]!
+            ) {
+              audio.playSfx('whoosh_heavy');
+              v.heavyWhooshIdx += 1;
+            }
+
+            if (!v.jumpTriggered && activeSkillTick >= 55.2) {
+              v.jumpTriggered = true;
+              audio.playSfx('jump');
+            }
+            if (!v.whirlwindTriggered && activeSkillTick >= 43.0 && activeSkillTick <= 49.0) {
+              v.whirlwindTriggered = true;
+              vfx.triggerWhirlwind(_hipsWorld.x, _hipsWorld.z, hipsBone);
+              audio.playSfx('fx_whirlwind');
+            }
+            if (!v.landSlamTriggered && activeSkillTick >= 66.0) {
+              v.landSlamTriggered = true;
+              audio.playSfx('land');
+            }
+
+            const dashWin = findDashWindow(activeSkillTick);
+            if (dashWin) {
+              if (v.activeDashSeg !== dashWin.id) {
+                v.activeDashSeg = dashWin.id;
+                v.dashDistSinceGhost = 0;
+                v.dashGhostCount = 0;
+                // Trigger dash sound for dashes 1..5
+                if (dashWin.id >= 1) {
+                  audio.playSfx('dash');
+                }
+              }
+
+              if (v.hasPrevHips && dt > 1e-5) {
+                const hipsDisp = v.prevHipsPos.distanceTo(_hipsWorld);
+                const hipsSpeed = hipsDisp / dt;
+
+                if (hipsSpeed > DASH_AFTERIMAGE_SPEED_THRESHOLD) {
+                  chestBone.getWorldPosition(_chestWorld);
+                  vfx.pushDashRibbonSample(v.idx, _chestWorld, 0.28);
+
+                  if (v.dashStreakSpawnedSeg !== dashWin.id && hipsSpeed > 20) {
+                    v.dashStreakSpawnedSeg = dashWin.id;
+                    _dashDir.subVectors(_hipsWorld, v.prevHipsPos).normalize();
+                    vfx.spawnDashStreak(
+                      _chestWorld.x - _dashDir.x * 0.85,
+                      _chestWorld.y,
+                      _chestWorld.z - _dashDir.z * 0.85,
+                      _dashDir.x,
+                      _dashDir.y * 0.3,
+                      _dashDir.z,
+                      2.9
+                    );
+                  }
+
+                  // Sub-sample along very fast 60Hz ticks (e.g. 133 m/s -> ~2.2m/tick) so 4-6 afterimages always span the dash
+                  const tickSpan = activeSkillTick - prevSkillTick;
+                  if (
+                    hipsDisp > 0.95 &&
+                    tickSpan > 0.05 &&
+                    tickSpan <= 2.5 &&
+                    v.dashGhostCount < DASH_AFTERIMAGE_MAX_PER_DASH
+                  ) {
+                    const steps = Math.min(3, Math.floor(hipsDisp / DASH_AFTERIMAGE_STEP_METERS));
+                    for (let s = 1; s <= steps; s += 1) {
+                      if (v.dashGhostCount >= DASH_AFTERIMAGE_MAX_PER_DASH) break;
+                      const subT = prevSkillTick + (tickSpan * s) / (steps + 1);
+                      v.controller.setTick(subT);
+                      v.model.group.updateMatrixWorld(true);
+                      v.model.rig.boneMap.chest.getWorldPosition(_chestWorld);
+                      vfx.pushDashRibbonSample(v.idx, _chestWorld, 0.28);
+                      vfx.spawnAfterimage(v.idx, v.model);
+                      v.dashGhostCount += 1;
+                    }
+                    // Restore exact current frame tick monotonically
+                    v.controller.setTick(activeSkillTick);
+                    v.model.group.updateMatrixWorld(true);
+                    hipsBone.getWorldPosition(_hipsWorld);
+                    v.dashDistSinceGhost = 0;
+                  } else {
+                    v.dashDistSinceGhost += hipsDisp;
+                    if (
+                      v.dashDistSinceGhost >= DASH_AFTERIMAGE_STEP_METERS &&
+                      v.dashGhostCount < DASH_AFTERIMAGE_MAX_PER_DASH
+                    ) {
+                      v.dashDistSinceGhost = 0;
+                      v.dashGhostCount += 1;
+                      vfx.spawnAfterimage(v.idx, v.model);
+                    }
+                  }
+                }
+              }
+            } else {
+              // Dash stop snow dust at A(31.2), B(37.2), C(43.1), E(49.1), F(55.2)
+              for (const w of PHONG_LOI_DASH_WINDOWS) {
+                if (
+                  prevSkillTick < w.endTick &&
+                  activeSkillTick >= w.endTick &&
+                  v.dashStopDustSeg < w.id
+                ) {
+                  v.dashStopDustSeg = w.id;
+                  vfx.triggerLandingDust(_hipsWorld.x, _hipsWorld.z, 7);
+                }
+              }
+              if (!v.slamWhooshTriggered && prevSkillTick < 61.5 && activeSkillTick >= 61.5) {
+                v.slamWhooshTriggered = true;
+              }
+              if (!v.jumpLandDustTriggered && activeSkillTick >= 100.0) {
+                v.jumpLandDustTriggered = true;
+                vfx.triggerLandingDust(_hipsWorld.x, _hipsWorld.z, 10);
+                audio.playSfx('land');
+              }
+            }
+
+            v.prevHipsPos.copy(_hipsWorld);
+            v.hasPrevHips = true;
+            v.lastSkillTick = activeSkillTick;
+          }
+        } else {
+          v.hasPrevTip = false;
+          v.hasPrevHips = false;
+        }
+
+        // 3. Running footsteps (bone-synced snow footprints + small dust + soft snow crunch)
+        if (v.footLCd > 0) v.footLCd = Math.max(0, v.footLCd - dt);
+        if (v.footRCd > 0) v.footRCd = Math.max(0, v.footRCd - dt);
+
+        if (v.controller.currentAnim === 'run' && f.state !== 'dead') {
+          v.model.rig.boneMap.foot_L.getWorldPosition(_footPos);
+          if (v.hasPrevFootL) {
+            const dyL = _footPos.y - v.prevFootLY;
+            if (
+              v.prevFootLDy < -0.001 &&
+              dyL >= -0.001 &&
+              _footPos.y < FOOT_CONTACT_MAX_Y &&
+              v.footLCd <= 0
+            ) {
+              vfx.triggerFootstep(_footPos.x, _footPos.z, v.renderFacing);
+              audio.playSfx('footstep');
+              v.footLCd = FOOT_STEP_COOLDOWN_SEC;
+            }
+            v.prevFootLDy = dyL;
+          }
+          v.prevFootLY = _footPos.y;
+          v.hasPrevFootL = true;
+
+          v.model.rig.boneMap.foot_R.getWorldPosition(_footPos);
+          if (v.hasPrevFootR) {
+            const dyR = _footPos.y - v.prevFootRY;
+            if (
+              v.prevFootRDy < -0.001 &&
+              dyR >= -0.001 &&
+              _footPos.y < FOOT_CONTACT_MAX_Y &&
+              v.footRCd <= 0
+            ) {
+              vfx.triggerFootstep(_footPos.x, _footPos.z, v.renderFacing);
+              audio.playSfx('footstep');
+              v.footRCd = FOOT_STEP_COOLDOWN_SEC;
+            }
+            v.prevFootRDy = dyR;
+          }
+          v.prevFootRY = _footPos.y;
+          v.hasPrevFootR = true;
+        } else {
+          v.hasPrevFootL = false;
+          v.hasPrevFootR = false;
+        }
+      }
+
+      vfx.update(dt, camera);
+    },
+
+    getRenderPos(fighterId: number): { readonly x: number; readonly z: number } {
+      const v = findVisual(fighterId);
+      return v ? { x: v.renderX, z: v.renderZ } : { x: 0, z: 0 };
+    },
+
+    getFighterPickBounds(fighterId: number): FighterPickBounds {
+      const v = findVisual(fighterId);
+      if (!v) {
+        return {
+          x: 0,
+          z: 0,
+          yOffset: 0,
+          minX: -BODY_MIN_HALF_XZ,
+          maxX: BODY_MIN_HALF_XZ,
+          minY: 0,
+          maxY: 1.85,
+          minZ: -BODY_MIN_HALF_XZ,
+          maxZ: BODY_MIN_HALF_XZ,
+        };
+      }
+      v.model.group.updateMatrixWorld(true);
+      const bm = v.model.rig.boneMap;
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+
+      for (const boneName of PICK_BODY_BONES) {
+        _bonePos.setFromMatrixPosition(bm[boneName].matrixWorld);
+        if (_bonePos.x < minX) minX = _bonePos.x;
+        if (_bonePos.x > maxX) maxX = _bonePos.x;
+        if (_bonePos.y < minY) minY = _bonePos.y;
+        if (_bonePos.y > maxY) maxY = _bonePos.y;
+        if (_bonePos.z < minZ) minZ = _bonePos.z;
+        if (_bonePos.z > maxZ) maxZ = _bonePos.z;
+      }
+
+      _bonePos.setFromMatrixPosition(bm.hips.matrixWorld);
+      const hipsX = _bonePos.x;
+      const hipsZ = _bonePos.z;
+
+      _bonePos.setFromMatrixPosition(bm.chest.matrixWorld);
+      const centerX = (hipsX + _bonePos.x) * 0.5;
+      const centerZ = (hipsZ + _bonePos.z) * 0.5;
+
+      _bonePos.setFromMatrixPosition(bm.head.matrixWorld);
+      const headY = _bonePos.y;
+
+      _bonePos.setFromMatrixPosition(bm.foot_L.matrixWorld);
+      const footLY = _bonePos.y;
+      _bonePos.setFromMatrixPosition(bm.foot_R.matrixWorld);
+      const footRY = _bonePos.y;
+      const footMinY = Math.min(footLY, footRY);
+
+      return {
+        x: centerX,
+        z: centerZ,
+        yOffset: Math.max(0, footMinY - 0.12),
+        minX: Math.min(minX - BODY_BONE_PAD_XZ, centerX - BODY_MIN_HALF_XZ),
+        maxX: Math.max(maxX + BODY_BONE_PAD_XZ, centerX + BODY_MIN_HALF_XZ),
+        minY: Math.max(0, Math.min(minY - 0.08, footMinY - 0.08)),
+        maxY: Math.max(maxY + 0.22, headY + 0.60),
+        minZ: Math.min(minZ - BODY_BONE_PAD_XZ, centerZ - BODY_MIN_HALF_XZ),
+        maxZ: Math.max(maxZ + BODY_BONE_PAD_XZ, centerZ + BODY_MIN_HALF_XZ),
+      };
+    },
+
+    getHeadTopY(fighterId: number): number {
+      const v = findVisual(fighterId);
+      if (!v) return 1.80;
+      v.model.rig.boneMap.head.getWorldPosition(_headPos);
+      return Math.max(1.80, _headPos.y + 0.41);
+    },
+
+    getCurrentAnim(fighterId: number): CharacterAnimName {
+      const v = findVisual(fighterId);
+      return v ? v.controller.currentAnim : 'idle';
+    },
+
+    isKepWindowActive(fighterId: number): boolean {
+      const v = findVisual(fighterId);
+      return v ? v.inKepWindow : false;
+    },
+
+    setHoveredTarget(fighterId: number | null): void {
+      hoveredTargetId = fighterId;
+    },
+
+    applyPositionCorrection(fighterId: number, dx: number, dz: number, durationSec = 0.1): void {
+      const v = findVisual(fighterId);
+      if (!v) return;
+      const curFrac =
+        v.smoothErrTimer > 0 && v.smoothErrDuration > 0 ? v.smoothErrTimer / v.smoothErrDuration : 0;
+      v.smoothErrX = v.smoothErrX * curFrac + dx;
+      v.smoothErrZ = v.smoothErrZ * curFrac + dz;
+      v.smoothErrDuration = Math.max(0.01, durationSec);
+      v.smoothErrTimer = v.smoothErrDuration;
+    },
+
+    getVfxStats(): VfxStatsSnapshot {
+      return vfx.getStats();
+    },
+
+    dispose(): void {
+      if (ownsVfx) {
+        vfx.dispose();
+      }
+      for (const v of visuals) {
+        applyFlashToMaterials(v.materials, 0);
+        applyFlashToSingleMaterial(v.weaponHeadSnap, 0, HIT_FLASH_COLOR, 0);
+        v.controller.dispose();
+        v.model.dispose();
+      }
+    },
+  };
+}

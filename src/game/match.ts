@@ -1,0 +1,1428 @@
+import * as THREE from 'three';
+import { getSharedAudioEngine } from '../audio';
+import { formatOpponentDisplayName, formatTeamBotDisplayName, t } from '../i18n';
+import {
+  createArenaScene,
+  createCombatOverlay,
+  createThietThuongModel,
+  createVfxSystem,
+  renderCharacterPortrait,
+  type ArenaSceneHandle,
+  type CharacterAnimController,
+  type CharacterAnimName,
+  type CharacterModelHandle,
+  type CharacterVariant,
+  type VfxSystemHandle,
+} from '../render';
+import { createCharacterAnimController } from '../render/character';
+import {
+  ROLLBACK_SMOOTH_DURATION_SEC,
+  ROLLBACK_SMOOTH_THRESHOLD_M,
+  createBrowserWsConnection,
+  createNetMatchClient,
+  parseNetFaultParams,
+  type NetDebugStats,
+  type NetMatchClient,
+  type NetStepCallbacks,
+  type RoomInfoPayload,
+  type WireFighterInit,
+} from '../net';
+import { SIM_TICK_RATE } from '../sim/config';
+import { createWorld, hashWorld, snapshot, step } from '../sim';
+import type { Command, FighterInit, MatchPhase, SimConfig, SimEvent, TeamId, World } from '../sim/types';
+import {
+  createCountdownOverlay,
+  createMatchHud,
+  createUiAudioController,
+  type CountdownOverlayHandle,
+  type MatchHudHandle,
+  type UiAudioController,
+} from '../ui';
+import {
+  computeOpponentCommands,
+  createAiController,
+  type AiController,
+  type OpponentPolicyMode,
+} from './ai';
+import { ARENA_CAMERA_COLLIDERS, CAMERA_LIMITS, createOrbitCamera, type OrbitCameraPose } from './camera';
+import { createMatchDebugHud, type MatchDebugHudHandle } from './debugHud';
+import {
+  DEFAULT_MATCH_CONFIG,
+  getOpponentVariant,
+  parseAiDifficultyParam,
+  type AiDifficulty,
+  type MatchConfig,
+  type MatchResultSummary,
+  type OpponentKind,
+} from './flow';
+import {
+  DEFAULT_PICK_HALF_EXTENT_XZ,
+  DEFAULT_PICK_HEIGHT_M,
+  RIGHT_CLICK_MAX_MOVE_PX,
+  createMatchInput,
+} from './input';
+import { createArenaMarkers } from './markers';
+import { createMatchPresenter, type FighterPickBounds, type FighterPoseSample } from './presenter';
+import { createScriptRunner, type DebugScriptMode } from './scripts';
+import { createSettingsStore, type SettingsStore } from './settings';
+import { createMatchStatsTracker } from './stats';
+
+export const FIXED_DT = 1 / SIM_TICK_RATE;
+export const MAX_STEPS_PER_FRAME = 5;
+
+export interface FixedStepAccumulator {
+  readonly accumulator: number;
+  advance(deltaSeconds: number, onStep: () => void): number;
+  reset(): void;
+}
+
+/**
+ * Deterministic 60Hz fixed-step accumulator capped at 5 steps per render frame.
+ * Clamps frame delta so backgrounding a browser tab never fast-forwards the match.
+ */
+export function createFixedStepAccumulator(
+  fixedDt: number = FIXED_DT,
+  maxStepsPerFrame: number = MAX_STEPS_PER_FRAME
+): FixedStepAccumulator {
+  let acc = 0;
+
+  return {
+    get accumulator(): number {
+      return acc;
+    },
+    advance(deltaSeconds: number, onStep: () => void): number {
+      const maxDelta = fixedDt * maxStepsPerFrame;
+      const clampedDt = Math.min(Math.max(0, deltaSeconds), maxDelta);
+      acc += clampedDt;
+
+      let steps = 0;
+      while (acc >= fixedDt && steps < maxStepsPerFrame) {
+        onStep();
+        acc -= fixedDt;
+        steps += 1;
+      }
+
+      if (steps >= maxStepsPerFrame && acc >= fixedDt) {
+        acc = fixedDt * 0.99;
+      }
+
+      return acc / fixedDt;
+    },
+    reset(): void {
+      acc = 0;
+    },
+  };
+}
+
+export interface SimEventCounters {
+  hit: number;
+  kep: number;
+  kepRelease: number;
+  kepLost: number;
+  cancel: number;
+  whiff: number;
+  commit: number;
+  castStart: number;
+  potion: number;
+  death: number;
+  damageDealt: [number, number];
+}
+
+export interface GameSimDebugState {
+  readonly tick: number;
+  readonly round: number;
+  readonly phase: MatchPhase;
+  readonly scores: readonly [number, number];
+  readonly winner: number | null;
+  readonly script: DebugScriptMode | null;
+  readonly scriptDone: boolean;
+  readonly scriptTicks: number;
+  readonly opponentKind: OpponentKind;
+  readonly aiDifficulty: AiDifficulty;
+  readonly hit: number;
+  readonly kep: number;
+  readonly kepRelease: number;
+  readonly kepLost: number;
+  readonly cancel: number;
+  readonly whiff: number;
+  readonly kepWindow: boolean;
+  readonly totalDamage: number;
+  readonly counts: {
+    readonly hit: number;
+    readonly kep: number;
+    readonly kepRelease: number;
+    readonly kepLost: number;
+    readonly cancel: number;
+    readonly whiff: number;
+    readonly commit: number;
+    readonly castStart: number;
+    readonly potion: number;
+    readonly death: number;
+    readonly damageDealt: readonly [number, number];
+  };
+  readonly recentEvents: readonly SimEvent[];
+  readonly anims: readonly [CharacterAnimName, CharacterAnimName];
+  readonly snapshot: ReturnType<typeof JSON.parse>;
+  readonly snapshotJson: string;
+}
+
+export interface GameDebugState {
+  readonly ready: boolean;
+  readonly flowState?: string;
+  readonly fps: number;
+  readonly drawCalls: number;
+  readonly triangles: number;
+  readonly sceneObjects?: number;
+  readonly listenerCount?: number;
+  readonly camera: OrbitCameraPose;
+  readonly sim: GameSimDebugState | null;
+  readonly net?: NetDebugStats | null;
+  readonly confirmedHash?: number | null;
+}
+
+function parseNumberParam(params: URLSearchParams, key: string, fallback: number): number {
+  const raw = params.get(key);
+  if (raw === null) return fallback;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function parseScriptParam(params: URLSearchParams): DebugScriptMode | null {
+  const raw = params.get('script');
+  if (raw === 'kep' || raw === 'chay') return raw;
+  return null;
+}
+
+function createInitialCounters(): SimEventCounters {
+  return {
+    hit: 0,
+    kep: 0,
+    kepRelease: 0,
+    kepLost: 0,
+    cancel: 0,
+    whiff: 0,
+    commit: 0,
+    castStart: 0,
+    potion: 0,
+    death: 0,
+    damageDealt: [0, 0],
+  };
+}
+
+function cloneCounters(c: SimEventCounters): SimEventCounters {
+  return {
+    hit: c.hit,
+    kep: c.kep,
+    kepRelease: c.kepRelease,
+    kepLost: c.kepLost,
+    cancel: c.cancel,
+    whiff: c.whiff,
+    commit: c.commit,
+    castStart: c.castStart,
+    potion: c.potion,
+    death: c.death,
+    damageDealt: [c.damageDealt[0], c.damageDealt[1]],
+  };
+}
+
+function copyCounters(dst: SimEventCounters, src: SimEventCounters): void {
+  dst.hit = src.hit;
+  dst.kep = src.kep;
+  dst.kepRelease = src.kepRelease;
+  dst.kepLost = src.kepLost;
+  dst.cancel = src.cancel;
+  dst.whiff = src.whiff;
+  dst.commit = src.commit;
+  dst.castStart = src.castStart;
+  dst.potion = src.potion;
+  dst.death = src.death;
+  dst.damageDealt[0] = src.damageDealt[0];
+  dst.damageDealt[1] = src.damageDealt[1];
+}
+
+function recordEvents(
+  counters: SimEventCounters,
+  recentEvents: SimEvent[],
+  events: readonly SimEvent[],
+  fighterTeams: ReadonlyMap<number, TeamId>
+): void {
+  for (const ev of events) {
+    recentEvents.push(ev);
+    if (recentEvents.length > 20) {
+      recentEvents.shift();
+    }
+    switch (ev.type) {
+      case 'hit':
+        counters.hit += 1;
+        if (!ev.evaded) {
+          const team = fighterTeams.get(ev.actor);
+          if (team === 0 || team === 1) {
+            counters.damageDealt[team] += ev.dmg;
+          }
+        }
+        break;
+      case 'kep':
+        counters.kep += 1;
+        break;
+      case 'kepRelease':
+        counters.kepRelease += 1;
+        break;
+      case 'kepLost':
+        counters.kepLost += 1;
+        break;
+      case 'cancel':
+        counters.cancel += 1;
+        break;
+      case 'whiff':
+        counters.whiff += 1;
+        break;
+      case 'commit':
+        counters.commit += 1;
+        break;
+      case 'castStart':
+        counters.castStart += 1;
+        break;
+      case 'potion':
+        counters.potion += 1;
+        break;
+      case 'death':
+        counters.death += 1;
+        break;
+    }
+  }
+}
+
+export interface OnlineMatchBinding {
+  readonly client: NetMatchClient;
+  readonly localFighterId: number;
+  readonly fighters: readonly WireFighterInit[];
+  readonly seed: number;
+  readonly config: SimConfig;
+}
+
+export interface MatchSessionOptions {
+  readonly sceneHandle: ArenaSceneHandle;
+  readonly container: HTMLElement;
+  readonly config: MatchConfig;
+  readonly countdownTicks: number;
+  readonly isDebug: boolean;
+  readonly scriptMode: DebugScriptMode | null;
+  readonly settingsStore?: SettingsStore;
+  readonly uiAudio?: UiAudioController;
+  readonly showControlsHint?: boolean;
+  readonly initialYaw?: number;
+  readonly initialPitchDeg?: number;
+  readonly initialDistance?: number;
+  readonly online?: OnlineMatchBinding;
+  readonly onMatchComplete?: (summary: MatchResultSummary) => void;
+}
+
+export interface MatchSessionHandle {
+  readonly ready: boolean;
+  readonly simDebugState: GameSimDebugState;
+  readonly cameraPose: OrbitCameraPose;
+  loadAndWarmup(onProgress?: (pct: number, stageKey: string) => void): Promise<void>;
+  startHud(): void;
+  setPaused(paused: boolean): void;
+  isPaused(): boolean;
+  stepFrame(rawDt: number, fps: number, firstMatchElapsedSec: number): void;
+  dispose(): void;
+}
+
+interface MatchParticipantSpec {
+  readonly init: FighterInit;
+  readonly variant: CharacterVariant;
+  readonly aiDifficulty: AiDifficulty | null;
+}
+
+function buildMatchParticipants(
+  config: MatchConfig,
+  playerDisplayName: string,
+  opponentDisplayName: string,
+  playerVariant: CharacterVariant,
+  opponentVariant: CharacterVariant
+): MatchParticipantSpec[] {
+  if (config.mode !== 'team') {
+    return [
+      {
+        init: { id: 0, teamId: 0, name: playerDisplayName },
+        variant: playerVariant,
+        aiDifficulty: null,
+      },
+      {
+        init: { id: 1, teamId: 1, name: opponentDisplayName },
+        variant: opponentVariant,
+        aiDifficulty: config.opponentKind === 'ai' ? config.aiDifficulty : null,
+      },
+    ];
+  }
+
+  const size = config.teamSize;
+  const list: MatchParticipantSpec[] = [];
+
+  // Team Blue (teamId = 0, player at id = 0)
+  list.push({
+    init: { id: 0, teamId: 0, name: playerDisplayName },
+    variant: 'azure',
+    aiDifficulty: null,
+  });
+  for (let i = 1; i < size; i += 1) {
+    const diff = config.blueAiDifficulties[i - 1] ?? 'normal';
+    list.push({
+      init: { id: i, teamId: 0, name: formatTeamBotDisplayName(diff, i + 1, 0) },
+      variant: 'azure',
+      aiDifficulty: diff,
+    });
+  }
+
+  // Team Red (teamId = 1)
+  for (let j = 0; j < size; j += 1) {
+    const id = size + j;
+    const diff = config.redAiDifficulties[j] ?? 'normal';
+    list.push({
+      init: { id, teamId: 1, name: formatTeamBotDisplayName(diff, j + 1, 1) },
+      variant: 'crimson',
+      aiDifficulty: diff,
+    });
+  }
+
+  return list;
+}
+
+/**
+ * Encapsulates a single playable arena match lifecycle on a shared `ArenaSceneHandle`,
+ * including async model load + shader/VFX warmup, countdown glide-in, fixed-step sim,
+ * pause/resume without fast-forward, HUD/debug HUD, spectator camera, and leak-free disposal across rematches.
+ */
+export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandle {
+  const {
+    sceneHandle,
+    container,
+    config,
+    countdownTicks,
+    isDebug,
+    scriptMode,
+    settingsStore,
+    uiAudio,
+    online,
+  } = opts;
+
+  const localPlayerId = online ? online.localFighterId : 0;
+  const isTeamMode = online ? online.fighters.length > 2 : config.mode === 'team';
+  const localMeta = online?.fighters.find((f) => f.id === localPlayerId);
+  const localTeamId: TeamId = localMeta?.teamId ?? 0;
+
+  const playerVariant: CharacterVariant = online
+    ? (localTeamId === 0 ? 'azure' : 'crimson')
+    : isTeamMode
+      ? 'azure'
+      : config.playerVariant;
+  const opponentVariant: CharacterVariant = online
+    ? (localTeamId === 0 ? 'crimson' : 'azure')
+    : isTeamMode
+      ? 'crimson'
+      : getOpponentVariant(playerVariant);
+  const opponentKind: OpponentKind = isTeamMode ? 'ai' : config.opponentKind;
+  const dummyMode: OpponentPolicyMode = config.opponentPotions ? 'dummy-pot' : 'dummy';
+
+  const playerDisplayName = localMeta?.name ?? t('nametag.player');
+  const opponentDisplayName = online
+    ? (online.fighters.find((f) => f.teamId !== localTeamId)?.name ?? t('nametag.opponent'))
+    : formatOpponentDisplayName(opponentVariant, opponentKind, config.aiDifficulty);
+
+  const participants: MatchParticipantSpec[] = online
+    ? online.fighters.map((f) => ({
+        init: { id: f.id, teamId: f.teamId, name: f.name },
+        variant: f.teamId === 0 ? 'azure' : 'crimson',
+        aiDifficulty: null,
+      }))
+    : buildMatchParticipants(
+        config,
+        playerDisplayName,
+        opponentDisplayName,
+        playerVariant,
+        opponentVariant
+      );
+
+  const offlineWorld: World | null = online
+    ? null
+    : createWorld({
+        seed: config.seed,
+        config: {
+          rounds: config.rounds,
+          countdownTicks,
+        },
+        fighters: participants.map((p) => p.init) as [FighterInit, FighterInit, ...FighterInit[]],
+      });
+
+  const onlineFallbackWorld: World | null = online
+    ? (online.client.predictedWorld ??
+      createWorld({
+        seed: online.seed,
+        config: online.config,
+        fighters: participants.map((p) => p.init) as [FighterInit, FighterInit, ...FighterInit[]],
+      }))
+    : null;
+
+  const getWorld = (): World =>
+    online ? (online.client.predictedWorld ?? onlineFallbackWorld!) : offlineWorld!;
+  const getConfirmedWorld = (): World =>
+    online ? (online.client.confirmedWorld ?? getWorld()) : offlineWorld!;
+
+  const initWorld = getWorld();
+  const initLocalFighter =
+    initWorld.fighters.find((f) => f.id === localPlayerId) ?? initWorld.fighters[0];
+
+  const fighterTeams = new Map<number, TeamId>();
+  for (const f of initWorld.fighters) {
+    fighterTeams.set(f.id, f.teamId);
+  }
+
+  const aiControllers: AiController[] = [];
+  if (!online) {
+    for (const p of participants) {
+      if (p.aiDifficulty !== null && p.init.id !== undefined) {
+        aiControllers.push(
+          createAiController(p.aiDifficulty, config.seed + p.init.id * 977, p.init.id)
+        );
+      }
+    }
+  }
+
+  const markers = createArenaMarkers(sceneHandle.scene);
+  const combatOverlay = createCombatOverlay(container, localPlayerId);
+
+  let debugHud: MatchDebugHudHandle | null = null;
+  let matchHud: MatchHudHandle | null = null;
+  let countdownOverlay: CountdownOverlayHandle | null = null;
+  let hudMounted = false;
+
+  const initialYaw = opts.initialYaw ?? 0;
+  const initialPitchDeg = opts.initialPitchDeg ?? CAMERA_LIMITS.defaultPitchDeg;
+  const initialDistance =
+    opts.initialDistance ?? (isTeamMode && participants.length >= 6 ? 17.5 : 14.5);
+
+  const orbitCamera = createOrbitCamera(sceneHandle.camera, sceneHandle.domElement, {
+    yaw: initialYaw,
+    pitchDeg: countdownTicks > 0 ? 46 : initialPitchDeg,
+    distance: countdownTicks > 0 ? 20.5 : initialDistance,
+    target: { x: initLocalFighter.x, y: CAMERA_LIMITS.lowTargetY, z: initLocalFighter.z },
+    dragThresholdPx: RIGHT_CLICK_MAX_MOVE_PX,
+    colliders: ARENA_CAMERA_COLLIDERS,
+  });
+
+  const scriptRunner = scriptMode ? createScriptRunner(scriptMode) : null;
+  const counters = createInitialCounters();
+  const counterSnaps = new Map<number, SimEventCounters>();
+  const statsTracker = createMatchStatsTracker(fighterTeams);
+  const recentEvents: SimEvent[] = [];
+  const seenCueKeys = new Set<string>();
+
+  const prevPoses: FighterPoseSample[] = initWorld.fighters.map((f) => ({
+    x: f.x,
+    z: f.z,
+    facing: f.facing,
+  }));
+  const currPoses: FighterPoseSample[] = prevPoses.map((p) => ({ ...p }));
+
+  let models: CharacterModelHandle[] = [];
+  let controllers: CharacterAnimController[] = [];
+  let vfx: VfxSystemHandle | null = null;
+  let presenter: ReturnType<typeof createMatchPresenter> | null = null;
+  let portraitUrls: readonly [string | null, string | null] = [null, null];
+
+  let modelsReady = false;
+  let paused = false;
+  let disposed = false;
+  let matchCompletedNotified = false;
+  let matchEndWaitTimer = -1;
+  let fightBannerTimer = 0;
+  let lastCountdownKey = '';
+  let prevPhase: MatchPhase = initWorld.phase;
+  let spectatedFighterId: number | null = null;
+  let lastReconcileRound = initWorld.round;
+
+  const getFighterPos = (id: number): { x: number; z: number; topY: number } => {
+    if (presenter) {
+      const p = presenter.getRenderPos(id);
+      return { x: p.x, z: p.z, topY: presenter.getHeadTopY(id) };
+    }
+    const w = getWorld();
+    const f = w.fighters.find((item) => item.id === id);
+    return f ? { x: f.x, z: f.z, topY: 1.80 } : { x: 0, z: 0, topY: 1.80 };
+  };
+
+  const getFighterPickBounds = (id: number): FighterPickBounds => {
+    if (presenter) {
+      return presenter.getFighterPickBounds(id);
+    }
+    const w = getWorld();
+    const f = w.fighters.find((item) => item.id === id);
+    const x = f ? f.x : 0;
+    const z = f ? f.z : 0;
+    return {
+      x,
+      z,
+      yOffset: 0,
+      minX: x - DEFAULT_PICK_HALF_EXTENT_XZ,
+      maxX: x + DEFAULT_PICK_HALF_EXTENT_XZ,
+      minY: 0,
+      maxY: DEFAULT_PICK_HEIGHT_M,
+      minZ: z - DEFAULT_PICK_HALF_EXTENT_XZ,
+      maxZ: z + DEFAULT_PICK_HALF_EXTENT_XZ,
+    };
+  };
+
+  const input = createMatchInput({
+    domElement: sceneHandle.domElement,
+    camera: sceneHandle.camera,
+    playerId: localPlayerId,
+    getWorld,
+    getFighterRenderPos: getFighterPos,
+    getFighterPickBounds,
+    getOpponentNametagRects: () => combatOverlay.getOpponentNametagRects(),
+    onHoverChange: (hoveredId) => {
+      presenter?.setHoveredTarget(hoveredId);
+    },
+    onGroundMoveMarker: (x, z) => {
+      markers.triggerClickMarker(x, z);
+    },
+    disabled: scriptRunner !== null || initWorld.phase !== 'fighting',
+  });
+
+  const accumulator = createFixedStepAccumulator(FIXED_DT, MAX_STEPS_PER_FRAME);
+
+  const onVisibilityChange = (): void => {
+    if (!document.hidden) {
+      accumulator.reset();
+    }
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  let cachedSnapshotTick = -1;
+  let cachedSnapshotWorldRef: World | null = null;
+  let cachedSnapshotJson = snapshot(initWorld);
+  let cachedSnapshotObj: ReturnType<typeof JSON.parse> = JSON.parse(cachedSnapshotJson);
+
+  const getCachedSnapshot = (): { json: string; obj: ReturnType<typeof JSON.parse> } => {
+    const w = getWorld();
+    if (cachedSnapshotTick !== w.tick || cachedSnapshotWorldRef !== w) {
+      cachedSnapshotTick = w.tick;
+      cachedSnapshotWorldRef = w;
+      cachedSnapshotJson = snapshot(w);
+      cachedSnapshotObj = JSON.parse(cachedSnapshotJson);
+    }
+    return { json: cachedSnapshotJson, obj: cachedSnapshotObj };
+  };
+
+  const simDebugState: GameSimDebugState = Object.freeze({
+    get tick() {
+      return getWorld().tick;
+    },
+    get round() {
+      return getWorld().round;
+    },
+    get phase() {
+      return getWorld().phase;
+    },
+    get scores(): readonly [number, number] {
+      const w = getWorld();
+      return [w.scores[0], w.scores[1]];
+    },
+    get winner() {
+      return getWorld().winner;
+    },
+    get script() {
+      return scriptMode;
+    },
+    get scriptDone() {
+      return scriptRunner?.done ?? false;
+    },
+    get scriptTicks() {
+      return scriptRunner?.elapsedTicks ?? 0;
+    },
+    get opponentKind() {
+      return opponentKind;
+    },
+    get aiDifficulty() {
+      return config.aiDifficulty;
+    },
+    get hit() {
+      return counters.hit;
+    },
+    get kep() {
+      return counters.kep;
+    },
+    get kepRelease() {
+      return counters.kepRelease;
+    },
+    get kepLost() {
+      return counters.kepLost;
+    },
+    get cancel() {
+      return counters.cancel;
+    },
+    get whiff() {
+      return counters.whiff;
+    },
+    get kepWindow() {
+      return presenter ? presenter.isKepWindowActive(localPlayerId) : false;
+    },
+    get totalDamage() {
+      return counters.damageDealt[localTeamId];
+    },
+    get counts() {
+      return {
+        hit: counters.hit,
+        kep: counters.kep,
+        kepRelease: counters.kepRelease,
+        kepLost: counters.kepLost,
+        cancel: counters.cancel,
+        whiff: counters.whiff,
+        commit: counters.commit,
+        castStart: counters.castStart,
+        potion: counters.potion,
+        death: counters.death,
+        damageDealt: [counters.damageDealt[0], counters.damageDealt[1]] as const,
+      };
+    },
+    get recentEvents() {
+      return recentEvents.slice(-5);
+    },
+    get anims(): readonly [CharacterAnimName, CharacterAnimName] {
+      const w = getWorld();
+      const id0 = w.fighters[0].id;
+      const id1 = w.fighters[1].id;
+      return presenter
+        ? [presenter.getCurrentAnim(id0), presenter.getCurrentAnim(id1)]
+        : ['idle', 'idle'];
+    },
+    get snapshot() {
+      return getCachedSnapshot().obj;
+    },
+    get snapshotJson() {
+      return getCachedSnapshot().json;
+    },
+  });
+
+  const ensureHudMounted = (): void => {
+    if (hudMounted || disposed) return;
+    hudMounted = true;
+    const w = getWorld();
+    if (isDebug) {
+      const p1DebugLabel = online
+        ? w.fighters[0].name
+        : t(playerVariant === 'azure' ? 'hud.fighterAzure' : 'hud.fighterCrimson');
+      const p2DebugLabel = online ? w.fighters[1].name : opponentDisplayName;
+      debugHud = createMatchDebugHud(container, true, p1DebugLabel, p2DebugLabel);
+      debugHud.setLoading(!modelsReady);
+    } else {
+      matchHud = createMatchHud({
+        playerVariant,
+        opponentVariant,
+        localPlayerId,
+        playerName: online ? playerDisplayName : undefined,
+        opponentKind,
+        aiDifficulty: config.aiDifficulty,
+        opponentName: opponentDisplayName,
+        mode: isTeamMode ? 'team' : config.mode,
+        teamSize: config.teamSize,
+        showControlsHint: opts.showControlsHint,
+      });
+      matchHud.mount(container);
+      matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
+
+      countdownOverlay = createCountdownOverlay();
+      countdownOverlay.mount(container);
+    }
+  };
+
+  const syncCountdownDisplay = (): void => {
+    if (isDebug || !countdownOverlay) return;
+    const w = getWorld();
+
+    if (w.phase === 'countdown') {
+      const sec = Math.max(1, Math.min(3, Math.ceil(w.phaseTicksLeft / SIM_TICK_RATE)));
+      const key = `${w.round}:${sec}`;
+      if (lastCountdownKey !== key) {
+        lastCountdownKey = key;
+        uiAudio?.playCountdownStep(false);
+      }
+      countdownOverlay.setState(true, w.round, String(sec), false);
+    } else if (fightBannerTimer > 0) {
+      countdownOverlay.setState(true, w.round, t('countdown.fight'), true);
+    } else {
+      countdownOverlay.setState(false, w.round, '', false);
+    }
+  };
+
+  const dispatchVisualCues = (events: readonly SimEvent[], w: World, dedup: boolean): boolean => {
+    let hadRoundStart = false;
+    const filtered: SimEvent[] = [];
+    for (const ev of events) {
+      if (ev.type === 'roundStart') {
+        hadRoundStart = true;
+      }
+      if (!dedup) {
+        filtered.push(ev);
+        continue;
+      }
+      const actor = 'actor' in ev ? ev.actor : -1;
+      const hitIdx = 'hitIndex' in ev ? ev.hitIndex : 0;
+      const key = `${ev.type}:${ev.tick}:${actor}:${hitIdx}`;
+      if (!seenCueKeys.has(key)) {
+        seenCueKeys.add(key);
+        filtered.push(ev);
+      }
+    }
+    if (seenCueKeys.size > 600) {
+      let toDrop = seenCueKeys.size - 400;
+      for (const k of seenCueKeys) {
+        seenCueKeys.delete(k);
+        toDrop -= 1;
+        if (toDrop <= 0) break;
+      }
+    }
+    if (filtered.length === 0) return hadRoundStart;
+
+    if (hadRoundStart) {
+      spectatedFighterId = null;
+      if (w.config.countdownTicks > 0) {
+        orbitCamera.setPose(initialYaw, 46, 20.5);
+        lastCountdownKey = '';
+      }
+    }
+
+    presenter?.onTickEvents(filtered, w);
+    const showDmg = settingsStore ? settingsStore.get().showDamageNumbers : true;
+    const overlayEvents = showDmg
+      ? filtered
+      : filtered.filter((ev) => ev.type !== 'hit' && ev.type !== 'potion');
+    combatOverlay.onTickEvents(overlayEvents, w, getFighterPos);
+
+    for (const ev of filtered) {
+      if (ev.type === 'kep' && ev.actor === localPlayerId) {
+        const kepPos = getFighterPos(ev.actor);
+        markers.triggerCancelRing(kepPos.x, kepPos.z);
+      } else if (ev.type === 'kepRelease') {
+        orbitCamera.triggerShake(0.15, 0.16);
+      }
+    }
+    return hadRoundStart;
+  };
+
+  const syncPhaseAndInput = (w: World): void => {
+    if (prevPhase === 'countdown' && w.phase === 'fighting') {
+      fightBannerTimer = 0.65;
+      uiAudio?.playCountdownStep(true);
+      orbitCamera.setDesiredPose(initialYaw, initialPitchDeg, initialDistance);
+      input.setDisabled(scriptRunner !== null);
+    } else if (w.phase !== 'fighting') {
+      input.setDisabled(true);
+    } else {
+      input.setDisabled(scriptRunner !== null || paused);
+    }
+
+    if (w.phase === 'matchEnd' && matchEndWaitTimer < 0 && opts.onMatchComplete) {
+      matchEndWaitTimer = 1.65;
+    }
+    prevPhase = w.phase;
+  };
+
+  const onlineCallbacks: NetStepCallbacks | null = online
+    ? {
+        produceLocalCommands(predWorld) {
+          if (scriptRunner) {
+            return scriptRunner.nextCommands(predWorld, localPlayerId);
+          }
+          return input.pollTickCommands(predWorld.tick);
+        },
+        onBeforePredictedStep(predWorld) {
+          for (let i = 0; i < predWorld.fighters.length; i += 1) {
+            const f = predWorld.fighters[i]!;
+            prevPoses[i]!.x = f.x;
+            prevPoses[i]!.z = f.z;
+            prevPoses[i]!.facing = f.facing;
+          }
+        },
+        onPredictedEvents(events, predWorld) {
+          if (!modelsReady) return;
+          dispatchVisualCues(events, predWorld, true);
+        },
+        onConfirmedRollbackStart(toTick) {
+          const snap = counterSnaps.get(toTick);
+          if (snap) {
+            copyCounters(counters, snap);
+          }
+        },
+        onConfirmedStep(tick, events, confWorld, isReplay) {
+          counterSnaps.set(tick, cloneCounters(counters));
+          const cutoff = tick - 400;
+          if (cutoff > 0 && counterSnaps.has(cutoff)) {
+            counterSnaps.delete(cutoff);
+          }
+          recordEvents(counters, recentEvents, events, fighterTeams);
+          if (!isReplay) {
+            statsTracker.record(events);
+          }
+          if (modelsReady) {
+            dispatchVisualCues(events, confWorld, true);
+          }
+        },
+        onSnapshotApplied(confWorld) {
+          counterSnaps.clear();
+          lastReconcileRound = confWorld.round;
+          for (let i = 0; i < confWorld.fighters.length; i += 1) {
+            const f = confWorld.fighters[i]!;
+            prevPoses[i]!.x = f.x;
+            prevPoses[i]!.z = f.z;
+            prevPoses[i]!.facing = f.facing;
+            currPoses[i]!.x = f.x;
+            currPoses[i]!.z = f.z;
+            currPoses[i]!.facing = f.facing;
+          }
+        },
+        onReconcilePositions(beforePos, afterWorld) {
+          if (afterWorld.round === lastReconcileRound && afterWorld.phase === 'fighting') {
+            for (let i = 0; i < afterWorld.fighters.length; i += 1) {
+              const af = afterWorld.fighters[i]!;
+              const bf = beforePos[i];
+              if (bf && bf.id === af.id) {
+                const dx = bf.x - af.x;
+                const dz = bf.z - af.z;
+                const dist = Math.hypot(dx, dz);
+                if (dist > ROLLBACK_SMOOTH_THRESHOLD_M && dist < 5.0) {
+                  presenter?.applyPositionCorrection(af.id, dx, dz, ROLLBACK_SMOOTH_DURATION_SEC);
+                }
+              }
+              prevPoses[i]!.x = af.x;
+              prevPoses[i]!.z = af.z;
+              prevPoses[i]!.facing = af.facing;
+              currPoses[i]!.x = af.x;
+              currPoses[i]!.z = af.z;
+              currPoses[i]!.facing = af.facing;
+            }
+          }
+          lastReconcileRound = afterWorld.round;
+        },
+      }
+    : null;
+
+  if (online && onlineCallbacks) {
+    online.client.setCallbacks(onlineCallbacks);
+  }
+
+  const stepOneTick = (): void => {
+    const world = offlineWorld!;
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      prevPoses[i]!.x = currPoses[i]!.x;
+      prevPoses[i]!.z = currPoses[i]!.z;
+      prevPoses[i]!.facing = currPoses[i]!.facing;
+    }
+
+    const cmds: Command[] = [];
+    if (scriptRunner) {
+      cmds.push(...scriptRunner.nextCommands(world, localPlayerId));
+    } else {
+      cmds.push(...input.pollTickCommands(world.tick));
+    }
+    if (aiControllers.length > 0) {
+      for (const ctrl of aiControllers) {
+        cmds.push(...ctrl.nextCommands(world));
+      }
+    } else if (!isTeamMode) {
+      cmds.push(...computeOpponentCommands(world, 1, dummyMode));
+    }
+
+    const events = step(world, cmds);
+    for (const ctrl of aiControllers) {
+      ctrl.observeEvents?.(events);
+    }
+    recordEvents(counters, recentEvents, events, fighterTeams);
+    statsTracker.record(events);
+
+    const hadRoundStart = dispatchVisualCues(events, world, false);
+
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      const f = world.fighters[i]!;
+      currPoses[i]!.x = f.x;
+      currPoses[i]!.z = f.z;
+      currPoses[i]!.facing = f.facing;
+      if (
+        hadRoundStart ||
+        Math.hypot(currPoses[i]!.x - prevPoses[i]!.x, currPoses[i]!.z - prevPoses[i]!.z) > 2.5
+      ) {
+        prevPoses[i]!.x = currPoses[i]!.x;
+        prevPoses[i]!.z = currPoses[i]!.z;
+        prevPoses[i]!.facing = currPoses[i]!.facing;
+      }
+    }
+
+    syncPhaseAndInput(world);
+  };
+
+  const nextFrameYield = (): Promise<void> =>
+    new Promise((resolve) => {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => resolve());
+      } else {
+        setTimeout(resolve, 16);
+      }
+    });
+
+  return {
+    get ready() {
+      return modelsReady;
+    },
+    get simDebugState() {
+      return simDebugState;
+    },
+    get cameraPose() {
+      return orbitCamera.getPose();
+    },
+    async loadAndWarmup(onProgress?: (pct: number, stageKey: string) => void): Promise<void> {
+      const world = getWorld();
+      const audioPreloadPromise = getSharedAudioEngine().preload();
+      onProgress?.(18, 'loading.models');
+      await nextFrameYield();
+      if (disposed) return;
+
+      const loadedModels = await Promise.all(
+        participants.map((p) => createThietThuongModel({ variant: p.variant }))
+      );
+      if (disposed) {
+        for (const m of loadedModels) {
+          m.group.removeFromParent();
+          m.rig.skeleton.dispose();
+          m.dispose();
+        }
+        return;
+      }
+
+      models = loadedModels;
+      onProgress?.(52, 'loading.anims');
+      await nextFrameYield();
+      if (disposed) return;
+
+      controllers = models.map((m) => createCharacterAnimController(m));
+      vfx = createVfxSystem();
+
+      // Render portraits once per variant before mounting in main scene
+      const variantPortraits = new Map<CharacterVariant, string | null>();
+      for (let i = 0; i < participants.length; i += 1) {
+        const vKey = participants[i]!.variant;
+        if (!variantPortraits.has(vKey)) {
+          variantPortraits.set(
+            vKey,
+            renderCharacterPortrait(sceneHandle.renderer, models[i]!, controllers[i]!)
+          );
+        }
+      }
+      portraitUrls = [
+        variantPortraits.get(playerVariant) ?? null,
+        variantPortraits.get(opponentVariant) ?? null,
+      ];
+
+      for (const m of models) {
+        sceneHandle.scene.add(m.group);
+      }
+      presenter = createMatchPresenter(models, controllers, world.fighters, {
+        scene: sceneHandle.scene,
+        vfx,
+        audio: getSharedAudioEngine(),
+        localPlayerId: 0,
+      });
+
+      onProgress?.(78, 'loading.shaders');
+      await nextFrameYield();
+      if (disposed) return;
+
+      // Pre-compile all character, variant crimson, VFX, afterimage, ribbon & postprocessing shaders
+      vfx.warmup(models);
+      const hiddenBase = new THREE.Vector3(0, -100, 0);
+      const hiddenTip = new THREE.Vector3(0, -99, 0);
+      vfx.pushBladeTrailSample(0, hiddenBase, hiddenTip);
+      vfx.pushBladeTrailSample(0, hiddenBase, hiddenTip);
+      vfx.pushDashRibbonSample(0, hiddenBase, 0.25);
+      vfx.pushDashRibbonSample(0, hiddenBase, 0.25);
+
+      // Warm up arena markers and mount HUD under the loading overlay so fonts/portraits decode early
+      markers.setTargetIndicator(true, 0, -100);
+      markers.setHoverIndicator(true, 0, -100);
+      markers.triggerClickMarker(0, -100);
+      markers.triggerCancelRing(0, -100);
+      ensureHudMounted();
+      syncCountdownDisplay();
+      if (matchHud) {
+        matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
+        matchHud.update(world, FIXED_DT, 0);
+      }
+
+      orbitCamera.setTarget(world.fighters[0].x, CAMERA_LIMITS.lowTargetY, world.fighters[0].z);
+      orbitCamera.update(0);
+      sceneHandle.compile(sceneHandle.camera);
+      sceneHandle.update(FIXED_DT, orbitCamera.getTarget());
+      await nextFrameYield();
+      if (disposed) return;
+
+      vfx.update(FIXED_DT, sceneHandle.camera);
+      sceneHandle.update(FIXED_DT, orbitCamera.getTarget());
+      await nextFrameYield();
+      if (disposed) return;
+
+      await audioPreloadPromise;
+      if (disposed) return;
+
+      vfx.resetRound();
+      markers.setTargetIndicator(false, 0, 0);
+      markers.setHoverIndicator(false, 0, 0);
+      markers.update(1.5);
+
+      onProgress?.(100, 'loading.ready');
+      await nextFrameYield();
+      if (disposed) return;
+
+      modelsReady = true;
+      accumulator.reset();
+      if (debugHud) {
+        debugHud.setLoading(false);
+      }
+    },
+    startHud(): void {
+      ensureHudMounted();
+      syncCountdownDisplay();
+    },
+    setPaused(nextPaused: boolean): void {
+      if (paused === nextPaused) return;
+      paused = nextPaused;
+      if (paused) {
+        input.setDisabled(true);
+      } else {
+        accumulator.reset();
+        input.setDisabled(scriptRunner !== null || getWorld().phase !== 'fighting');
+      }
+    },
+    isPaused(): boolean {
+      return paused;
+    },
+    stepFrame(rawDt: number, fps: number, firstMatchElapsedSec: number): void {
+      if (disposed) return;
+      ensureHudMounted();
+      const world = getWorld();
+
+      const renderDt = paused ? 0 : Math.min(Math.max(0, rawDt), 0.1);
+
+      if (modelsReady && !paused && !document.hidden) {
+        if (fightBannerTimer > 0) {
+          fightBannerTimer = Math.max(0, fightBannerTimer - renderDt);
+        }
+
+        const alpha = accumulator.advance(rawDt, stepOneTick);
+
+        if (world.phase === 'countdown' && world.config.countdownTicks > 0) {
+          const progress = 1 - world.phaseTicksLeft / Math.max(1, world.config.countdownTicks);
+          orbitCamera.setDesiredPose(initialYaw, 46 - 6 * progress, 20.5 - 6.0 * progress);
+        }
+
+        presenter?.update(world, prevPoses, currPoses, alpha, renderDt, sceneHandle.camera);
+
+        if (matchEndWaitTimer > 0) {
+          matchEndWaitTimer = Math.max(0, matchEndWaitTimer - renderDt);
+          if (matchEndWaitTimer === 0 && !matchCompletedNotified) {
+            matchCompletedNotified = true;
+            opts.onMatchComplete?.(
+              statsTracker.buildSummary(
+                world,
+                playerVariant,
+                opponentVariant,
+                opponentKind,
+                config.aiDifficulty,
+                config.opponentPotions,
+                config.mode,
+                config.teamSize
+              )
+            );
+          }
+        }
+      }
+
+      // Camera target: follow player 0 when alive, or an alive teammate when player 0 is dead
+      const localPlayer = world.fighters[0];
+      let cameraFocusFighter = localPlayer;
+      let spectatingName: string | null = null;
+      if (localPlayer.state === 'dead') {
+        let spec =
+          spectatedFighterId !== null
+            ? world.fighters.find(
+                (f) =>
+                  f.id === spectatedFighterId &&
+                  f.teamId === localPlayer.teamId &&
+                  f.state !== 'dead' &&
+                  f.hp > 0
+              )
+            : undefined;
+        if (!spec) {
+          spec = world.fighters.find(
+            (f) => f.teamId === localPlayer.teamId && f.state !== 'dead' && f.hp > 0
+          );
+        }
+        if (spec) {
+          spectatedFighterId = spec.id;
+          cameraFocusFighter = spec;
+          spectatingName = spec.name;
+        } else {
+          spectatedFighterId = null;
+        }
+      } else {
+        spectatedFighterId = null;
+      }
+
+      const focusPos = presenter
+        ? presenter.getRenderPos(cameraFocusFighter.id)
+        : { x: cameraFocusFighter.x, z: cameraFocusFighter.z };
+      orbitCamera.setTarget(focusPos.x, CAMERA_LIMITS.lowTargetY, focusPos.z);
+      orbitCamera.update(paused ? 0 : renderDt);
+
+      const activeTargetId =
+        cameraFocusFighter.targetId !== null ? cameraFocusFighter.targetId : null;
+      const targetFighter =
+        activeTargetId !== null ? world.fighters.find((f) => f.id === activeTargetId) : undefined;
+      if (targetFighter && targetFighter.state !== 'dead') {
+        const tPos = presenter
+          ? presenter.getRenderPos(targetFighter.id)
+          : { x: targetFighter.x, z: targetFighter.z };
+        markers.setTargetIndicator(true, tPos.x, tPos.z);
+      } else {
+        markers.setTargetIndicator(false, 0, 0);
+      }
+
+      input.refreshHover();
+      const hoveredId = input.getHoveredTargetId();
+      const hoveredFighter =
+        hoveredId !== null ? world.fighters.find((f) => f.id === hoveredId) : undefined;
+      if (hoveredFighter && hoveredFighter.state !== 'dead') {
+        const hBounds = getFighterPickBounds(hoveredFighter.id);
+        markers.setHoverIndicator(true, hBounds.x, hBounds.z);
+      } else {
+        markers.setHoverIndicator(false, 0, 0);
+      }
+      markers.update(paused ? 0 : renderDt);
+
+      sceneHandle.update(paused ? 0 : renderDt, orbitCamera.getTarget());
+      combatOverlay.syncNametags(world, getFighterPos, 0, hoveredId);
+      combatOverlay.update(sceneHandle.camera, paused ? 0 : renderDt);
+      syncCountdownDisplay();
+
+      if (debugHud) {
+        debugHud.update(world, {
+          fps,
+          hit: counters.hit,
+          kep: counters.kep,
+          kepRelease: counters.kepRelease,
+          kepLost: counters.kepLost,
+          whiff: counters.whiff,
+          totalDamageP0: counters.damageDealt[0],
+          scriptMode,
+          scriptDone: scriptRunner?.done ?? false,
+          recentEvents,
+        });
+      } else if (matchHud) {
+        matchHud.update(
+          world,
+          paused ? 0 : renderDt,
+          firstMatchElapsedSec,
+          spectatingName,
+          spectatedFighterId
+        );
+      }
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      input.dispose();
+      markers.dispose();
+      combatOverlay.dispose();
+      debugHud?.dispose();
+      matchHud?.unmount();
+      countdownOverlay?.unmount();
+      presenter?.dispose();
+      vfx?.dispose();
+      vfx = null;
+      for (const c of controllers) {
+        c.dispose();
+      }
+      controllers = [];
+      for (const m of models) {
+        m.group.removeFromParent();
+        m.rig.skeleton.dispose();
+        m.dispose();
+      }
+      models = [];
+      orbitCamera.dispose();
+      sceneHandle.renderer.renderLists.dispose();
+    },
+  };
+}
+
+/**
+ * Mounts standalone match directly (used by `?debug=1`, `?debug=1&script=kep|chay`, and `?dummy=pot`).
+ */
+export function mountArenaMatch(searchParams: URLSearchParams): () => void {
+  const isDebug = searchParams.get('debug') === '1';
+  const scriptMode = parseScriptParam(searchParams);
+  const opponentPotions = searchParams.get('dummy') === 'pot';
+  const aiParam = parseAiDifficultyParam(searchParams);
+  const opponentKind: OpponentKind = aiParam !== null ? 'ai' : 'dummy';
+  const aiDifficulty: AiDifficulty = aiParam ?? 'normal';
+  const seed = Math.round(parseNumberParam(searchParams, 'seed', 7));
+
+  const settingsStore = createSettingsStore();
+  const audioEngine = getSharedAudioEngine();
+  const uiAudio = createUiAudioController(audioEngine, settingsStore);
+  void audioEngine.playMusic('bgm_battle', 0.4);
+
+  const sceneHandle = createArenaScene(document.body, {
+    quality: settingsStore.get().quality,
+  });
+
+  const session = createMatchSession({
+    sceneHandle,
+    container: document.body,
+    config: {
+      characterId: 'thuong',
+      playerVariant: 'azure',
+      rounds: 3,
+      opponentKind,
+      aiDifficulty,
+      opponentPotions,
+      seed,
+      mode: 'solo',
+      teamSize: DEFAULT_MATCH_CONFIG.teamSize,
+      blueAiDifficulties: DEFAULT_MATCH_CONFIG.blueAiDifficulties,
+      redAiDifficulties: DEFAULT_MATCH_CONFIG.redAiDifficulties,
+    },
+    countdownTicks: 0,
+    isDebug,
+    scriptMode,
+    settingsStore,
+    uiAudio,
+    initialYaw: parseNumberParam(searchParams, 'yaw', 0),
+    initialPitchDeg: parseNumberParam(searchParams, 'pitch', 40),
+    initialDistance: parseNumberParam(searchParams, 'dist', 14.5),
+  });
+
+  let currentFps = 0;
+  let rafId = 0;
+  let lastFrameTime = performance.now();
+  let fpsWindowStart = lastFrameTime;
+  let frameCount = 0;
+  let disposed = false;
+
+  const debugState: GameDebugState = Object.freeze({
+    get ready() {
+      return session.ready;
+    },
+    get flowState() {
+      return 'match';
+    },
+    get fps() {
+      return currentFps;
+    },
+    get drawCalls() {
+      return sceneHandle.getDrawCalls();
+    },
+    get triangles() {
+      return sceneHandle.getTriangles();
+    },
+    get sceneObjects() {
+      return sceneHandle.scene.children.length;
+    },
+    get camera() {
+      return session.cameraPose;
+    },
+    get sim() {
+      return session.simDebugState;
+    },
+  });
+
+  Object.defineProperty(window, '__game', {
+    value: debugState,
+    writable: false,
+    configurable: true,
+    enumerable: true,
+  });
+
+  const syncDebugDataset = (): void => {
+    if (!isDebug) return;
+    const pose = session.cameraPose;
+    const sim = session.simDebugState;
+    const ds = sceneHandle.domElement.dataset;
+    ds.ready = session.ready ? 'true' : 'false';
+    ds.fps = String(currentFps);
+    ds.drawCalls = String(sceneHandle.getDrawCalls());
+    ds.triangles = String(sceneHandle.getTriangles());
+    ds.tick = String(sim.tick);
+    ds.hit = String(sim.hit);
+    ds.kep = String(sim.kep);
+    ds.kepRelease = String(sim.kepRelease);
+    ds.kepLost = String(sim.kepLost);
+    ds.cancel = String(sim.cancel);
+    ds.whiff = String(sim.whiff);
+    ds.kepWindow = sim.kepWindow ? 'true' : 'false';
+    ds.totalDamage = String(sim.totalDamage);
+    ds.anim0 = sim.anims[0];
+    ds.anim1 = sim.anims[1];
+    ds.camYaw = pose.yaw.toFixed(3);
+    ds.camPitch = pose.pitchDeg.toFixed(2);
+    ds.camDist = pose.distance.toFixed(2);
+  };
+
+  session.startHud();
+
+  void session
+    .loadAndWarmup()
+    .then(() => {
+      if (disposed) return;
+      lastFrameTime = performance.now();
+      fpsWindowStart = lastFrameTime;
+      syncDebugDataset();
+    })
+    .catch((err) => {
+      console.error('Failed to load match character models:', err);
+    });
+
+  let elapsedMatchSec = 0;
+
+  const animate = (now: number): void => {
+    if (disposed) return;
+    const rawDt = Math.max(0, (now - lastFrameTime) / 1000);
+    lastFrameTime = now;
+    if (session.ready && !session.isPaused()) {
+      elapsedMatchSec += Math.min(rawDt, 0.1);
+    }
+
+    session.stepFrame(rawDt, currentFps, elapsedMatchSec);
+
+    frameCount += 1;
+    const elapsedMs = now - fpsWindowStart;
+    if (elapsedMs >= 1000) {
+      currentFps = Math.round((frameCount * 1000) / elapsedMs);
+      frameCount = 0;
+      fpsWindowStart = now;
+    }
+    syncDebugDataset();
+    rafId = requestAnimationFrame(animate);
+  };
+
+  syncDebugDataset();
+  rafId = requestAnimationFrame(animate);
+
+  return () => {
+    disposed = true;
+    cancelAnimationFrame(rafId);
+    session.dispose();
+    uiAudio.dispose();
+    sceneHandle.dispose();
+  };
+}

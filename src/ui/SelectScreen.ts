@@ -1,0 +1,658 @@
+import type {
+  AiDifficulty,
+  MatchConfig,
+  MatchMode,
+  MatchRoundOption,
+  OpponentKind,
+  TeamSizeOption,
+} from '../game/flow';
+import { getOpponentVariant } from '../game/flow';
+import { t } from '../i18n';
+import type { CharacterVariant } from '../render/character';
+import styles from './styles/ui.module.css';
+import {
+  attachCloudCorners,
+  createLockSvg,
+  createPhongLoiSkillSvg,
+  createSpearMiniSvg,
+} from './svgIcons';
+import { createTeamLobbyPanel, type TeamLobbyPanelHandle } from './TeamLobbyPanel';
+import type { UiAudioController } from './uiAudio';
+import { bindUiHoverAudio } from './uiAudio';
+
+export interface SelectScreenOptions {
+  readonly initialConfig: MatchConfig;
+  readonly uiAudio: UiAudioController;
+  readonly onConfigChange: (config: MatchConfig) => void;
+  readonly onVariantChange: (variant: CharacterVariant) => void;
+  readonly onRotateDrag?: (deltaX: number) => void;
+  readonly onPreviewSkill: () => void;
+  readonly onBack: () => void;
+  readonly onEnterMatch: (config: MatchConfig) => void;
+}
+
+export interface SelectScreenHandle {
+  mount(container: HTMLElement): void;
+  setSkillPlaying(playing: boolean): void;
+  getStageElement(): HTMLElement | null;
+  unmount(): void;
+}
+
+/**
+ * Character Select screen:
+ * - Left: playable Thiết Thương + 3 locked "Sắp ra mắt" slots
+ * - Center: clear drag-to-rotate 3D showcase + "Xem thử chiêu" button
+ * - Right: hero details, Phong Lôi + kẹp mechanic guide, variant (Chàm/Đỏ), rounds (1/3/5), opponent (Máy / Người nộm luyện tập), AI difficulty, potions toggle
+ */
+export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandle {
+  let root: HTMLDivElement | null = null;
+  let stageEl: HTMLDivElement | null = null;
+  let previewBtn: HTMLButtonElement | null = null;
+  let teamLobby: TeamLobbyPanelHandle | null = null;
+  let currentConfig: MatchConfig = {
+    ...opts.initialConfig,
+    blueAiDifficulties: [...opts.initialConfig.blueAiDifficulties],
+    redAiDifficulties: [...opts.initialConfig.redAiDifficulties],
+  };
+  const cleanups: Array<() => void> = [];
+
+  const updateCfg = (patch: Partial<MatchConfig>): void => {
+    currentConfig = { ...currentConfig, ...patch };
+    opts.onConfigChange(currentConfig);
+  };
+
+  return {
+    mount(container: HTMLElement): void {
+      if (root) return;
+
+      root = document.createElement('div');
+      root.className = `${styles.overlayRoot ?? ''} ${styles.selectLayout ?? ''}`;
+      root.dataset.testid = 'select-screen';
+
+      // Top Header (Title + Mode Switcher: Đấu đơn / Đấu đội)
+      const header = document.createElement('div');
+      header.className = styles.selectHeader ?? '';
+      const headingBox = document.createElement('div');
+      headingBox.className = `${styles.selectHeadingBox ?? ''} ${styles.overlayInteractive ?? ''}`;
+      const heading = document.createElement('h1');
+      heading.className = styles.selectHeading ?? '';
+      heading.textContent = t('select.heading');
+      headingBox.appendChild(heading);
+
+      const modeWrap = document.createElement('div');
+      modeWrap.className = `${styles.modeSwitchWrap ?? ''} ${styles.overlayInteractive ?? ''}`;
+      modeWrap.dataset.testid = 'mode-selector';
+
+      const soloBtn = document.createElement('button');
+      soloBtn.type = 'button';
+      soloBtn.dataset.testid = 'mode-solo';
+      soloBtn.textContent = t('select.modeSolo');
+
+      const teamBtn = document.createElement('button');
+      teamBtn.type = 'button';
+      teamBtn.dataset.testid = 'mode-team';
+      teamBtn.textContent = t('select.modeTeam');
+
+      modeWrap.append(soloBtn, teamBtn);
+      header.append(headingBox, modeWrap);
+
+      // Left Panel: Character Roster
+      const leftPanel = document.createElement('div');
+      leftPanel.className = `${styles.scrollCard ?? ''} ${styles.selectLeftPanel ?? ''} ${styles.overlayInteractive ?? ''}`;
+      attachCloudCorners(leftPanel);
+
+      const rosterTitle = document.createElement('h2');
+      rosterTitle.className = styles.sectionTitle ?? '';
+      rosterTitle.textContent = t('select.rosterTitle');
+
+      const rosterGrid = document.createElement('div');
+      rosterGrid.className = styles.rosterGrid ?? '';
+
+      const thuongCard = document.createElement('button');
+      thuongCard.type = 'button';
+      thuongCard.className = `${styles.rosterCard ?? ''} ${styles.rosterCardActive ?? ''}`;
+      thuongCard.dataset.testid = 'char-card-thuong';
+      const avatar = document.createElement('div');
+      avatar.className = styles.rosterAvatar ?? '';
+      avatar.appendChild(createSpearMiniSvg());
+      const tName = document.createElement('div');
+      tName.className = styles.rosterName ?? '';
+      tName.textContent = t('char.thuong.name');
+      const tSub = document.createElement('div');
+      tSub.className = styles.rosterSub ?? '';
+      tSub.textContent = t('char.thuong.weapon');
+      thuongCard.append(avatar, tName, tSub);
+      const onThuongClick = () => opts.uiAudio.playClick();
+      thuongCard.addEventListener('click', onThuongClick);
+      cleanups.push(
+        bindUiHoverAudio(thuongCard, opts.uiAudio),
+        () => thuongCard.removeEventListener('click', onThuongClick)
+      );
+      rosterGrid.appendChild(thuongCard);
+
+      const lockedKeys = ['select.lockedSlot1', 'select.lockedSlot2', 'select.lockedSlot3'] as const;
+      lockedKeys.forEach((key, idx) => {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.disabled = true;
+        card.setAttribute('aria-disabled', 'true');
+        card.className = `${styles.rosterCard ?? ''} ${styles.rosterCardLocked ?? ''}`;
+        card.dataset.testid = `char-card-locked-${idx + 1}`;
+        const av = document.createElement('div');
+        av.className = `${styles.rosterAvatar ?? ''} ${styles.rosterAvatarLocked ?? ''}`;
+        av.appendChild(createLockSvg());
+        const nm = document.createElement('div');
+        nm.className = styles.rosterName ?? '';
+        nm.textContent = t(key);
+        const sb = document.createElement('div');
+        sb.className = styles.rosterSub ?? '';
+        sb.textContent = t('select.comingSoon');
+        card.append(av, nm, sb);
+        rosterGrid.appendChild(card);
+      });
+
+      leftPanel.append(rosterTitle, rosterGrid);
+
+      // Center Stage: Orbit 3D preview stage & Skill Preview button
+      const centerStage = document.createElement('div');
+      centerStage.className = styles.selectCenterStage ?? '';
+      centerStage.dataset.testid = 'select-3d-stage';
+      stageEl = centerStage;
+
+      if (opts.onRotateDrag) {
+        const rotateFn = opts.onRotateDrag;
+        let dragging = false;
+        let lastX = 0;
+        const onPointerDown = (e: PointerEvent) => {
+          const targetEl = e.target as HTMLElement | null;
+          if (targetEl?.closest?.('button') || targetEl?.closest?.('[data-testid="team-lobby"]')) {
+            return;
+          }
+          dragging = true;
+          lastX = e.clientX;
+        };
+        const onPointerMove = (e: PointerEvent) => {
+          if (!dragging) return;
+          if ((e.buttons & 1) === 0 && (e.buttons & 2) === 0) {
+            dragging = false;
+            return;
+          }
+          const dx = e.clientX - lastX;
+          lastX = e.clientX;
+          rotateFn(dx);
+        };
+        const onPointerUp = () => {
+          dragging = false;
+        };
+        centerStage.addEventListener('pointerdown', onPointerDown);
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', onPointerUp);
+        window.addEventListener('pointercancel', onPointerUp);
+        cleanups.push(() => {
+          centerStage.removeEventListener('pointerdown', onPointerDown);
+          window.removeEventListener('pointermove', onPointerMove);
+          window.removeEventListener('pointerup', onPointerUp);
+          window.removeEventListener('pointercancel', onPointerUp);
+        });
+      }
+
+      const stageBar = document.createElement('div');
+      stageBar.className = styles.stageControls ?? '';
+      const dragHint = document.createElement('span');
+      dragHint.textContent = t('select.dragHint');
+
+      previewBtn = document.createElement('button');
+      previewBtn.type = 'button';
+      previewBtn.className = styles.btnJade ?? '';
+      previewBtn.dataset.testid = 'btn-preview-skill';
+      previewBtn.textContent = t('select.previewSkill');
+      const onPreviewClick = () => {
+        opts.uiAudio.playClick();
+        opts.onPreviewSkill();
+      };
+      previewBtn.addEventListener('click', onPreviewClick);
+      cleanups.push(
+        bindUiHoverAudio(previewBtn, opts.uiAudio),
+        () => previewBtn?.removeEventListener('click', onPreviewClick)
+      );
+
+      teamLobby = createTeamLobbyPanel({
+        uiAudio: opts.uiAudio,
+        initialTeamSize: currentConfig.teamSize,
+        initialBlueAiDifficulties: currentConfig.blueAiDifficulties,
+        initialRedAiDifficulties: currentConfig.redAiDifficulties,
+        onTeamSizeChange: (size: TeamSizeOption) => {
+          updateCfg({ teamSize: size });
+        },
+        onBlueSlotDifficultyChange: (slotIdx, diff) => {
+          const next = [...currentConfig.blueAiDifficulties];
+          next[slotIdx] = diff;
+          updateCfg({ blueAiDifficulties: next });
+        },
+        onRedSlotDifficultyChange: (slotIdx, diff) => {
+          const next = [...currentConfig.redAiDifficulties];
+          next[slotIdx] = diff;
+          updateCfg({ redAiDifficulties: next });
+        },
+      });
+      cleanups.push(() => {
+        teamLobby?.dispose();
+        teamLobby = null;
+      });
+
+      stageBar.append(dragHint, previewBtn);
+      centerStage.append(teamLobby.root, stageBar);
+
+      // Right Panel: Details & Match Config
+      const rightPanel = document.createElement('div');
+      rightPanel.className = `${styles.scrollCard ?? ''} ${styles.selectRightPanel ?? ''} ${styles.overlayInteractive ?? ''}`;
+      attachCloudCorners(rightPanel);
+
+      const charHead = document.createElement('div');
+      charHead.className = styles.charHeaderRow ?? '';
+      const charName = document.createElement('h2');
+      charName.className = styles.charNameBig ?? '';
+      charName.textContent = t('char.thuong.name');
+      const weaponPill = document.createElement('span');
+      weaponPill.className = styles.charWeaponPill ?? '';
+      weaponPill.textContent = `${t('select.weaponLabel')}: ${t('char.thuong.weapon')}`;
+      charHead.append(charName, weaponPill);
+
+      const charDesc = document.createElement('p');
+      charDesc.className = styles.charDesc ?? '';
+      charDesc.textContent = t('char.thuong.desc');
+
+      const skillBox = document.createElement('div');
+      skillBox.className = styles.skillBox ?? '';
+      const skillHead = document.createElement('div');
+      skillHead.className = styles.skillHeader ?? '';
+      const skIcon = document.createElement('div');
+      skIcon.className = styles.skillIconSmall ?? '';
+      skIcon.appendChild(createPhongLoiSkillSvg());
+      const skMeta = document.createElement('div');
+      const skTitle = document.createElement('div');
+      skTitle.className = styles.skillTitle ?? '';
+      skTitle.textContent = `${t('select.skillLabel')}: ${t('char.thuong.skillName')}`;
+      const skStats = document.createElement('div');
+      skStats.className = styles.skillStats ?? '';
+      skStats.textContent = t('select.skillStats');
+      skMeta.append(skTitle, skStats);
+      skillHead.append(skIcon, skMeta);
+
+      const skDesc = document.createElement('div');
+      skDesc.className = styles.charDesc ?? '';
+      skDesc.textContent = t('char.thuong.skillDesc');
+
+      const kepGuide = document.createElement('div');
+      kepGuide.className = styles.kepCallout ?? '';
+      kepGuide.innerHTML = '';
+      const kepBold = document.createElement('strong');
+      kepBold.textContent = `${t('select.kepGuideTitle')}: `;
+      const kepSpan = document.createElement('span');
+      kepSpan.textContent = t('select.kepGuideBody');
+      kepGuide.append(kepBold, kepSpan);
+
+      skillBox.append(skillHead, skDesc, kepGuide);
+
+      // Variant selector (Chàm / Đỏ)
+      const variantGroup = document.createElement('div');
+      variantGroup.className = styles.optionGroup ?? '';
+      const variantHeader = document.createElement('div');
+      variantHeader.className = styles.optionLabelRow ?? '';
+      const variantLabel = document.createElement('span');
+      variantLabel.textContent = t('select.variantLabel');
+      const oppNote = document.createElement('span');
+      oppNote.className = styles.optionSubNote ?? '';
+      oppNote.dataset.testid = 'variant-opponent-note';
+      variantHeader.append(variantLabel, oppNote);
+
+      const variantRow = document.createElement('div');
+      variantRow.className = styles.segmentedRow ?? '';
+      const azBtn = document.createElement('button');
+      azBtn.type = 'button';
+      azBtn.dataset.testid = 'variant-azure';
+      const azDot = document.createElement('span');
+      azDot.className = styles.swatchDot ?? '';
+      azDot.style.backgroundColor = '#2b59a6';
+      azBtn.append(azDot, document.createTextNode(t('select.variantAzure')));
+
+      const crBtn = document.createElement('button');
+      crBtn.type = 'button';
+      crBtn.dataset.testid = 'variant-crimson';
+      const crDot = document.createElement('span');
+      crDot.className = styles.swatchDot ?? '';
+      crDot.style.backgroundColor = '#c2352b';
+      crBtn.append(crDot, document.createTextNode(t('select.variantCrimson')));
+
+      const syncVariantUi = (v: CharacterVariant) => {
+        azBtn.className = `${styles.segBtn ?? ''} ${v === 'azure' ? (styles.segBtnActive ?? '') : ''}`;
+        crBtn.className = `${styles.segBtn ?? ''} ${v === 'crimson' ? (styles.segBtnActive ?? '') : ''}`;
+        const oppVar = getOpponentVariant(v);
+        oppNote.textContent = t('select.variantOpponentNote', {
+          variant: t(oppVar === 'azure' ? 'select.variantAzure' : 'select.variantCrimson'),
+        });
+      };
+      syncVariantUi(currentConfig.playerVariant);
+
+      const onAz = () => {
+        opts.uiAudio.playClick();
+        if (currentConfig.playerVariant !== 'azure') {
+          updateCfg({ playerVariant: 'azure' });
+          syncVariantUi('azure');
+          opts.onVariantChange('azure');
+        }
+      };
+      const onCr = () => {
+        opts.uiAudio.playClick();
+        if (currentConfig.playerVariant !== 'crimson') {
+          updateCfg({ playerVariant: 'crimson' });
+          syncVariantUi('crimson');
+          opts.onVariantChange('crimson');
+        }
+      };
+      azBtn.addEventListener('click', onAz);
+      crBtn.addEventListener('click', onCr);
+      cleanups.push(
+        bindUiHoverAudio(azBtn, opts.uiAudio),
+        bindUiHoverAudio(crBtn, opts.uiAudio),
+        () => {
+          azBtn.removeEventListener('click', onAz);
+          crBtn.removeEventListener('click', onCr);
+        }
+      );
+      variantRow.append(azBtn, crBtn);
+      variantGroup.append(variantHeader, variantRow);
+
+      // Match options title
+      const optionsTitle = document.createElement('h3');
+      optionsTitle.className = styles.sectionTitle ?? '';
+      optionsTitle.style.marginTop = '0.2rem';
+      optionsTitle.textContent = t('select.matchOptions');
+
+      // Rounds 1 / 3 / 5
+      const roundsGroup = document.createElement('div');
+      roundsGroup.className = styles.optionGroup ?? '';
+      const roundsHdr = document.createElement('div');
+      roundsHdr.className = styles.optionLabelRow ?? '';
+      roundsHdr.textContent = t('select.roundsLabel');
+      const roundsRow = document.createElement('div');
+      roundsRow.className = styles.segmentedRow ?? '';
+      const roundOpts: readonly MatchRoundOption[] = [1, 3, 5];
+      const roundBtns = new Map<MatchRoundOption, HTMLButtonElement>();
+      const syncRoundsUi = (r: MatchRoundOption) => {
+        for (const [val, b] of roundBtns) {
+          b.className = `${styles.segBtn ?? ''} ${val === r ? (styles.segBtnActive ?? '') : ''}`;
+        }
+      };
+      for (const rVal of roundOpts) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.testid = `rounds-${rVal}`;
+        b.textContent = t('select.roundsValue', { n: rVal });
+        const fn = () => {
+          opts.uiAudio.playClick();
+          updateCfg({ rounds: rVal });
+          syncRoundsUi(rVal);
+        };
+        b.addEventListener('click', fn);
+        cleanups.push(
+          bindUiHoverAudio(b, opts.uiAudio),
+          () => b.removeEventListener('click', fn)
+        );
+        roundBtns.set(rVal, b);
+        roundsRow.appendChild(b);
+      }
+      syncRoundsUi(currentConfig.rounds);
+      roundsGroup.append(roundsHdr, roundsRow);
+
+      // Opponent selector (Máy / Người nộm luyện tập)
+      const oppGroup = document.createElement('div');
+      oppGroup.className = styles.optionGroup ?? '';
+      const oppHdr = document.createElement('div');
+      oppHdr.className = styles.optionLabelRow ?? '';
+      oppHdr.textContent = t('select.opponentLabel');
+      const oppRow = document.createElement('div');
+      oppRow.className = styles.segmentedRow ?? '';
+
+      const oppAiBtn = document.createElement('button');
+      oppAiBtn.type = 'button';
+      oppAiBtn.dataset.testid = 'opponent-ai';
+      oppAiBtn.textContent = t('select.opponentAi');
+
+      const oppDummyBtn = document.createElement('button');
+      oppDummyBtn.type = 'button';
+      oppDummyBtn.dataset.testid = 'opponent-dummy';
+      oppDummyBtn.textContent = t('select.opponentDummy');
+
+      oppRow.append(oppAiBtn, oppDummyBtn);
+      oppGroup.append(oppHdr, oppRow);
+
+      // AI Difficulty (Dễ / Thường / Khó, mặc định Thường)
+      const diffGroup = document.createElement('div');
+      diffGroup.className = styles.optionGroup ?? '';
+      diffGroup.dataset.testid = 'ai-difficulty-group';
+      const diffHdr = document.createElement('div');
+      diffHdr.className = styles.optionLabelRow ?? '';
+      const diffLabel = document.createElement('span');
+      diffLabel.textContent = t('select.difficultyLabel');
+      diffHdr.append(diffLabel);
+
+      const diffRow = document.createElement('div');
+      diffRow.className = styles.segmentedRow ?? '';
+      const diffDefs: ReadonlyArray<readonly [AiDifficulty, string]> = [
+        ['easy', 'select.diffEasy'],
+        ['normal', 'select.diffNormal'],
+        ['hard', 'select.diffHard'],
+      ];
+      const diffBtns = new Map<AiDifficulty, HTMLButtonElement>();
+      const syncDiffUi = (d: AiDifficulty) => {
+        for (const [val, b] of diffBtns) {
+          b.className = `${styles.segBtn ?? ''} ${val === d ? (styles.segBtnActive ?? '') : ''}`;
+        }
+      };
+      for (const [dVal, dKey] of diffDefs) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.testid = `diff-${dVal}`;
+        b.textContent = t(dKey);
+        const fn = () => {
+          opts.uiAudio.playClick();
+          updateCfg({ aiDifficulty: dVal });
+          syncDiffUi(dVal);
+        };
+        b.addEventListener('click', fn);
+        cleanups.push(
+          bindUiHoverAudio(b, opts.uiAudio),
+          () => b.removeEventListener('click', fn)
+        );
+        diffBtns.set(dVal, b);
+        diffRow.appendChild(b);
+      }
+      syncDiffUi(currentConfig.aiDifficulty);
+      diffGroup.append(diffHdr, diffRow);
+
+      // Opponent potions toggle (only for Người nộm luyện tập)
+      const potRow = document.createElement('div');
+      potRow.className = styles.toggleRow ?? '';
+      potRow.dataset.testid = 'dummy-potions-row';
+      const potLabel = document.createElement('span');
+      potLabel.style.fontSize = '0.78rem';
+      potLabel.style.fontWeight = '700';
+      potLabel.textContent = t('select.opponentPotions');
+      const potBtn = document.createElement('button');
+      potBtn.type = 'button';
+      potBtn.dataset.testid = 'toggle-opponent-potions';
+      const syncPotUi = (on: boolean) => {
+        potBtn.textContent = t(on ? 'select.on' : 'select.off');
+        potBtn.className = `${styles.toggleBtn ?? ''} ${on ? (styles.toggleBtnOn ?? '') : ''}`;
+        potBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      };
+      syncPotUi(currentConfig.opponentPotions);
+      const onPotClick = () => {
+        opts.uiAudio.playClick();
+        const next = !currentConfig.opponentPotions;
+        updateCfg({ opponentPotions: next });
+        syncPotUi(next);
+      };
+      potBtn.addEventListener('click', onPotClick);
+      cleanups.push(
+        bindUiHoverAudio(potBtn, opts.uiAudio),
+        () => potBtn.removeEventListener('click', onPotClick)
+      );
+      potRow.append(potLabel, potBtn);
+
+      const syncOpponentUi = (kind: OpponentKind) => {
+        oppAiBtn.className = `${styles.segBtn ?? ''} ${kind === 'ai' ? (styles.segBtnActive ?? '') : ''}`;
+        oppDummyBtn.className = `${styles.segBtn ?? ''} ${kind === 'dummy' ? (styles.segBtnActive ?? '') : ''}`;
+        if (currentConfig.mode === 'solo') {
+          diffGroup.style.display = kind === 'ai' ? 'flex' : 'none';
+          potRow.style.display = kind === 'dummy' ? 'flex' : 'none';
+        } else {
+          diffGroup.style.display = 'none';
+          potRow.style.display = 'none';
+        }
+      };
+
+      const syncModeUi = (mode: MatchMode) => {
+        soloBtn.className = `${styles.modeBtn ?? ''} ${mode === 'solo' ? (styles.modeBtnActive ?? '') : ''}`;
+        teamBtn.className = `${styles.modeBtn ?? ''} ${mode === 'team' ? (styles.modeBtnActive ?? '') : ''}`;
+        const isTeam = mode === 'team';
+        if (teamLobby) {
+          teamLobby.root.style.display = isTeam ? 'flex' : 'none';
+        }
+        stageBar.style.display = isTeam ? 'none' : 'flex';
+        centerStage.style.justifyContent = isTeam ? 'center' : 'flex-end';
+        centerStage.style.cursor = isTeam ? 'default' : 'grab';
+        variantGroup.style.display = isTeam ? 'none' : 'flex';
+        oppGroup.style.display = isTeam ? 'none' : 'flex';
+        syncOpponentUi(currentConfig.opponentKind);
+      };
+
+      const onSoloMode = () => {
+        opts.uiAudio.playClick();
+        if (currentConfig.mode !== 'solo') {
+          updateCfg({ mode: 'solo' });
+          syncModeUi('solo');
+        }
+      };
+      const onTeamMode = () => {
+        opts.uiAudio.playClick();
+        if (currentConfig.mode !== 'team') {
+          updateCfg({ mode: 'team' });
+          syncModeUi('team');
+          if (currentConfig.playerVariant !== 'azure') {
+            updateCfg({ playerVariant: 'azure' });
+            syncVariantUi('azure');
+            opts.onVariantChange('azure');
+          }
+        }
+      };
+      soloBtn.addEventListener('click', onSoloMode);
+      teamBtn.addEventListener('click', onTeamMode);
+      cleanups.push(
+        bindUiHoverAudio(soloBtn, opts.uiAudio),
+        bindUiHoverAudio(teamBtn, opts.uiAudio),
+        () => {
+          soloBtn.removeEventListener('click', onSoloMode);
+          teamBtn.removeEventListener('click', onTeamMode);
+        }
+      );
+
+      syncModeUi(currentConfig.mode);
+
+      const onOppAi = () => {
+        opts.uiAudio.playClick();
+        if (currentConfig.opponentKind !== 'ai') {
+          updateCfg({ opponentKind: 'ai' });
+          syncOpponentUi('ai');
+        }
+      };
+      const onOppDummy = () => {
+        opts.uiAudio.playClick();
+        if (currentConfig.opponentKind !== 'dummy') {
+          updateCfg({ opponentKind: 'dummy' });
+          syncOpponentUi('dummy');
+        }
+      };
+      oppAiBtn.addEventListener('click', onOppAi);
+      oppDummyBtn.addEventListener('click', onOppDummy);
+      cleanups.push(
+        bindUiHoverAudio(oppAiBtn, opts.uiAudio),
+        bindUiHoverAudio(oppDummyBtn, opts.uiAudio),
+        () => {
+          oppAiBtn.removeEventListener('click', onOppAi);
+          oppDummyBtn.removeEventListener('click', onOppDummy);
+        }
+      );
+
+      rightPanel.append(
+        charHead,
+        charDesc,
+        skillBox,
+        variantGroup,
+        optionsTitle,
+        roundsGroup,
+        oppGroup,
+        diffGroup,
+        potRow
+      );
+
+      // Footer Left: Back
+      const footerLeft = document.createElement('div');
+      footerLeft.className = `${styles.selectFooterLeft ?? ''} ${styles.overlayInteractive ?? ''}`;
+      const backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = styles.btnSecondary ?? '';
+      backBtn.dataset.testid = 'btn-back';
+      backBtn.textContent = t('select.back');
+      const onBackClick = () => {
+        opts.uiAudio.playClick();
+        opts.onBack();
+      };
+      backBtn.addEventListener('click', onBackClick);
+      cleanups.push(
+        bindUiHoverAudio(backBtn, opts.uiAudio),
+        () => backBtn.removeEventListener('click', onBackClick)
+      );
+      footerLeft.appendChild(backBtn);
+
+      // Footer Right: Enter Match
+      const footerRight = document.createElement('div');
+      footerRight.className = `${styles.selectFooterRight ?? ''} ${styles.overlayInteractive ?? ''}`;
+      const enterBtn = document.createElement('button');
+      enterBtn.type = 'button';
+      enterBtn.className = `${styles.btnPrimary ?? ''} ${styles.enterMatchBtn ?? ''}`;
+      enterBtn.dataset.testid = 'btn-enter-match';
+      enterBtn.textContent = t('select.enterMatch');
+      const onEnterClick = () => {
+        opts.uiAudio.playClick();
+        opts.onEnterMatch(currentConfig);
+      };
+      enterBtn.addEventListener('click', onEnterClick);
+      cleanups.push(
+        bindUiHoverAudio(enterBtn, opts.uiAudio),
+        () => enterBtn.removeEventListener('click', onEnterClick)
+      );
+      footerRight.appendChild(enterBtn);
+
+      root.append(header, leftPanel, centerStage, rightPanel, footerLeft, footerRight);
+      container.appendChild(root);
+    },
+    setSkillPlaying(playing: boolean): void {
+      if (!previewBtn) return;
+      previewBtn.disabled = playing;
+      previewBtn.textContent = t(playing ? 'select.previewPlaying' : 'select.previewSkill');
+    },
+    getStageElement(): HTMLElement | null {
+      return stageEl;
+    },
+    unmount(): void {
+      for (const fn of cleanups) fn();
+      cleanups.length = 0;
+      previewBtn = null;
+      stageEl = null;
+      root?.remove();
+      root = null;
+    },
+  };
+}

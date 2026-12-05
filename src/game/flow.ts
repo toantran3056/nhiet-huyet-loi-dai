@@ -1,0 +1,244 @@
+import type { CharacterVariant } from '../render/character';
+
+export type ScreenState = 'title' | 'select' | 'loading' | 'match' | 'paused' | 'result';
+
+export type CharacterId = 'thuong';
+export type OpponentKind = 'ai' | 'dummy';
+export type AiDifficulty = 'easy' | 'normal' | 'hard';
+export type MatchRoundOption = 1 | 3 | 5;
+export type MatchMode = 'solo' | 'team';
+export type TeamSizeOption = 1 | 2 | 3 | 4 | 5;
+
+export interface MatchConfig {
+  readonly characterId: CharacterId;
+  readonly playerVariant: CharacterVariant;
+  readonly rounds: MatchRoundOption;
+  readonly opponentKind: OpponentKind;
+  readonly aiDifficulty: AiDifficulty;
+  readonly opponentPotions: boolean;
+  readonly seed: number;
+  readonly mode: MatchMode;
+  readonly teamSize: TeamSizeOption;
+  readonly blueAiDifficulties: readonly AiDifficulty[];
+  readonly redAiDifficulties: readonly AiDifficulty[];
+}
+
+export interface FighterMatchStats {
+  readonly totalDamage: number;
+  readonly kepCount: number;
+  readonly maxRelease: number;
+  readonly whiffCount: number;
+  readonly hpPotionsUsed: number;
+  readonly critCount: number;
+}
+
+export interface MatchResultSummary {
+  readonly winner: number | null;
+  readonly scores: readonly [number, number];
+  readonly roundsPlayed: number;
+  readonly playerVariant: CharacterVariant;
+  readonly opponentVariant: CharacterVariant;
+  readonly opponentKind?: OpponentKind;
+  readonly aiDifficulty?: AiDifficulty;
+  readonly opponentPotions?: boolean;
+  readonly mode?: MatchMode;
+  readonly teamSize?: TeamSizeOption;
+  readonly stats: readonly [FighterMatchStats, FighterMatchStats];
+}
+
+export type FlowEvent =
+  | { readonly type: 'START_FROM_TITLE' }
+  | { readonly type: 'QUICK_START'; readonly config?: Partial<MatchConfig> }
+  | { readonly type: 'ENTER_MATCH'; readonly config?: Partial<MatchConfig> }
+  | { readonly type: 'LOAD_COMPLETE' }
+  | { readonly type: 'LOAD_ABORT' }
+  | { readonly type: 'PAUSE' }
+  | { readonly type: 'RESUME' }
+  | { readonly type: 'RESTART' }
+  | { readonly type: 'MATCH_END'; readonly result: MatchResultSummary }
+  | { readonly type: 'EXIT_TO_SELECT' }
+  | { readonly type: 'EXIT_TO_TITLE' };
+
+export const DEFAULT_MATCH_CONFIG: MatchConfig = {
+  characterId: 'thuong',
+  playerVariant: 'azure',
+  rounds: 3,
+  opponentKind: 'ai',
+  aiDifficulty: 'normal',
+  opponentPotions: false,
+  seed: 7,
+  mode: 'solo',
+  teamSize: 5,
+  blueAiDifficulties: ['normal', 'normal', 'normal', 'normal'],
+  redAiDifficulties: ['normal', 'normal', 'normal', 'normal', 'normal'],
+};
+
+export interface FlowSnapshot {
+  readonly state: ScreenState;
+  readonly config: MatchConfig;
+  readonly lastResult: MatchResultSummary | null;
+}
+
+export type FlowListener = (snapshot: FlowSnapshot, prevState: ScreenState) => void;
+
+export interface FlowMachine {
+  readonly state: ScreenState;
+  readonly config: MatchConfig;
+  readonly lastResult: MatchResultSummary | null;
+  getSnapshot(): FlowSnapshot;
+  updateConfig(partial: Partial<MatchConfig>): void;
+  dispatch(event: FlowEvent): boolean;
+  subscribe(listener: FlowListener): () => void;
+}
+
+export function getOpponentVariant(playerVariant: CharacterVariant): CharacterVariant {
+  return playerVariant === 'azure' ? 'crimson' : 'azure';
+}
+
+/** Parses `?ai=easy|normal|hard` query parameter if valid. */
+export function parseAiDifficultyParam(params: URLSearchParams): AiDifficulty | null {
+  const raw = params.get('ai');
+  if (raw === 'easy' || raw === 'normal' || raw === 'hard') return raw;
+  return null;
+}
+
+function normalizeDifficultyList(
+  incoming: readonly AiDifficulty[] | undefined,
+  fallback: readonly AiDifficulty[],
+  len: number
+): AiDifficulty[] {
+  const out: AiDifficulty[] = [];
+  for (let i = 0; i < len; i += 1) {
+    const val = incoming?.[i] ?? fallback[i] ?? 'normal';
+    out.push(val === 'easy' || val === 'hard' ? val : 'normal');
+  }
+  return out;
+}
+
+function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): MatchConfig {
+  if (!partial) return base;
+  const roundsRaw = partial.rounds ?? base.rounds;
+  const rounds: MatchRoundOption = roundsRaw === 1 || roundsRaw === 5 ? roundsRaw : 3;
+  const sizeRaw = partial.teamSize ?? base.teamSize;
+  const teamSize: TeamSizeOption =
+    sizeRaw === 1 || sizeRaw === 2 || sizeRaw === 3 || sizeRaw === 4 || sizeRaw === 5
+      ? sizeRaw
+      : 5;
+  const mode: MatchMode = partial.mode === 'team' ? 'team' : partial.mode === 'solo' ? 'solo' : base.mode;
+  return {
+    characterId: partial.characterId ?? base.characterId,
+    playerVariant: partial.playerVariant ?? base.playerVariant,
+    rounds,
+    opponentKind: partial.opponentKind ?? base.opponentKind,
+    aiDifficulty: partial.aiDifficulty ?? base.aiDifficulty,
+    opponentPotions: partial.opponentPotions ?? base.opponentPotions,
+    seed: partial.seed ?? base.seed,
+    mode,
+    teamSize,
+    blueAiDifficulties: normalizeDifficultyList(partial.blueAiDifficulties, base.blueAiDifficulties, 4),
+    redAiDifficulties: normalizeDifficultyList(partial.redAiDifficulties, base.redAiDifficulties, 5),
+  };
+}
+
+/**
+ * Pure deterministic screen flow state machine:
+ * `title -> select -> loading -> match <-> paused -> result -> (loading | select)`
+ */
+export function createFlowMachine(
+  initialState: ScreenState = 'title',
+  initialConfig: Partial<MatchConfig> = {}
+): FlowMachine {
+  let state: ScreenState = initialState;
+  let config: MatchConfig = mergeMatchConfig(DEFAULT_MATCH_CONFIG, initialConfig);
+  let lastResult: MatchResultSummary | null = null;
+  const listeners = new Set<FlowListener>();
+
+  const notify = (prevState: ScreenState): void => {
+    const snap: FlowSnapshot = { state, config, lastResult };
+    for (const fn of listeners) {
+      fn(snap, prevState);
+    }
+  };
+
+  return {
+    get state(): ScreenState {
+      return state;
+    },
+    get config(): MatchConfig {
+      return config;
+    },
+    get lastResult(): MatchResultSummary | null {
+      return lastResult;
+    },
+    getSnapshot(): FlowSnapshot {
+      return { state, config, lastResult };
+    },
+    updateConfig(partial: Partial<MatchConfig>): void {
+      config = mergeMatchConfig(config, partial);
+    },
+    dispatch(event: FlowEvent): boolean {
+      const prev = state;
+      switch (event.type) {
+        case 'START_FROM_TITLE':
+          if (state !== 'title') return false;
+          state = 'select';
+          break;
+        case 'QUICK_START':
+          if (state !== 'title' && state !== 'select') return false;
+          config = mergeMatchConfig(config, event.config);
+          lastResult = null;
+          state = 'loading';
+          break;
+        case 'ENTER_MATCH':
+          if (state !== 'select') return false;
+          config = mergeMatchConfig(config, event.config);
+          lastResult = null;
+          state = 'loading';
+          break;
+        case 'LOAD_COMPLETE':
+          if (state !== 'loading') return false;
+          state = 'match';
+          break;
+        case 'LOAD_ABORT':
+          if (state !== 'loading') return false;
+          state = 'select';
+          break;
+        case 'PAUSE':
+          if (state !== 'match') return false;
+          state = 'paused';
+          break;
+        case 'RESUME':
+          if (state !== 'paused') return false;
+          state = 'match';
+          break;
+        case 'RESTART':
+          if (state !== 'paused' && state !== 'result') return false;
+          lastResult = null;
+          state = 'loading';
+          break;
+        case 'MATCH_END':
+          if (state !== 'match' && state !== 'paused') return false;
+          lastResult = event.result;
+          state = 'result';
+          break;
+        case 'EXIT_TO_SELECT':
+          if (state !== 'paused' && state !== 'result' && state !== 'loading') return false;
+          state = 'select';
+          break;
+        case 'EXIT_TO_TITLE':
+          if (state !== 'select' && state !== 'paused' && state !== 'result') return false;
+          state = 'title';
+          break;
+      }
+
+      notify(prev);
+      return true;
+    },
+    subscribe(listener: FlowListener): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

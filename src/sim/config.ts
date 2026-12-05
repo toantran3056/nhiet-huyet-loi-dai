@@ -1,0 +1,102 @@
+import type { ArenaObstacle, SimConfig } from './types';
+
+/** Fixed simulation tick rate (Hz) defined by PLAN. */
+export const SIM_TICK_RATE = 60;
+export const SIM_TICK_MS = 1000 / SIM_TICK_RATE;
+export const MAX_FIGHTERS = 10;
+
+/**
+ * Shared prop coordinates from "Quảng Trường Tuyết Thành" arena geometry,
+ * used by both sim obstacle collision and Three.js prop placement.
+ */
+export const ARENA_PROP_POSITIONS = {
+  pine: { x: 0, z: -17.2, r: 2.2 },
+  braziers: [
+    { x: -5.3, z: -15.0, r: 1.1 },
+    { x: 5.3, z: -15.0, r: 1.1 },
+    { x: -5.3, z: 15.4, r: 1.1 },
+    { x: 5.3, z: 15.4, r: 1.1 },
+  ],
+  flagpoles: [
+    { x: -9.3, y: 0, z: -17.4, ry: 0.12, r: 0.75, insideArena: true },
+    { x: 9.3, y: 0, z: -17.4, ry: -0.12, r: 0.75, insideArena: true },
+    { x: -9.3, y: 0, z: 17.5, ry: Math.PI - 0.15, r: 0.75, insideArena: true },
+    { x: 9.3, y: 0, z: 17.5, ry: Math.PI + 0.15, r: 0.75, insideArena: true },
+    { x: -11.6, y: 0, z: -21.8, ry: 0.08, r: 0.75, insideArena: false },
+    { x: 11.6, y: 0, z: -21.8, ry: -0.08, r: 0.75, insideArena: false },
+  ],
+  lions: [
+    { x: -3.25, z: 18.0, ry: Math.PI * 0.85, r: 1.1 },
+    { x: 3.25, z: 18.0, ry: -Math.PI * 0.85, r: 1.1 },
+  ],
+} as const;
+
+/** Static circular collision obstacles inside the playable 40x40m courtyard. */
+export const ARENA_OBSTACLES: readonly ArenaObstacle[] = [
+  { x: ARENA_PROP_POSITIONS.pine.x, z: ARENA_PROP_POSITIONS.pine.z, r: ARENA_PROP_POSITIONS.pine.r },
+  ...ARENA_PROP_POSITIONS.braziers.map((b) => ({ x: b.x, z: b.z, r: b.r })),
+  ...ARENA_PROP_POSITIONS.flagpoles
+    .filter((f) => f.insideArena)
+    .map((f) => ({ x: f.x, z: f.z, r: f.r })),
+  ...ARENA_PROP_POSITIONS.lions.map((l) => ({ x: l.x, z: l.z, r: l.r })),
+];
+
+/** Default simulation configuration values. */
+export const DEFAULT_CONFIG: SimConfig = {
+  tickRate: SIM_TICK_RATE,
+  maxHp: 1000,
+  maxMp: 300,
+  moveSpeed: 7,
+  arenaHalfSize: 19.5,
+  obstacles: ARENA_OBSTACLES,
+  spawnDistance: 10,
+  hpPotionHeal: 200,
+  mpPotionRestore: 100,
+  potionCooldownTicks: 10,
+  hpPotionsPerRound: Infinity,
+  mpPotionsPerRound: 30,
+  critChance: 0.1,
+  critMultiplier: 1.75,
+  evadeChance: 0,
+  hitReactTicks: 12,
+  kepWindowTicks: 8,
+  kepBankExpireTicks: 480,
+  countdownTicks: 180,
+  roundEndWaitTicks: 120,
+  rounds: 3,
+  unlimitedMp: true,
+};
+
+/** Merge partial config overrides with defaults. */
+export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
+  if (!partial) {
+    return {
+      ...DEFAULT_CONFIG,
+      obstacles: DEFAULT_CONFIG.obstacles.map((o) => ({ ...o })),
+    };
+  }
+  return {
+    tickRate: partial.tickRate ?? DEFAULT_CONFIG.tickRate,
+    maxHp: partial.maxHp ?? DEFAULT_CONFIG.maxHp,
+    maxMp: partial.maxMp ?? DEFAULT_CONFIG.maxMp,
+    moveSpeed: partial.moveSpeed ?? DEFAULT_CONFIG.moveSpeed,
+    arenaHalfSize: partial.arenaHalfSize ?? DEFAULT_CONFIG.arenaHalfSize,
+    obstacles: (partial.obstacles ?? DEFAULT_CONFIG.obstacles).map((o) => ({ ...o })),
+    spawnDistance: partial.spawnDistance ?? DEFAULT_CONFIG.spawnDistance,
+    hpPotionHeal: partial.hpPotionHeal ?? DEFAULT_CONFIG.hpPotionHeal,
+    mpPotionRestore: partial.mpPotionRestore ?? DEFAULT_CONFIG.mpPotionRestore,
+    potionCooldownTicks: partial.potionCooldownTicks ?? DEFAULT_CONFIG.potionCooldownTicks,
+    hpPotionsPerRound: partial.hpPotionsPerRound ?? DEFAULT_CONFIG.hpPotionsPerRound,
+    mpPotionsPerRound: partial.mpPotionsPerRound ?? DEFAULT_CONFIG.mpPotionsPerRound,
+    critChance: partial.critChance ?? DEFAULT_CONFIG.critChance,
+    critMultiplier: partial.critMultiplier ?? DEFAULT_CONFIG.critMultiplier,
+    evadeChance: partial.evadeChance ?? DEFAULT_CONFIG.evadeChance,
+    hitReactTicks: partial.hitReactTicks ?? DEFAULT_CONFIG.hitReactTicks,
+    kepWindowTicks: partial.kepWindowTicks ?? DEFAULT_CONFIG.kepWindowTicks,
+    kepBankExpireTicks: partial.kepBankExpireTicks ?? DEFAULT_CONFIG.kepBankExpireTicks,
+    countdownTicks: partial.countdownTicks ?? DEFAULT_CONFIG.countdownTicks,
+    roundEndWaitTicks: partial.roundEndWaitTicks ?? DEFAULT_CONFIG.roundEndWaitTicks,
+    rounds: partial.rounds ?? DEFAULT_CONFIG.rounds,
+    unlimitedMp: partial.unlimitedMp ?? DEFAULT_CONFIG.unlimitedMp,
+  };
+}

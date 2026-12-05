@@ -1,0 +1,759 @@
+import * as THREE from 'three';
+import type { NametagHitRect } from '../render/vfx/combatOverlay';
+import type { Command, FighterState, World } from '../sim/types';
+import type { FighterPickBounds } from './presenter';
+
+export interface MatchInputOptions {
+  readonly domElement: HTMLElement;
+  readonly camera: THREE.Camera;
+  readonly playerId: number;
+  readonly getWorld: () => World;
+  readonly getFighterRenderPos: (fighterId: number) => { readonly x: number; readonly z: number };
+  readonly getFighterPickBounds?: (fighterId: number) => FighterPickBounds;
+  readonly getOpponentNametagRects?: () => readonly NametagHitRect[];
+  readonly onHoverChange?: (fighterId: number | null) => void;
+  readonly onGroundMoveMarker?: (x: number, z: number) => void;
+  readonly disabled?: boolean;
+}
+
+export interface MatchInputHandle {
+  pollTickCommands(currentTick: number): Command[];
+  refreshHover(): void;
+  getHoveredTargetId(): number | null;
+  setDisabled(disabled: boolean): void;
+  isDisabled(): boolean;
+  dispose(): void;
+}
+
+export const RIGHT_CLICK_MAX_DURATION_MS = 250;
+export const RIGHT_CLICK_MAX_MOVE_PX = 6;
+
+export type PointerGestureKind = 'click' | 'drag';
+
+export interface ClickOrDragInput {
+  readonly durationMs: number;
+  readonly maxDistancePx: number;
+  readonly maxDurationMs?: number;
+  readonly maxMovePx?: number;
+}
+
+/**
+ * Classifies a pointer press-move-release gesture as `'click'` if released within
+ * `<= maxDurationMs` (250ms) and max pointer travel `<= maxMovePx` (6px); otherwise `'drag'`.
+ */
+export function classifyClickOrDrag(input: ClickOrDragInput): PointerGestureKind {
+  const maxDurationMs = input.maxDurationMs ?? RIGHT_CLICK_MAX_DURATION_MS;
+  const maxMovePx = input.maxMovePx ?? RIGHT_CLICK_MAX_MOVE_PX;
+  if (input.durationMs <= maxDurationMs && input.maxDistancePx <= maxMovePx) {
+    return 'click';
+  }
+  return 'drag';
+}
+
+export interface RightPointerClassifier {
+  begin(x: number, y: number, timeMs: number): void;
+  move(x: number, y: number): boolean;
+  end(x: number, y: number, timeMs: number): PointerGestureKind | null;
+  cancel(): void;
+  isActive(): boolean;
+  isDrag(): boolean;
+  getMaxDistancePx(): number;
+}
+
+/**
+ * Tracks a single right-mouse-button gesture from `pointerdown` to `pointerup`,
+ * recording the maximum displacement from the press origin across all `pointermove` events.
+ */
+export function createRightPointerClassifier(
+  maxDurationMs: number = RIGHT_CLICK_MAX_DURATION_MS,
+  maxMovePx: number = RIGHT_CLICK_MAX_MOVE_PX
+): RightPointerClassifier {
+  let active = false;
+  let startX = 0;
+  let startY = 0;
+  let startTimeMs = 0;
+  let maxDistancePx = 0;
+  let exceededMove = false;
+
+  return {
+    begin(x: number, y: number, timeMs: number): void {
+      active = true;
+      startX = x;
+      startY = y;
+      startTimeMs = timeMs;
+      maxDistancePx = 0;
+      exceededMove = false;
+    },
+    move(x: number, y: number): boolean {
+      if (!active) return false;
+      const dist = Math.hypot(x - startX, y - startY);
+      if (dist > maxDistancePx) {
+        maxDistancePx = dist;
+      }
+      if (maxDistancePx > maxMovePx) {
+        exceededMove = true;
+      }
+      return exceededMove;
+    },
+    end(x: number, y: number, timeMs: number): PointerGestureKind | null {
+      if (!active) return null;
+      const dist = Math.hypot(x - startX, y - startY);
+      if (dist > maxDistancePx) {
+        maxDistancePx = dist;
+      }
+      const durationMs = Math.max(0, timeMs - startTimeMs);
+      active = false;
+      return classifyClickOrDrag({
+        durationMs,
+        maxDistancePx,
+        maxDurationMs,
+        maxMovePx,
+      });
+    },
+    cancel(): void {
+      active = false;
+      maxDistancePx = 0;
+      exceededMove = false;
+    },
+    isActive(): boolean {
+      return active;
+    },
+    isDrag(): boolean {
+      return exceededMove;
+    },
+    getMaxDistancePx(): number {
+      return maxDistancePx;
+    },
+  };
+}
+
+export const PICK_CAPSULE_RADIUS = 0.75;
+export const PICK_CAPSULE_SEGMENT_MIN_Y = 0.35;
+export const PICK_CAPSULE_SEGMENT_MAX_Y = 1.45; // + 0.75 radius = 2.20m top height
+export const PICK_SCREEN_MARGIN_PX = 16;
+export const DEFAULT_PICK_HALF_EXTENT_XZ = 0.44;
+export const DEFAULT_PICK_HEIGHT_M = 1.85;
+export const PICK_DEPTH_TIE_M = 0.5;
+export const PICK_RAY_TIE_M = 0.05;
+
+const SWORD_CURSOR_SVG =
+  "<svg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'>" +
+  "<path d='M2 2 L10 5 L18 13 L20 11 L22 13 L19.5 15.5 L25 21 L21 25 L15.5 19.5 L13 22 L11 20 L13 18 L5 10 Z' fill='%23fef08a' stroke='%231c0a04' stroke-width='1.8' stroke-linejoin='round'/>" +
+  "<path d='M3.5 3.5 L9.5 6 L16.5 13 L13 16.5 L6 9.5 Z' fill='%23f8fafc'/>" +
+  "<path d='M16.5 16.5 L23.5 23.5' stroke='%23dc2626' stroke-width='2.6' stroke-linecap='round'/>" +
+  '</svg>';
+export const HOVER_TARGET_CURSOR = `url("data:image/svg+xml,${SWORD_CURSOR_SVG}") 2 2, pointer`;
+
+const HOLD_MOVE_INTERVAL_TICKS = 6;
+const HOLD_MOVE_MIN_DELTA = 0.3;
+
+export interface ScreenRect {
+  readonly left: number;
+  readonly right: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+export interface ViewportRect {
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface PickCandidateMetrics {
+  readonly fighter: FighterState;
+  readonly depth: number;
+  readonly rayPerpDist: number;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+/**
+ * Exact ray vs vertical capsule intersection test around `(cx, cz)` from `yMin` to `yMax`,
+ * clamped at the ground plane (`y = 0`) when the ray points downward from above ground so
+ * ground clicks in front of feet never trigger underground capsule hits.
+ */
+export function rayHitsVerticalCapsule(
+  ray: THREE.Ray,
+  cx: number,
+  cz: number,
+  yMin: number,
+  yMax: number,
+  radius: number
+): boolean {
+  const ox = ray.origin.x - cx;
+  const oy = ray.origin.y;
+  const oz = ray.origin.z - cz;
+  const dx = ray.direction.x;
+  const dy = ray.direction.y;
+  const dz = ray.direction.z;
+
+  const tMax = oy > 0 && dy < -1e-5 ? -oy / dy : Infinity;
+  const rSq = radius * radius;
+
+  // u = (dx, dy, dz) unit vector, v = (0, 1, 0)
+  const b = dy;
+  const d = ox * dx + oy * dy + oz * dz;
+  const e = oy;
+  const denom = 1 - b * b;
+
+  let sUnc: number;
+  let tUnc: number;
+  if (denom > 1e-6) {
+    sUnc = (e - b * d) / denom;
+    tUnc = (b * e - d) / denom;
+  } else {
+    sUnc = oy;
+    tUnc = 0;
+  }
+
+  // Candidate 1: clamp segment coordinate s first, optimize t in [0, tMax]
+  const s1 = clamp(sUnc, yMin, yMax);
+  const t1 = clamp(-(ox * dx + (oy - s1) * dy + oz * dz), 0, tMax);
+  const dx1 = ox + dx * t1;
+  const dy1 = oy + dy * t1 - s1;
+  const dz1 = oz + dz * t1;
+  if (dx1 * dx1 + dy1 * dy1 + dz1 * dz1 <= rSq) {
+    return true;
+  }
+
+  // Candidate 2: clamp ray coordinate t first, optimize s in [yMin, yMax]
+  const t2 = clamp(tUnc, 0, tMax);
+  const s2 = clamp(oy + dy * t2, yMin, yMax);
+  const dx2 = ox + dx * t2;
+  const dy2 = oy + dy * t2 - s2;
+  const dz2 = oz + dz * t2;
+  return dx2 * dx2 + dy2 * dy2 + dz2 * dz2 <= rSq;
+}
+
+const _projCorner = new THREE.Vector3();
+
+/**
+ * Projects a 3D world-space bounding box onto viewport pixel coordinates and pads each side by `marginPx`.
+ * Returns `null` if the entire box lies behind the camera near plane.
+ */
+export function projectBoundsToScreenRect(
+  bounds: Pick<FighterPickBounds, 'minX' | 'maxX' | 'minY' | 'maxY' | 'minZ' | 'maxZ'>,
+  viewport: ViewportRect,
+  camera: THREE.Camera,
+  marginPx: number = PICK_SCREEN_MARGIN_PX
+): ScreenRect | null {
+  if (viewport.width <= 0 || viewport.height <= 0) return null;
+  camera.updateMatrixWorld();
+
+  const xs = [bounds.minX, bounds.maxX] as const;
+  const ys = [bounds.minY, bounds.maxY] as const;
+  const zs = [bounds.minZ, bounds.maxZ] as const;
+
+  let anyInFront = false;
+  let minSx = Infinity;
+  let maxSx = -Infinity;
+  let minSy = Infinity;
+  let maxSy = -Infinity;
+
+  for (let ix = 0; ix < 2; ix += 1) {
+    for (let iy = 0; iy < 2; iy += 1) {
+      for (let iz = 0; iz < 2; iz += 1) {
+        _projCorner.set(xs[ix]!, ys[iy]!, zs[iz]!).applyMatrix4(camera.matrixWorldInverse);
+        if (_projCorner.z < -0.05) {
+          anyInFront = true;
+        } else {
+          _projCorner.z = -0.05;
+        }
+        _projCorner.applyMatrix4(camera.projectionMatrix);
+        const sx = viewport.left + (_projCorner.x * 0.5 + 0.5) * viewport.width;
+        const sy = viewport.top + (-_projCorner.y * 0.5 + 0.5) * viewport.height;
+        if (sx < minSx) minSx = sx;
+        if (sx > maxSx) maxSx = sx;
+        if (sy < minSy) minSy = sy;
+        if (sy > maxSy) maxSy = sy;
+      }
+    }
+  }
+
+  if (!anyInFront) {
+    return null;
+  }
+
+  return {
+    left: minSx - marginPx,
+    right: maxSx + marginPx,
+    top: minSy - marginPx,
+    bottom: maxSy + marginPx,
+  };
+}
+
+/**
+ * Checks whether a screen pixel point lies within a projected or nametag screen rectangle.
+ */
+export function isPointInScreenRect(x: number, y: number, rect: ScreenRect): boolean {
+  return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
+
+/**
+ * Chooses the best opponent among multiple overlapping pick hits:
+ * - If depths differ by > 0.5m, picks the one closer to the camera (smaller `depth`).
+ * - At comparable depth (side-by-side), picks the one closer to the ray (`rayPerpDist`).
+ */
+export function selectBestPickCandidate(
+  candidates: readonly PickCandidateMetrics[]
+): FighterState | null {
+  if (candidates.length === 0) return null;
+  let best = candidates[0]!;
+  for (let i = 1; i < candidates.length; i += 1) {
+    const cur = candidates[i]!;
+    const depthDiff = cur.depth - best.depth;
+    if (Math.abs(depthDiff) > PICK_DEPTH_TIE_M) {
+      if (depthDiff < 0) best = cur;
+      continue;
+    }
+    const rayDiff = cur.rayPerpDist - best.rayPerpDist;
+    if (Math.abs(rayDiff) > PICK_RAY_TIE_M) {
+      if (rayDiff < 0) best = cur;
+      continue;
+    }
+    if (depthDiff < 0) {
+      best = cur;
+    }
+  }
+  return best.fighter;
+}
+
+/**
+ * Picks the next alive enemy fighter in ascending distance order (deterministic ID tie-break),
+ * cycling from the player's currently selected target for Tab-key target switching.
+ */
+export function selectNextEnemyTarget(world: World, playerId: number): FighterState | null {
+  const player = world.fighters.find((f) => f.id === playerId);
+  if (!player || player.state === 'dead') return null;
+
+  const enemies = world.fighters.filter(
+    (f) => f.id !== playerId && f.teamId !== player.teamId && f.state !== 'dead' && f.hp > 0
+  );
+  if (enemies.length === 0) return null;
+
+  enemies.sort((a, b) => {
+    const da = Math.hypot(a.x - player.x, a.z - player.z);
+    const db = Math.hypot(b.x - player.x, b.z - player.z);
+    const diff = da - db;
+    if (Math.abs(diff) > 1e-6) return diff;
+    return a.id - b.id;
+  });
+
+  if (player.targetId === null) {
+    return enemies[0]!;
+  }
+  const curIdx = enemies.findIndex((e) => e.id === player.targetId);
+  if (curIdx < 0) {
+    return enemies[0]!;
+  }
+  return enemies[(curIdx + 1) % enemies.length]!;
+}
+
+/**
+ * Translates DOM pointer and keyboard events into deterministic sim `Command`s:
+ * - Left click enemy (capsule >= 0.75m, screen bbox + 16px, or nametag) -> `target` (autoAttack = true)
+ * - Right click enemy (<= 250ms, <= 6px) -> `target` (autoAttack = false)
+ * - Right drag (> 250ms or > 6px) -> camera orbit only (never selects target)
+ * - Hover over enemy -> updates CSS sword/pointer cursor and notifies hover visual highlight
+ * - Left click ground (`y = 0`) -> `move`
+ * - Left mouse hold & drag -> `move` every 6 ticks if cursor target shifted > 0.3m
+ * - `Tab` -> cycle target to next nearest alive enemy
+ * - `F1` -> `skill phongLoi`, `1` -> HP potion (MP potion key `2` temporarily hidden)
+ * - `preventDefault` on `F1`–`F10` and `Tab` so browser shortcuts/focus don't hijack gameplay
+ */
+export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
+  const {
+    domElement,
+    camera,
+    playerId,
+    getWorld,
+    getFighterRenderPos,
+    getFighterPickBounds,
+    getOpponentNametagRects,
+    onHoverChange,
+    onGroundMoveMarker,
+  } = opts;
+  let disabled = opts.disabled ?? false;
+
+  const raycaster = new THREE.Raycaster();
+  const ndc = new THREE.Vector2();
+  const pendingCommands: Command[] = [];
+  const rightClassifier = createRightPointerClassifier();
+
+  let isLeftDragging = false;
+  let rightUsedEventTimeStamp = false;
+  let hasPointerPos = false;
+  let lastClientX = 0;
+  let lastClientY = 0;
+  let lastSentMoveX = Number.NaN;
+  let lastSentMoveZ = Number.NaN;
+  let lastMoveTick = -HOLD_MOVE_INTERVAL_TICKS;
+  let latestTickSeen = 0;
+  let hoveredTargetId: number | null = null;
+
+  const setHoveredTarget = (nextId: number | null): void => {
+    if (hoveredTargetId !== nextId) {
+      hoveredTargetId = nextId;
+      if (domElement.style) {
+        domElement.style.cursor = nextId !== null ? HOVER_TARGET_CURSOR : '';
+      }
+      if (domElement.dataset) {
+        if (nextId !== null) {
+          domElement.dataset.hoveredTargetId = String(nextId);
+        } else {
+          delete domElement.dataset.hoveredTargetId;
+        }
+      }
+      onHoverChange?.(nextId);
+    }
+  };
+
+  const resolvePickBounds = (fighterId: number): FighterPickBounds => {
+    if (getFighterPickBounds) {
+      return getFighterPickBounds(fighterId);
+    }
+    const p = getFighterRenderPos(fighterId);
+    return {
+      x: p.x,
+      z: p.z,
+      yOffset: 0,
+      minX: p.x - DEFAULT_PICK_HALF_EXTENT_XZ,
+      maxX: p.x + DEFAULT_PICK_HALF_EXTENT_XZ,
+      minY: 0,
+      maxY: DEFAULT_PICK_HEIGHT_M,
+      minZ: p.z - DEFAULT_PICK_HALF_EXTENT_XZ,
+      maxZ: p.z + DEFAULT_PICK_HALF_EXTENT_XZ,
+    };
+  };
+
+  const updateRayFromClient = (
+    clientX: number,
+    clientY: number
+  ): { ray: THREE.Ray; viewport: ViewportRect } | null => {
+    const rect = domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    camera.updateMatrixWorld();
+    ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(ndc, camera);
+    return {
+      ray: raycaster.ray,
+      viewport: { left: rect.left, top: rect.top, width: rect.width, height: rect.height },
+    };
+  };
+
+  const pickOpponentAt = (clientX: number, clientY: number): FighterState | null => {
+    const rayInfo = updateRayFromClient(clientX, clientY);
+    if (!rayInfo) return null;
+    const { ray, viewport } = rayInfo;
+
+    const world = getWorld();
+    const localPlayer = world.fighters.find((f) => f.id === playerId);
+    if (localPlayer && localPlayer.state === 'dead') return null;
+    const localTeamId = localPlayer?.teamId ?? 0;
+    const nametagRects = getOpponentNametagRects ? getOpponentNametagRects() : [];
+    const candidates: PickCandidateMetrics[] = [];
+
+    for (const f of world.fighters) {
+      if (f.id === playerId || f.teamId === localTeamId || f.state === 'dead' || f.hp <= 0) {
+        continue;
+      }
+
+      const bounds = resolvePickBounds(f.id);
+      const yMin = bounds.yOffset + PICK_CAPSULE_SEGMENT_MIN_Y;
+      const yMax = bounds.yOffset + PICK_CAPSULE_SEGMENT_MAX_Y;
+
+      const capsuleHit = rayHitsVerticalCapsule(
+        ray,
+        bounds.x,
+        bounds.z,
+        yMin,
+        yMax,
+        PICK_CAPSULE_RADIUS
+      );
+
+      let screenHit = false;
+      if (!capsuleHit) {
+        const screenRect = projectBoundsToScreenRect(bounds, viewport, camera, PICK_SCREEN_MARGIN_PX);
+        if (screenRect && isPointInScreenRect(clientX, clientY, screenRect)) {
+          screenHit = true;
+        }
+      }
+
+      let nametagHit = false;
+      if (!capsuleHit && !screenHit) {
+        for (const nr of nametagRects) {
+          if (nr.fighterId === f.id && isPointInScreenRect(clientX, clientY, nr)) {
+            nametagHit = true;
+            break;
+          }
+        }
+      }
+
+      if (!capsuleHit && !screenHit && !nametagHit) {
+        continue;
+      }
+
+      const centerY = (bounds.minY + bounds.maxY) * 0.5;
+      const toX = bounds.x - ray.origin.x;
+      const toY = centerY - ray.origin.y;
+      const toZ = bounds.z - ray.origin.z;
+      const tProj = Math.max(
+        0,
+        toX * ray.direction.x + toY * ray.direction.y + toZ * ray.direction.z
+      );
+      const depth = Math.hypot(toX, toY, toZ);
+      const closestX = ray.origin.x + ray.direction.x * tProj;
+      const closestY = ray.origin.y + ray.direction.y * tProj;
+      const closestZ = ray.origin.z + ray.direction.z * tProj;
+      const dySeg = Math.max(bounds.minY - closestY, 0, closestY - bounds.maxY);
+      const rayPerpDist = Math.hypot(closestX - bounds.x, dySeg, closestZ - bounds.z);
+
+      candidates.push({ fighter: f, depth, rayPerpDist });
+    }
+
+    return selectBestPickCandidate(candidates);
+  };
+
+  const refreshHoverInternal = (): void => {
+    if (disabled || !hasPointerPos || isLeftDragging || rightClassifier.isDrag()) {
+      setHoveredTarget(null);
+      return;
+    }
+    const hit = pickOpponentAt(lastClientX, lastClientY);
+    setHoveredTarget(hit ? hit.id : null);
+  };
+
+  const raycastGround = (ray: THREE.Ray): { x: number; z: number } | null => {
+    const dy = ray.direction.y;
+    if (Math.abs(dy) < 1e-5) return null;
+    const t = -ray.origin.y / dy;
+    if (t <= 0) return null;
+    return {
+      x: ray.origin.x + ray.direction.x * t,
+      z: ray.origin.z + ray.direction.z * t,
+    };
+  };
+
+  const onPointerDown = (e: PointerEvent): void => {
+    if (disabled || e.target !== domElement) return;
+    hasPointerPos = true;
+    lastClientX = e.clientX;
+    lastClientY = e.clientY;
+
+    if (e.button === 2) {
+      rightUsedEventTimeStamp = typeof e.timeStamp === 'number' && Number.isFinite(e.timeStamp);
+      const ts = rightUsedEventTimeStamp ? e.timeStamp : performance.now();
+      rightClassifier.begin(e.clientX, e.clientY, ts);
+      return;
+    }
+
+    if (e.button !== 0) return;
+
+    const hitOpponent = pickOpponentAt(e.clientX, e.clientY);
+    if (hitOpponent) {
+      setHoveredTarget(hitOpponent.id);
+      pendingCommands.push({
+        actor: playerId,
+        type: 'target',
+        targetId: hitOpponent.id,
+        autoAttack: true,
+      });
+      isLeftDragging = false;
+      return;
+    }
+
+    const world = getWorld();
+    const localPlayer = world.fighters.find((f) => f.id === playerId);
+    if (localPlayer && localPlayer.state === 'dead') {
+      return;
+    }
+
+    const rayInfo = updateRayFromClient(e.clientX, e.clientY);
+    if (!rayInfo) return;
+    const groundHit = raycastGround(rayInfo.ray);
+    if (groundHit) {
+      pendingCommands.push({
+        actor: playerId,
+        type: 'move',
+        x: groundHit.x,
+        z: groundHit.z,
+      });
+      lastSentMoveX = groundHit.x;
+      lastSentMoveZ = groundHit.z;
+      lastMoveTick = latestTickSeen;
+      isLeftDragging = true;
+      setHoveredTarget(null);
+      onGroundMoveMarker?.(groundHit.x, groundHit.z);
+    }
+  };
+
+  const onPointerMove = (e: PointerEvent): void => {
+    if (disabled) return;
+    if (e.target === domElement) {
+      hasPointerPos = true;
+    }
+    lastClientX = e.clientX;
+    lastClientY = e.clientY;
+    if (rightClassifier.isActive()) {
+      if (typeof e.buttons === 'number' && (e.buttons & 2) === 0) {
+        rightClassifier.cancel();
+      } else {
+        rightClassifier.move(e.clientX, e.clientY);
+      }
+    }
+    if (isLeftDragging && typeof e.buttons === 'number' && (e.buttons & 1) === 0) {
+      isLeftDragging = false;
+    }
+    if (e.target !== domElement) {
+      setHoveredTarget(null);
+      return;
+    }
+    refreshHoverInternal();
+  };
+
+  const onPointerLeave = (): void => {
+    hasPointerPos = false;
+    setHoveredTarget(null);
+  };
+
+  const onPointerUp = (e: PointerEvent): void => {
+    if (e.button === 0) {
+      isLeftDragging = false;
+      if (hasPointerPos && e.target === domElement) {
+        refreshHoverInternal();
+      }
+      return;
+    }
+    if (e.button === 2) {
+      if (e.type === 'pointercancel') {
+        rightClassifier.cancel();
+        refreshHoverInternal();
+        return;
+      }
+      const ts =
+        rightUsedEventTimeStamp && typeof e.timeStamp === 'number' && Number.isFinite(e.timeStamp)
+          ? e.timeStamp
+          : performance.now();
+      const gesture = rightClassifier.end(e.clientX, e.clientY, ts);
+      if (!disabled && gesture === 'click') {
+        const hitOpponent = pickOpponentAt(e.clientX, e.clientY);
+        if (hitOpponent) {
+          setHoveredTarget(hitOpponent.id);
+          pendingCommands.push({
+            actor: playerId,
+            type: 'target',
+            targetId: hitOpponent.id,
+            autoAttack: false,
+          });
+        }
+      }
+      if (hasPointerPos && e.target === domElement) {
+        refreshHoverInternal();
+      }
+    }
+  };
+
+  const onWindowBlur = (): void => {
+    isLeftDragging = false;
+    hasPointerPos = false;
+    rightClassifier.cancel();
+    setHoveredTarget(null);
+  };
+
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (/^F([1-9]|10)$/.test(e.key) || e.key === 'Tab') {
+      e.preventDefault();
+    }
+    if (disabled || e.repeat) return;
+
+    if (e.key === 'Tab') {
+      const nextTarget = selectNextEnemyTarget(getWorld(), playerId);
+      if (nextTarget) {
+        pendingCommands.push({
+          actor: playerId,
+          type: 'target',
+          targetId: nextTarget.id,
+          autoAttack: false,
+        });
+      }
+    } else if (e.key === 'F1') {
+      pendingCommands.push({ actor: playerId, type: 'skill', skillId: 'phongLoi' });
+    } else if (e.key === '1' || e.code === 'Digit1' || e.code === 'Numpad1') {
+      pendingCommands.push({ actor: playerId, type: 'potion', kind: 'hp' });
+    }
+  };
+
+  domElement.addEventListener('pointerdown', onPointerDown);
+  domElement.addEventListener('pointerleave', onPointerLeave);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
+  window.addEventListener('blur', onWindowBlur);
+  window.addEventListener('keydown', onKeyDown);
+
+  return {
+    pollTickCommands(currentTick: number): Command[] {
+      latestTickSeen = currentTick;
+      const out = pendingCommands.splice(0, pendingCommands.length);
+
+      if (!disabled && isLeftDragging && currentTick - lastMoveTick >= HOLD_MOVE_INTERVAL_TICKS) {
+        const rayInfo = updateRayFromClient(lastClientX, lastClientY);
+        if (rayInfo) {
+          const groundHit = raycastGround(rayInfo.ray);
+          if (groundHit) {
+            const delta = Number.isNaN(lastSentMoveX)
+              ? Infinity
+              : Math.hypot(groundHit.x - lastSentMoveX, groundHit.z - lastSentMoveZ);
+            if (delta > HOLD_MOVE_MIN_DELTA) {
+              out.push({
+                actor: playerId,
+                type: 'move',
+                x: groundHit.x,
+                z: groundHit.z,
+              });
+              lastSentMoveX = groundHit.x;
+              lastSentMoveZ = groundHit.z;
+              lastMoveTick = currentTick;
+              onGroundMoveMarker?.(groundHit.x, groundHit.z);
+            }
+          }
+        }
+      }
+
+      return out;
+    },
+    refreshHover(): void {
+      refreshHoverInternal();
+    },
+    getHoveredTargetId(): number | null {
+      return hoveredTargetId;
+    },
+    setDisabled(nextDisabled: boolean): void {
+      disabled = nextDisabled;
+      if (disabled) {
+        isLeftDragging = false;
+        rightClassifier.cancel();
+        pendingCommands.length = 0;
+        setHoveredTarget(null);
+      }
+    },
+    isDisabled(): boolean {
+      return disabled;
+    },
+    dispose(): void {
+      setHoveredTarget(null);
+      domElement.removeEventListener('pointerdown', onPointerDown);
+      domElement.removeEventListener('pointerleave', onPointerLeave);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('blur', onWindowBlur);
+      window.removeEventListener('keydown', onKeyDown);
+    },
+  };
+}

@@ -1,0 +1,62 @@
+import './styles/tokens.css';
+import { t } from '../i18n';
+
+export {
+  createAudioCornerPill,
+  type AudioCornerPillHandle,
+  type AudioCornerPillOptions,
+  type UiScreenHandle,
+} from './AudioCornerPill';
+export {
+  attachGlobalContextMenuGuard,
+  type GlobalContextMenuGuardHandle,
+} from './contextMenuGuard';
+export { createCountdownOverlay, type CountdownOverlayHandle } from './CountdownOverlay';
+export { createLoadingScreen, type LoadingScreenHandle } from './LoadingScreen';
+export { createMatchHud, type MatchHudHandle, type MatchHudOptions } from './MatchHud';
+export { createPauseMenu, type PauseMenuHandle, type PauseMenuOptions } from './PauseMenu';
+export { createResultScreen, type ResultScreenHandle, type ResultScreenOptions } from './ResultScreen';
+export { createSelectScreen, type SelectScreenHandle, type SelectScreenOptions } from './SelectScreen';
+export {
+  createTeamLobbyPanel,
+  type TeamLobbyPanelHandle,
+  type TeamLobbyPanelOptions,
+} from './TeamLobbyPanel';
+export { createSettingsModal, type SettingsModalHandle, type SettingsModalOptions } from './SettingsModal';
+export { createTitleScreen, type TitleScreenHandle, type TitleScreenOptions } from './TitleScreen';
+export { bindUiHoverAudio, createUiAudioController, type UiAudioController } from './uiAudio';
+
+export interface DebugOverlayHandle {
+  setFps(fps: number): void;
+  dispose(): void;
+}
+
+export function createDebugOverlay(container: HTMLElement): DebugOverlayHandle {
+  const el = document.createElement('div');
+  el.dataset.testid = 'debug-overlay';
+  Object.assign(el.style, {
+    position: 'fixed',
+    top: '8px',
+    left: '8px',
+    padding: '4px 8px',
+    backgroundColor: 'rgba(15, 23, 42, 0.75)',
+    color: '#f8fafc',
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace',
+    fontSize: '12px',
+    lineHeight: '1.4',
+    borderRadius: '4px',
+    pointerEvents: 'none',
+    zIndex: '1000',
+  });
+  el.textContent = t('debug.fps', { fps: 0 });
+  container.appendChild(el);
+
+  return {
+    setFps(fps: number): void {
+      el.textContent = t('debug.fps', { fps });
+    },
+    dispose(): void {
+      el.remove();
+    },
+  };
+}

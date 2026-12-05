@@ -1,0 +1,273 @@
+import * as THREE from 'three';
+import {
+  BlendFunction,
+  BloomEffect,
+  BrightnessContrastEffect,
+  Effect,
+  EffectComposer,
+  EffectPass,
+  HueSaturationEffect,
+  NormalPass,
+  RenderPass,
+  SMAAEffect,
+  SMAAPreset,
+  SSAOEffect,
+  ToneMappingEffect,
+  ToneMappingMode,
+  VignetteEffect,
+} from 'postprocessing';
+import { PALETTE } from './palette';
+
+export type RenderQuality = 'high' | 'medium';
+
+class SolidNormalPass extends NormalPass {
+  private readonly targetCamera: THREE.Camera;
+
+  constructor(scene: THREE.Scene, camera: THREE.Camera) {
+    super(scene, camera, { resolutionScale: 1.0 });
+    this.targetCamera = camera;
+  }
+
+  override render(
+    renderer: THREE.WebGLRenderer,
+    inputBuffer: THREE.WebGLRenderTarget | null,
+    outputBuffer: THREE.WebGLRenderTarget | null,
+    deltaTime?: number,
+    stencilTest?: boolean
+  ): void {
+    // Only capture layer 0 (solid geometry) for crisp SSAO normals
+    this.targetCamera.layers.disable(2);
+    try {
+      super.render(renderer, inputBuffer, outputBuffer, deltaTime, stencilTest);
+    } finally {
+      this.targetCamera.layers.enable(2);
+    }
+  }
+}
+
+export interface LightingAndPostHandle {
+  sunDirection: THREE.Vector3;
+  setQuality(quality: RenderQuality): void;
+  getQuality(): RenderQuality;
+  getShadowMapSize(): number;
+  isSsaoEnabled(): boolean;
+  render(deltaSeconds?: number): void;
+  setSize(width: number, height: number): void;
+  dispose(): void;
+}
+
+class WarmColorGradeEffect extends Effect {
+  constructor() {
+    super(
+      'WarmColorGradeEffect',
+      /* glsl */ `
+void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor) {
+  // Clean warm sunlit tint without washing out dark shadows
+  vec3 c = max(inputColor.rgb, vec3(0.0));
+  vec3 warmTint = vec3(1.022, 1.004, 0.972);
+  outputColor = vec4(c * warmTint, inputColor.a);
+}`,
+      {
+        blendFunction: BlendFunction.SRC,
+      }
+    );
+  }
+}
+
+/**
+ * Sets up crisp winter daytime lighting (Hemisphere + 4096/2048 PCFSoft Directional shadow + cool fill),
+ * far atmospheric fog (>= 70m), and full-resolution `postprocessing` pipeline:
+ * NormalPass + full-res SSAO (toggleable via quality), selective HDR Bloom, Neutral tone mapping,
+ * contrast/saturation, subtle vignette, and SMAA High.
+ */
+export function setupLightingAndPost(
+  renderer: THREE.WebGLRenderer,
+  scene: THREE.Scene,
+  camera: THREE.Camera,
+  initialQuality: RenderQuality = 'high'
+): LightingAndPostHandle {
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.info.autoReset = false;
+
+  // Enable layer 0 (solid shaded geometry) + layer 2 (outlines, flames, sparks, snow, sky)
+  camera.layers.enable(0);
+  camera.layers.enable(2);
+
+  // Far horizon mist: courtyard, walls, and Main Hall remain crisp & fog-free
+  scene.fog = new THREE.Fog(PALETTE.fog, 75, 165);
+
+  const hemiLight = new THREE.HemisphereLight(0xd9ecff, 0x8e847b, 0.82);
+  scene.add(hemiLight);
+
+  let currentQuality: RenderQuality = initialQuality;
+  const initialShadowSize = initialQuality === 'high' ? 4096 : 2048;
+
+  const sunPos = new THREE.Vector3(16, 26, 18);
+  const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.72);
+  sunLight.position.copy(sunPos);
+  sunLight.castShadow = true;
+  sunLight.shadow.mapSize.set(initialShadowSize, initialShadowSize);
+  // Tightly constrain shadow frustum to courtyard, gate & Main Hall
+  sunLight.shadow.camera.left = -26;
+  sunLight.shadow.camera.right = 26;
+  sunLight.shadow.camera.top = 30;
+  sunLight.shadow.camera.bottom = -26;
+  sunLight.shadow.camera.near = 6;
+  sunLight.shadow.camera.far = 76;
+  sunLight.shadow.bias = -0.00025;
+  sunLight.shadow.normalBias = 0.020;
+  sunLight.shadow.radius = 1.35;
+  scene.add(sunLight);
+
+  // Soft cool-blue fill light from opposite direction for sculptural readability
+  const fillLight = new THREE.DirectionalLight(0xc4deff, 0.28);
+  fillLight.position.set(-14, 14, -16);
+  scene.add(fillLight);
+
+  const composer = new EffectComposer(renderer, {
+    frameBufferType: THREE.HalfFloatType,
+  });
+
+  const renderPass = new RenderPass(scene, camera);
+
+  // Full-resolution NormalPass restricted to layer 0 (excludes outlines, flames, sparks, snow, sky)
+  const normalPass = new SolidNormalPass(scene, camera);
+  normalPass.enabled = initialQuality === 'high';
+
+  const createGradePass = (withSsao: boolean): EffectPass => {
+    const bloomEffect = new BloomEffect({
+      mipmapBlur: true,
+      luminanceThreshold: 1.40,
+      luminanceSmoothing: 0.14,
+      intensity: 0.56,
+      radius: 0.46,
+      levels: 4,
+    });
+
+    const warmGradeEffect = new WarmColorGradeEffect();
+    const toneMappingEffect = new ToneMappingEffect({
+      mode: ToneMappingMode.NEUTRAL,
+    });
+    const brightnessContrastEffect = new BrightnessContrastEffect({
+      brightness: 0.0,
+      contrast: 0.07,
+    });
+    const hueSaturationEffect = new HueSaturationEffect({
+      saturation: 0.15,
+    });
+    const vignetteEffect = new VignetteEffect({
+      offset: 0.46,
+      darkness: 0.16,
+    });
+
+    if (withSsao) {
+      const ssaoEffect = new SSAOEffect(camera, normalPass.texture, {
+        blendFunction: BlendFunction.MULTIPLY,
+        samples: 11,
+        rings: 7,
+        radius: 0.042,
+        minRadiusScale: 0.25,
+        intensity: 0.58,
+        bias: 0.032,
+        fade: 0.02,
+        luminanceInfluence: 0.45,
+        worldDistanceThreshold: 72,
+        worldDistanceFalloff: 20,
+        worldProximityThreshold: 0.45,
+        worldProximityFalloff: 0.25,
+        depthAwareUpsampling: true,
+        resolutionScale: 1.0,
+        color: new THREE.Color(0x4b5568),
+      });
+      return new EffectPass(
+        camera,
+        ssaoEffect,
+        bloomEffect,
+        warmGradeEffect,
+        toneMappingEffect,
+        brightnessContrastEffect,
+        hueSaturationEffect,
+        vignetteEffect
+      );
+    }
+
+    return new EffectPass(
+      camera,
+      bloomEffect,
+      warmGradeEffect,
+      toneMappingEffect,
+      brightnessContrastEffect,
+      hueSaturationEffect,
+      vignetteEffect
+    );
+  };
+
+  let gradePass = createGradePass(initialQuality === 'high');
+
+  const smaaEffect = new SMAAEffect({
+    preset: SMAAPreset.HIGH,
+  });
+  const smaaPass = new EffectPass(camera, smaaEffect);
+
+  composer.addPass(renderPass);
+  composer.addPass(normalPass);
+  composer.addPass(gradePass);
+  composer.addPass(smaaPass);
+
+  const initialSize = renderer.getSize(new THREE.Vector2());
+  composer.setSize(initialSize.x, initialSize.y);
+
+  return {
+    sunDirection: sunPos.clone().normalize(),
+    setQuality(quality: RenderQuality): void {
+      if (quality === currentQuality) return;
+      currentQuality = quality;
+      const isHigh = quality === 'high';
+      const targetShadowSize = isHigh ? 4096 : 2048;
+
+      if (sunLight.shadow.mapSize.x !== targetShadowSize) {
+        sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
+        if (sunLight.shadow.map) {
+          sunLight.shadow.map.dispose();
+          sunLight.shadow.map = null;
+        }
+        sunLight.shadow.needsUpdate = true;
+      }
+
+      normalPass.enabled = isHigh;
+      composer.removePass(gradePass);
+      gradePass.dispose();
+      gradePass = createGradePass(isHigh);
+      composer.addPass(gradePass, 2);
+
+      const curSize = renderer.getSize(new THREE.Vector2());
+      composer.setSize(curSize.x, curSize.y);
+    },
+    getQuality(): RenderQuality {
+      return currentQuality;
+    },
+    getShadowMapSize(): number {
+      return sunLight.shadow.mapSize.x;
+    },
+    isSsaoEnabled(): boolean {
+      return normalPass.enabled;
+    },
+    render(deltaSeconds?: number): void {
+      renderer.info.reset();
+      composer.render(deltaSeconds);
+    },
+    setSize(width: number, height: number): void {
+      composer.setSize(width, height);
+    },
+    dispose(): void {
+      composer.dispose();
+      renderPass.dispose();
+      normalPass.dispose();
+      gradePass.dispose();
+      smaaPass.dispose();
+    },
+  };
+}

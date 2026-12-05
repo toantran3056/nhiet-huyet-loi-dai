@@ -1,0 +1,107 @@
+{
+  "clips": [
+    {
+      "name": "back_flip",
+      "sourceFile": "back_flip.fbx",
+      "file": "back_flip.json",
+      "duration": 4.1,
+      "fps": 30,
+      "frameCount": 124,
+      "mappedBones": 11
+    },
+    {
+      "name": "dash_stab",
+      "sourceFile": "dash_stab.fbx",
+      "file": "dash_stab.json",
+      "duration": 2.0667,
+      "fps": 30,
+      "frameCount": 63,
+      "mappedBones": 11
+    },
+    {
+      "name": "normal",
+      "sourceFile": "hit.fbx",
+      "file": "normal.json",
+      "duration": 1,
+      "fps": 60,
+      "frameCount": 61,
+      "mappedBones": 19,
+      "tickCount": 60,
+      "commitTick": 24
+    },
+    {
+      "name": "idle",
+      "sourceFile": "idle.fbx",
+      "file": "idle.json",
+      "duration": 2,
+      "fps": 30,
+      "frameCount": 61,
+      "mappedBones": 19
+    },
+    {
+      "name": "jump_attack",
+      "sourceFile": "jump_attack.fbx",
+      "file": "jump_attack.json",
+      "duration": 3.8,
+      "fps": 30,
+      "frameCount": 115,
+      "mappedBones": 11
+    },
+    {
+      "name": "low_sweep",
+      "sourceFile": "low_sweep.fbx",
+      "file": "low_sweep.json",
+      "duration": 2.3333,
+      "fps": 30,
+      "frameCount": 71,
+      "mappedBones": 11
+    },
+    {
+      "name": "run",
+      "sourceFile": "run.fbx",
+      "file": "run.json",
+      "duration": 0.55,
+      "fps": 60,
+      "frameCount": 34,
+      "mappedBones": 19,
+      "tickCount": 33,
+      "estimatedFootSlipMps": 2.502
+    },
+    {
+      "name": "spin_slash",
+      "sourceFile": "spin_slash.fbx",
+      "file": "spin_slash.json",
+      "duration": 1.1333,
+      "fps": 30,
+      "frameCount": 35,
+      "mappedBones": 11
+    },
+    {
+      "name": "stance_charge",
+      "sourceFile": "stance_charge.fbx",
+      "file": "stance_charge.json",
+      "duration": 5.4333,
+      "fps": 30,
+      "frameCount": 164,
+      "mappedBones": 11
+    },
+    {
+      "name": "victory",
+      "sourceFile": "victory.fbx",
+      "file": "victory.json",
+      "duration": 3.6667,
+      "fps": 30,
+      "frameCount": 111,
+      "mappedBones": 19
+    },
+    {
+      "name": "walk",
+      "sourceFile": "walk.fbx",
+      "file": "walk.json",
+      "duration": 1.3667,
+      "fps": 30,
+      "frameCount": 42,
+      "mappedBones": 19
+    }
+  ]
+}

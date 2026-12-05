@@ -1,0 +1,16 @@
+<!doctype html><html><body style="margin:0;background:#cfd8e3"><script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+const q=new URLSearchParams(location.search);
+const r=new THREE.WebGLRenderer({antialias:true});r.setSize(innerWidth,innerHeight);r.setPixelRatio(Math.min(devicePixelRatio,2));document.body.appendChild(r.domElement);
+r.toneMapping=THREE.NeutralToneMapping;
+const s=new THREE.Scene();s.background=new THREE.Color(0xcfd8e3);
+s.environment=new THREE.PMREMGenerator(r).fromScene(new RoomEnvironment(),0.04).texture;
+s.add(new THREE.HemisphereLight(0xffffff,0x8899aa,1.2));const d=new THREE.DirectionalLight(0xffffff,2);d.position.set(2,4,3);s.add(d);
+const c=new THREE.PerspectiveCamera(30,innerWidth/innerHeight,0.01,100);
+const yaw=+(q.get('yaw')||0)*Math.PI/180, dist=+(q.get('dist')||3.2), ty=+(q.get('y')||0.56);
+c.position.set(Math.sin(yaw)*dist,ty+0.15,Math.cos(yaw)*dist);c.lookAt(0,ty,0);
+new GLTFLoader().load(q.get('f'),g=>{s.add(g.scene);window.__ready=true;r.render(s,c);},undefined,e=>{document.body.textContent='ERR '+e});
+(function loop(){requestAnimationFrame(loop);r.render(s,c)})();
+</script></body></html>

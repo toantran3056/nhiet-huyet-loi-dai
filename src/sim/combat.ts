@@ -1,0 +1,751 @@
+import {
+  clampToArena,
+  distanceBetween,
+  facingToward,
+  findFighter,
+  findNearestEnemy,
+  stepTowards,
+} from './entity';
+import { nextRandom } from './rng';
+import { getSkill } from './skills';
+import type { FighterState, PendingHit, SimEvent, SkillDef, World } from './types';
+
+const RANGE_EPSILON = 1e-9;
+
+/** Decrement active cooldowns and visual hit-reaction timers by 1 tick. */
+export function tickFighterTimers(fighter: FighterState): void {
+  for (const key of Object.keys(fighter.cooldowns)) {
+    const val = fighter.cooldowns[key];
+    if (val === undefined || val <= 1) {
+      delete fighter.cooldowns[key];
+    } else {
+      fighter.cooldowns[key] = val - 1;
+    }
+  }
+  if (fighter.hpPotionCd > 0) {
+    fighter.hpPotionCd -= 1;
+  }
+  if (fighter.mpPotionCd > 0) {
+    fighter.mpPotionCd -= 1;
+  }
+  if (fighter.hitReactTicks > 0) {
+    fighter.hitReactTicks -= 1;
+  }
+}
+
+/** Expire any fighter's kẹp bank when elapsed ticks since last kẹp exceed kepBankExpireTicks. */
+export function tickKepBanks(world: World, events: SimEvent[]): void {
+  for (const fighter of world.fighters) {
+    if (
+      fighter.kepBank !== null &&
+      world.tick - fighter.kepBank.lastKepTick > world.config.kepBankExpireTicks
+    ) {
+      const oldTargetId = fighter.kepBank.targetId;
+      fighter.kepBank = null;
+      events.push({
+        type: 'kepLost',
+        tick: world.tick,
+        actor: fighter.id,
+        targetId: oldTargetId,
+        reason: 'expire',
+      });
+    }
+  }
+}
+
+function clearKepBanksOnDeath(world: World, deadFighterId: number, events: SimEvent[]): void {
+  for (const fighter of world.fighters) {
+    if (fighter.kepBank === null) continue;
+    if (fighter.id === deadFighterId || fighter.kepBank.targetId === deadFighterId) {
+      const bankTargetId = fighter.kepBank.targetId;
+      fighter.kepBank = null;
+      events.push({
+        type: 'kepLost',
+        tick: world.tick,
+        actor: fighter.id,
+        targetId: bankTargetId,
+        reason: 'death',
+      });
+    }
+  }
+}
+
+/** Return remaining cooldown ticks for a skill. */
+export function getSkillCooldown(fighter: FighterState, skillId: string): number {
+  return fighter.cooldowns[skillId] ?? 0;
+}
+
+/** Resolve current alive enemy target, auto-acquiring nearest alive enemy when unset. */
+export function resolveTarget(world: World, fighter: FighterState): FighterState | null {
+  if (fighter.targetId !== null) {
+    const target = findFighter(world, fighter.targetId);
+    if (
+      target &&
+      target.id !== fighter.id &&
+      target.teamId !== fighter.teamId &&
+      target.state !== 'dead'
+    ) {
+      return target;
+    }
+    fighter.targetId = null;
+  }
+  const opponent = findNearestEnemy(world, fighter);
+  if (opponent) {
+    fighter.targetId = opponent.id;
+    return opponent;
+  }
+  return null;
+}
+
+/** Check whether target is within skill range (with floating-point tolerance). */
+export function isInRange(
+  attacker: FighterState,
+  target: FighterState,
+  range: number,
+): boolean {
+  return distanceBetween(attacker, target) <= range + RANGE_EPSILON;
+}
+
+/** Schedule all hits of a committed cast onto world.pendingHits; release multiplies each hit by (count + 1). */
+export function triggerCommit(
+  world: World,
+  fighter: FighterState,
+  skill: SkillDef,
+  events: SimEvent[],
+): void {
+  if (!fighter.cast) return;
+  fighter.cast.committed = true;
+  fighter.state = 'recovery';
+
+  const targetId = fighter.cast.targetId;
+  events.push({
+    type: 'commit',
+    tick: world.tick,
+    actor: fighter.id,
+    targetId,
+    skillId: skill.id,
+  });
+
+  const target = findFighter(world, targetId);
+  if (!target || target.state === 'dead') {
+    return;
+  }
+
+  let multiplier = 1;
+  if (skill.canKep && fighter.kepBank !== null) {
+    const bank = fighter.kepBank;
+    fighter.kepBank = null;
+    if (bank.targetId === targetId) {
+      multiplier = bank.count + 1;
+      events.push({
+        type: 'kepRelease',
+        tick: world.tick,
+        actor: fighter.id,
+        targetId,
+        count: bank.count,
+        multiplier,
+      });
+    } else {
+      events.push({
+        type: 'kepLost',
+        tick: world.tick,
+        actor: fighter.id,
+        targetId: bank.targetId,
+        reason: 'wrongTarget',
+      });
+    }
+  }
+
+  const critChance = fighter.critChance ?? world.config.critChance;
+
+  for (let hitIndex = 0; hitIndex < skill.hits.length; hitIndex += 1) {
+    const hitDef = skill.hits[hitIndex];
+    if (!hitDef) continue;
+
+    world.pendingHits.push({
+      id: world.nextHitId,
+      attackerId: fighter.id,
+      targetId,
+      skillId: skill.id,
+      hitIndex,
+      triggerTick: world.tick + (hitDef.tick - skill.commitTick),
+      baseDamage: hitDef.damage,
+      multiplier,
+      critChance,
+    });
+    world.nextHitId += 1;
+  }
+}
+
+/** Begin casting a skill, deducting MP and starting cooldown immediately. */
+export function startCast(
+  world: World,
+  fighter: FighterState,
+  target: FighterState,
+  skill: SkillDef,
+  events: SimEvent[],
+): void {
+  if (!world.config.unlimitedMp) {
+    fighter.mp -= skill.mpCost;
+  }
+  if (skill.cooldown > 0) {
+    fighter.cooldowns[skill.id] = skill.cooldown;
+  }
+  fighter.facing = facingToward(fighter.x, fighter.z, target.x, target.z, fighter.facing);
+  fighter.moveTarget = null;
+  fighter.rememberedMove = null;
+  fighter.chaseSkillId = null;
+  fighter.state = skill.commitTick === 0 ? 'recovery' : 'startup';
+  fighter.cast = {
+    skillId: skill.id,
+    targetId: target.id,
+    tick: 0,
+    committed: false,
+  };
+
+  events.push({
+    type: 'castStart',
+    tick: world.tick,
+    actor: fighter.id,
+    targetId: target.id,
+    skillId: skill.id,
+  });
+
+  if (skill.commitTick === 0) {
+    triggerCommit(world, fighter, skill, events);
+  }
+}
+
+/** Advance an active cast by 1 tick, committing at commitTick and ending at duration. */
+export function advanceCast(
+  world: World,
+  fighter: FighterState,
+  events: SimEvent[],
+): void {
+  if (!fighter.cast || fighter.state === 'dead') {
+    return;
+  }
+  const skill = getSkill(fighter.cast.skillId);
+  if (!skill) {
+    fighter.cast = null;
+    fighter.state = 'idle';
+    return;
+  }
+
+  fighter.cast.tick += 1;
+  if (!fighter.cast.committed && fighter.cast.tick === skill.commitTick) {
+    triggerCommit(world, fighter, skill, events);
+  }
+  if (fighter.cast.tick >= skill.duration) {
+    fighter.cast = null;
+    fighter.state = 'idle';
+  }
+}
+
+/** Apply potion command in any alive state without interrupting active casts. */
+export function handlePotionCommand(
+  world: World,
+  fighter: FighterState,
+  kind: 'hp' | 'mp',
+  events: SimEvent[],
+): void {
+  if (fighter.state === 'dead') {
+    return;
+  }
+
+  if (kind === 'hp') {
+    if (fighter.hpPotions <= 0 || fighter.hpPotionCd > 0) {
+      return;
+    }
+    const before = fighter.hp;
+    fighter.hp = Math.min(fighter.maxHp, fighter.hp + world.config.hpPotionHeal);
+    if (Number.isFinite(fighter.hpPotions)) {
+      fighter.hpPotions -= 1;
+    }
+    fighter.hpPotionCd = world.config.potionCooldownTicks;
+    events.push({
+      type: 'potion',
+      tick: world.tick,
+      actor: fighter.id,
+      kind: 'hp',
+      amount: fighter.hp - before,
+    });
+    return;
+  }
+
+  if (fighter.mpPotions <= 0 || fighter.mpPotionCd > 0) {
+    return;
+  }
+  const before = fighter.mp;
+  fighter.mp = Math.min(fighter.maxMp, fighter.mp + world.config.mpPotionRestore);
+  if (Number.isFinite(fighter.mpPotions)) {
+    fighter.mpPotions -= 1;
+  }
+  fighter.mpPotionCd = world.config.potionCooldownTicks;
+  events.push({
+    type: 'potion',
+    tick: world.tick,
+    actor: fighter.id,
+    kind: 'mp',
+    amount: fighter.mp - before,
+  });
+}
+
+/**
+ * Apply move command: clears queue/auto-attack; for normal attacks cancels anytime without whiff;
+ * for skills whiffs before kẹp interval, stores kẹp damage inside interval, or defers move from commit onward.
+ */
+export function handleMoveCommand(
+  world: World,
+  fighter: FighterState,
+  x: number,
+  z: number,
+  events: SimEvent[],
+): void {
+  if (fighter.state === 'dead') {
+    return;
+  }
+
+  fighter.queuedSkillId = null;
+  fighter.autoAttack = false;
+  fighter.chaseSkillId = null;
+
+  const dest = clampToArena(x, z, world.config.arenaHalfSize);
+
+  if (fighter.cast !== null) {
+    const skill = getSkill(fighter.cast.skillId);
+    if (!skill || !skill.canKep) {
+      events.push({
+        type: 'cancel',
+        tick: world.tick,
+        actor: fighter.id,
+        skillId: fighter.cast.skillId,
+      });
+      fighter.cast = null;
+      fighter.rememberedMove = null;
+      fighter.moveTarget = dest;
+      fighter.state = 'move';
+      return;
+    }
+
+    if (fighter.cast.committed) {
+      fighter.rememberedMove = dest;
+      return;
+    }
+
+    const windowStart = Math.max(0, skill.commitTick - world.config.kepWindowTicks);
+    if (fighter.cast.tick < windowStart) {
+      events.push({
+        type: 'whiff',
+        tick: world.tick,
+        actor: fighter.id,
+        skillId: skill.id,
+      });
+      if (fighter.kepBank !== null) {
+        const lostTargetId = fighter.kepBank.targetId;
+        fighter.kepBank = null;
+        events.push({
+          type: 'kepLost',
+          tick: world.tick,
+          actor: fighter.id,
+          targetId: lostTargetId,
+          reason: 'whiff',
+        });
+      }
+    } else {
+      const castTargetId = fighter.cast.targetId;
+      const target = findFighter(world, castTargetId);
+      if (target && target.state !== 'dead') {
+        if (fighter.kepBank !== null && fighter.kepBank.targetId !== castTargetId) {
+          const prevTargetId = fighter.kepBank.targetId;
+          fighter.kepBank = null;
+          events.push({
+            type: 'kepLost',
+            tick: world.tick,
+            actor: fighter.id,
+            targetId: prevTargetId,
+            reason: 'switch',
+          });
+        }
+        if (fighter.kepBank === null) {
+          fighter.kepBank = {
+            targetId: castTargetId,
+            count: 1,
+            lastKepTick: world.tick,
+          };
+        } else {
+          fighter.kepBank.count += 1;
+          fighter.kepBank.lastKepTick = world.tick;
+        }
+        events.push({
+          type: 'kep',
+          tick: world.tick,
+          actor: fighter.id,
+          targetId: castTargetId,
+          count: fighter.kepBank.count,
+        });
+      }
+    }
+
+    fighter.cast = null;
+    fighter.rememberedMove = null;
+    fighter.moveTarget = dest;
+    fighter.state = 'move';
+    return;
+  }
+
+  fighter.rememberedMove = null;
+  fighter.moveTarget = dest;
+  fighter.state = 'move';
+}
+
+/** Apply target command: selects an alive enemy and optionally enables repeating normal attack. */
+export function handleTargetCommand(
+  world: World,
+  fighter: FighterState,
+  targetId: number,
+  autoAttack: boolean = true,
+): void {
+  if (fighter.state === 'dead' || targetId === fighter.id) {
+    return;
+  }
+  const target = findFighter(world, targetId);
+  if (!target || target.state === 'dead' || target.teamId === fighter.teamId) {
+    return;
+  }
+
+  fighter.targetId = targetId;
+  fighter.autoAttack = autoAttack;
+  if (autoAttack) {
+    fighter.rememberedMove = null;
+    if (fighter.cast === null && fighter.state === 'move') {
+      fighter.moveTarget = null;
+      fighter.state = 'idle';
+    }
+  }
+}
+
+/** Apply skill command: queue during cast/cooldown, chase if out of range, or cast immediately. */
+export function handleSkillCommand(
+  world: World,
+  fighter: FighterState,
+  skillId: string,
+  events: SimEvent[],
+): void {
+  if (fighter.state === 'dead') {
+    return;
+  }
+  const skill = getSkill(skillId);
+  if (!skill) {
+    return;
+  }
+
+  if (fighter.cast !== null) {
+    fighter.queuedSkillId = skillId;
+    fighter.rememberedMove = null;
+    events.push({
+      type: 'queued',
+      tick: world.tick,
+      actor: fighter.id,
+      skillId,
+    });
+    return;
+  }
+
+  if (fighter.mp < skill.mpCost) {
+    events.push({
+      type: 'noMp',
+      tick: world.tick,
+      actor: fighter.id,
+      skillId,
+    });
+    return;
+  }
+
+  const target = resolveTarget(world, fighter);
+  if (!target) {
+    return;
+  }
+
+  if (getSkillCooldown(fighter, skillId) > 0) {
+    fighter.queuedSkillId = skillId;
+    fighter.moveTarget = null;
+    fighter.rememberedMove = null;
+    fighter.chaseSkillId = null;
+    fighter.state = 'idle';
+    events.push({
+      type: 'queued',
+      tick: world.tick,
+      actor: fighter.id,
+      skillId,
+    });
+    return;
+  }
+
+  fighter.queuedSkillId = null;
+  fighter.moveTarget = null;
+  fighter.rememberedMove = null;
+
+  if (isInRange(fighter, target, skill.range)) {
+    startCast(world, fighter, target, skill, events);
+  } else {
+    fighter.chaseSkillId = skillId;
+    fighter.state = 'chase';
+  }
+}
+
+function attemptCastOrStop(
+  world: World,
+  fighter: FighterState,
+  target: FighterState,
+  skill: SkillDef,
+  events: SimEvent[],
+): void {
+  if (fighter.mp < skill.mpCost) {
+    fighter.chaseSkillId = null;
+    fighter.state = 'idle';
+    events.push({
+      type: 'noMp',
+      tick: world.tick,
+      actor: fighter.id,
+      skillId: skill.id,
+    });
+    return;
+  }
+  if (getSkillCooldown(fighter, skill.id) > 0) {
+    fighter.queuedSkillId = skill.id;
+    fighter.chaseSkillId = null;
+    fighter.state = 'idle';
+    events.push({
+      type: 'queued',
+      tick: world.tick,
+      actor: fighter.id,
+      skillId: skill.id,
+    });
+    return;
+  }
+  startCast(world, fighter, target, skill, events);
+}
+
+/** Execute post-command movement, queued skills, chasing, and repeating auto-attacks. */
+export function updateFighterAction(
+  world: World,
+  fighter: FighterState,
+  events: SimEvent[],
+): void {
+  if (fighter.state === 'dead' || fighter.cast !== null) {
+    return;
+  }
+
+  const stepDist = fighter.moveSpeed / world.config.tickRate;
+
+  if (fighter.queuedSkillId !== null) {
+    const qSkill = getSkill(fighter.queuedSkillId);
+    if (!qSkill) {
+      fighter.queuedSkillId = null;
+    } else {
+      const cd = getSkillCooldown(fighter, qSkill.id);
+      if (cd === 0) {
+        fighter.queuedSkillId = null;
+        if (fighter.mp < qSkill.mpCost) {
+          events.push({
+            type: 'noMp',
+            tick: world.tick,
+            actor: fighter.id,
+            skillId: qSkill.id,
+          });
+          if (fighter.state === 'chase') {
+            fighter.state = 'idle';
+            fighter.chaseSkillId = null;
+          }
+        } else {
+          const target = resolveTarget(world, fighter);
+          if (target) {
+            if (isInRange(fighter, target, qSkill.range)) {
+              startCast(world, fighter, target, qSkill, events);
+              return;
+            }
+            fighter.state = 'chase';
+            fighter.chaseSkillId = qSkill.id;
+            fighter.moveTarget = null;
+          }
+        }
+      } else if (fighter.state !== 'move') {
+        const target = resolveTarget(world, fighter);
+        if (target && !isInRange(fighter, target, qSkill.range)) {
+          fighter.state = 'chase';
+          stepTowards(
+            fighter,
+            target.x,
+            target.z,
+            stepDist,
+            world.config.arenaHalfSize,
+            world.config.obstacles,
+          );
+        } else {
+          fighter.state = 'idle';
+        }
+        return;
+      }
+    }
+  }
+
+  if (fighter.rememberedMove !== null) {
+    fighter.moveTarget = fighter.rememberedMove;
+    fighter.rememberedMove = null;
+    fighter.state = 'move';
+  }
+
+  if (fighter.state === 'move' && fighter.moveTarget !== null) {
+    const arrived = stepTowards(
+      fighter,
+      fighter.moveTarget.x,
+      fighter.moveTarget.z,
+      stepDist,
+      world.config.arenaHalfSize,
+      world.config.obstacles,
+    );
+    if (arrived) {
+      fighter.moveTarget = null;
+      fighter.state = 'idle';
+    }
+    return;
+  }
+
+  if (fighter.state === 'chase' && fighter.chaseSkillId !== null) {
+    const skill = getSkill(fighter.chaseSkillId);
+    const target = resolveTarget(world, fighter);
+    if (!skill || !target) {
+      fighter.chaseSkillId = null;
+      fighter.state = 'idle';
+      return;
+    }
+    if (isInRange(fighter, target, skill.range)) {
+      attemptCastOrStop(world, fighter, target, skill, events);
+      return;
+    }
+    stepTowards(
+      fighter,
+      target.x,
+      target.z,
+      stepDist,
+      world.config.arenaHalfSize,
+      world.config.obstacles,
+    );
+    if (isInRange(fighter, target, skill.range)) {
+      attemptCastOrStop(world, fighter, target, skill, events);
+    }
+    return;
+  }
+
+  if (fighter.state === 'idle' && fighter.autoAttack && fighter.targetId !== null) {
+    const normalSkill = getSkill('normal');
+    const target = resolveTarget(world, fighter);
+    if (!normalSkill || !target) {
+      return;
+    }
+    if (isInRange(fighter, target, normalSkill.range)) {
+      attemptCastOrStop(world, fighter, target, normalSkill, events);
+      return;
+    }
+    fighter.state = 'chase';
+    fighter.chaseSkillId = normalSkill.id;
+    stepTowards(
+      fighter,
+      target.x,
+      target.z,
+      stepDist,
+      world.config.arenaHalfSize,
+      world.config.obstacles,
+    );
+    if (isInRange(fighter, target, normalSkill.range)) {
+      attemptCastOrStop(world, fighter, target, normalSkill, events);
+    }
+  }
+}
+
+/** Resolve all pending hits scheduled for the current tick (rolling crit/evade at explosion) and drop hits onto dead targets. */
+export function resolvePendingHits(world: World, events: SimEvent[]): void {
+  const futureHits: PendingHit[] = [];
+
+  for (const hit of world.pendingHits) {
+    if (hit.triggerTick > world.tick) {
+      futureHits.push(hit);
+      continue;
+    }
+
+    const target = findFighter(world, hit.targetId);
+    if (!target || target.state === 'dead' || target.hp <= 0) {
+      continue;
+    }
+
+    let crit = false;
+    if (hit.critChance > 0) {
+      const roll = nextRandom(world.rngState);
+      world.rngState = roll.nextState;
+      crit = roll.value < hit.critChance;
+    }
+
+    const evadeChance = target.evadeChance ?? world.config.evadeChance;
+    let evaded = false;
+    if (evadeChance > 0) {
+      const roll = nextRandom(world.rngState);
+      world.rngState = roll.nextState;
+      evaded = roll.value < evadeChance;
+    }
+
+    const dmg = evaded
+      ? 0
+      : Math.round(hit.baseDamage * hit.multiplier * (crit ? world.config.critMultiplier : 1));
+
+    target.hp = Math.max(0, target.hp - dmg);
+    if (!evaded && world.config.hitReactTicks > 0) {
+      target.hitReactTicks = world.config.hitReactTicks;
+    }
+
+    events.push({
+      type: 'hit',
+      tick: world.tick,
+      actor: hit.attackerId,
+      targetId: hit.targetId,
+      skillId: hit.skillId,
+      dmg,
+      crit: evaded ? false : crit,
+      evaded,
+      hitIndex: hit.hitIndex,
+      multiplier: hit.multiplier,
+    });
+
+    if (target.hp <= 0) {
+      target.state = 'dead';
+      target.cast = null;
+      target.queuedSkillId = null;
+      target.moveTarget = null;
+      target.rememberedMove = null;
+      target.chaseSkillId = null;
+      target.autoAttack = false;
+      events.push({
+        type: 'death',
+        tick: world.tick,
+        actor: target.id,
+        killerId: hit.attackerId,
+      });
+      clearKepBanksOnDeath(world, target.id, events);
+      for (const other of world.fighters) {
+        if (other.targetId === target.id) {
+          other.targetId = null;
+          other.autoAttack = false;
+          if (other.state === 'chase') {
+            other.chaseSkillId = null;
+            other.state = 'idle';
+          }
+        }
+      }
+    }
+  }
+
+  world.pendingHits = futureHits.filter((hit) => {
+    const target = findFighter(world, hit.targetId);
+    return target !== undefined && target.state !== 'dead' && target.hp > 0;
+  });
+}
