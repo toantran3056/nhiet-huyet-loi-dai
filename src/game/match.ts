@@ -591,6 +591,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   });
 
   const accumulator = createFixedStepAccumulator(FIXED_DT, MAX_STEPS_PER_FRAME);
+  let hudFrame = 0;
+  let hudPendingDt = 0;
 
   const onVisibilityChange = (): void => {
     if (!document.hidden) {
@@ -982,7 +984,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     },
     async loadAndWarmup(onProgress?: (pct: number, stageKey: string) => void): Promise<void> {
       const world = getWorld();
-      const audioPreloadPromise = getSharedAudioEngine().preload();
+      // Audio streams in the background; the match never waits for it (missing buffers just stay silent).
+      getSharedAudioEngine().preload().catch(() => undefined);
       onProgress?.(18, 'loading.models');
       await nextFrameYield();
       if (disposed) return;
@@ -1031,6 +1034,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         vfx,
         audio: getSharedAudioEngine(),
         localPlayerId: 0,
+        animLod: () => sceneHandle.getQuality() === 'low',
       });
 
       onProgress?.(78, 'loading.shaders');
@@ -1047,16 +1051,34 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       vfx.pushDashRibbonSample(0, hiddenBase, 0.25);
 
       // Warm up arena markers and mount HUD under the loading overlay so fonts/portraits decode early
-      markers.setTargetIndicator(true, 0, -100);
-      markers.setHoverIndicator(true, 0, -100);
-      markers.triggerClickMarker(0, -100);
-      markers.triggerCancelRing(0, -100);
+      markers.setTargetIndicator(true, 0, 0);
+      markers.setHoverIndicator(true, 0, 0);
+      markers.triggerClickMarker(0, 0);
+      markers.triggerCancelRing(0, 0);
       ensureHudMounted();
       syncCountdownDisplay();
       if (matchHud) {
         matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
         matchHud.update(world, FIXED_DT, 0);
       }
+
+      // Fire every one-shot effect once (cleared by resetRound below) so first in-match use never compiles shaders.
+      vfx.triggerLightning(0, 0, true);
+      vfx.triggerGroundCracks(0, 0);
+      vfx.triggerWhirlwind(0, 0);
+      vfx.triggerKepRelease(0, 0);
+      vfx.triggerReleaseLastHitFlash(0, 0);
+      vfx.triggerSlam66(0, 0);
+      vfx.triggerLandingDust(0, 0, 4);
+      vfx.triggerKepSparkles(0, 0);
+      vfx.triggerKepWindowRing(0, 1, 0);
+      vfx.triggerHealAura(0, 0);
+      vfx.triggerDeathDissolve(0, 0);
+      vfx.triggerFootstep(0, 0, 0);
+      vfx.triggerHit(0, 1, 0, 1, 0, true);
+      vfx.triggerHitFire(0, 1, 0, 1, 0);
+      vfx.spawnDashStreak(0, 1, 0, 1, 0, 0);
+      for (let i = 0; i < models.length; i += 1) vfx.spawnAfterimage(i, models[i]!, 0.3);
 
       orbitCamera.setTarget(world.fighters[0].x, CAMERA_LIMITS.lowTargetY, world.fighters[0].z);
       orbitCamera.update(0);
@@ -1068,9 +1090,6 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       vfx.update(FIXED_DT, sceneHandle.camera);
       sceneHandle.update(FIXED_DT, orbitCamera.getTarget());
       await nextFrameYield();
-      if (disposed) return;
-
-      await audioPreloadPromise;
       if (disposed) return;
 
       vfx.resetRound();
@@ -1255,13 +1274,13 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           net: online ? online.client.getDebugStats(performance.now()) : null,
         });
       } else if (matchHud) {
-        matchHud.update(
-          world,
-          paused ? 0 : renderDt,
-          firstMatchElapsedSec,
-          spectatingName,
-          spectatedFighterId
-        );
+        // Medium/Thấp: HUD bars/timers refresh every other frame (invisible at 30+ Hz, halves the DOM work).
+        hudFrame += 1;
+        hudPendingDt += paused ? 0 : renderDt;
+        if (sceneHandle.getQuality() === 'high' || (hudFrame & 1) === 0) {
+          matchHud.update(world, hudPendingDt, firstMatchElapsedSec, spectatingName, spectatedFighterId);
+          hudPendingDt = 0;
+        }
       }
     },
     dispose(): void {

@@ -297,6 +297,12 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
           if (disposed || seq !== matchSeq) return;
           loadingScreen?.unmount();
           loadingScreen = null;
+          // Load handshake: models + shaders are warm, the server may start the countdown.
+          client.onGo(() => {
+            if (seq === matchSeq) showMessage(null);
+          });
+          client.markLoaded();
+          if (client.isWaitingForPeers()) showMessage(t('online.waitPeers'));
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `${styles.btnSecondary ?? ''} ${styles.onlineBtnSmall ?? ''} ${styles.onlineLeaveMatch ?? ''}`;

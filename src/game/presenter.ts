@@ -36,6 +36,8 @@ export interface MatchPresenterOptions {
   readonly vfx?: VfxSystemHandle;
   readonly audio?: AudioEngineHandle;
   readonly localPlayerId?: number;
+  /** When it returns true (Thấp quality), remote fighters animate at half rate to save CPU. */
+  readonly animLod?: () => boolean;
 }
 
 interface MaterialEmissiveSnapshot {
@@ -298,6 +300,11 @@ export function createMatchPresenter(
   const vfx = options.vfx ?? createVfxSystem();
   const audio = options.audio ?? getSharedAudioEngine();
   const localPlayerId = options.localPlayerId ?? 0;
+
+  const animLodActive = options.animLod ?? ((): boolean => false);
+  let frameSerial = 0;
+  const lodPendingDt: number[] = [];
+  const pickCache = new Map<number, { frame: number; bounds: FighterPickBounds }>();
 
   let sceneAttached = false;
   let warmedUp = false;
@@ -798,6 +805,8 @@ export function createMatchPresenter(
       camera?: THREE.Camera
     ): void {
       ensureSceneAttachment();
+      frameSerial += 1;
+      const lodOn = animLodActive();
 
       const dt = Math.max(0, deltaSeconds);
       const turnAlpha = 1 - Math.exp(-FACING_DAMPING * dt);
@@ -894,16 +903,23 @@ export function createMatchPresenter(
 
         // Animation state synchronization
         let activeSkillTick = -1;
-        if (f.state === 'dead') {
+        // Thấp: remote fighters drop the back-weapon fan (4 draw calls each).
+        v.model.backWeapons.backGroup.visible = !lodOn || f.id === localPlayerId;
+        const lodSkip = lodOn && f.id !== localPlayerId && f.state !== 'dead' && ((frameSerial + i) & 1) === 1;
+        const animDt = dt + (lodPendingDt[i] ?? 0);
+        if (lodSkip) {
+          lodPendingDt[i] = animDt;
+        } else if (f.state === 'dead') {
+          lodPendingDt[i] = 0;
           if (v.controller.currentAnim !== 'death') {
             v.controller.play('death', 0);
           }
-          v.controller.update(dt);
+          v.controller.update(animDt);
         } else if (v.inVictory) {
           if (v.controller.currentAnim !== 'victory') {
             v.controller.play('victory', 0);
           }
-          v.controller.update(dt);
+          v.controller.update(animDt);
         } else if (f.cast !== null) {
           const skillAnim = skillToAnim(f.cast.skillId);
           const skillTick = f.cast.tick + alpha;
@@ -922,20 +938,21 @@ export function createMatchPresenter(
           if (v.controller.currentAnim !== 'run') {
             v.controller.play('run');
           }
-          v.controller.update(dt);
+          v.controller.update(animDt);
         } else {
           if (
             v.controller.currentAnim === 'hit' &&
             v.controller.currentTick < ANIM_TICK_LENGTHS.hit - 0.1
           ) {
-            v.controller.update(dt);
+            v.controller.update(animDt);
           } else {
             if (v.controller.currentAnim !== 'idle') {
               v.controller.play('idle');
             }
-            v.controller.update(dt);
+            v.controller.update(animDt);
           }
         }
+        if (!lodSkip) lodPendingDt[i] = 0;
 
         // ===================================================================
         // Per-frame animation-driven VFX & Audio
@@ -1144,6 +1161,8 @@ export function createMatchPresenter(
     },
 
     getFighterPickBounds(fighterId: number): FighterPickBounds {
+      const cached = pickCache.get(fighterId);
+      if (cached && cached.frame === frameSerial) return cached.bounds;
       const v = findVisual(fighterId);
       if (!v) {
         return {
@@ -1195,7 +1214,7 @@ export function createMatchPresenter(
       const footRY = _bonePos.y;
       const footMinY = Math.min(footLY, footRY);
 
-      return {
+      const bounds: FighterPickBounds = {
         x: centerX,
         z: centerZ,
         yOffset: Math.max(0, footMinY - 0.12),
@@ -1206,6 +1225,8 @@ export function createMatchPresenter(
         minZ: Math.min(minZ - BODY_BONE_PAD_XZ, centerZ - BODY_MIN_HALF_XZ),
         maxZ: Math.max(maxZ + BODY_BONE_PAD_XZ, centerZ + BODY_MIN_HALF_XZ),
       };
+      pickCache.set(fighterId, { frame: frameSerial, bounds });
+      return bounds;
     },
 
     getHeadTopY(fighterId: number): number {

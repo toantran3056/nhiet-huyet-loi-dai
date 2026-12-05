@@ -46,7 +46,8 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
   if (!raw || typeof raw !== 'object') {
     return { ...DEFAULT_SETTINGS };
   }
-  const quality: RenderQuality = raw.quality === 'medium' ? 'medium' : 'high';
+  const quality: RenderQuality =
+    raw.quality === 'medium' || raw.quality === 'low' ? raw.quality : 'high';
   const locale: Locale = raw.locale === 'vi' ? 'vi' : 'vi';
   return {
     masterVolume: clamp01(raw.masterVolume, DEFAULT_SETTINGS.masterVolume),

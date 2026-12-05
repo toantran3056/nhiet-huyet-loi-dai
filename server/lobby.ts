@@ -44,6 +44,8 @@ export interface LobbyOptions {
   readonly maxRooms?: number;
   readonly reconnectGraceMs?: number;
   readonly endReturnDelayMs?: number;
+  /** Max wait for every human to report "loaded" before the countdown starts (default 20 s). */
+  readonly loadWaitMs?: number;
   /** Called after any message / state change so the host loop can wake up. */
   readonly onActivity?: () => void;
 }
@@ -297,7 +299,9 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       seed: 1000 + matchCounter,
       rounds: room.rounds,
       roster,
-      countdownTicks: 240,
+      countdownTicks: 180,
+      loadGate: true,
+      loadWaitMs: opts.loadWaitMs,
       clock,
     });
     for (const h of humanSlots) {

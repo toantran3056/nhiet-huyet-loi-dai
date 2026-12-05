@@ -6,16 +6,19 @@ import {
   BOT_FILL_WAIT_MS,
   HASH_INTERVAL_TICKS,
   HISTORY_BUFFER_TICKS,
+  LOAD_GATE_WAIT_MS,
   MAX_COMMANDS_PER_SECOND,
   MAX_ROLLBACK_TICKS,
   MSG_C_CMD,
   MSG_C_DESYNC,
+  MSG_C_LOADED,
   MSG_C_PING,
   MSG_C_RESEND,
   MSG_C_START_BOTS,
   MSG_S_AMEND,
   MSG_S_CMDS,
   MSG_S_ERROR,
+  MSG_S_GO,
   MSG_S_HASH,
   MSG_S_MATCH_START,
   MSG_S_PONG,
@@ -73,6 +76,12 @@ export interface CreateGameRoomOptions {
   readonly seed?: number;
   readonly rounds?: number;
   readonly countdownTicks?: number;
+  /**
+   * Load handshake (9d): after `startNow` the server clock (and therefore the countdown) is held until every
+   * connected human sent MSG_C_LOADED, or `loadWaitMs` passed. Off by default (headless sims / tests).
+   */
+  readonly loadGate?: boolean;
+  readonly loadWaitMs?: number;
   readonly fillWaitMs?: number;
   readonly defaultBotDifficulty?: AiDifficulty;
   readonly configOverrides?: Partial<SimConfig>;
@@ -204,6 +213,9 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
 
   const clients: RoomClient[] = [];
   let fillDeadlineMs: number | null = null;
+  const loadWaitMs = opts.loadWaitMs ?? LOAD_GATE_WAIT_MS;
+  let gateDeadlineMs: number | null = null;
+  const loadedFighters = new Set<number>();
   let lastRoomBroadcastSec = -1;
 
   // Match simulation state
@@ -300,6 +312,27 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     lastBatchSentTick = uptoTick;
   };
 
+  const gateIsComplete = (): boolean => {
+    for (const c of clients) {
+      if (c.connected && !loadedFighters.has(c.fighterId)) return false;
+    }
+    return true;
+  };
+
+  /** Starts the server clock: the countdown begins now for everyone (late loaders catch up via the snapshot path). */
+  const openLoadGate = (nowMs: number): void => {
+    if (gateDeadlineMs === null) return;
+    gateDeadlineMs = null;
+    matchStartMs = nowMs;
+    ticksRun = 0;
+    nextTickMs = nowMs + SIM_TICK_MS;
+    for (const c of clients) sendToClient(c, [MSG_S_GO]);
+  };
+
+  const checkLoadGate = (nowMs: number): void => {
+    if (gateDeadlineMs !== null && stage === 'playing' && gateIsComplete()) openLoadGate(nowMs);
+  };
+
   const startMatch = (nowMs: number): void => {
     if (stage !== 'waiting') return;
     fillDeadlineMs = null;
@@ -361,6 +394,9 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     finalReportSent = false;
     stage = 'playing';
 
+    loadedFighters.clear();
+    gateDeadlineMs = opts.loadGate && clients.some((c) => c.connected) ? nowMs + loadWaitMs : null;
+
     const compactCfg = compressConfigOverrides(matchConfig);
     for (const c of clients) {
       if (!c.connected) continue;
@@ -370,6 +406,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         config: compactCfg,
         fighters: roster,
         currentTick: 0,
+        ...(gateDeadlineMs !== null ? { gate: 1 as const } : {}),
       };
       sendToClient(c, [MSG_S_MATCH_START, payload]);
     }
@@ -568,10 +605,16 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         const clientSendMs = Number(msg[1] ?? 0);
         const srvTick = world ? world.tick : 0;
         const subTickMs =
-          world && stage === 'playing'
+          world && stage === 'playing' && gateDeadlineMs === null
             ? Math.max(0, Math.min(SIM_TICK_MS, nowMs - (matchStartMs + ticksRun * SIM_TICK_MS)))
             : 0;
         sendToClient(c, [MSG_S_PONG, clientSendMs, srvTick, subTickMs]);
+        return;
+      }
+
+      if (msgType === MSG_C_LOADED) {
+        loadedFighters.add(c.fighterId);
+        checkLoadGate(nowMs);
         return;
       }
 
@@ -673,7 +716,10 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     },
     detachClient(fighterId: number): void {
       const c = slots[fighterId]?.client;
-      if (c) c.connected = false;
+      if (c) {
+        c.connected = false;
+        checkLoadGate(clock.now());
+      }
     },
     rejoinClient(fighterId: number, conn: NetConnection): boolean {
       const c = slots[fighterId]?.client;
@@ -692,6 +738,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         config: compressConfigOverrides(matchConfig),
         fighters: matchRoster,
         currentTick: world.tick,
+        ...(gateDeadlineMs !== null ? { gate: 1 as const } : {}),
       };
       sendToClient(c, [MSG_S_MATCH_START, payload]);
       sendToClient(c, [MSG_S_SNAP, compressSnapshot(snapshotWorld(world))]);
@@ -778,6 +825,10 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       }
 
       if (stage === 'playing' && world) {
+        if (gateDeadlineMs !== null) {
+          if (nowMs < gateDeadlineMs) return;
+          openLoadGate(nowMs);
+        }
         let catchup = 0;
         while (nowMs >= nextTickMs && catchup < 10 && stage === 'playing') {
           stepServerTick();
@@ -797,6 +848,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         return Math.max(0, Math.min(250, fillDeadlineMs - nowMs));
       }
       if (stage === 'playing') {
+        if (gateDeadlineMs !== null) return Math.max(0, Math.min(250, gateDeadlineMs - nowMs));
         return Math.max(0, nextTickMs - nowMs);
       }
       return 250;

@@ -4,6 +4,7 @@ import {
   MSG_C_CREATE,
   MSG_C_HELLO,
   MSG_C_KICK,
+  MSG_C_LOADED,
   MSG_C_LEAVE,
   MSG_C_LIST,
   MSG_C_READY,
@@ -356,6 +357,8 @@ describe('lobby rooms', () => {
     b.send(MSG_C_READY, 1);
     a.send(MSG_C_START);
     expect(a.room!.stage).toBe('playing');
+    a.send(MSG_C_LOADED);
+    b.send(MSG_C_LOADED);
     for (let i = 0; i < 60; i += 1) advance(17);
     b.drop();
     for (let i = 0; i < 60; i += 1) advance(17);

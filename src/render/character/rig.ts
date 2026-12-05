@@ -489,6 +489,22 @@ function computePalmWrapHandQuaternion(
   outQuat.setFromRotationMatrix(_ikMatWorld);
 }
 
+let ikPasses = 8;
+
+/** Number of damped hand-orientation passes in the arm IK (8 = reference quality; fewer is cheaper, slightly less exact). */
+export function setArmIkPasses(passes: number): void {
+  ikPasses = Math.max(2, Math.min(8, Math.round(passes)));
+}
+
+const _ikScratchP = new THREE.Vector3();
+const _ikScratchS = new THREE.Vector3();
+
+/** Equivalent of `bone.updateMatrixWorld()` for a bone whose parent's `matrixWorld` is already fresh (no subtree walk). */
+function refreshBoneWorld(bone: THREE.Object3D): void {
+  bone.updateMatrix();
+  bone.matrixWorld.multiplyMatrices(bone.parent!.matrixWorld, bone.matrix);
+}
+
 /**
  * Analytical 2-bone IK solver for `upperArm -> forearm -> hand` (`side = 'L' | 'R'`) that puts
  * the hand's fist grip center onto `gripTargetWorld` (so the inner palm surface sits `shaftRadius`
@@ -503,7 +519,8 @@ export function solveArmTwoBoneIK(
   poleHintChestSpace: THREE.Vector3 = side === 'L'
     ? new THREE.Vector3(0.55, -0.60, -0.58)
     : new THREE.Vector3(-0.55, -0.60, -0.58),
-  baseShoulderQuat?: THREE.Quaternion
+  baseShoulderQuat?: THREE.Quaternion,
+  modelFresh: boolean = false
 ): void {
   const chest = rig.boneMap.chest;
   const shoulder = side === 'L' ? rig.boneMap.shoulder_L : rig.boneMap.shoulder_R;
@@ -518,7 +535,8 @@ export function solveArmTwoBoneIK(
   const L2 = hand.position.length();
   if (L1 < 1e-5 || L2 < 1e-5) return;
 
-  modelRoot.updateMatrixWorld(true);
+  // Whole model (and ancestors) fresh once; the passes below only refresh the arm chain.
+  if (!modelFresh) modelRoot.updateWorldMatrix(true, true);
   chest.getWorldQuaternion(_ikChestQuat);
   _ikPoleWorld.copy(poleHintChestSpace).applyQuaternion(_ikChestQuat).normalize();
   _ikShaftAxis.copy(shaftAxisWorld).normalize();
@@ -537,29 +555,31 @@ export function solveArmTwoBoneIK(
   const maxDist = maxReach - 1e-4;
 
   // Iterate 8 damped passes and finish with a matching upper-arm/forearm solve so wristTarget <-> hand rotation agrees to <0.1mm
-  const PASSES = 8;
+  const PASSES = ikPasses;
   for (let pass = 0; pass < PASSES; pass++) {
     const isFinalPass = pass === PASSES - 1;
     shoulder.quaternion.copy(_ikShoulderBaseQ);
-    shoulder.updateMatrixWorld(true);
+    refreshBoneWorld(shoulder);
+    refreshBoneWorld(upperArm);
 
     _ikGripOffsetWorld.copy(anchor.gripCenterLocal).applyQuaternion(_ikHandQuat);
     _ikWristTarget.subVectors(gripTargetWorld, _ikGripOffsetWorld);
 
-    upperArm.getWorldPosition(_ikUpperArmPos);
+    _ikUpperArmPos.setFromMatrixPosition(upperArm.matrixWorld);
     const initialDist = _ikUpperArmPos.distanceTo(_ikWristTarget);
     if (initialDist > maxReach * 0.76) {
-      shoulder.getWorldPosition(_ikShoulderPos);
+      _ikShoulderPos.setFromMatrixPosition(shoulder.matrixWorld);
       _ikUpperToTarget.subVectors(_ikWristTarget, _ikShoulderPos).normalize();
       _ikUpperToUA.subVectors(_ikUpperArmPos, _ikShoulderPos).normalize();
       const frac = Math.min(1, (initialDist - maxReach * 0.76) / (maxReach * 0.36));
       _ikQShoulderAim.setFromUnitVectors(_ikUpperToUA, _ikUpperToTarget);
       _ikQDelta.identity().slerp(_ikQShoulderAim, frac * 0.92);
-      shoulder.getWorldQuaternion(_ikShoulderWorldQ);
+      shoulder.matrixWorld.decompose(_ikScratchP, _ikShoulderWorldQ, _ikScratchS);
       _ikQInvParent.copy(_ikChestQuat).invert();
       shoulder.quaternion.copy(_ikQInvParent).multiply(_ikQDelta).multiply(_ikShoulderWorldQ);
-      shoulder.updateMatrixWorld(true);
-      upperArm.getWorldPosition(_ikUpperArmPos);
+      refreshBoneWorld(shoulder);
+      refreshBoneWorld(upperArm);
+      _ikUpperArmPos.setFromMatrixPosition(upperArm.matrixWorld);
     }
 
     _ikDir.subVectors(_ikWristTarget, _ikUpperArmPos);
@@ -621,7 +641,7 @@ export function solveArmTwoBoneIK(
       _ikBWorld,
       _ikUpperArmWorldQ
     );
-    shoulder.getWorldQuaternion(_ikShoulderWorldQ);
+    shoulder.matrixWorld.decompose(_ikScratchP, _ikShoulderWorldQ, _ikScratchS);
     _ikQInvParent.copy(_ikShoulderWorldQ).invert();
     upperArm.quaternion.copy(_ikQInvParent).multiply(_ikUpperArmWorldQ);
 
@@ -675,7 +695,7 @@ export function solveTwoHandWeaponIK(
   baseShoulderLQuat?: THREE.Quaternion,
   baseShoulderRQuat?: THREE.Quaternion
 ): void {
-  modelRoot.updateMatrixWorld(true);
+  modelRoot.updateWorldMatrix(true, true);
 
   _twoShaftWorld.set(0, 1, 0).applyQuaternion(desiredWeaponQuatWorld).normalize();
   _twoGripRightWorld
@@ -691,7 +711,8 @@ export function solveTwoHandWeaponIK(
     _twoGripRightWorld,
     _twoShaftWorld,
     poleRightChest,
-    baseShoulderRQuat
+    baseShoulderRQuat,
+    true
   );
 
   // 2. Pin `weapon` under `hand_R` so GRIP_RIGHT sits at `hand_R`'s solved grip center
@@ -713,7 +734,8 @@ export function solveTwoHandWeaponIK(
     _twoGripLeftWorld,
     _twoShaftWorld,
     poleLeftChest,
-    baseShoulderLQuat
+    baseShoulderLQuat,
+    true
   );
 
   modelRoot.updateMatrixWorld(true);
@@ -733,7 +755,7 @@ export function attachWeaponToMocapRightHandAndSolveLeftIK(
   poleLeftChest: THREE.Vector3 = new THREE.Vector3(0.55, -0.60, -0.58),
   baseShoulderLQuat?: THREE.Quaternion
 ): void {
-  modelRoot.updateMatrixWorld(true);
+  modelRoot.updateWorldMatrix(true, true);
 
   const chest = rig.boneMap.chest;
   const forearmR = rig.boneMap.forearm_R;
@@ -770,7 +792,8 @@ export function attachWeaponToMocapRightHandAndSolveLeftIK(
     _twoGripLeftWorld,
     _twoShaftWorld,
     poleLeftChest,
-    baseShoulderLQuat
+    baseShoulderLQuat,
+    true
   );
 
   modelRoot.updateMatrixWorld(true);

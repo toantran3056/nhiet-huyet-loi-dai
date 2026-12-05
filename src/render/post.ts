@@ -18,7 +18,15 @@ import {
 } from 'postprocessing';
 import { PALETTE } from './palette';
 
-export type RenderQuality = 'high' | 'medium';
+export type RenderQuality = 'high' | 'medium' | 'low';
+
+/** Max device-pixel-ratio / render scale per quality preset (`high` keeps the original cap of 2). */
+export function getQualityPixelRatio(quality: RenderQuality, devicePixelRatio: number): number {
+  const dpr = Math.max(1, devicePixelRatio || 1);
+  if (quality === 'high') return Math.min(dpr, 2);
+  if (quality === 'medium') return Math.min(dpr, 1.5);
+  return 0.75;
+}
 
 class SolidNormalPass extends NormalPass {
   private readonly targetCamera: THREE.Camera;
@@ -88,7 +96,7 @@ export function setupLightingAndPost(
 ): LightingAndPostHandle {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
-  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.enabled = initialQuality !== 'low';
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.info.autoReset = false;
 
@@ -103,12 +111,13 @@ export function setupLightingAndPost(
   scene.add(hemiLight);
 
   let currentQuality: RenderQuality = initialQuality;
-  const initialShadowSize = initialQuality === 'high' ? 4096 : 2048;
+  const shadowSizeFor = (q: RenderQuality): number => (q === 'high' ? 4096 : q === 'medium' ? 2048 : 1024);
+  const initialShadowSize = shadowSizeFor(initialQuality);
 
   const sunPos = new THREE.Vector3(16, 26, 18);
   const sunLight = new THREE.DirectionalLight(0xfff1d6, 1.72);
   sunLight.position.copy(sunPos);
-  sunLight.castShadow = true;
+  sunLight.castShadow = initialQuality !== 'low';
   sunLight.shadow.mapSize.set(initialShadowSize, initialShadowSize);
   // Tightly constrain shadow frustum to courtyard, gate & Main Hall
   sunLight.shadow.camera.left = -26;
@@ -137,7 +146,7 @@ export function setupLightingAndPost(
   const normalPass = new SolidNormalPass(scene, camera);
   normalPass.enabled = initialQuality === 'high';
 
-  const createGradePass = (withSsao: boolean): EffectPass => {
+  const createGradePass = (withSsao: boolean, withBloom: boolean): EffectPass => {
     const bloomEffect = new BloomEffect({
       mipmapBlur: true,
       luminanceThreshold: 1.40,
@@ -194,6 +203,18 @@ export function setupLightingAndPost(
       );
     }
 
+    if (!withBloom) {
+      bloomEffect.dispose();
+      return new EffectPass(
+        camera,
+        warmGradeEffect,
+        toneMappingEffect,
+        brightnessContrastEffect,
+        hueSaturationEffect,
+        vignetteEffect
+      );
+    }
+
     return new EffectPass(
       camera,
       bloomEffect,
@@ -205,12 +226,13 @@ export function setupLightingAndPost(
     );
   };
 
-  let gradePass = createGradePass(initialQuality === 'high');
+  let gradePass = createGradePass(initialQuality === 'high', initialQuality !== 'low');
 
   const smaaEffect = new SMAAEffect({
     preset: SMAAPreset.HIGH,
   });
   const smaaPass = new EffectPass(camera, smaaEffect);
+  smaaPass.enabled = initialQuality !== 'low';
 
   composer.addPass(renderPass);
   composer.addPass(normalPass);
@@ -226,7 +248,8 @@ export function setupLightingAndPost(
       if (quality === currentQuality) return;
       currentQuality = quality;
       const isHigh = quality === 'high';
-      const targetShadowSize = isHigh ? 4096 : 2048;
+      const targetShadowSize = shadowSizeFor(quality);
+      const shadowsOn = quality !== 'low';
 
       if (sunLight.shadow.mapSize.x !== targetShadowSize) {
         sunLight.shadow.mapSize.set(targetShadowSize, targetShadowSize);
@@ -237,10 +260,23 @@ export function setupLightingAndPost(
         sunLight.shadow.needsUpdate = true;
       }
 
+      if (renderer.shadowMap.enabled !== shadowsOn) {
+        renderer.shadowMap.enabled = shadowsOn;
+        sunLight.castShadow = shadowsOn;
+        // Shadow sampling is baked into material programs: recompile everything once.
+        scene.traverse((obj) => {
+          const mat = (obj as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+          if (!mat) return;
+          if (Array.isArray(mat)) for (const m of mat) m.needsUpdate = true;
+          else mat.needsUpdate = true;
+        });
+      }
+
       normalPass.enabled = isHigh;
+      smaaPass.enabled = shadowsOn;
       composer.removePass(gradePass);
       gradePass.dispose();
-      gradePass = createGradePass(isHigh);
+      gradePass = createGradePass(isHigh, shadowsOn);
       composer.addPass(gradePass, 2);
 
       const curSize = renderer.getSize(new THREE.Vector2());

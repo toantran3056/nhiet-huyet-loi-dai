@@ -39,6 +39,14 @@ export function createSnowCitadelArena(
     snow.points
   );
 
+  // The arena never moves (only shader time uniforms and the falling-snow points animate): bake local matrices once.
+  for (const g of [backdrop.group, courtyard.group, walls.group, buildings.group, props.group]) {
+    g.traverse((o) => {
+      o.updateMatrix();
+      o.matrixAutoUpdate = false;
+    });
+  }
+
   return {
     group,
     update(elapsedSeconds: number, cameraFocus: THREE.Vector3): void {

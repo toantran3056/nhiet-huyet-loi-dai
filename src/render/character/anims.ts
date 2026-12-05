@@ -3220,6 +3220,20 @@ const _ikShaftDir = new THREE.Vector3();
 const _ikEdgeDir = new THREE.Vector3();
 const _ikYawAxis = new THREE.Vector3(0, 1, 0);
 const _ikYawQuat = new THREE.Quaternion();
+/**
+ * Forward tick steps up to this size just advance the springs; larger ones re-run the 24-tick spring warm-up
+ * (~25x the IK work). 12 keeps slow frames (low FPS, hitches) from snowballing into ever bigger jumps.
+ */
+const SMALL_FORWARD_STEP_TICKS = 12;
+
+let springWarmupTicks = 24;
+
+/** Ticks of spring-settling lead-in when an animation starts/jumps (24 = reference; Thấp uses fewer). */
+export function setSpringWarmupTicks(ticks: number): void {
+  springWarmupTicks = Math.max(2, Math.min(24, Math.round(ticks)));
+}
+const _ikScrP = new THREE.Vector3();
+const _ikScrS = new THREE.Vector3();
 const _ikModelQuat = new THREE.Quaternion();
 const _ikModelInvQuat = new THREE.Quaternion();
 const _ikMocapGripL = new THREE.Vector3();
@@ -3754,6 +3768,7 @@ export function createCharacterAnimController(
     }
   };
 
+  // Matrices are fresh right after the model refresh below, so world reads skip the per-call ancestor walk.
   const applyTwoHandGripIK = (): void => {
     const rig = model.rig;
     model.group.updateMatrixWorld(true);
@@ -3762,7 +3777,7 @@ export function createCharacterAnimController(
     if (hasOverride.has(currentAnim) && currentAnim === 'normal') {
       // Normal Mixamo attack: weapon follows mocap right hand, shaft aims from hand_L -> hand_R mocap,
       // sharp blade edge leads slash velocity, and left arm IK locks cleanly onto GRIP_LEFT
-      rig.boneMap.chest.getWorldPosition(_ikChestPos);
+      _ikChestPos.setFromMatrixPosition(rig.boneMap.chest.matrixWorld);
       _ikDesiredGripR.copy(rig.handAnchors.R.gripCenterLocal).applyMatrix4(rig.boneMap.hand_R.matrixWorld);
       _ikMocapGripL.copy(rig.handAnchors.L.gripCenterLocal).applyMatrix4(rig.boneMap.hand_L.matrixWorld);
       _ikShaftDir.subVectors(_ikDesiredGripR, _ikMocapGripL);
@@ -3771,7 +3786,7 @@ export function createCharacterAnimController(
       }
       _ikShaftDir.normalize();
 
-      model.group.getWorldQuaternion(_ikModelQuat);
+      model.group.matrixWorld.decompose(_ikScrP, _ikModelQuat, _ikScrS);
       if (normalEdgeHints.length > 0) {
         const maxIdx = normalEdgeHints.length - 1;
         const clampedF = Math.max(0, Math.min(maxIdx, currentTick));
@@ -3806,9 +3821,9 @@ export function createCharacterAnimController(
     if (currentAnim === 'phongLoi' && !hasOverride.has('phongLoi')) {
       const ev = evaluatePhongLoiAtTick(currentTick, skillTargetDistance, idleBaseline);
       const spec = ev.spec;
-      rig.boneMap.chest.getWorldPosition(_ikChestPos);
-      rig.boneMap.chest.getWorldQuaternion(_ikChestQuat);
-      model.group.getWorldQuaternion(_ikModelQuat);
+      _ikChestPos.setFromMatrixPosition(rig.boneMap.chest.matrixWorld);
+      rig.boneMap.chest.matrixWorld.decompose(_ikScrP, _ikChestQuat, _ikScrS);
+      model.group.matrixWorld.decompose(_ikScrP, _ikModelQuat, _ikScrS);
 
       _ikShaftDir.copy(spec.shaftDir).normalize();
       _ikEdgeDir.copy(spec.edgeHint).normalize();
@@ -3818,7 +3833,7 @@ export function createCharacterAnimController(
         _ikShaftDir.applyQuaternion(_ikModelQuat).normalize();
         _ikEdgeDir.applyQuaternion(_ikModelQuat).normalize();
       } else if (spec.inHipsYawSpace) {
-        rig.boneMap.hips.getWorldQuaternion(_ikHipsQuat);
+        rig.boneMap.hips.matrixWorld.decompose(_ikScrP, _ikHipsQuat, _ikScrS);
         _ikHipsEuler.setFromQuaternion(_ikHipsQuat, 'YXZ');
         _ikYawQuat.setFromAxisAngle(_ikYawAxis, _ikHipsEuler.y);
         _ikDesiredGripR.copy(spec.gripRightChest).applyQuaternion(_ikYawQuat).add(_ikChestPos);
@@ -3831,7 +3846,7 @@ export function createCharacterAnimController(
             resolvedSources
           );
           if (mocapEval.handRWeight > 0) {
-            rig.boneMap.hips.getWorldPosition(_ikHipsPosTmp);
+            _ikHipsPosTmp.setFromMatrixPosition(rig.boneMap.hips.matrixWorld);
             _ikMocapGripRWorld
               .copy(mocapEval.handRRelHipsYaw)
               .applyQuaternion(_ikYawQuat)
@@ -3891,9 +3906,9 @@ export function createCharacterAnimController(
     } else if (hasOverride.has(currentAnim)) {
       // Weapon hold layer on top of Mixamo body+legs clip (idle, run, victory)
       const spec = getWeaponHoldSpecForAnim(currentAnim);
-      rig.boneMap.chest.getWorldPosition(_ikChestPos);
-      rig.boneMap.chest.getWorldQuaternion(_ikChestQuat);
-      model.group.getWorldQuaternion(_ikModelQuat);
+      _ikChestPos.setFromMatrixPosition(rig.boneMap.chest.matrixWorld);
+      rig.boneMap.chest.matrixWorld.decompose(_ikScrP, _ikChestQuat, _ikScrS);
+      model.group.matrixWorld.decompose(_ikScrP, _ikModelQuat, _ikScrS);
 
       _ikShaftDir.copy(spec.shaftDir).normalize();
       _ikEdgeDir.copy(spec.edgeHint).normalize();
@@ -3911,7 +3926,7 @@ export function createCharacterAnimController(
         _ikEdgeDir.applyQuaternion(_ikChestQuat).normalize();
       } else if (spec.inHipsYawSpace) {
         _ikDesiredGripR.copy(spec.gripRightChest).applyQuaternion(_ikChestQuat).add(_ikChestPos);
-        rig.boneMap.hips.getWorldQuaternion(_ikHipsQuat);
+        rig.boneMap.hips.matrixWorld.decompose(_ikScrP, _ikHipsQuat, _ikScrS);
         _ikHipsEuler.setFromQuaternion(_ikHipsQuat, 'YXZ');
         _ikYawQuat.setFromAxisAngle(_ikYawAxis, _ikHipsEuler.y);
         _ikShaftDir.applyQuaternion(_ikYawQuat).normalize();
@@ -3924,7 +3939,7 @@ export function createCharacterAnimController(
       // Procedural clip: read animated weapon orientation and hand_R grip center before solving IK
       const handR = rig.boneMap.hand_R;
       const weapon = rig.boneMap.weapon;
-      handR.getWorldQuaternion(_ikHandRQuat);
+      handR.matrixWorld.decompose(_ikScrP, _ikHandRQuat, _ikScrS);
       _ikDesiredWeaponQuat.copy(_ikHandRQuat).multiply(weapon.quaternion);
       _ikDesiredGripR.copy(rig.handAnchors.R.gripCenterLocal).applyMatrix4(handR.matrixWorld);
     }
@@ -3988,7 +4003,7 @@ export function createCharacterAnimController(
       !forceSpringReset &&
       lastExactAnim === anim &&
       tickDelta >= 0 &&
-      tickDelta <= 4;
+      tickDelta <= SMALL_FORWARD_STEP_TICKS;
 
     currentTick = clamped;
     lastExactAnim = anim;
@@ -4019,7 +4034,7 @@ export function createCharacterAnimController(
     }
 
     springs.reset();
-    const leadTicks = 24;
+    const leadTicks = springWarmupTicks;
     const clipLen = getClipTickLength(anim);
     const isLoop = LOOP_ANIMS.has(anim);
     const startT = isLoop ? clamped - leadTicks : Math.max(0, clamped - leadTicks);
@@ -4104,7 +4119,7 @@ export function createCharacterAnimController(
       model.group.updateMatrixWorld(true);
     },
     setTick(tick: number): void {
-      const jump = lastExactAnim !== currentAnim || Math.abs(tick - lastExactTick) > 4 || tick < lastExactTick;
+      const jump = lastExactAnim !== currentAnim || Math.abs(tick - lastExactTick) > SMALL_FORWARD_STEP_TICKS || tick < lastExactTick;
       applyExactTick(currentAnim, tick, jump);
     },
     setPaused(paused: boolean): void {

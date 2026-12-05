@@ -6,9 +6,12 @@ import {
   type SurfaceMaterialKind,
   type SurfaceMaterialOptions,
 } from './materials';
+import { setSpringWarmupTicks } from './character/anims';
+import { setArmIkPasses } from './character/rig';
 import { createSnowCitadelArena } from './arena';
 import { mergeNormalized, transformGeometry } from './arena/geometryUtils';
-import { setupLightingAndPost, type RenderQuality } from './post';
+import { getQualityPixelRatio, setupLightingAndPost, type RenderQuality } from './post';
+
 import {
   getTextureMemoryBreakdown,
   setTextureMaxAnisotropy,
@@ -17,6 +20,7 @@ import {
 export { createSurfaceMaterial, type SurfaceMaterialKind, type SurfaceMaterialOptions };
 export { getTextureMemoryBreakdown };
 export type { RenderQuality };
+export { getQualityPixelRatio };
 export * from './character';
 export * from './vfx';
 
@@ -30,7 +34,7 @@ export interface ArenaSceneOptions {
   pixelRatio?: number;
   /** Disables automatic resize tracking when the scene renders offscreen tiles of fixed size. */
   disableAutoResize?: boolean;
-  /** Initial graphics quality preset (`high` enables SSAO + 4096 shadow, `medium` disables SSAO + 2048 shadow). */
+  /** Graphics preset: `high` SSAO + 4096 shadow, `medium` 2048 shadow + DPR 1.5, `low` no shadow/SSAO/bloom + 0.75 render scale. */
   quality?: RenderQuality;
 }
 
@@ -139,7 +143,7 @@ export function createArenaScene(
     stencil: false,
     preserveDrawingBuffer: Boolean(options.preserveDrawingBuffer),
   });
-  renderer.setPixelRatio(options.pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(options.pixelRatio ?? getQualityPixelRatio(options.quality ?? 'high', window.devicePixelRatio || 1));
   renderer.setSize(width, height);
   renderer.domElement.style.display = 'block';
   container.appendChild(renderer.domElement);
@@ -148,8 +152,15 @@ export function createArenaScene(
   setTextureMaxAnisotropy(maxAnisotropy);
 
   const post = setupLightingAndPost(renderer, scene, camera, options.quality ?? 'high');
+  const applyCharacterQuality = (q: RenderQuality): void => {
+    setArmIkPasses(q === 'low' ? 4 : 8);
+    setSpringWarmupTicks(q === 'low' ? 6 : 24);
+  };
+  applyCharacterQuality(options.quality ?? 'high');
   const arena = createSnowCitadelArena(post.sunDirection);
   scene.add(arena.group);
+  // The root scene is never transformed; skipping its per-frame matrix flag stops the whole static arena from being recomputed.
+  scene.matrixAutoUpdate = false;
 
   const bufSize = new THREE.Vector2();
   const syncDiagDataset = (): void => {
@@ -174,7 +185,9 @@ export function createArenaScene(
     const nextHeight = Math.max(1, Math.round(nextHeightRaw));
     camera.aspect = nextWidth / nextHeight;
     camera.updateProjectionMatrix();
-    renderer.setPixelRatio(pixelRatioOverride ?? (options.pixelRatio ?? Math.min(window.devicePixelRatio || 1, 2)));
+    renderer.setPixelRatio(
+      pixelRatioOverride ?? options.pixelRatio ?? getQualityPixelRatio(post.getQuality(), window.devicePixelRatio || 1)
+    );
     renderer.setSize(nextWidth, nextHeight);
     post.setSize(nextWidth, nextHeight);
     syncDiagDataset();
@@ -194,7 +207,10 @@ export function createArenaScene(
     domElement: renderer.domElement,
     setSize,
     setQuality(quality: RenderQuality): void {
+      if (quality === post.getQuality()) return;
       post.setQuality(quality);
+      applyCharacterQuality(quality);
+      if (!options.disableAutoResize) setSize(window.innerWidth || 1, window.innerHeight || 1);
       syncDiagDataset();
     },
     getQuality(): RenderQuality {

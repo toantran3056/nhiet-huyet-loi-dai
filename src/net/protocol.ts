@@ -25,6 +25,8 @@ export const LEAD_BUFFER_TICKS = 2;
 export const RTT_FILTER_SAMPLES = 5;
 export const HISTORY_BUFFER_TICKS = 360;
 export const BOT_FILL_WAIT_MS = 10_000;
+/** Lobby matches wait this long for every human to report "loaded" before the countdown starts anyway. */
+export const LOAD_GATE_WAIT_MS = 20_000;
 export const ROLLBACK_SMOOTH_THRESHOLD_M = 0.05;
 export const ROLLBACK_SMOOTH_DURATION_SEC = 0.1;
 
@@ -34,6 +36,7 @@ export const MSG_C_CMD = 2;
 export const MSG_C_START_BOTS = 3;
 export const MSG_C_RESEND = 4;
 export const MSG_C_DESYNC = 5;
+export const MSG_C_LOADED = 6; // [6] models + shaders warmed, ready for the countdown
 
 export const MSG_S_WELCOME = 10;
 export const MSG_S_ROOM_INFO = 11;
@@ -44,6 +47,7 @@ export const MSG_S_AMEND = 15;
 export const MSG_S_HASH = 16;
 export const MSG_S_SNAP = 17;
 export const MSG_S_ERROR = 18;
+export const MSG_S_GO = 19; // [19] load gate opened: the server clock starts now
 
 // Lobby / room layer (9c). 20..39 client -> server, 40..59 server -> client.
 export const MSG_C_HELLO = 20; // [20, nickname, token?]
@@ -208,6 +212,8 @@ export interface MatchStartPayload {
   readonly config: CompactConfigOverrides;
   readonly fighters: readonly WireFighterInit[];
   readonly currentTick: number;
+  /** 1 = the server clock is held until every human sent MSG_C_LOADED (or the gate times out). */
+  readonly gate?: 1;
 }
 
 export interface RoomInfoPayload {

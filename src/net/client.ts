@@ -13,6 +13,7 @@ import {
   LEAD_BUFFER_TICKS,
   MAX_ROLLBACK_TICKS,
   MSG_C_CMD,
+  MSG_C_LOADED,
   MSG_C_DESYNC,
   MSG_C_JOIN,
   MSG_C_PING,
@@ -22,6 +23,7 @@ import {
   MSG_S_CMDS,
   MSG_S_ERROR,
   MSG_S_HASH,
+  MSG_S_GO,
   MSG_S_MATCH_START,
   MSG_S_PONG,
   MSG_S_ROOM_INFO,
@@ -109,6 +111,10 @@ export interface NetMatchClient {
   onMatchStart(fn: (info: NetStartInfo) => void): void;
   onError(fn: (message: string) => void): void;
   requestStartBots(): void;
+  /** Load handshake: tell the server models + shaders are warmed (the countdown starts once everybody did). */
+  markLoaded(): void;
+  isWaitingForPeers(): boolean;
+  onGo(fn: () => void): void;
   setCallbacks(callbacks: NetStepCallbacks): void;
   tickSync(nowMs?: number): void;
   stepPrediction(
@@ -224,6 +230,9 @@ export function createNetMatchClient(
   let welcomeCb: ((info: { playerId: number; teamId: 0 | 1; isHost: boolean }) => void) | null = null;
   let roomInfoCb: ((info: RoomInfoPayload) => void) | null = null;
   let matchStartCb: ((info: NetStartInfo) => void) | null = null;
+  let goCb: (() => void) | null = null;
+  /** Load handshake: the server clock is held until it sends GO, so the local prediction must not run ahead. */
+  let gateWaiting = false;
   let errorCb: ((message: string) => void) | null = null;
 
   const recordBytes = (bytes: number, isSnapshot: boolean, nowMs: number): void => {
@@ -466,6 +475,7 @@ export function createNetMatchClient(
 
       filteredOriginTick = payload.currentTick - nowMs / SIM_TICK_MS;
       hasClockSync = true;
+      gateWaiting = payload.gate === 1;
       stage = 'playing';
 
       startInfo = {
@@ -476,6 +486,18 @@ export function createNetMatchClient(
         initialWorld: restoreWorld(snapshotWorld(world)),
       };
       matchStartCb?.(startInfo);
+      return;
+    }
+
+    if (msgType === MSG_S_GO) {
+      if (gateWaiting) {
+        gateWaiting = false;
+        // The server clock starts at tick 0 right now: re-anchor the clock estimate on the one-way latency.
+        originSamples.length = 0;
+        filteredOriginTick = (filteredRttMs * 0.5) / SIM_TICK_MS - nowMs / SIM_TICK_MS;
+        hasClockSync = true;
+        goCb?.();
+      }
       return;
     }
 
@@ -490,6 +512,7 @@ export function createNetMatchClient(
         rttSamples.shift();
       }
       filteredRttMs = computeMedian(rttSamples);
+      if (gateWaiting) return;
 
       const estTickAtRecv = srvTick + (srvSubTickMs + rtt * 0.5) / SIM_TICK_MS;
       const originTick = estTickAtRecv - nowMs / SIM_TICK_MS;
@@ -778,6 +801,15 @@ export function createNetMatchClient(
     requestStartBots(): void {
       sendJson([MSG_C_START_BOTS]);
     },
+    markLoaded(): void {
+      sendJson([MSG_C_LOADED]);
+    },
+    isWaitingForPeers(): boolean {
+      return gateWaiting;
+    },
+    onGo(fn): void {
+      goCb = fn;
+    },
     setCallbacks(callbacks: NetStepCallbacks): void {
       activeCallbacks = callbacks;
     },
@@ -789,7 +821,7 @@ export function createNetMatchClient(
     ): { stepsRun: number; reconciled: boolean } {
       activeCallbacks = callbacks;
       tickSync(nowMs);
-      if (!confirmedWorld || !predictedWorld || stage === 'error') {
+      if (!confirmedWorld || !predictedWorld || stage === 'error' || gateWaiting) {
         return { stepsRun: 0, reconciled: false };
       }
       if (confirmedWorld.phase === 'matchEnd' && predictedWorld.phase === 'matchEnd') {

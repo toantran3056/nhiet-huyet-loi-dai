@@ -543,6 +543,8 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
   const debugState: GameDebugState & {
     readonly online: OnlineController['debugInfo'] | null;
     readonly hashAt: (tick: number) => number | null;
+    readonly scene: THREE.Scene;
+    readonly renderer: THREE.WebGLRenderer;
     readonly quality: string;
     readonly ssaoEnabled: boolean;
     readonly shadowMapSize: number;
@@ -594,6 +596,12 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     get triangles() {
       return sceneHandle.getTriangles();
     },
+    get scene() {
+      return sceneHandle.scene;
+    },
+    get renderer() {
+      return sceneHandle.renderer;
+    },
     get sceneObjects() {
       return sceneHandle.scene.children.length;
     },
@@ -639,7 +647,18 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
   if (isQuick) {
     flow.dispatch({
       type: 'QUICK_START',
-      config: { opponentKind, aiDifficulty, opponentPotions, seed },
+      config: {
+        opponentKind,
+        aiDifficulty,
+        opponentPotions,
+        seed,
+        ...(searchParams.get('mode') === 'team'
+          ? {
+              mode: 'team' as const,
+              teamSize: Math.max(1, Math.min(5, Math.round(parseNumberParam(searchParams, 'size', 5)))) as 1 | 2 | 3 | 4 | 5,
+            }
+          : {}),
+      },
     });
   } else {
     syncScreen('title');

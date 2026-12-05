@@ -149,45 +149,36 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
 
       const qualSegs = document.createElement('div');
       qualSegs.className = styles.segmentedRow ?? '';
-      const highBtn = document.createElement('button');
-      highBtn.type = 'button';
-      highBtn.dataset.testid = 'quality-high';
-      highBtn.textContent = t('settings.qualityHigh');
-
-      const medBtn = document.createElement('button');
-      medBtn.type = 'button';
-      medBtn.dataset.testid = 'quality-medium';
-      medBtn.textContent = t('settings.qualityMedium');
-
-      const syncQualityBtns = (q: 'high' | 'medium') => {
-        highBtn.className = `${styles.segBtn ?? ''} ${q === 'high' ? (styles.segBtnActive ?? '') : ''}`;
-        medBtn.className = `${styles.segBtn ?? ''} ${q === 'medium' ? (styles.segBtnActive ?? '') : ''}`;
-        qualDesc.textContent = t(q === 'high' ? 'settings.qualityHighDesc' : 'settings.qualityMediumDesc');
+      type Q = 'high' | 'medium' | 'low';
+      const qualDefs: ReadonlyArray<{ q: Q; key: string; descKey: string }> = [
+        { q: 'high', key: 'settings.qualityHigh', descKey: 'settings.qualityHighDesc' },
+        { q: 'medium', key: 'settings.qualityMedium', descKey: 'settings.qualityMediumDesc' },
+        { q: 'low', key: 'settings.qualityLow', descKey: 'settings.qualityLowDesc' },
+      ];
+      const qualBtns = new Map<Q, HTMLButtonElement>();
+      const syncQualityBtns = (cur: Q) => {
+        for (const d of qualDefs) {
+          qualBtns.get(d.q)!.className = `${styles.segBtn ?? ''} ${cur === d.q ? (styles.segBtnActive ?? '') : ''}`;
+        }
+        qualDesc.textContent = t(qualDefs.find((d) => d.q === cur)!.descKey);
       };
+      for (const d of qualDefs) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.testid = `quality-${d.q}`;
+        btn.textContent = t(d.key);
+        const onClick = () => {
+          opts.uiAudio.playClick();
+          opts.settingsStore.update({ quality: d.q });
+          syncQualityBtns(d.q);
+        };
+        btn.addEventListener('click', onClick);
+        cleanups.push(bindUiHoverAudio(btn, opts.uiAudio), () => btn.removeEventListener('click', onClick));
+        qualBtns.set(d.q, btn);
+        qualSegs.appendChild(btn);
+      }
       syncQualityBtns(initial.quality);
 
-      const onHighClick = () => {
-        opts.uiAudio.playClick();
-        opts.settingsStore.update({ quality: 'high' });
-        syncQualityBtns('high');
-      };
-      const onMedClick = () => {
-        opts.uiAudio.playClick();
-        opts.settingsStore.update({ quality: 'medium' });
-        syncQualityBtns('medium');
-      };
-      highBtn.addEventListener('click', onHighClick);
-      medBtn.addEventListener('click', onMedClick);
-      cleanups.push(
-        bindUiHoverAudio(highBtn, opts.uiAudio),
-        bindUiHoverAudio(medBtn, opts.uiAudio),
-        () => {
-          highBtn.removeEventListener('click', onHighClick);
-          medBtn.removeEventListener('click', onMedClick);
-        }
-      );
-
-      qualSegs.append(highBtn, medBtn);
       qualWrap.append(qualRowHeader, qualSegs);
       displayGroup.appendChild(qualWrap);
 

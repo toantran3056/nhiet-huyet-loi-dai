@@ -13,6 +13,33 @@ import {
   createSpearMiniSvg,
 } from './svgIcons';
 
+
+// Per-frame HUD updates only touch the DOM when a value really changed (a same-value textContent/className
+// write still invalidates layout/style, which dominated the frame time with 10 fighters).
+const lastWritten = new WeakMap<object, Map<string, string>>();
+function changed(el: object, key: string, value: string): boolean {
+  let m = lastWritten.get(el);
+  if (!m) {
+    m = new Map();
+    lastWritten.set(el, m);
+  }
+  if (m.get(key) === value) return false;
+  m.set(key, value);
+  return true;
+}
+function setText(el: Node, value: string): void {
+  if (changed(el, '#text', value)) el.textContent = value;
+}
+function setClass(el: Element, value: string): void {
+  if (changed(el, '#class', value)) el.className = value;
+}
+function setStyle(el: HTMLElement, prop: string, value: string): void {
+  if (changed(el, `style.${prop}`, value)) (el.style as unknown as Record<string, string>)[prop] = value;
+}
+function setData(el: HTMLElement, key: string, value: string): void {
+  if (changed(el, `data.${key}`, value)) el.dataset[key] = value;
+}
+
 const HP_TRAIL_HOLD_SECONDS = 0.4;
 const HP_TRAIL_DECAY_RATE = 0.72; // fraction of maxHp per second after hold
 const HINT_FADE_SECONDS = 10.0;
@@ -67,50 +94,50 @@ function createFighterHudCard(
   isOpponent: boolean
 ): FighterHudEls {
   const root = document.createElement('div');
-  root.className = `${styles.fighterFrame ?? ''} ${isOpponent ? (styles.fighterFrameRight ?? '') : ''}`;
-  root.dataset.testid = isOpponent ? 'hud-opponent-frame' : 'hud-player-frame';
+  setClass(root, `${styles.fighterFrame ?? ''} ${isOpponent ? (styles.fighterFrameRight ?? '') : ''}`);
+  setData(root, 'testid', isOpponent ? 'hud-opponent-frame' : 'hud-player-frame');
 
   const portraitBox = document.createElement('div');
-  portraitBox.className = `${styles.portraitBox ?? ''} ${variant === 'crimson' ? (styles.portraitCrimson ?? '') : ''}`;
-  portraitBox.dataset.testid = isOpponent ? 'hud-opponent-portrait' : 'hud-player-portrait';
+  setClass(portraitBox, `${styles.portraitBox ?? ''} ${variant === 'crimson' ? (styles.portraitCrimson ?? '') : ''}`);
+  setData(portraitBox, 'testid', isOpponent ? 'hud-opponent-portrait' : 'hud-player-portrait');
   portraitBox.appendChild(createSpearMiniSvg());
 
   const barsCol = document.createElement('div');
-  barsCol.className = styles.barsCol ?? '';
+  setClass(barsCol, styles.barsCol ?? '');
 
   const nameEl = document.createElement('div');
-  nameEl.className = styles.fighterName ?? '';
-  nameEl.dataset.testid = isOpponent ? 'hud-opponent-name' : 'hud-player-name';
-  nameEl.textContent = label;
+  setClass(nameEl, styles.fighterName ?? '');
+  setData(nameEl, 'testid', isOpponent ? 'hud-opponent-name' : 'hud-player-name');
+  setText(nameEl, label);
 
   // HP Bar with delayed damage trail
   const hpWrap = document.createElement('div');
-  hpWrap.className = styles.barWrap ?? '';
+  setClass(hpWrap, styles.barWrap ?? '');
   const hpTrailFill = document.createElement('div');
-  hpTrailFill.className = `${styles.hpTrailFill ?? ''} ${isOpponent ? (styles.hpTrailFillRight ?? '') : ''}`;
-  hpTrailFill.dataset.testid = isOpponent ? 'hud-p2-hp-trail' : 'hud-p1-hp-trail';
+  setClass(hpTrailFill, `${styles.hpTrailFill ?? ''} ${isOpponent ? (styles.hpTrailFillRight ?? '') : ''}`);
+  setData(hpTrailFill, 'testid', isOpponent ? 'hud-p2-hp-trail' : 'hud-p1-hp-trail');
 
   const hpMainFill = document.createElement('div');
-  hpMainFill.className = `${styles.hpMainFill ?? ''} ${isOpponent ? (styles.hpMainFillRight ?? '') : ''}`;
-  hpMainFill.dataset.testid = isOpponent ? 'hud-p2-hp-fill' : 'hud-p1-hp-fill';
+  setClass(hpMainFill, `${styles.hpMainFill ?? ''} ${isOpponent ? (styles.hpMainFillRight ?? '') : ''}`);
+  setData(hpMainFill, 'testid', isOpponent ? 'hud-p2-hp-fill' : 'hud-p1-hp-fill');
 
   const hpText = document.createElement('span');
-  hpText.className = styles.barText ?? '';
-  hpText.dataset.testid = isOpponent ? 'hud-p2-hp-text' : 'hud-p1-hp-text';
-  hpText.textContent = `${t('hud.hp')}: 1000/1000`;
+  setClass(hpText, styles.barText ?? '');
+  setData(hpText, 'testid', isOpponent ? 'hud-p2-hp-text' : 'hud-p1-hp-text');
+  setText(hpText, `${t('hud.hp')}: 1000/1000`);
   hpWrap.append(hpTrailFill, hpMainFill, hpText);
 
   // MP Bar
   const mpWrap = document.createElement('div');
-  mpWrap.className = `${styles.barWrap ?? ''} ${styles.barWrapMp ?? ''}`;
+  setClass(mpWrap, `${styles.barWrap ?? ''} ${styles.barWrapMp ?? ''}`);
   const mpMainFill = document.createElement('div');
-  mpMainFill.className = `${styles.mpMainFill ?? ''} ${isOpponent ? (styles.mpMainFillRight ?? '') : ''}`;
-  mpMainFill.dataset.testid = isOpponent ? 'hud-p2-mp-fill' : 'hud-p1-mp-fill';
+  setClass(mpMainFill, `${styles.mpMainFill ?? ''} ${isOpponent ? (styles.mpMainFillRight ?? '') : ''}`);
+  setData(mpMainFill, 'testid', isOpponent ? 'hud-p2-mp-fill' : 'hud-p1-mp-fill');
 
   const mpText = document.createElement('span');
-  mpText.className = `${styles.barText ?? ''} ${styles.barTextMp ?? ''}`;
-  mpText.dataset.testid = isOpponent ? 'hud-p2-mp-text' : 'hud-p1-mp-text';
-  mpText.textContent = `${t('hud.mp')}: 300/300`;
+  setClass(mpText, `${styles.barText ?? ''} ${styles.barTextMp ?? ''}`);
+  setData(mpText, 'testid', isOpponent ? 'hud-p2-mp-text' : 'hud-p1-mp-text');
+  setText(mpText, `${t('hud.mp')}: 300/300`);
   mpWrap.append(mpMainFill, mpText);
 
   barsCol.append(nameEl, hpWrap, mpWrap);
@@ -123,19 +150,19 @@ function createFighterHudCard(
   let kepTimerFill: HTMLDivElement | null = null;
   if (!isOpponent) {
     kepBadge = document.createElement('div');
-    kepBadge.className = styles.kepBankBadge ?? '';
-    kepBadge.dataset.testid = 'kep-bank-hud';
+    setClass(kepBadge, styles.kepBankBadge ?? '');
+    setData(kepBadge, 'testid', 'kep-bank-hud');
     const kepMeta = document.createElement('div');
-    kepMeta.className = styles.kepBankMeta ?? '';
+    setClass(kepMeta, styles.kepBankMeta ?? '');
     kepLabel = document.createElement('div');
-    kepLabel.className = styles.kepBankLabel ?? '';
+    setClass(kepLabel, styles.kepBankLabel ?? '');
     kepSubLabel = document.createElement('div');
-    kepSubLabel.className = styles.kepBankSubLabel ?? '';
-    kepSubLabel.dataset.testid = 'kep-bank-release-hint';
+    setClass(kepSubLabel, styles.kepBankSubLabel ?? '');
+    setData(kepSubLabel, 'testid', 'kep-bank-release-hint');
     const kepTrack = document.createElement('div');
-    kepTrack.className = styles.kepBankTrack ?? '';
+    setClass(kepTrack, styles.kepBankTrack ?? '');
     kepTimerFill = document.createElement('div');
-    kepTimerFill.className = styles.kepBankFill ?? '';
+    setClass(kepTimerFill, styles.kepBankFill ?? '');
     kepTrack.appendChild(kepTimerFill);
     kepMeta.append(kepLabel, kepSubLabel, kepTrack);
     kepBadge.append(createKepBoltSvg(), kepMeta);
@@ -212,26 +239,26 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
   const buildRosterRow = (f: FighterState, isBlue: boolean): RosterRowEls => {
     const row = document.createElement('div');
-    row.className = styles.teamRosterRow ?? '';
-    row.dataset.testid = `hud-roster-row-${f.id}`;
+    setClass(row, styles.teamRosterRow ?? '');
+    setData(row, 'testid', `hud-roster-row-${f.id}`);
 
     const top = document.createElement('div');
-    top.className = styles.teamRosterRowName ?? '';
+    setClass(top, styles.teamRosterRowName ?? '');
     const nameEl = document.createElement('span');
-    nameEl.className = styles.teamRosterRowNameText ?? '';
-    nameEl.textContent = f.name;
+    setClass(nameEl, styles.teamRosterRowNameText ?? '');
+    setText(nameEl, f.name);
     const hpTextEl = document.createElement('span');
-    hpTextEl.className = styles.teamRosterRowHpText ?? '';
-    hpTextEl.textContent = `${f.hp}`;
+    setClass(hpTextEl, styles.teamRosterRowHpText ?? '');
+    setText(hpTextEl, `${f.hp}`);
     top.append(nameEl, hpTextEl);
 
     const track = document.createElement('div');
-    track.className = styles.teamRosterHpTrack ?? '';
+    setClass(track, styles.teamRosterHpTrack ?? '');
     const hpFillEl = document.createElement('div');
     hpFillEl.className = isBlue
       ? (styles.teamRosterHpFillBlue ?? '')
       : (styles.teamRosterHpFillRed ?? '');
-    hpFillEl.style.width = '100%';
+    setStyle(hpFillEl, 'width', '100%');
     track.appendChild(hpFillEl);
 
     row.append(top, track);
@@ -246,12 +273,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     if (!blueRosterBox || !redRosterBox || !blueRosterRowsWrap || !redRosterRowsWrap) return;
     const showTeamRosters = opts.mode === 'team' || world.fighters.length > 2;
     if (!showTeamRosters) {
-      blueRosterBox.style.display = 'none';
-      redRosterBox.style.display = 'none';
+      setStyle(blueRosterBox, 'display', 'none');
+      setStyle(redRosterBox, 'display', 'none');
       return;
     }
-    blueRosterBox.style.display = 'flex';
-    redRosterBox.style.display = 'flex';
+    setStyle(blueRosterBox, 'display', 'flex');
+    setStyle(redRosterBox, 'display', 'flex');
 
     if (rosterBuiltCount !== world.fighters.length) {
       rosterBuiltCount = world.fighters.length;
@@ -286,26 +313,26 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       const rEls = rosterRows.get(f.id);
       if (!rEls) continue;
       const pct = dead ? 0 : Math.max(0, Math.min(100, (f.hp / Math.max(1, f.maxHp)) * 100));
-      rEls.hpFillEl.style.width = `${pct.toFixed(1)}%`;
-      rEls.hpTextEl.textContent = dead ? 'KO' : String(f.hp);
+      setStyle(rEls.hpFillEl, 'width', `${pct.toFixed(1)}%`);
+      setText(rEls.hpTextEl, dead ? 'KO' : String(f.hp));
       const isSelected = f.id === selectedTargetId || f.id === spectatedFighterId;
-      rEls.root.className = `${styles.teamRosterRow ?? ''} ${dead ? (styles.teamRosterRowDead ?? '') : ''} ${isSelected ? (styles.teamRosterRowSelected ?? '') : ''}`;
-      rEls.root.dataset.dead = dead ? 'true' : 'false';
-      rEls.root.dataset.selected = isSelected ? 'true' : 'false';
+      setClass(rEls.root, `${styles.teamRosterRow ?? ''} ${dead ? (styles.teamRosterRowDead ?? '') : ''} ${isSelected ? (styles.teamRosterRowSelected ?? '') : ''}`);
+      setData(rEls.root, 'dead', dead ? 'true' : 'false');
+      setData(rEls.root, 'selected', isSelected ? 'true' : 'false');
     }
 
     if (blueRosterHeader) {
-      blueRosterHeader.textContent = `${t('hud.teamBlueTitle')} (${blueAlive}/${blueTotal})`;
+      setText(blueRosterHeader, `${t('hud.teamBlueTitle')} (${blueAlive}/${blueTotal})`);
     }
     if (redRosterHeader) {
-      redRosterHeader.textContent = `${t('hud.teamRedTitle')} (${redAlive}/${redTotal})`;
+      setText(redRosterHeader, `${t('hud.teamRedTitle')} (${redAlive}/${redTotal})`);
     }
   };
 
   const applyPortraitToBox = (box: HTMLDivElement, url: string | null): void => {
     if (!url) return;
     const img = document.createElement('img');
-    img.className = styles.portraitImg ?? '';
+    setClass(img, styles.portraitImg ?? '');
     img.src = url;
     img.alt = '';
     box.replaceChildren(img);
@@ -320,12 +347,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const p2Nodes: HTMLDivElement[] = [];
     for (let i = 0; i < majority; i += 1) {
       const g1 = document.createElement('div');
-      g1.className = styles.roundGem ?? '';
+      setClass(g1, styles.roundGem ?? '');
       p1GemEls.push(g1);
       p1Nodes.push(g1);
 
       const g2 = document.createElement('div');
-      g2.className = styles.roundGem ?? '';
+      setClass(g2, styles.roundGem ?? '');
       p2GemEls.push(g2);
       p2Nodes.push(g2);
     }
@@ -369,13 +396,13 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const trailPct = Math.max(hpPct, Math.min(100, (card.trailHp / maxHp) * 100));
     const mpPct = Math.max(0, Math.min(100, (f.mp / maxMp) * 100));
 
-    card.hpMainFill.style.width = `${hpPct.toFixed(1)}%`;
-    card.hpTrailFill.style.width = `${trailPct.toFixed(1)}%`;
-    card.hpTrailFill.dataset.trailHp = String(Math.round(card.trailHp));
-    card.hpText.textContent = `${t('hud.hp')}: ${f.hp}/${f.maxHp}`;
+    setStyle(card.hpMainFill, 'width', `${hpPct.toFixed(1)}%`);
+    setStyle(card.hpTrailFill, 'width', `${trailPct.toFixed(1)}%`);
+    setData(card.hpTrailFill, 'trailHp', String(Math.round(card.trailHp)));
+    setText(card.hpText, `${t('hud.hp')}: ${f.hp}/${f.maxHp}`);
 
-    card.mpMainFill.style.width = `${mpPct.toFixed(1)}%`;
-    card.mpText.textContent = `${t('hud.mp')}: ${f.mp}/${f.maxMp}`;
+    setStyle(card.mpMainFill, 'width', `${mpPct.toFixed(1)}%`);
+    setText(card.mpText, `${t('hud.mp')}: ${f.mp}/${f.maxMp}`);
 
     if (card.kepBadge && card.kepLabel && card.kepSubLabel && card.kepTimerFill) {
       if (f.kepBank !== null) {
@@ -385,25 +412,28 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         const pct = Math.max(0, Math.min(100, (remaining / expireTicks) * 100));
         const isLow = remaining < world.config.tickRate * 2;
         const mult = f.kepBank.count + 1;
-        card.kepBadge.style.display = 'flex';
-        card.kepLabel.textContent = t('hud.kepBank', {
-          count: f.kepBank.count,
-        });
-        card.kepSubLabel.textContent = t('hud.kepReleaseHint', { mult });
-        card.kepTimerFill.style.width = `${pct.toFixed(1)}%`;
-        card.kepTimerFill.style.backgroundColor = isLow ? '#ef4444' : '#f8da7c';
-        card.kepBadge.className = `${styles.kepBankBadge ?? ''} ${isLow ? (styles.kepBankBlinking ?? '') : ''}`;
-        card.kepBadge.dataset.count = String(f.kepBank.count);
-        card.kepBadge.dataset.multiplier = String(mult);
-        card.kepBadge.dataset.remainingTicks = String(remaining);
-        card.kepBadge.dataset.blinking = isLow ? 'true' : 'false';
+        setStyle(card.kepBadge, 'display', 'flex');
+        setText(
+          card.kepLabel,
+          t('hud.kepBank', {
+            count: f.kepBank.count,
+          })
+        );
+        setText(card.kepSubLabel, t('hud.kepReleaseHint', { mult }));
+        setStyle(card.kepTimerFill, 'width', `${pct.toFixed(1)}%`);
+        setStyle(card.kepTimerFill, 'backgroundColor', isLow ? '#ef4444' : '#f8da7c');
+        setClass(card.kepBadge, `${styles.kepBankBadge ?? ''} ${isLow ? (styles.kepBankBlinking ?? '') : ''}`);
+        setData(card.kepBadge, 'count', String(f.kepBank.count));
+        setData(card.kepBadge, 'multiplier', String(mult));
+        setData(card.kepBadge, 'remainingTicks', String(remaining));
+        setData(card.kepBadge, 'blinking', isLow ? 'true' : 'false');
       } else {
-        card.kepBadge.style.display = 'none';
-        card.kepBadge.className = styles.kepBankBadge ?? '';
-        card.kepBadge.dataset.count = '0';
-        card.kepBadge.dataset.multiplier = '1';
-        card.kepBadge.dataset.remainingTicks = '0';
-        card.kepBadge.dataset.blinking = 'false';
+        setStyle(card.kepBadge, 'display', 'none');
+        setClass(card.kepBadge, styles.kepBankBadge ?? '');
+        setData(card.kepBadge, 'count', '0');
+        setData(card.kepBadge, 'multiplier', '1');
+        setData(card.kepBadge, 'remainingTicks', '0');
+        setData(card.kepBadge, 'blinking', 'false');
       }
     }
   };
@@ -419,12 +449,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       const ratio = Math.max(0, Math.min(1, remainingTicks / totalTicks));
       const deg = (ratio * 360).toFixed(1);
       const sec = (Math.ceil((remainingTicks / SIM_TICK_RATE) * 10) / 10).toFixed(1);
-      sweepEl.style.display = 'flex';
-      sweepEl.style.background = `conic-gradient(rgba(10, 6, 4, 0.82) ${deg}deg, rgba(10, 6, 4, 0.16) ${deg}deg 360deg)`;
-      textEl.textContent = `${sec}s`;
+      setStyle(sweepEl, 'display', 'flex');
+      setStyle(sweepEl, 'background', `conic-gradient(rgba(10, 6, 4, 0.82) ${deg}deg, rgba(10, 6, 4, 0.16) ${deg}deg 360deg)`);
+      setText(textEl, `${sec}s`);
     } else {
-      sweepEl.style.display = 'none';
-      textEl.textContent = '';
+      setStyle(sweepEl, 'display', 'none');
+      setText(textEl, '');
     }
   };
 
@@ -432,12 +462,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     mount(container: HTMLElement): void {
       if (root) return;
       root = document.createElement('div');
-      root.className = styles.hudRoot ?? '';
-      root.dataset.testid = 'match-hud';
+      setClass(root, styles.hudRoot ?? '');
+      setData(root, 'testid', 'match-hud');
 
       // Top Row
       const topRow = document.createElement('div');
-      topRow.className = styles.hudTopRow ?? '';
+      setClass(topRow, styles.hudTopRow ?? '');
 
       const p1Label =
         opts.playerName ??
@@ -456,30 +486,30 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       applyPortraitToBox(p2Hud.portraitBox, cachedPortraitUrls[1]);
 
       const roundCenter = document.createElement('div');
-      roundCenter.className = styles.roundCenterPill ?? '';
-      roundCenter.dataset.testid = 'hud-round-pill';
+      setClass(roundCenter, styles.roundCenterPill ?? '');
+      setData(roundCenter, 'testid', 'hud-round-pill');
       p1GemsWrap = document.createElement('div');
-      p1GemsWrap.className = styles.gemsGroup ?? '';
-      p1GemsWrap.dataset.testid = 'hud-p1-gems';
+      setClass(p1GemsWrap, styles.gemsGroup ?? '');
+      setData(p1GemsWrap, 'testid', 'hud-p1-gems');
       roundLabelEl = document.createElement('div');
-      roundLabelEl.className = styles.roundLabel ?? '';
-      roundLabelEl.dataset.testid = 'hud-round-label';
-      roundLabelEl.textContent = t('hud.round', { round: 1 });
+      setClass(roundLabelEl, styles.roundLabel ?? '');
+      setData(roundLabelEl, 'testid', 'hud-round-label');
+      setText(roundLabelEl, t('hud.round', { round: 1 }));
       p2GemsWrap = document.createElement('div');
-      p2GemsWrap.className = styles.gemsGroup ?? '';
-      p2GemsWrap.dataset.testid = 'hud-p2-gems';
+      setClass(p2GemsWrap, styles.gemsGroup ?? '');
+      setData(p2GemsWrap, 'testid', 'hud-p2-gems');
       roundCenter.append(p1GemsWrap, roundLabelEl, p2GemsWrap);
 
       topRow.append(p1Hud.root, roundCenter, p2Hud.root);
 
       // Bottom Center Area: Controls hint + Skill Bar
       const bottomArea = document.createElement('div');
-      bottomArea.className = styles.bottomHudArea ?? '';
+      setClass(bottomArea, styles.bottomHudArea ?? '');
 
       if (opts.showControlsHint !== false) {
         controlsHintEl = document.createElement('div');
-        controlsHintEl.className = styles.controlsHintPill ?? '';
-        controlsHintEl.dataset.testid = 'hud-controls-hint';
+        setClass(controlsHintEl, styles.controlsHintPill ?? '');
+        setData(controlsHintEl, 'testid', 'hud-controls-hint');
         controlsHintEl.textContent = t(
           opts.mode === 'team' ? 'hud.controlsShortTeam' : 'hud.controlsShort'
         );
@@ -487,22 +517,22 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       }
 
       const skillBar = document.createElement('div');
-      skillBar.className = styles.skillBar ?? '';
-      skillBar.dataset.testid = 'hud-skill-bar';
+      setClass(skillBar, styles.skillBar ?? '');
+      setData(skillBar, 'testid', 'hud-skill-bar');
 
       // F1 Skill Slot
       f1Slot = document.createElement('div');
-      f1Slot.className = styles.skillSlot ?? '';
-      f1Slot.dataset.testid = 'skill-slot-f1';
+      setClass(f1Slot, styles.skillSlot ?? '');
+      setData(f1Slot, 'testid', 'skill-slot-f1');
       f1Slot.title = t('hud.skillF1Title');
       const f1Key = document.createElement('span');
-      f1Key.className = styles.slotKeyTag ?? '';
-      f1Key.textContent = 'F1';
+      setClass(f1Key, styles.slotKeyTag ?? '');
+      setText(f1Key, 'F1');
       f1Sweep = document.createElement('div');
-      f1Sweep.className = styles.cooldownSweep ?? '';
-      f1Sweep.dataset.testid = 'skill-f1-cooldown';
+      setClass(f1Sweep, styles.cooldownSweep ?? '');
+      setData(f1Sweep, 'testid', 'skill-f1-cooldown');
       f1CdText = document.createElement('span');
-      f1CdText.className = styles.cooldownText ?? '';
+      setClass(f1CdText, styles.cooldownText ?? '');
       f1Sweep.appendChild(f1CdText);
       f1Slot.append(createPhongLoiSkillSvg(), f1Key, f1Sweep);
       skillBar.appendChild(f1Slot);
@@ -510,63 +540,63 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       // F2 - F5 Empty Locked Slots
       for (const fnKey of ['F2', 'F3', 'F4', 'F5'] as const) {
         const emptySlot = document.createElement('div');
-        emptySlot.className = `${styles.skillSlot ?? ''} ${styles.skillSlotEmpty ?? ''}`;
-        emptySlot.dataset.testid = `skill-slot-${fnKey.toLowerCase()}`;
+        setClass(emptySlot, `${styles.skillSlot ?? ''} ${styles.skillSlotEmpty ?? ''}`);
+        setData(emptySlot, 'testid', `skill-slot-${fnKey.toLowerCase()}`);
         const kTag = document.createElement('span');
-        kTag.className = styles.slotKeyTag ?? '';
-        kTag.textContent = fnKey;
+        setClass(kTag, styles.slotKeyTag ?? '');
+        setText(kTag, fnKey);
         emptySlot.append(createLockSvg(), kTag);
         skillBar.appendChild(emptySlot);
       }
 
       const divider = document.createElement('div');
-      divider.className = styles.slotDivider ?? '';
+      setClass(divider, styles.slotDivider ?? '');
       skillBar.appendChild(divider);
 
       // Potion Slot [1]
       potSlot = document.createElement('div');
-      potSlot.className = styles.skillSlot ?? '';
-      potSlot.dataset.testid = 'potion-slot-1';
+      setClass(potSlot, styles.skillSlot ?? '');
+      setData(potSlot, 'testid', 'potion-slot-1');
       potSlot.title = t('hud.potionHpTitle');
       const potKey = document.createElement('span');
-      potKey.className = styles.slotKeyTag ?? '';
-      potKey.textContent = '1';
+      setClass(potKey, styles.slotKeyTag ?? '');
+      setText(potKey, '1');
       potCountEl = document.createElement('span');
-      potCountEl.className = styles.slotCountTag ?? '';
-      potCountEl.dataset.testid = 'potion-1-count';
-      potCountEl.textContent = '∞';
+      setClass(potCountEl, styles.slotCountTag ?? '');
+      setData(potCountEl, 'testid', 'potion-1-count');
+      setText(potCountEl, '∞');
       potSweep = document.createElement('div');
-      potSweep.className = styles.cooldownSweep ?? '';
-      potSweep.dataset.testid = 'potion-1-cooldown';
+      setClass(potSweep, styles.cooldownSweep ?? '');
+      setData(potSweep, 'testid', 'potion-1-cooldown');
       potCdText = document.createElement('span');
-      potCdText.className = styles.cooldownText ?? '';
+      setClass(potCdText, styles.cooldownText ?? '');
       potSweep.appendChild(potCdText);
       potSlot.append(createHpPotionSvg(), potKey, potCountEl, potSweep);
       skillBar.appendChild(potSlot);
 
       // Corner Team Roster Panels (Team Blue left, Team Red right)
       blueRosterBox = document.createElement('div');
-      blueRosterBox.className = `${styles.teamRosterCorner ?? ''} ${styles.teamRosterLeft ?? ''}`;
-      blueRosterBox.dataset.testid = 'hud-team-blue';
-      blueRosterBox.style.display = 'none';
+      setClass(blueRosterBox, `${styles.teamRosterCorner ?? ''} ${styles.teamRosterLeft ?? ''}`);
+      setData(blueRosterBox, 'testid', 'hud-team-blue');
+      setStyle(blueRosterBox, 'display', 'none');
       blueRosterHeader = document.createElement('div');
-      blueRosterHeader.className = `${styles.teamRosterHeader ?? ''} ${styles.teamRosterHeaderBlue ?? ''}`;
+      setClass(blueRosterHeader, `${styles.teamRosterHeader ?? ''} ${styles.teamRosterHeaderBlue ?? ''}`);
       blueRosterRowsWrap = document.createElement('div');
       blueRosterBox.append(blueRosterHeader, blueRosterRowsWrap);
 
       redRosterBox = document.createElement('div');
-      redRosterBox.className = `${styles.teamRosterCorner ?? ''} ${styles.teamRosterRight ?? ''}`;
-      redRosterBox.dataset.testid = 'hud-team-red';
-      redRosterBox.style.display = 'none';
+      setClass(redRosterBox, `${styles.teamRosterCorner ?? ''} ${styles.teamRosterRight ?? ''}`);
+      setData(redRosterBox, 'testid', 'hud-team-red');
+      setStyle(redRosterBox, 'display', 'none');
       redRosterHeader = document.createElement('div');
-      redRosterHeader.className = `${styles.teamRosterHeader ?? ''} ${styles.teamRosterHeaderRed ?? ''}`;
+      setClass(redRosterHeader, `${styles.teamRosterHeader ?? ''} ${styles.teamRosterHeaderRed ?? ''}`);
       redRosterRowsWrap = document.createElement('div');
       redRosterBox.append(redRosterHeader, redRosterRowsWrap);
 
       spectatingEl = document.createElement('div');
-      spectatingEl.className = styles.spectatingBanner ?? '';
-      spectatingEl.dataset.testid = 'hud-spectating';
-      spectatingEl.style.display = 'none';
+      setClass(spectatingEl, styles.spectatingBanner ?? '');
+      setData(spectatingEl, 'testid', 'hud-spectating');
+      setStyle(spectatingEl, 'display', 'none');
 
       bottomArea.appendChild(skillBar);
       root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, bottomArea);
@@ -600,63 +630,63 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
       updateFighterCard(p1Hud, p0, world, dt);
       if (isTeam && p2Hud.nameEl.textContent !== targetCardFighter.name) {
-        p2Hud.nameEl.textContent = targetCardFighter.name;
+        setText(p2Hud.nameEl, targetCardFighter.name);
       }
       updateFighterCard(p2Hud, targetCardFighter, world, dt);
 
       syncTeamRosters(world, p0.targetId, spectatedFighterId);
       if (spectatingEl) {
         if (spectatingName) {
-          spectatingEl.style.display = 'block';
-          spectatingEl.textContent = t('hud.spectating', { name: spectatingName });
+          setStyle(spectatingEl, 'display', 'block');
+          setText(spectatingEl, t('hud.spectating', { name: spectatingName }));
         } else if (spectatingEl.style.display !== 'none') {
-          spectatingEl.style.display = 'none';
+          setStyle(spectatingEl, 'display', 'none');
         }
       }
 
       const majority = Math.floor(world.config.rounds / 2) + 1;
       syncGemsLayout(majority);
       if (roundLabelEl) {
-        roundLabelEl.textContent = t('hud.round', { round: world.round });
+        setText(roundLabelEl, t('hud.round', { round: world.round }));
       }
       const p0TeamScore = world.scores[p0.teamId];
       const oppTeamScore = world.scores[p0.teamId === 0 ? 1 : 0];
       for (let i = 0; i < p1GemEls.length; i += 1) {
         const lit = i < p0TeamScore;
-        p1GemEls[i]!.className = `${styles.roundGem ?? ''} ${lit ? (styles.roundGemLitP1 ?? '') : ''}`;
-        p1GemEls[i]!.dataset.lit = lit ? 'true' : 'false';
+        setClass(p1GemEls[i]!, `${styles.roundGem ?? ''} ${lit ? (styles.roundGemLitP1 ?? '') : ''}`);
+        setData(p1GemEls[i]!, 'lit', lit ? 'true' : 'false');
       }
       for (let i = 0; i < p2GemEls.length; i += 1) {
         const lit = i < oppTeamScore;
-        p2GemEls[i]!.className = `${styles.roundGem ?? ''} ${lit ? (styles.roundGemLitP2 ?? '') : ''}`;
-        p2GemEls[i]!.dataset.lit = lit ? 'true' : 'false';
+        setClass(p2GemEls[i]!, `${styles.roundGem ?? ''} ${lit ? (styles.roundGemLitP2 ?? '') : ''}`);
+        setData(p2GemEls[i]!, 'lit', lit ? 'true' : 'false');
       }
 
       // F1 Skill cooldown + low MP state
       const f1Cd = p0.cooldowns[PHONG_LOI_SKILL.id] ?? 0;
       const noMp = p0.mp < PHONG_LOI_SKILL.mpCost;
       if (f1Slot) {
-        f1Slot.className = `${styles.skillSlot ?? ''} ${noMp ? (styles.skillSlotNoMp ?? '') : ''}`;
-        f1Slot.dataset.noMp = noMp ? 'true' : 'false';
-        f1Slot.dataset.cooldownTicks = String(f1Cd);
+        setClass(f1Slot, `${styles.skillSlot ?? ''} ${noMp ? (styles.skillSlotNoMp ?? '') : ''}`);
+        setData(f1Slot, 'noMp', noMp ? 'true' : 'false');
+        setData(f1Slot, 'cooldownTicks', String(f1Cd));
       }
       updateCooldownOverlay(f1Sweep, f1CdText, f1Cd, PHONG_LOI_SKILL.cooldown);
 
       // Potion slot 1 count + cooldown
       if (potCountEl) {
-        potCountEl.textContent = Number.isFinite(p0.hpPotions) ? String(p0.hpPotions) : '∞';
+        setText(potCountEl, Number.isFinite(p0.hpPotions) ? String(p0.hpPotions) : '∞');
       }
       if (potSlot) {
-        potSlot.className = `${styles.skillSlot ?? ''} ${p0.hpPotions <= 0 ? (styles.skillSlotEmpty ?? '') : ''}`;
+        setClass(potSlot, `${styles.skillSlot ?? ''} ${p0.hpPotions <= 0 ? (styles.skillSlotEmpty ?? '') : ''}`);
       }
       updateCooldownOverlay(potSweep, potCdText, p0.hpPotionCd, world.config.potionCooldownTicks);
 
       // Fade controls hint after 10s of first match
       if (controlsHintEl) {
         if (firstMatchElapsedSeconds >= HINT_FADE_SECONDS) {
-          controlsHintEl.className = `${styles.controlsHintPill ?? ''} ${styles.controlsHintHidden ?? ''}`;
+          setClass(controlsHintEl, `${styles.controlsHintPill ?? ''} ${styles.controlsHintHidden ?? ''}`);
         } else {
-          controlsHintEl.className = styles.controlsHintPill ?? '';
+          setClass(controlsHintEl, styles.controlsHintPill ?? '');
         }
       }
     },

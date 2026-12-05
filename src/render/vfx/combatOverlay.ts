@@ -718,6 +718,8 @@ interface PopupSlotDom {
 }
 
 interface NametagSlotDom {
+  lastStaticKey: string;
+  lastTransform: string;
   readonly root: HTMLDivElement;
   readonly nameEl: HTMLDivElement;
   readonly hpBarEl: HTMLDivElement;
@@ -797,7 +799,7 @@ export function createCombatOverlay(
     hpBarEl.appendChild(hpFillEl);
     el.append(nameEl, hpBarEl);
     nametagPoolEl.appendChild(el);
-    nametagNodes.push({ root: el, nameEl, hpBarEl, hpFillEl });
+    nametagNodes.push({ lastStaticKey: '', lastTransform: '', root: el, nameEl, hpBarEl, hpFillEl });
   }
 
   // 2. Floating Damage Popup Pool (zIndex 2, above nametags)
@@ -961,6 +963,7 @@ export function createCombatOverlay(
         if (projVec.z < -1 || projVec.z > 1) {
           tag.visibleOnScreen = false;
           dom.root.style.display = 'none';
+          dom.lastStaticKey = '';
           continue;
         }
 
@@ -975,13 +978,26 @@ export function createCombatOverlay(
         tag.fontSizePx = fontSize;
         tag.depth = dist;
 
-        dom.root.style.display = 'flex';
+        if (dom.root.style.display !== 'flex') {
+          dom.root.style.display = 'flex';
+        }
+        const transform = `translate3d(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px, 0) translate(-50%, -100%)${tag.isSelected || tag.isHovered ? ' scale(1.07)' : ''}`;
+        if (transform !== dom.lastTransform) {
+          dom.lastTransform = transform;
+          dom.root.style.transform = transform;
+        }
+
+        // Everything below only changes on events (name/team/target/zoom/hp), not per frame.
+        const hpPct = (tag.hpRatio * 100).toFixed(1);
+        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}|${fontSize}|${hpPct}|${tag.name}`;
+        if (staticKey === dom.lastStaticKey) continue;
+        dom.lastStaticKey = staticKey;
+
         dom.root.dataset.fighterId = String(tag.fighterId);
         dom.root.dataset.ally = tag.isAlly ? 'true' : 'false';
         dom.root.dataset.selected = tag.isSelected ? 'true' : 'false';
         dom.root.dataset.hovered = tag.isHovered ? 'true' : 'false';
         dom.root.dataset.fontPx = String(fontSize);
-        dom.root.style.transform = `translate3d(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px, 0) translate(-50%, -100%)${tag.isSelected || tag.isHovered ? ' scale(1.07)' : ''}`;
 
         if (dom.nameEl.textContent !== tag.name) {
           dom.nameEl.textContent = tag.name;
@@ -1007,7 +1023,7 @@ export function createCombatOverlay(
 
         if (!tag.isAlly) {
           dom.hpBarEl.style.display = 'block';
-          dom.hpFillEl.style.width = `${(tag.hpRatio * 100).toFixed(1)}%`;
+          dom.hpFillEl.style.width = `${hpPct}%`;
           if (tag.isSelected) {
             dom.hpBarEl.style.width = '74px';
             dom.hpBarEl.style.height = '6px';
