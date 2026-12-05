@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: nhiet-huyet-loi-dai
+    runtime: node
+    region: singapore
+    plan: free
+    buildCommand: npm ci && npm run build:server
+    startCommand: node dist-server/index.js
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: ALLOWED_ORIGINS
+        value: https://toantran3056.github.io

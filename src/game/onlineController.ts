@@ -27,7 +27,16 @@ import { DEFAULT_MATCH_CONFIG } from './flow';
 import { createMatchSession, type MatchSessionHandle } from './match';
 import type { SettingsStore } from './settings';
 
-export const ONLINE_DEFAULT_SERVER = 'ws://localhost:8787';
+const ENV_GAME_SERVER = (import.meta.env?.VITE_GAME_SERVER as string | undefined)?.trim();
+export const ONLINE_DEFAULT_SERVER =
+  ENV_GAME_SERVER && /^wss?:\/\//.test(ENV_GAME_SERVER) ? ENV_GAME_SERVER : 'ws://localhost:8787';
+/** Render free tier sleeps when idle; keep retrying the first connection this long. */
+export const SERVER_WAKE_RETRY_MS = 90_000;
+const SERVER_WAKE_POLL_MS = 3000;
+
+function isLocalServerUrl(url: string): boolean {
+  return /^wss?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(url);
+}
 const NICK_KEY = 'hkgh.nick';
 const SESSION_KEY = 'hkgh.online.session';
 const RECONNECT_RETRY_MS = 1500;
@@ -114,6 +123,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
   let inRoomBeforeDrop = false;
   let disposed = false;
   let reconnectDeadlineMs = 0;
+  let wakeDeadlineMs = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   let nickScreen: OnlineScreenHandle | null = null;
@@ -358,6 +368,16 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
     disposeMatch();
     unmountMenus();
     if (!everHello) {
+      if (wakeDeadlineMs === 0) wakeDeadlineMs = Date.now() + SERVER_WAKE_RETRY_MS;
+      if (!isLocalServerUrl(serverUrl) && Date.now() < wakeDeadlineMs) {
+        showMessage(t('online.waking'));
+        reconnectTimer = setTimeout(() => {
+          reconnectTimer = null;
+          if (!disposed) connect(lastToken || undefined);
+        }, SERVER_WAKE_POLL_MS);
+        return;
+      }
+      wakeDeadlineMs = 0;
       // never got in: report instead of looping forever
       showMessage(null);
       showNick(t('online.connectFailed'));
@@ -378,6 +398,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         const resumed = lastToken !== '' && tk === lastToken;
         const wasInRoom = inRoomBeforeDrop;
         everHello = true;
+        wakeDeadlineMs = 0;
         reconnectDeadlineMs = 0;
         lastToken = tk;
         nick = nm;

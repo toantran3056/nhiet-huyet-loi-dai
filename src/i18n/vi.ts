@@ -185,6 +185,7 @@ export const vi: Record<string, string> = {
   'online.nickInvalid': 'Biệt danh phải có từ 1 đến 16 ký tự',
   'online.back': 'Quay lại',
   'online.connecting': 'Đang kết nối máy chủ...',
+  'online.waking': 'Đang đánh thức máy chủ, chờ khoảng 1 phút…',
   'online.reconnecting': 'Mất kết nối, đang vào lại ({s}s)...',
   'online.connectFailed': 'Không kết nối được máy chủ',
   'online.sessionExpired': 'Phiên đã hết hạn, hãy vào lại phòng',

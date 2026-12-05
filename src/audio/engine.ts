@@ -1,3 +1,4 @@
+import { assetUrl } from '../assetUrl';
 import {
   AUDIO_MANIFEST_URL,
   EMPTY_AUDIO_MANIFEST,
@@ -125,7 +126,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   const createCtx = options.createContext ?? defaultCreateContext;
   const storage = options.storage !== undefined ? options.storage : getDefaultStorage();
   const fetcher =
-    options.fetcher ?? (typeof fetch === 'function' ? fetch.bind(globalThis) : undefined);
+    options.fetcher ?? (typeof fetch === 'function' ? createBaseAwareFetch(fetch.bind(globalThis)) : undefined);
   const manifestUrl = options.manifestUrl ?? AUDIO_MANIFEST_URL;
   const volumesUrl = options.volumesUrl ?? SFX_VOLUMES_URL;
   const nowFn =
@@ -443,4 +444,10 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       unlocked = false;
     },
   };
+}
+
+/** Default fetcher: prefixes root-relative asset URLs with Vite's base (subpath hosting). */
+function createBaseAwareFetch(raw: typeof fetch): typeof fetch {
+  return ((input: RequestInfo | URL, init?: RequestInit) =>
+    raw(typeof input === 'string' ? assetUrl(input) : input, init)) as typeof fetch;
 }

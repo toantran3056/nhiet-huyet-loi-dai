@@ -1,3 +1,4 @@
+import { createServer, type Server as HttpServer } from 'node:http';
 import { WebSocketServer, type WebSocket } from 'ws';
 import {
   DEFAULT_SERVER_PORT,
@@ -17,6 +18,21 @@ function parseEnvNumber(key: string, fallback: number): number {
   if (!raw) return fallback;
   const n = Number(raw);
   return Number.isFinite(n) ? n : fallback;
+}
+
+const MAX_CONNECTIONS = 200;
+const MAX_ROOMS = 50;
+const MAX_MESSAGE_BYTES = 16 * 1024;
+const PING_INTERVAL_MS = 25_000;
+
+function parseAllowedOrigins(): ReadonlySet<string> {
+  const raw = process.env.ALLOWED_ORIGINS ?? '';
+  return new Set(
+    raw
+      .split(',')
+      .map((o) => o.trim().replace(/\/+$/, ''))
+      .filter((o) => o.length > 0)
+  );
 }
 
 function adaptWsConnection(ws: WebSocket): NetConnection {
@@ -64,13 +80,50 @@ export interface NetServerHandle {
  */
 export function startNetServer(portOverride?: number): Promise<NetServerHandle> {
   const port = portOverride ?? Math.round(parseEnvNumber('PORT', DEFAULT_SERVER_PORT));
+  const host = process.env.HOST || '0.0.0.0';
+  const allowedOrigins = parseAllowedOrigins();
   const fault: NetFaultConfig = {
     lagMs: Math.max(0, parseEnvNumber('NET_LAG_MS', 0)),
     jitterMs: Math.max(0, parseEnvNumber('NET_JITTER_MS', 0)),
     lossRate: Math.max(0, Math.min(1, parseEnvNumber('NET_LOSS', 0))),
   };
 
-  const wss = new WebSocketServer({ port });
+  const httpServer: HttpServer = createServer((req, res) => {
+    if (req.method === 'GET' && (req.url === '/health' || req.url?.startsWith('/health?'))) {
+      res.writeHead(200, { 'content-type': 'text/plain' });
+      res.end('ok');
+      return;
+    }
+    res.writeHead(404, { 'content-type': 'text/plain' });
+    res.end('not found');
+  });
+  const wss = new WebSocketServer({
+    server: httpServer,
+    maxPayload: MAX_MESSAGE_BYTES,
+    verifyClient: (info: { origin?: string }) => {
+      if (allowedOrigins.size > 0) {
+        const origin = (info.origin ?? '').replace(/\/+$/, '');
+        if (!allowedOrigins.has(origin)) return false;
+      }
+      return wss.clients.size <= MAX_CONNECTIONS;
+    },
+  });
+  const alive = new WeakMap<WebSocket, boolean>();
+  const pingTimer = setInterval(() => {
+    for (const client of wss.clients) {
+      if (alive.get(client) === false) {
+        client.terminate();
+        continue;
+      }
+      alive.set(client, false);
+      try {
+        client.ping();
+      } catch {
+        client.terminate();
+      }
+    }
+  }, PING_INTERVAL_MS);
+  pingTimer.unref?.();
   const rooms = new Map<string, GameRoom>();
   const lobby = createLobbyManager({ onActivity: () => scheduleNextLoop() });
   let loopTimer: ReturnType<typeof setTimeout> | null = null;
@@ -111,6 +164,8 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
   };
 
   wss.on('connection', (rawWs) => {
+    alive.set(rawWs, true);
+    rawWs.on('pong', () => alive.set(rawWs, true));
     connCounter += 1;
     const rawConn = adaptWsConnection(rawWs);
     const conn =
@@ -149,6 +204,11 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
       const configOverrides = compactOverrides ? decompressConfigOverrides(compactOverrides) : undefined;
 
       let room = rooms.get(roomId);
+      if (!room && rooms.size >= MAX_ROOMS) {
+        conn.send(JSON.stringify([MSG_S_ERROR, 'SERVER_FULL', 'Máy chủ đang đầy phòng']));
+        conn.close();
+        return;
+      }
       if (room && room.stage !== 'waiting' && room.getClientCount() === 0) {
         room.dispose();
         rooms.delete(roomId);
@@ -201,10 +261,10 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
   });
 
   return new Promise((resolve, reject) => {
-    wss.once('error', reject);
-    wss.once('listening', () => {
-      wss.removeListener('error', reject);
-      const addr = wss.address();
+    httpServer.once('error', reject);
+    httpServer.listen(port, host, () => {
+      httpServer.removeListener('error', reject);
+      const addr = httpServer.address();
       const actualPort = typeof addr === 'object' && addr ? addr.port : port;
       scheduleNextLoop();
       resolve({
@@ -220,7 +280,10 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
           }
           rooms.clear();
           lobby.dispose();
+          clearInterval(pingTimer);
+          for (const client of wss.clients) client.terminate();
           await new Promise<void>((res) => wss.close(() => res()));
+          await new Promise<void>((res) => httpServer.close(() => res()));
         },
       });
     });

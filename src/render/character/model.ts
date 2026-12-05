@@ -1,3 +1,4 @@
+import { assetUrl } from '../../assetUrl';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -68,24 +69,24 @@ export interface CreateCharacterModelOptions {
   skipMixamoAnims?: boolean;
 }
 
-const DEFAULT_CHARACTER_GLB_URL = '/models/thiet-thuong.glb';
-const DEFAULT_WEAPON_HEAD_GLB_URL = '/models/weapon-head.glb';
-const DEFAULT_WEAPON_POMMEL_GLB_URL = '/models/weapon-pommel.glb';
+const DEFAULT_CHARACTER_GLB_URL = assetUrl('/models/thiet-thuong.glb');
+const DEFAULT_WEAPON_HEAD_GLB_URL = assetUrl('/models/weapon-head.glb');
+const DEFAULT_WEAPON_POMMEL_GLB_URL = assetUrl('/models/weapon-pommel.glb');
 const MIXAMO_RUNTIME_CLIPS: ReadonlyArray<
   readonly [Extract<CharacterAnimName, 'idle' | 'run' | 'normal' | 'victory'>, string, boolean]
 > = [
-  ['idle', '/anims/idle.json', true],
-  ['run', '/anims/run.json', true],
-  ['normal', '/anims/normal.json', false],
-  ['victory', '/anims/victory.json', true],
+  ['idle', assetUrl('/anims/idle.json'), true],
+  ['run', assetUrl('/anims/run.json'), true],
+  ['normal', assetUrl('/anims/normal.json'), false],
+  ['victory', assetUrl('/anims/victory.json'), true],
 ];
 const PHONG_LOI_SOURCE_URLS: ReadonlyArray<readonly [PhongLoiSourceClipName, string]> = [
-  ['stance_charge', '/anims/stance_charge.json'],
-  ['dash_stab', '/anims/dash_stab.json'],
-  ['spin_slash', '/anims/spin_slash.json'],
-  ['low_sweep', '/anims/low_sweep.json'],
-  ['jump_attack', '/anims/jump_attack.json'],
-  ['back_flip', '/anims/back_flip.json'],
+  ['stance_charge', assetUrl('/anims/stance_charge.json')],
+  ['dash_stab', assetUrl('/anims/dash_stab.json')],
+  ['spin_slash', assetUrl('/anims/spin_slash.json')],
+  ['low_sweep', assetUrl('/anims/low_sweep.json')],
+  ['jump_attack', assetUrl('/anims/jump_attack.json')],
+  ['back_flip', assetUrl('/anims/back_flip.json')],
 ];
 
 interface LoadedMixamoClipsResult {
