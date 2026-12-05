@@ -3,3 +3,4 @@ dist/
 dist-server/
 .agbridge/
 docs/concept/views/*.glb
+docs/anims/mixamo/
