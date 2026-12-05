@@ -1,0 +1,465 @@
+import { t } from '../i18n';
+import {
+  LOBBY_RECONNECT_GRACE_MS,
+  createLobbyClient,
+  sanitizeNickname,
+  type LobbyClient,
+  type NetDebugStats,
+  type NetFaultConfig,
+  type NetMatchClient,
+  type NetStartInfo,
+} from '../net';
+import type { ArenaSceneHandle } from '../render';
+import {
+  createLoadingScreen,
+  createOnlineLobbyScreen,
+  createOnlineNickScreen,
+  createOnlineRoomScreen,
+  describeLobbyError,
+  type LoadingScreenHandle,
+  type OnlineLobbyScreenHandle,
+  type OnlineRoomScreenHandle,
+  type OnlineScreenHandle,
+  type UiAudioController,
+} from '../ui';
+import styles from '../ui/styles/ui.module.css';
+import { DEFAULT_MATCH_CONFIG } from './flow';
+import { createMatchSession, type MatchSessionHandle } from './match';
+import type { SettingsStore } from './settings';
+
+export const ONLINE_DEFAULT_SERVER = 'ws://localhost:8787';
+const NICK_KEY = 'hkgh.nick';
+const SESSION_KEY = 'hkgh.online.session';
+const RECONNECT_RETRY_MS = 1500;
+
+export type OnlineUiState = 'nick' | 'connecting' | 'lobby' | 'room' | 'match' | 'reconnecting';
+
+interface SavedSession {
+  readonly url: string;
+  readonly token: string;
+  readonly nick: string;
+}
+
+function safeStorage(kind: 'local' | 'session'): Storage | null {
+  try {
+    return kind === 'local' ? window.localStorage : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function resolveOnlineServerUrl(params: URLSearchParams): string {
+  const raw = params.get('server');
+  return raw && /^wss?:\/\//.test(raw) ? raw : ONLINE_DEFAULT_SERVER;
+}
+
+export function readSavedOnlineSession(serverUrl: string): SavedSession | null {
+  const raw = safeStorage('session')?.getItem(SESSION_KEY);
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw) as Partial<SavedSession>;
+    if (v.url === serverUrl && typeof v.token === 'string' && typeof v.nick === 'string') {
+      return { url: v.url, token: v.token, nick: v.nick };
+    }
+  } catch {
+    // ignore corrupt entry
+  }
+  return null;
+}
+
+export interface OnlineControllerOptions {
+  readonly sceneHandle: ArenaSceneHandle;
+  readonly uiAudio: UiAudioController;
+  readonly settingsStore: SettingsStore;
+  readonly serverUrl: string;
+  readonly fault?: NetFaultConfig;
+  /** Back to the title screen. */
+  readonly onExit: () => void;
+  /** True while the 3D match is the visible thing (app switches music / audio pill). */
+  readonly onMatchActive?: (active: boolean) => void;
+}
+
+export interface OnlineController {
+  readonly state: OnlineUiState;
+  readonly matchSession: MatchSessionHandle | null;
+  readonly net: NetDebugStats | null;
+  readonly confirmedHash: number | null;
+  readonly debugInfo: {
+    readonly state: OnlineUiState;
+    readonly isHost: boolean;
+    readonly roomId: string | null;
+    readonly mySlot: number;
+    readonly nick: string;
+  };
+  /** Confirmed-world hash the client recorded at `tick` (debug / CDP checks). */
+  hashAt(tick: number): number | null;
+  stepFrame(rawDt: number, fps: number): void;
+  dispose(): void;
+}
+
+/**
+ * Drives the whole online UX on top of the shared 3D scene: nickname -> lobby -> room -> match -> back
+ * to the same room, plus automatic reconnect (token kept in sessionStorage, 30 s grace on the server).
+ */
+export function createOnlineController(opts: OnlineControllerOptions): OnlineController {
+  const { sceneHandle, uiAudio, settingsStore, serverUrl } = opts;
+  const local = safeStorage('local');
+  const session = safeStorage('session');
+
+  let state: OnlineUiState = 'connecting';
+  let nick = '';
+  let lc: LobbyClient | null = null;
+  let lastToken = '';
+  let everHello = false;
+  let inRoomBeforeDrop = false;
+  let disposed = false;
+  let reconnectDeadlineMs = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+  let nickScreen: OnlineScreenHandle | null = null;
+  let lobbyScreen: OnlineLobbyScreenHandle | null = null;
+  let roomScreen: OnlineRoomScreenHandle | null = null;
+  let loadingScreen: LoadingScreenHandle | null = null;
+  let overlay: HTMLDivElement | null = null;
+  let leaveMatchBtn: HTMLButtonElement | null = null;
+
+  let matchSession: MatchSessionHandle | null = null;
+  let matchClient: NetMatchClient | null = null;
+  let matchSeq = 0;
+  let elapsedMatchSec = 0;
+
+  const showMessage = (text: string | null): void => {
+    if (text === null) {
+      overlay?.remove();
+      overlay = null;
+      return;
+    }
+    if (!overlay) {
+      overlay = document.createElement('div');
+      overlay.className = styles.onlineMatchOverlay ?? '';
+      overlay.dataset.testid = 'online-message';
+      document.body.appendChild(overlay);
+    }
+    overlay.textContent = text;
+  };
+
+  const unmountMenus = (): void => {
+    nickScreen?.unmount();
+    nickScreen = null;
+    lobbyScreen?.unmount();
+    lobbyScreen = null;
+    roomScreen?.unmount();
+    roomScreen = null;
+  };
+
+  const disposeMatch = (dropClient: boolean = true): void => {
+    matchSeq += 1;
+    loadingScreen?.unmount();
+    loadingScreen = null;
+    leaveMatchBtn?.remove();
+    leaveMatchBtn = null;
+    if (matchSession) {
+      matchSession.dispose();
+      matchSession = null;
+      opts.onMatchActive?.(false);
+    }
+    matchClient = null;
+    if (dropClient) lc?.dropMatch();
+    elapsedMatchSec = 0;
+  };
+
+  const saveSession = (token: string, name: string): void => {
+    session?.setItem(SESSION_KEY, JSON.stringify({ url: serverUrl, token, nick: name }));
+  };
+
+  const exit = (): void => {
+    if (disposed) return;
+    session?.removeItem(SESSION_KEY);
+    opts.onExit();
+  };
+
+  // ------------------------------------------------------------ screens
+
+  const showNick = (error?: string): void => {
+    unmountMenus();
+    showMessage(null);
+    state = 'nick';
+    const screen = createOnlineNickScreen({
+      uiAudio,
+      initialNick: nick || local?.getItem(NICK_KEY) || '',
+      onSubmit: (name) => {
+        const clean = sanitizeNickname(name);
+        if (!clean) return;
+        nick = clean;
+        local?.setItem(NICK_KEY, clean);
+        nickScreen?.unmount();
+        nickScreen = null;
+        showMessage(t('online.connecting'));
+        state = 'connecting';
+        connect(undefined);
+      },
+      onBack: exit,
+    });
+    nickScreen = screen;
+    screen.mount(document.body);
+    if (error) {
+      const errEl = document.querySelector<HTMLElement>('[data-testid="online-nick-error"]');
+      if (errEl) errEl.textContent = error;
+    }
+  };
+
+  const showLobby = (message?: string): void => {
+    unmountMenus();
+    showMessage(null);
+    state = 'lobby';
+    const screen = createOnlineLobbyScreen({
+      uiAudio,
+      nick,
+      serverUrl,
+      onCreate: (name, pw, size, rounds) => lc?.createRoom(name, pw, size, rounds),
+      onJoin: (id, pw) => lc?.joinRoom(id, pw),
+      onRefresh: () => lc?.list(),
+      onBack: () => {
+        lc?.dispose();
+        lc = null;
+        exit();
+      },
+    });
+    lobbyScreen = screen;
+    screen.mount(document.body);
+    screen.setRooms(lc?.rooms ?? []);
+    if (message) screen.setError(message);
+    lc?.list();
+  };
+
+  const showRoom = (view: NonNullable<LobbyClient['room']>): void => {
+    if (!roomScreen) {
+      unmountMenus();
+      showMessage(null);
+      const screen = createOnlineRoomScreen({
+        uiAudio,
+        onMove: (slot) => lc?.moveToSlot(slot),
+        onReady: (r) => lc?.setReady(r),
+        onAddBot: (slot, diff) => lc?.addBot(slot, diff),
+        onRemoveBot: (slot) => lc?.removeBot(slot),
+        onKick: (slot) => lc?.kick(slot),
+        onStart: () => lc?.start(),
+        onLeave: () => lc?.leaveRoom(),
+      });
+      roomScreen = screen;
+      screen.mount(document.body);
+    }
+    state = 'room';
+    roomScreen?.setRoom(view);
+    roomScreen?.setError(null);
+  };
+
+  // ------------------------------------------------------------ match
+
+  const beginMatch = (client: NetMatchClient): void => {
+    disposeMatch(false);
+    unmountMenus();
+    showMessage(null);
+    state = 'match';
+    matchClient = client;
+    const seq = matchSeq;
+    client.onMatchStart((info: NetStartInfo) => {
+      if (disposed || seq !== matchSeq || matchSession) return;
+      const sess = createMatchSession({
+        sceneHandle,
+        container: document.body,
+        config: DEFAULT_MATCH_CONFIG,
+        countdownTicks: 0,
+        isDebug: false,
+        scriptMode: null,
+        settingsStore,
+        uiAudio,
+        showControlsHint: true,
+        online: {
+          client,
+          localFighterId: info.localFighterId,
+          fighters: info.fighters,
+          seed: info.seed,
+          config: info.config,
+        },
+      });
+      matchSession = sess;
+      opts.onMatchActive?.(true);
+      sess.startHud();
+      loadingScreen = createLoadingScreen();
+      loadingScreen.mount(document.body);
+      loadingScreen.setProgress(8, 'loading.models');
+      void sess
+        .loadAndWarmup((pct, stageKey) => {
+          if (seq === matchSeq) loadingScreen?.setProgress(pct, stageKey);
+        })
+        .then(() => {
+          if (disposed || seq !== matchSeq) return;
+          loadingScreen?.unmount();
+          loadingScreen = null;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = `${styles.btnSecondary ?? ''} ${styles.onlineBtnSmall ?? ''} ${styles.onlineLeaveMatch ?? ''}`;
+          btn.dataset.testid = 'btn-leave-match';
+          btn.textContent = t('online.leaveMatch');
+          btn.addEventListener('click', () => {
+            uiAudio.playClick();
+            lc?.leaveRoom();
+          });
+          document.body.appendChild(btn);
+          leaveMatchBtn = btn;
+        })
+        .catch((err) => {
+          console.error('Failed to load online match:', err);
+        });
+    });
+  };
+
+  // ------------------------------------------------------------ connection
+
+  const handleRoom = (view: NonNullable<LobbyClient['room']>): void => {
+    inRoomBeforeDrop = true;
+    if (view.stage === 'waiting') {
+      if (matchSession || state === 'match') disposeMatch();
+      showRoom(view);
+    } else {
+      unmountMenus();
+      state = 'match';
+      if (!matchSession) showMessage(t('online.matchLoading'));
+    }
+  };
+
+  const scheduleReconnect = (): void => {
+    if (disposed) return;
+    const left = Math.max(0, Math.ceil((reconnectDeadlineMs - Date.now()) / 1000));
+    if (Date.now() >= reconnectDeadlineMs) {
+      session?.removeItem(SESSION_KEY);
+      showMessage(null);
+      lc = null;
+      showNick(t('online.connectFailed'));
+      return;
+    }
+    showMessage(t('online.reconnecting', { s: left }));
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (!disposed) connect(lastToken || undefined);
+    }, RECONNECT_RETRY_MS);
+  };
+
+  const handleDrop = (mine: LobbyClient): void => {
+    if (disposed || mine !== lc) return;
+    lc = null;
+    disposeMatch();
+    unmountMenus();
+    if (!everHello) {
+      // never got in: report instead of looping forever
+      showMessage(null);
+      showNick(t('online.connectFailed'));
+      return;
+    }
+    state = 'reconnecting';
+    if (reconnectDeadlineMs === 0) reconnectDeadlineMs = Date.now() + LOBBY_RECONNECT_GRACE_MS;
+    scheduleReconnect();
+  };
+
+  function connect(token: string | undefined): void {
+    lc?.dispose();
+    const mine = createLobbyClient({ url: serverUrl, nickname: nick, token, fault: opts.fault });
+    lc = mine;
+    mine.setHandlers({
+      onHello: ({ token: tk, nick: nm, resume }) => {
+        if (mine !== lc) return;
+        const resumed = lastToken !== '' && tk === lastToken;
+        const wasInRoom = inRoomBeforeDrop;
+        everHello = true;
+        reconnectDeadlineMs = 0;
+        lastToken = tk;
+        nick = nm;
+        saveSession(tk, nm);
+        if (resume === 'none') {
+          inRoomBeforeDrop = false;
+          showLobby(!resumed && wasInRoom ? t('online.sessionExpired') : undefined);
+        } else if (resume === 'room') {
+          inRoomBeforeDrop = true;
+          showMessage(t('online.connecting'));
+        } else {
+          inRoomBeforeDrop = true;
+          showMessage(t('online.matchLoading'));
+        }
+      },
+      onRooms: (rooms) => lobbyScreen?.setRooms(rooms),
+      onRoom: (view) => handleRoom(view),
+      onLeft: (reason) => {
+        inRoomBeforeDrop = false;
+        disposeMatch();
+        showLobby(reason === 'kicked' ? t('online.kicked') : undefined);
+      },
+      onError: (code, message) => {
+        const text = describeLobbyError(code, message);
+        if (roomScreen) roomScreen.setError(text);
+        else if (lobbyScreen) lobbyScreen.setError(text);
+        else if (state === 'connecting' || state === 'nick') showNick(text);
+      },
+      onMatch: (client) => beginMatch(client),
+      onClose: () => handleDrop(mine),
+    });
+  }
+
+  // ------------------------------------------------------------ start
+
+  const saved = readSavedOnlineSession(serverUrl);
+  if (saved) {
+    nick = saved.nick;
+    lastToken = saved.token;
+    state = 'connecting';
+    showMessage(t('online.connecting'));
+    connect(saved.token);
+  } else {
+    showNick();
+  }
+
+  return {
+    get state() {
+      return state;
+    },
+    get matchSession() {
+      return matchSession;
+    },
+    get net() {
+      return matchClient ? matchClient.getDebugStats() : null;
+    },
+    get confirmedHash() {
+      const cw = matchClient?.confirmedWorld;
+      return cw ? (matchClient?.getConfirmedHash(cw.tick) ?? null) : null;
+    },
+    get debugInfo() {
+      const room = lc?.room ?? null;
+      return {
+        state,
+        isHost: room?.isHost ?? false,
+        roomId: room?.id ?? null,
+        mySlot: room?.mySlot ?? -1,
+        nick,
+      };
+    },
+    hashAt(tick: number): number | null {
+      return matchClient?.getConfirmedHash(tick) ?? null;
+    },
+    stepFrame(rawDt: number, fps: number): void {
+      const s = matchSession;
+      if (!s) return;
+      if (s.ready && !s.isPaused()) elapsedMatchSec += Math.min(rawDt, 0.1);
+      s.stepFrame(rawDt, fps, elapsedMatchSec);
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      if (reconnectTimer !== null) clearTimeout(reconnectTimer);
+      disposeMatch();
+      unmountMenus();
+      showMessage(null);
+      lc?.dispose();
+      lc = null;
+    },
+  };
+}

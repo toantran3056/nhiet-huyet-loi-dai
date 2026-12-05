@@ -55,8 +55,20 @@ export interface RoomClientJoinRequest {
   readonly configOverrides?: Partial<SimConfig>;
 }
 
+export interface GameRosterEntry {
+  readonly teamId: TeamId;
+  readonly name: string;
+  /** null = human (seated later via `seatClient`). */
+  readonly bot: AiDifficulty | null;
+}
+
 export interface CreateGameRoomOptions {
   readonly roomId: string;
+  /**
+   * Lobby mode (9c): fixed compact roster (fighter id = index). No auto slot assignment,
+   * no bot-fill timer; the lobby seats humans and calls `startNow`.
+   */
+  readonly roster?: readonly GameRosterEntry[];
   readonly size: number;
   readonly seed?: number;
   readonly rounds?: number;
@@ -84,7 +96,7 @@ export interface RoomStats {
 }
 
 interface RoomClient {
-  readonly conn: NetConnection;
+  conn: NetConnection;
   readonly fighterId: number;
   readonly teamId: TeamId;
   readonly name: string;
@@ -112,6 +124,14 @@ export interface GameRoom {
   readonly stage: RoomStage;
   readonly world: World | null;
   addClient(conn: NetConnection, req: RoomClientJoinRequest): boolean;
+  /** Lobby mode: seat a human on a roster slot (fighter id). */
+  seatClient(conn: NetConnection, fighterId: number, name: string): boolean;
+  /** Lobby mode: start the match immediately. */
+  startNow(nowMs?: number): void;
+  /** The human's connection dropped: the fighter keeps standing but receives no commands. */
+  detachClient(fighterId: number): void;
+  /** A returning human gets MATCH_START + a fresh snapshot and continues. */
+  rejoinClient(fighterId: number, conn: NetConnection): boolean;
   update(nowMs?: number): void;
   getNextWakeDelayMs(nowMs?: number): number;
   getClientCount(): number;
@@ -145,8 +165,23 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
   let rounds = opts.rounds ?? 3;
   let extraOverrides: Partial<SimConfig> | undefined = opts.configOverrides;
 
+  const rosterMode = opts.roster !== undefined;
   const slots: SlotMeta[] = [];
-  for (let i = 0; i < size; i += 1) {
+  if (opts.roster) {
+    const rank = [0, 0];
+    opts.roster.forEach((entry, i) => {
+      rank[entry.teamId] = (rank[entry.teamId] ?? 0) + 1;
+      slots.push({
+        id: i,
+        teamId: entry.teamId,
+        slotInTeam: rank[entry.teamId] ?? 1,
+        client: null,
+        botDifficulty: entry.bot,
+        name: entry.name,
+      });
+    });
+  }
+  for (let i = 0; i < (rosterMode ? 0 : size); i += 1) {
     slots.push({
       id: i,
       teamId: 0,
@@ -156,7 +191,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       name: formatTeamBotDisplayName(defaultBotDiff, i + 1, 0),
     });
   }
-  for (let j = 0; j < size; j += 1) {
+  for (let j = 0; j < (rosterMode ? 0 : size); j += 1) {
     slots.push({
       id: size + j,
       teamId: 1,
@@ -182,6 +217,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
   let postMatchWallTicks = 0;
   let matchEndFlushed = false;
   let finalReportSent = false;
+  let matchRoster: WireFighterInit[] = [];
 
   const snapshots = new Map<number, WorldSnapshot>();
   const hashes = new Map<number, number>();
@@ -274,9 +310,10 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
 
     for (const s of slots) {
       if (s.client === null) {
-        s.botDifficulty = defaultBotDiff;
-        s.name = formatTeamBotDisplayName(defaultBotDiff, s.slotInTeam, s.teamId);
-        aiControllers.push(createAiController(defaultBotDiff, seed + s.id * 977, s.id));
+        const diff = s.botDifficulty ?? defaultBotDiff;
+        s.botDifficulty = diff;
+        if (!rosterMode) s.name = formatTeamBotDisplayName(diff, s.slotInTeam, s.teamId);
+        aiControllers.push(createAiController(diff, seed + s.id * 977, s.id));
       } else {
         s.botDifficulty = null;
         s.name = s.client.name;
@@ -294,6 +331,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       });
     }
 
+    matchRoster = roster;
     matchConfig = resolveConfig({
       ...extraOverrides,
       rounds: rounds as 1 | 3 | 5,
@@ -538,7 +576,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       }
 
       if (msgType === MSG_C_START_BOTS) {
-        if (c.isHost && stage === 'waiting') {
+        if (!rosterMode && c.isHost && stage === 'waiting') {
           startMatch(nowMs);
         }
         return;
@@ -578,7 +616,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
 
     c.conn.onClose(() => {
       c.connected = false;
-      if (stage === 'waiting') {
+      if (stage === 'waiting' && !rosterMode) {
         const slot = slots.find((s) => s.client === c);
         if (slot) slot.client = null;
         if (c.isHost) {
@@ -606,7 +644,61 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     get world(): World | null {
       return world;
     },
+    seatClient(conn: NetConnection, fighterId: number, name: string): boolean {
+      const slot = slots[fighterId];
+      if (!rosterMode || !slot || slot.client !== null || stage !== 'waiting') return false;
+      const nm = sanitizePlayerName(name, `Người chơi ${fighterId + 1}`);
+      const client: RoomClient = {
+        conn,
+        fighterId: slot.id,
+        teamId: slot.teamId,
+        name: nm,
+        isHost: false,
+        connected: true,
+        highestSeenSeq: 0,
+        lastAckedSeq: 0,
+        lastAppliedTick: 0,
+        tokens: MAX_COMMANDS_PER_SECOND,
+        lastTokenUpdateMs: clock.now(),
+      };
+      slot.client = client;
+      slot.botDifficulty = null;
+      slot.name = nm;
+      clients.push(client);
+      attachHandlers(client);
+      return true;
+    },
+    startNow(nowMs: number = clock.now()): void {
+      startMatch(nowMs);
+    },
+    detachClient(fighterId: number): void {
+      const c = slots[fighterId]?.client;
+      if (c) c.connected = false;
+    },
+    rejoinClient(fighterId: number, conn: NetConnection): boolean {
+      const c = slots[fighterId]?.client;
+      if (!c || !world || !matchConfig || stage === 'waiting') return false;
+      c.conn = conn;
+      c.connected = true;
+      c.highestSeenSeq = 0;
+      c.lastAckedSeq = 0;
+      c.lastAppliedTick = 0;
+      c.tokens = MAX_COMMANDS_PER_SECOND;
+      c.lastTokenUpdateMs = clock.now();
+      attachHandlers(c);
+      const payload: MatchStartPayload = {
+        seed,
+        localFighterId: c.fighterId,
+        config: compressConfigOverrides(matchConfig),
+        fighters: matchRoster,
+        currentTick: world.tick,
+      };
+      sendToClient(c, [MSG_S_MATCH_START, payload]);
+      sendToClient(c, [MSG_S_SNAP, compressSnapshot(snapshotWorld(world))]);
+      return true;
+    },
     addClient(conn: NetConnection, req: RoomClientJoinRequest): boolean {
+      if (rosterMode) return false;
       const nowMs = clock.now();
       if (stage !== 'waiting') {
         conn.send(JSON.stringify([MSG_S_ERROR, 'MATCH_STARTED', 'Trận đấu đã bắt đầu']));

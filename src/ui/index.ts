@@ -22,6 +22,15 @@ export {
   type TeamLobbyPanelHandle,
   type TeamLobbyPanelOptions,
 } from './TeamLobbyPanel';
+export {
+  createOnlineLobbyScreen,
+  createOnlineNickScreen,
+  createOnlineRoomScreen,
+  describeLobbyError,
+  type OnlineLobbyScreenHandle,
+  type OnlineRoomScreenHandle,
+  type OnlineScreenHandle,
+} from './OnlineScreens';
 export { createSettingsModal, type SettingsModalHandle, type SettingsModalOptions } from './SettingsModal';
 export { createTitleScreen, type TitleScreenHandle, type TitleScreenOptions } from './TitleScreen';
 export { bindUiHoverAudio, createUiAudioController, type UiAudioController } from './uiAudio';

@@ -6,6 +6,7 @@ import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
 export interface TitleScreenOptions {
   readonly uiAudio: UiAudioController;
   readonly onStart: () => void;
+  readonly onOnline?: () => void;
   readonly onOpenSettings: () => void;
 }
 
@@ -22,11 +23,17 @@ export function createTitleScreen(opts: TitleScreenOptions): TitleScreenHandle {
   let root: HTMLDivElement | null = null;
   let startBtn: HTMLButtonElement | null = null;
   let settingsBtn: HTMLButtonElement | null = null;
+  let onlineBtn: HTMLButtonElement | null = null;
   const cleanups: Array<() => void> = [];
 
   const onStartClick = (): void => {
     opts.uiAudio.playClick();
     opts.onStart();
+  };
+
+  const onOnlineClick = (): void => {
+    opts.uiAudio.playClick();
+    opts.onOnline?.();
   };
 
   const onSettingsClick = (): void => {
@@ -81,7 +88,18 @@ export function createTitleScreen(opts: TitleScreenOptions): TitleScreenHandle {
       settingsBtn.addEventListener('click', onSettingsClick);
       cleanups.push(bindUiHoverAudio(settingsBtn, opts.uiAudio));
 
-      actions.append(startBtn, settingsBtn);
+      if (opts.onOnline) {
+        onlineBtn = document.createElement('button');
+        onlineBtn.type = 'button';
+        onlineBtn.className = `${styles.btnPrimary ?? ''} ${styles.titleStartBtn ?? ''}`;
+        onlineBtn.dataset.testid = 'btn-online';
+        onlineBtn.textContent = t('title.online');
+        onlineBtn.addEventListener('click', onOnlineClick);
+        cleanups.push(bindUiHoverAudio(onlineBtn, opts.uiAudio));
+        actions.append(startBtn, onlineBtn, settingsBtn);
+      } else {
+        actions.append(startBtn, settingsBtn);
+      }
       root.append(hero, actions);
       container.appendChild(root);
     },
@@ -90,6 +108,8 @@ export function createTitleScreen(opts: TitleScreenOptions): TitleScreenHandle {
       cleanups.length = 0;
       startBtn?.removeEventListener('click', onStartClick);
       settingsBtn?.removeEventListener('click', onSettingsClick);
+      onlineBtn?.removeEventListener('click', onOnlineClick);
+      onlineBtn = null;
       startBtn = null;
       settingsBtn = null;
       root?.remove();

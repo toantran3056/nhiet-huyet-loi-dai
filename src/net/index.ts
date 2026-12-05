@@ -7,6 +7,29 @@ export {
   LEAD_BUFFER_TICKS,
   MAX_COMMANDS_PER_SECOND,
   MAX_ROLLBACK_TICKS,
+  LOBBY_MAX_ROOMS,
+  LOBBY_NICK_MAX,
+  LOBBY_PASSWORD_MAX,
+  LOBBY_RECONNECT_GRACE_MS,
+  LOBBY_ROOM_NAME_MAX,
+  MSG_C_ADD_BOT,
+  MSG_C_CREATE,
+  MSG_C_HELLO,
+  MSG_C_KICK,
+  MSG_C_LEAVE,
+  MSG_C_LIST,
+  MSG_C_READY,
+  MSG_C_REMOVE_BOT,
+  MSG_C_ROOM_JOIN,
+  MSG_C_SLOT,
+  MSG_C_START,
+  MSG_S_HELLO,
+  MSG_S_LEFT,
+  MSG_S_LOBBY_ERR,
+  MSG_S_ROOM,
+  MSG_S_ROOMS,
+  isLobbyMessageType,
+  sanitizeNickname,
   MSG_C_CMD,
   MSG_C_DESYNC,
   MSG_C_JOIN,
@@ -41,6 +64,11 @@ export {
   sortCommandsCanonical,
 } from './protocol';
 export type {
+  LobbyBotDifficulty,
+  LobbyRoomSummary,
+  LobbyRoomView,
+  LobbySlotView,
+  LobbyStage,
   CompactConfigOverrides,
   CompactWorldSnapshot,
   MatchStartPayload,
@@ -56,6 +84,8 @@ export {
 } from './transport';
 export type { NetClock, NetConnection } from './transport';
 export { createNetMatchClient } from './client';
+export { createLobbyClient } from './lobbyClient';
+export type { LobbyClient, LobbyClientHandlers, LobbyClientOptions, LobbyResume } from './lobbyClient';
 export type {
   NetClientJoinOptions,
   NetClientStage,

@@ -170,7 +170,7 @@ function addUniqueCmd(list: Command[], cmd: Command): void {
  */
 export function createNetMatchClient(
   conn: NetConnection,
-  join: NetClientJoinOptions,
+  join: NetClientJoinOptions | null,
   clock: NetClock = SYSTEM_CLOCK
 ): NetMatchClient {
   let stage: NetClientStage = 'connecting';
@@ -679,8 +679,8 @@ export function createNetMatchClient(
     }
   });
 
-  // Immediately send JOIN + first PING
-  sendJson([
+  // Immediately send JOIN (legacy direct join). `join === null`: the lobby layer owns the seat.
+  if (join) sendJson([
     MSG_C_JOIN,
     join.roomId,
     join.team,

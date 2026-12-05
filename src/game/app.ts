@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getSharedAudioEngine } from '../audio';
+import { parseNetFaultParams, type NetDebugStats } from '../net';
 import {
   createArenaScene,
   createThietThuongModel,
@@ -45,6 +46,12 @@ import {
   type ScreenState,
 } from './flow';
 import { createMatchSession, type GameDebugState, type MatchSessionHandle } from './match';
+import {
+  createOnlineController,
+  readSavedOnlineSession,
+  resolveOnlineServerUrl,
+  type OnlineController,
+} from './onlineController';
 import { createSettingsStore } from './settings';
 
 const SELECT_MODEL_YAW = -0.18;
@@ -106,6 +113,9 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
   let resultScreen: ResultScreenHandle | null = null;
   let settingsModal: SettingsModalHandle | null = null;
   let matchSession: MatchSessionHandle | null = null;
+  let onlineCtl: OnlineController | null = null;
+  const onlineServerUrl = resolveOnlineServerUrl(searchParams);
+  const onlineFault = parseNetFaultParams(searchParams);
 
   // Title orbit camera state
   let titleYaw = 0.25;
@@ -315,6 +325,28 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     }
   };
 
+  const startOnline = (): void => {
+    if (disposed || onlineCtl) return;
+    titleScreen?.unmount();
+    titleScreen = null;
+    onlineCtl = createOnlineController({
+      sceneHandle,
+      uiAudio,
+      settingsStore,
+      serverUrl: onlineServerUrl,
+      fault: onlineFault,
+      onExit: () => {
+        onlineCtl?.dispose();
+        onlineCtl = null;
+        syncScreen('title');
+      },
+      onMatchActive: (active) => {
+        audioPill.setPlacement(active ? 'bottom-right' : 'top-right');
+        void audioEngine.playMusic(active ? 'bgm_battle' : 'bgm_menu', 1.0);
+      },
+    });
+  };
+
   const syncScreen = (state: ScreenState): void => {
     if (disposed) return;
 
@@ -329,6 +361,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
         onStart: () => {
           flow.dispatch({ type: 'START_FROM_TITLE' });
         },
+        onOnline: startOnline,
         onOpenSettings: openSettings,
       });
       titleScreen.mount(document.body);
@@ -508,6 +541,8 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
   window.addEventListener('keydown', onWindowKeyDown);
 
   const debugState: GameDebugState & {
+    readonly online: OnlineController['debugInfo'] | null;
+    readonly hashAt: (tick: number) => number | null;
     readonly quality: string;
     readonly ssaoEnabled: boolean;
     readonly shadowMapSize: number;
@@ -515,13 +550,26 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     readonly avgMatchFps: number | null;
   } = Object.freeze({
     get ready() {
+      if (onlineCtl) return onlineCtl.matchSession ? onlineCtl.matchSession.ready : true;
       if (flow.state === 'title') return true;
       if (flow.state === 'select') return previewReady;
       if (flow.state === 'loading') return false;
       return matchSession?.ready ?? false;
     },
     get flowState() {
-      return flow.state;
+      return onlineCtl ? `online-${onlineCtl.state}` : flow.state;
+    },
+    get online() {
+      return onlineCtl ? onlineCtl.debugInfo : null;
+    },
+    hashAt(tick: number): number | null {
+      return onlineCtl ? onlineCtl.hashAt(tick) : null;
+    },
+    get net(): NetDebugStats | null {
+      return onlineCtl ? onlineCtl.net : null;
+    },
+    get confirmedHash(): number | null {
+      return onlineCtl ? onlineCtl.confirmedHash : null;
     },
     get fps() {
       return currentFps;
@@ -559,6 +607,9 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
       return sceneHandle.getShadowMapSize();
     },
     get camera() {
+      if (onlineCtl?.matchSession) {
+        return onlineCtl.matchSession.cameraPose;
+      }
       if (matchSession) {
         return matchSession.cameraPose;
       }
@@ -573,7 +624,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
       };
     },
     get sim() {
-      return matchSession?.simDebugState ?? null;
+      return (onlineCtl?.matchSession ?? matchSession)?.simDebugState ?? null;
     },
   });
 
@@ -592,6 +643,8 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     });
   } else {
     syncScreen('title');
+    // Page refresh / dropped tab: rejoin the previous online room or match with the sessionStorage token.
+    if (readSavedOnlineSession(onlineServerUrl)) startOnline();
   }
 
   let rafId = 0;
@@ -605,7 +658,9 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     const dt = Math.min(rawDt, 0.1);
 
     const st = flow.state;
-    if (st === 'title') {
+    if (onlineCtl?.matchSession) {
+      onlineCtl.stepFrame(rawDt, currentFps);
+    } else if (st === 'title') {
       titleYaw += dt * 0.11;
       const dist = 22.5;
       const pitchRad = THREE.MathUtils.degToRad(20);
@@ -760,6 +815,8 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     window.removeEventListener('keydown', onWindowKeyDown);
     unsubFlow();
     unsubSettings();
+    onlineCtl?.dispose();
+    onlineCtl = null;
     settingsModal?.unmount();
     settingsModal = null;
     unmountAllOverlays();

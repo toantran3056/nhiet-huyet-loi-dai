@@ -33,6 +33,13 @@ export {
 export { createAiRng, type AiRng } from './aiRng';
 export { mountGameApp } from './app';
 export {
+  ONLINE_DEFAULT_SERVER,
+  createOnlineController,
+  readSavedOnlineSession,
+  resolveOnlineServerUrl,
+  type OnlineController,
+} from './onlineController';
+export {
   ARENA_CAMERA_COLLIDERS,
   CAMERA_LIMITS,
   computeAutoElevatedTargetY,

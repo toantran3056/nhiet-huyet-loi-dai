@@ -4,10 +4,12 @@ import {
   MSG_C_JOIN,
   MSG_S_ERROR,
   decompressConfigOverrides,
+  isLobbyMessageType,
   type CompactConfigOverrides,
   type NetFaultConfig,
 } from '../src/net/protocol';
 import { SYSTEM_CLOCK, wrapFaultyConnection, type NetConnection } from '../src/net/transport';
+import { createLobbyManager } from './lobby';
 import { createGameRoom, type GameRoom } from './room';
 
 function parseEnvNumber(key: string, fallback: number): number {
@@ -70,6 +72,7 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
 
   const wss = new WebSocketServer({ port });
   const rooms = new Map<string, GameRoom>();
+  const lobby = createLobbyManager({ onActivity: () => scheduleNextLoop() });
   let loopTimer: ReturnType<typeof setTimeout> | null = null;
   let closed = false;
   let connCounter = 0;
@@ -83,6 +86,8 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
 
     const nowMs = SYSTEM_CLOCK.now();
     let minDelay = 100;
+    lobby.update(nowMs);
+    minDelay = Math.min(minDelay, lobby.getNextWakeDelayMs(nowMs));
     for (const [id, room] of rooms.entries()) {
       room.update(nowMs);
       if (room.getClientCount() === 0 && room.stage !== 'waiting') {
@@ -114,16 +119,25 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
         : rawConn;
 
     let joinedRoom: GameRoom | null = null;
+    let lobbyAttached = false;
 
     conn.onMessage((raw) => {
-      if (joinedRoom) return;
+      if (joinedRoom || lobbyAttached) return;
       let msg: unknown;
       try {
         msg = JSON.parse(raw);
       } catch {
         return;
       }
-      if (!Array.isArray(msg) || msg[0] !== MSG_C_JOIN) return;
+      if (!Array.isArray(msg)) return;
+      if (msg[0] !== MSG_C_JOIN) {
+        // 9c: any lobby message first => this socket belongs to the lobby/room layer.
+        if (isLobbyMessageType(msg[0])) {
+          lobbyAttached = true;
+          lobby.connect(conn, raw);
+        }
+        return;
+      }
 
       const roomId = String(msg[1] ?? 'test').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'test';
       const team = (Number(msg[2]) === 1 ? 1 : 0) as 0 | 1;
@@ -178,7 +192,7 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
 
     // Guard unjoined idle sockets after 15s
     const joinTimeout = setTimeout(() => {
-      if (!joinedRoom && !closed) {
+      if (!joinedRoom && !lobbyAttached && !closed) {
         conn.send(JSON.stringify([MSG_S_ERROR, 'JOIN_TIMEOUT', 'Chưa nhận được lệnh vào phòng']));
         conn.close();
       }
@@ -205,6 +219,7 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
             room.dispose();
           }
           rooms.clear();
+          lobby.dispose();
           await new Promise<void>((res) => wss.close(() => res()));
         },
       });

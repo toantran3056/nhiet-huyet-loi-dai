@@ -1,0 +1,673 @@
+import { randomBytes } from 'node:crypto';
+import type { AiDifficulty } from '../src/game/flow';
+import { formatTeamBotDisplayName } from '../src/i18n';
+import {
+  LOBBY_MAX_ROOMS,
+  LOBBY_PASSWORD_MAX,
+  LOBBY_RECONNECT_GRACE_MS,
+  LOBBY_ROOM_NAME_MAX,
+  MSG_C_ADD_BOT,
+  MSG_C_CREATE,
+  MSG_C_HELLO,
+  MSG_C_KICK,
+  MSG_C_LEAVE,
+  MSG_C_LIST,
+  MSG_C_READY,
+  MSG_C_REMOVE_BOT,
+  MSG_C_ROOM_JOIN,
+  MSG_C_SLOT,
+  MSG_C_START,
+  MSG_S_HELLO,
+  MSG_S_LEFT,
+  MSG_S_LOBBY_ERR,
+  MSG_S_ROOM,
+  MSG_S_ROOMS,
+  isLobbyMessageType,
+  sanitizeNickname,
+  type LobbyRoomSummary,
+  type LobbyRoomView,
+  type LobbySlotView,
+} from '../src/net/protocol';
+import { SYSTEM_CLOCK, type NetClock, type NetConnection } from '../src/net/transport';
+import type { TeamId } from '../src/sim/types';
+import { createGameRoom, type GameRoom, type GameRosterEntry } from './room';
+
+const DIFFS: readonly AiDifficulty[] = ['easy', 'normal', 'hard'];
+const END_RETURN_DELAY_MS = 6000;
+const LIST_PUSH_INTERVAL_MS = 500;
+const LOBBY_MSG_MAX_CHARS = 2048;
+const LOBBY_RATE_BURST = 20;
+const LOBBY_RATE_PER_SEC = 10;
+
+export interface LobbyOptions {
+  readonly clock?: NetClock;
+  readonly maxRooms?: number;
+  readonly reconnectGraceMs?: number;
+  readonly endReturnDelayMs?: number;
+  /** Called after any message / state change so the host loop can wake up. */
+  readonly onActivity?: () => void;
+}
+
+export interface LobbyManager {
+  /** Attach a freshly accepted connection. `firstRaw` is an already-received first message. */
+  connect(conn: NetConnection, firstRaw?: string): void;
+  update(nowMs?: number): void;
+  getNextWakeDelayMs(nowMs?: number): number;
+  getRoomCount(): number;
+  getRoomList(): LobbyRoomSummary[];
+  getGame(roomId: string): GameRoom | null;
+  dispose(): void;
+}
+
+interface Player {
+  readonly pid: number;
+  readonly token: string;
+  nick: string;
+  conn: NetConnection | null;
+  roomId: string | null;
+  disconnectedAtMs: number | null;
+  rateTokens: number;
+  rateStampMs: number;
+  gameHandler: ((raw: string) => void) | null;
+}
+
+interface LobbySlot {
+  kind: 'empty' | 'human' | 'bot';
+  player: Player | null;
+  diff: AiDifficulty | null;
+  ready: boolean;
+}
+
+interface LobbyRoom {
+  readonly id: string;
+  readonly name: string;
+  readonly password: string | null;
+  readonly size: number;
+  readonly rounds: 1 | 3 | 5;
+  readonly slots: LobbySlot[];
+  /** Humans in the order they entered the room: the next host is the earliest connected one. */
+  readonly joinOrder: Player[];
+  hostPid: number | null;
+  stage: 'waiting' | 'playing';
+  game: GameRoom | null;
+  fighterOfSlot: Map<number, number>;
+  endedAtMs: number | null;
+}
+
+function sanitizeText(raw: unknown, max: number): string {
+  return sanitizeNickname(raw, max);
+}
+
+function isDiff(v: unknown): v is AiDifficulty {
+  return typeof v === 'string' && (DIFFS as readonly string[]).includes(v);
+}
+
+/**
+ * Lobby + room layer above `GameRoom`. Pure logic over `NetConnection`s, so tests and the real
+ * WebSocket server share the same code. Passwords live only in memory and are never logged or sent.
+ */
+export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
+  const clock = opts.clock ?? SYSTEM_CLOCK;
+  const maxRooms = opts.maxRooms ?? LOBBY_MAX_ROOMS;
+  const graceMs = opts.reconnectGraceMs ?? LOBBY_RECONNECT_GRACE_MS;
+  const endDelayMs = opts.endReturnDelayMs ?? END_RETURN_DELAY_MS;
+
+  const rooms = new Map<string, LobbyRoom>();
+  const playersByToken = new Map<string, Player>();
+  let pidCounter = 0;
+  let matchCounter = 0;
+  let listDirty = false;
+  let lastListPushMs = -1e9;
+
+  const activity = (): void => opts.onActivity?.();
+
+  const rawSend = (p: Player, payload: unknown): void => {
+    p.conn?.send(JSON.stringify(payload));
+  };
+
+  const sendErr = (p: Player, code: string, message: string): void => {
+    rawSend(p, [MSG_S_LOBBY_ERR, code, message]);
+  };
+
+  const teamOfSlot = (room: LobbyRoom, idx: number): TeamId => (idx < room.size ? 0 : 1);
+
+  const botName = (room: LobbyRoom, idx: number, diff: AiDifficulty): string => {
+    const team = teamOfSlot(room, idx);
+    const rank = team === 0 ? idx + 1 : idx - room.size + 1;
+    return formatTeamBotDisplayName(diff, rank, team);
+  };
+
+  const fighterCounts = (room: LobbyRoom): [number, number] => {
+    let a = 0;
+    let b = 0;
+    room.slots.forEach((s, i) => {
+      if (s.kind === 'empty') return;
+      if (i < room.size) a += 1;
+      else b += 1;
+    });
+    return [a, b];
+  };
+
+  const humansOf = (room: LobbyRoom): Player[] =>
+    room.slots.flatMap((s) => (s.kind === 'human' && s.player ? [s.player] : []));
+
+  const canStart = (room: LobbyRoom): boolean => {
+    if (room.stage !== 'waiting') return false;
+    const [a, b] = fighterCounts(room);
+    if (a < 1 || b < 1) return false;
+    return room.slots.every(
+      (s) => s.kind !== 'human' || (s.player !== null && s.player.conn !== null && s.ready)
+    );
+  };
+
+  const summaryOf = (room: LobbyRoom): LobbyRoomSummary => ({
+    id: room.id,
+    name: room.name,
+    size: room.size,
+    humans: humansOf(room).length,
+    slots: room.size * 2,
+    locked: room.password !== null,
+    stage: room.stage,
+  });
+
+  const viewFor = (room: LobbyRoom, p: Player): LobbyRoomView => {
+    const slots: LobbySlotView[] = room.slots.map((s, i) => ({
+      slot: i,
+      team: teamOfSlot(room, i),
+      kind: s.kind,
+      name:
+        s.kind === 'human' && s.player
+          ? s.player.nick
+          : s.kind === 'bot' && s.diff
+            ? botName(room, i, s.diff)
+            : '',
+      ready: s.kind === 'human' && s.ready,
+      connected: s.kind !== 'human' || (s.player?.conn ?? null) !== null,
+      isHost: s.kind === 'human' && s.player !== null && s.player.pid === room.hostPid,
+      diff: s.kind === 'bot' ? s.diff : null,
+    }));
+    return {
+      id: room.id,
+      name: room.name,
+      size: room.size,
+      rounds: room.rounds,
+      locked: room.password !== null,
+      stage: room.stage,
+      mySlot: room.slots.findIndex((s) => s.player === p),
+      isHost: room.hostPid === p.pid,
+      canStart: room.hostPid === p.pid && canStart(room),
+      slots,
+    };
+  };
+
+  const broadcastRoom = (room: LobbyRoom): void => {
+    for (const p of humansOf(room)) {
+      if (p.conn) rawSend(p, [MSG_S_ROOM, viewFor(room, p)]);
+    }
+    listDirty = true;
+  };
+
+  const getRoomList = (): LobbyRoomSummary[] => [...rooms.values()].map(summaryOf);
+
+  const pushRoomList = (nowMs: number): void => {
+    lastListPushMs = nowMs;
+    listDirty = false;
+    const payload = JSON.stringify([MSG_S_ROOMS, getRoomList()]);
+    for (const p of playersByToken.values()) {
+      if (p.conn && p.roomId === null) p.conn.send(payload);
+    }
+  };
+
+  const disposeGame = (room: LobbyRoom): void => {
+    for (const p of humansOf(room)) p.gameHandler = null;
+    room.game?.dispose();
+    room.game = null;
+  };
+
+  const deleteRoom = (room: LobbyRoom): void => {
+    disposeGame(room);
+    for (const p of humansOf(room)) p.roomId = null;
+    rooms.delete(room.id);
+    listDirty = true;
+  };
+
+  const pickNewHost = (room: LobbyRoom): void => {
+    const hs = room.joinOrder.filter((h) => room.slots.some((s) => s.player === h));
+    const next = hs.find((h) => h.conn !== null) ?? hs[0] ?? null;
+    room.hostPid = next ? next.pid : null;
+  };
+
+  /** Remove a human from their room (leave / kick / grace expiry). Handles host migration + deletion. */
+  const removeFromRoom = (p: Player): void => {
+    const room = p.roomId ? rooms.get(p.roomId) : undefined;
+    p.roomId = null;
+    p.gameHandler = null;
+    if (!room) return;
+    const idx = room.slots.findIndex((s) => s.player === p);
+    if (idx >= 0) {
+      if (room.stage === 'playing') {
+        const fid = room.fighterOfSlot.get(idx);
+        if (fid !== undefined) room.game?.detachClient(fid);
+      }
+      room.slots[idx] = { kind: 'empty', player: null, diff: null, ready: false };
+    }
+    const oi = room.joinOrder.indexOf(p);
+    if (oi >= 0) room.joinOrder.splice(oi, 1);
+    if (humansOf(room).length === 0) {
+      deleteRoom(room);
+      return;
+    }
+    if (room.hostPid === p.pid) pickNewHost(room);
+    broadcastRoom(room);
+  };
+
+  const dropSession = (p: Player): void => {
+    playersByToken.delete(p.token);
+  };
+
+  const makeProxy = (p: Player): NetConnection => ({
+    send: (d) => p.conn?.send(d),
+    onMessage: (h) => {
+      p.gameHandler = h;
+    },
+    onClose: () => {},
+    close: () => {},
+  });
+
+  const startRoom = (room: LobbyRoom): void => {
+    const roster: GameRosterEntry[] = [];
+    const humanSlots: Array<{ player: Player; fighterId: number }> = [];
+    room.fighterOfSlot.clear();
+    room.slots.forEach((s, i) => {
+      if (s.kind === 'empty') return;
+      const fid = roster.length;
+      room.fighterOfSlot.set(i, fid);
+      const team = teamOfSlot(room, i);
+      if (s.kind === 'bot' && s.diff) {
+        roster.push({ teamId: team, name: botName(room, i, s.diff), bot: s.diff });
+      } else if (s.player) {
+        roster.push({ teamId: team, name: s.player.nick, bot: null });
+        humanSlots.push({ player: s.player, fighterId: fid });
+      }
+    });
+    matchCounter += 1;
+    const game = createGameRoom({
+      roomId: room.id,
+      size: room.size,
+      seed: 1000 + matchCounter,
+      rounds: room.rounds,
+      roster,
+      countdownTicks: 240,
+      clock,
+    });
+    for (const h of humanSlots) {
+      game.seatClient(makeProxy(h.player), h.fighterId, h.player.nick);
+    }
+    room.game = game;
+    room.stage = 'playing';
+    room.endedAtMs = null;
+    game.startNow(clock.now());
+    broadcastRoom(room);
+  };
+
+  const returnToWaiting = (room: LobbyRoom): void => {
+    disposeGame(room);
+    room.stage = 'waiting';
+    room.endedAtMs = null;
+    for (const s of room.slots) s.ready = false;
+    broadcastRoom(room);
+  };
+
+  const placeInRoom = (room: LobbyRoom, p: Player): boolean => {
+    const [a, b] = fighterCounts(room);
+    const prefer: Array<0 | 1> = a <= b ? [0, 1] : [1, 0];
+    for (const team of prefer) {
+      const from = team === 0 ? 0 : room.size;
+      for (let i = from; i < from + room.size; i += 1) {
+        if (room.slots[i]!.kind === 'empty') {
+          room.slots[i] = { kind: 'human', player: p, diff: null, ready: false };
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  // ---------------------------------------------------------------- message handlers
+
+  const sendHello = (p: Player): void => {
+    const room = p.roomId ? rooms.get(p.roomId) : undefined;
+    const resume = !room ? 'none' : room.stage === 'playing' ? 'match' : 'room';
+    rawSend(p, [MSG_S_HELLO, p.token, p.nick, resume]);
+    if (room) {
+      rawSend(p, [MSG_S_ROOM, viewFor(room, p)]);
+      if (room.stage === 'playing') {
+        const idx = room.slots.findIndex((s) => s.player === p);
+        const fid = room.fighterOfSlot.get(idx);
+        if (fid !== undefined && room.game) {
+          room.game.rejoinClient(fid, makeProxy(p));
+        }
+      }
+    } else {
+      rawSend(p, [MSG_S_ROOMS, getRoomList()]);
+    }
+  };
+
+  const onHello = (ctx: ConnCtx, msg: unknown[]): void => {
+    if (ctx.player) return;
+    const nick = sanitizeText(msg[1], 16);
+    const tokenIn = typeof msg[2] === 'string' ? msg[2] : '';
+    const existing = tokenIn ? playersByToken.get(tokenIn) : undefined;
+    if (existing && existing.conn === null) {
+      existing.conn = ctx.conn;
+      existing.disconnectedAtMs = null;
+      existing.rateTokens = LOBBY_RATE_BURST;
+      existing.rateStampMs = clock.now();
+      ctx.player = existing;
+      sendHello(existing);
+      const room = existing.roomId ? rooms.get(existing.roomId) : undefined;
+      if (room) broadcastRoom(room);
+      return;
+    }
+    if (nick.length === 0) {
+      ctx.conn.send(JSON.stringify([MSG_S_LOBBY_ERR, 'BAD_NICK', 'Biệt danh không hợp lệ']));
+      return;
+    }
+    pidCounter += 1;
+    const p: Player = {
+      pid: pidCounter,
+      token: randomBytes(16).toString('hex'),
+      nick,
+      conn: ctx.conn,
+      roomId: null,
+      disconnectedAtMs: null,
+      rateTokens: LOBBY_RATE_BURST,
+      rateStampMs: clock.now(),
+      gameHandler: null,
+    };
+    playersByToken.set(p.token, p);
+    ctx.player = p;
+    sendHello(p);
+  };
+
+  const onCreate = (p: Player, msg: unknown[]): void => {
+    if (p.roomId) return sendErr(p, 'IN_ROOM', 'Bạn đang ở trong một phòng');
+    if (rooms.size >= maxRooms) return sendErr(p, 'TOO_MANY_ROOMS', 'Máy chủ đã đủ số phòng');
+    const name = sanitizeText(msg[1], LOBBY_ROOM_NAME_MAX) || `Phòng của ${p.nick}`;
+    const pwRaw = typeof msg[2] === 'string' ? msg[2].slice(0, LOBBY_PASSWORD_MAX) : '';
+    const size = Math.max(1, Math.min(5, Math.floor(Number(msg[3]) || 1)));
+    const roundsRaw = Number(msg[4]);
+    const rounds = (roundsRaw === 1 || roundsRaw === 5 ? roundsRaw : 3) as 1 | 3 | 5;
+    let id = '';
+    do {
+      id = randomBytes(3).toString('hex');
+    } while (rooms.has(id));
+    const slots: LobbySlot[] = [];
+    for (let i = 0; i < size * 2; i += 1) {
+      slots.push({ kind: 'empty', player: null, diff: null, ready: false });
+    }
+    slots[0] = { kind: 'human', player: p, diff: null, ready: false };
+    const room: LobbyRoom = {
+      id,
+      name,
+      password: pwRaw.length > 0 ? pwRaw : null,
+      size,
+      rounds,
+      slots,
+      joinOrder: [p],
+      hostPid: p.pid,
+      stage: 'waiting',
+      game: null,
+      fighterOfSlot: new Map(),
+      endedAtMs: null,
+    };
+    rooms.set(id, room);
+    p.roomId = id;
+    broadcastRoom(room);
+  };
+
+  const onRoomJoin = (p: Player, msg: unknown[]): void => {
+    if (p.roomId) return sendErr(p, 'IN_ROOM', 'Bạn đang ở trong một phòng');
+    const room = rooms.get(String(msg[1] ?? ''));
+    if (!room) return sendErr(p, 'NO_ROOM', 'Phòng không còn tồn tại');
+    const pw = typeof msg[2] === 'string' ? msg[2] : '';
+    if (room.password !== null && pw !== room.password) {
+      return sendErr(p, 'BAD_PASSWORD', 'Sai mật khẩu');
+    }
+    if (room.stage !== 'waiting') return sendErr(p, 'MATCH_STARTED', 'Phòng đang trong trận');
+    if (!placeInRoom(room, p)) return sendErr(p, 'ROOM_FULL', 'Phòng đã đầy');
+    room.joinOrder.push(p);
+    p.roomId = room.id;
+    broadcastRoom(room);
+  };
+
+  const mustRoom = (p: Player): LobbyRoom | null => {
+    const room = p.roomId ? rooms.get(p.roomId) : undefined;
+    return room ?? null;
+  };
+
+  const onSlot = (p: Player, msg: unknown[]): void => {
+    const room = mustRoom(p);
+    if (!room || room.stage !== 'waiting') return;
+    const to = Number(msg[1]);
+    if (!Number.isInteger(to) || to < 0 || to >= room.slots.length) return;
+    if (room.slots[to]!.kind !== 'empty') return sendErr(p, 'SLOT_TAKEN', 'Ô này đã có người');
+    const from = room.slots.findIndex((s) => s.player === p);
+    if (from < 0) return;
+    room.slots[to] = { kind: 'human', player: p, diff: null, ready: false };
+    room.slots[from] = { kind: 'empty', player: null, diff: null, ready: false };
+    broadcastRoom(room);
+  };
+
+  const onReady = (p: Player, msg: unknown[]): void => {
+    const room = mustRoom(p);
+    if (!room || room.stage !== 'waiting') return;
+    const slot = room.slots.find((s) => s.player === p);
+    if (!slot) return;
+    slot.ready = Boolean(Number(msg[1]));
+    broadcastRoom(room);
+  };
+
+  const hostRoom = (p: Player): LobbyRoom | null => {
+    const room = mustRoom(p);
+    if (!room || room.stage !== 'waiting') return null;
+    if (room.hostPid !== p.pid) {
+      sendErr(p, 'NOT_HOST', 'Chỉ chủ phòng mới làm được');
+      return null;
+    }
+    return room;
+  };
+
+  const onAddBot = (p: Player, msg: unknown[]): void => {
+    const room = hostRoom(p);
+    if (!room) return;
+    const idx = Number(msg[1]);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= room.slots.length) return;
+    const diff = msg[2];
+    if (!isDiff(diff)) return;
+    const slot = room.slots[idx]!;
+    if (slot.kind === 'human') return sendErr(p, 'SLOT_TAKEN', 'Ô này đã có người');
+    room.slots[idx] = { kind: 'bot', player: null, diff, ready: false };
+    broadcastRoom(room);
+  };
+
+  const onRemoveBot = (p: Player, msg: unknown[]): void => {
+    const room = hostRoom(p);
+    if (!room) return;
+    const idx = Number(msg[1]);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= room.slots.length) return;
+    if (room.slots[idx]!.kind !== 'bot') return;
+    room.slots[idx] = { kind: 'empty', player: null, diff: null, ready: false };
+    broadcastRoom(room);
+  };
+
+  const onKick = (p: Player, msg: unknown[]): void => {
+    const room = hostRoom(p);
+    if (!room) return;
+    const idx = Number(msg[1]);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= room.slots.length) return;
+    const target = room.slots[idx]!.player;
+    if (!target || target === p) return;
+    rawSend(target, [MSG_S_LEFT, 'kicked']);
+    removeFromRoom(target);
+    // A kicked player whose socket is already gone should not linger.
+    if (target.conn === null) dropSession(target);
+  };
+
+  const onStart = (p: Player): void => {
+    const room = hostRoom(p);
+    if (!room) return;
+    if (!canStart(room)) return sendErr(p, 'CANT_START', 'Chưa đủ điều kiện bắt đầu');
+    startRoom(room);
+  };
+
+  const onLeave = (p: Player): void => {
+    if (!p.roomId) return;
+    removeFromRoom(p);
+    rawSend(p, [MSG_S_LEFT, 'left']);
+    rawSend(p, [MSG_S_ROOMS, getRoomList()]);
+  };
+
+  const handlePlayerMessage = (p: Player, type: number, msg: unknown[]): void => {
+    switch (type) {
+      case MSG_C_LIST:
+        rawSend(p, [MSG_S_ROOMS, getRoomList()]);
+        return;
+      case MSG_C_CREATE:
+        return onCreate(p, msg);
+      case MSG_C_ROOM_JOIN:
+        return onRoomJoin(p, msg);
+      case MSG_C_LEAVE:
+        return onLeave(p);
+      case MSG_C_SLOT:
+        return onSlot(p, msg);
+      case MSG_C_READY:
+        return onReady(p, msg);
+      case MSG_C_ADD_BOT:
+        return onAddBot(p, msg);
+      case MSG_C_REMOVE_BOT:
+        return onRemoveBot(p, msg);
+      case MSG_C_KICK:
+        return onKick(p, msg);
+      case MSG_C_START:
+        return onStart(p);
+      default:
+        return;
+    }
+  };
+
+  interface ConnCtx {
+    readonly conn: NetConnection;
+    player: Player | null;
+  }
+
+  const handleRaw = (ctx: ConnCtx, raw: string): void => {
+    let msg: unknown;
+    try {
+      msg = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    if (!Array.isArray(msg) || msg.length === 0) return;
+    const type = msg[0];
+    if (typeof type !== 'number') return;
+    const p = ctx.player;
+
+    // Game traffic (PING/CMD/RESEND/DESYNC) goes straight to the in-match room handler.
+    if (!isLobbyMessageType(type)) {
+      if (p && p.conn === ctx.conn) p.gameHandler?.(raw);
+      return;
+    }
+
+    if (raw.length > LOBBY_MSG_MAX_CHARS) return;
+    const now = clock.now();
+    if (type === MSG_C_HELLO) {
+      onHello(ctx, msg);
+      activity();
+      return;
+    }
+    if (!p || p.conn !== ctx.conn) return;
+
+    p.rateTokens = Math.min(
+      LOBBY_RATE_BURST,
+      p.rateTokens + ((now - p.rateStampMs) / 1000) * LOBBY_RATE_PER_SEC
+    );
+    p.rateStampMs = now;
+    if (p.rateTokens < 1) {
+      sendErr(p, 'RATE_LIMIT', 'Thao tác quá nhanh');
+      return;
+    }
+    p.rateTokens -= 1;
+
+    handlePlayerMessage(p, type, msg);
+    activity();
+  };
+
+  const onConnClose = (ctx: ConnCtx): void => {
+    const p = ctx.player;
+    if (!p || p.conn !== ctx.conn) return;
+    p.conn = null;
+    p.gameHandler = null;
+    const room = mustRoom(p);
+    if (!room) {
+      dropSession(p);
+      return;
+    }
+    p.disconnectedAtMs = clock.now();
+    const slot = room.slots.find((s) => s.player === p);
+    if (slot) slot.ready = false;
+    if (room.stage === 'playing') {
+      const idx = room.slots.findIndex((s) => s.player === p);
+      const fid = room.fighterOfSlot.get(idx);
+      if (fid !== undefined) room.game?.detachClient(fid);
+    }
+    if (room.hostPid === p.pid) pickNewHost(room);
+    broadcastRoom(room);
+    activity();
+  };
+
+  return {
+    connect(conn: NetConnection, firstRaw?: string): void {
+      const ctx: ConnCtx = { conn, player: null };
+      conn.onMessage((raw) => handleRaw(ctx, raw));
+      conn.onClose(() => onConnClose(ctx));
+      if (firstRaw !== undefined) handleRaw(ctx, firstRaw);
+    },
+    update(nowMs: number = clock.now()): void {
+      for (const room of [...rooms.values()]) {
+        if (room.stage === 'playing' && room.game) {
+          room.game.update(nowMs);
+          if (room.game.stage === 'ended') {
+            if (room.endedAtMs === null) room.endedAtMs = nowMs;
+            else if (nowMs - room.endedAtMs >= endDelayMs) returnToWaiting(room);
+          }
+        }
+      }
+      for (const p of [...playersByToken.values()]) {
+        if (p.conn === null && p.disconnectedAtMs !== null && nowMs - p.disconnectedAtMs >= graceMs) {
+          removeFromRoom(p);
+          dropSession(p);
+        }
+      }
+      if (listDirty && nowMs - lastListPushMs >= LIST_PUSH_INTERVAL_MS) pushRoomList(nowMs);
+    },
+    getNextWakeDelayMs(nowMs: number = clock.now()): number {
+      let d = 250;
+      for (const room of rooms.values()) {
+        if (room.stage === 'playing' && room.game) d = Math.min(d, room.game.getNextWakeDelayMs(nowMs));
+      }
+      return d;
+    },
+    getRoomCount(): number {
+      return rooms.size;
+    },
+    getRoomList,
+    getGame(roomId: string): GameRoom | null {
+      return rooms.get(roomId)?.game ?? null;
+    },
+    dispose(): void {
+      for (const room of [...rooms.values()]) deleteRoom(room);
+      playersByToken.clear();
+    },
+  };
+}

@@ -45,6 +45,81 @@ export const MSG_S_HASH = 16;
 export const MSG_S_SNAP = 17;
 export const MSG_S_ERROR = 18;
 
+// Lobby / room layer (9c). 20..39 client -> server, 40..59 server -> client.
+export const MSG_C_HELLO = 20; // [20, nickname, token?]
+export const MSG_C_LIST = 21; // [21]
+export const MSG_C_CREATE = 22; // [22, roomName, password, size, rounds]
+export const MSG_C_ROOM_JOIN = 23; // [23, roomId, password]
+export const MSG_C_LEAVE = 24; // [24]
+export const MSG_C_SLOT = 25; // [25, slot]
+export const MSG_C_READY = 26; // [26, 0|1]
+export const MSG_C_ADD_BOT = 27; // [27, slot, 'easy'|'normal'|'hard']
+export const MSG_C_REMOVE_BOT = 28; // [28, slot]
+export const MSG_C_KICK = 29; // [29, slot]
+export const MSG_C_START = 30; // [30]
+export const MSG_S_HELLO = 40; // [40, token, nickname, 'none'|'room'|'match']
+export const MSG_S_ROOMS = 41; // [41, LobbyRoomSummary[]]
+export const MSG_S_ROOM = 42; // [42, LobbyRoomView]
+export const MSG_S_LEFT = 43; // [43, 'left'|'kicked'|'closed']
+export const MSG_S_LOBBY_ERR = 44; // [44, code, message]
+
+export const LOBBY_MAX_ROOMS = 50;
+export const LOBBY_RECONNECT_GRACE_MS = 30_000;
+export const LOBBY_NICK_MAX = 16;
+export const LOBBY_ROOM_NAME_MAX = 24;
+export const LOBBY_PASSWORD_MAX = 32;
+
+export function isLobbyMessageType(t: unknown): boolean {
+  return typeof t === 'number' && ((t >= 20 && t <= 39) || (t >= 40 && t <= 59));
+}
+
+export type LobbyBotDifficulty = 'easy' | 'normal' | 'hard';
+export type LobbyStage = 'waiting' | 'playing';
+
+export interface LobbyRoomSummary {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly humans: number;
+  readonly slots: number;
+  readonly locked: boolean;
+  readonly stage: LobbyStage;
+}
+
+export interface LobbySlotView {
+  readonly slot: number;
+  readonly team: 0 | 1;
+  readonly kind: 'empty' | 'human' | 'bot';
+  readonly name: string;
+  readonly ready: boolean;
+  readonly connected: boolean;
+  readonly isHost: boolean;
+  readonly diff: LobbyBotDifficulty | null;
+}
+
+export interface LobbyRoomView {
+  readonly id: string;
+  readonly name: string;
+  readonly size: number;
+  readonly rounds: number;
+  readonly locked: boolean;
+  readonly stage: LobbyStage;
+  readonly mySlot: number;
+  readonly isHost: boolean;
+  readonly canStart: boolean;
+  readonly slots: readonly LobbySlotView[];
+}
+
+/** Strip control chars / angle brackets, collapse whitespace, trim, cap length. */
+export function sanitizeNickname(raw: unknown, max: number = LOBBY_NICK_MAX): string {
+  return String(raw ?? '')
+    .replace(/[\u0000-\u001f\u007f<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, max)
+    .trim();
+}
+
 export type WireCmd =
   | readonly [0, number, number, number]
   | readonly [1, number, number, 0 | 1]
