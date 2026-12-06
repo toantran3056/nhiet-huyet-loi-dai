@@ -29,8 +29,8 @@ const dmgOn = (ev: SimEvent[], id: number) =>
   hitsOn(ev, id).reduce((a, e) => a + (e.type === 'hit' ? e.dmg : 0), 0);
 
 describe('characters', () => {
-  it('registry: only Thiết Thương, available, 1000 hp, carried by fighters', () => {
-    expect(listAvailableCharacters().map((c) => c.id)).toEqual(['thietThuong']);
+  it('registry: Thiết Thương available, 1000 hp, carried by fighters', () => {
+    expect(listAvailableCharacters().map((c) => c.id)).toContain('thietThuong');
     expect(getCharacter('thietThuong').available).toBe(true);
     const w = mk(1);
     expect(w.fighters[0].characterId).toBe('thietThuong');

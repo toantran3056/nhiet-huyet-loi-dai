@@ -8,7 +8,7 @@ import type {
 } from '../game/flow';
 import { getOpponentVariant } from '../game/flow';
 import { t } from '../i18n';
-import { DEFAULT_CHARACTER_ID, isCharacterSelectable } from '../sim/characters';
+import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable } from '../sim/characters';
 import { createCharacterPicker } from './CharacterPicker';
 import type { CharacterVariant } from '../render/character';
 import styles from './styles/ui.module.css';
@@ -16,6 +16,7 @@ import {
   attachCloudCorners,
   createLockSvg,
   createPhongLoiSkillSvg,
+  createSkillIcon,
   createSpearMiniSvg,
 } from './svgIcons';
 import { createTeamLobbyPanel, type TeamLobbyPanelHandle } from './TeamLobbyPanel';
@@ -107,12 +108,15 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       rosterTitle.className = styles.sectionTitle ?? '';
       rosterTitle.textContent = t('select.rosterTitle');
 
+      // Assigned once the right-hand info panel exists (picker click paints it).
+      let paintCharInfo: (id: string) => void = () => undefined;
       const picker = createCharacterPicker({
         selectedId: currentConfig.playerCharacter ?? DEFAULT_CHARACTER_ID,
         isSelectable: isCharacterSelectable,
         onPick: (id) => {
           opts.uiAudio.playClick();
           updateCfg({ playerCharacter: id });
+          paintCharInfo(id);
         },
       });
       const rosterGrid = picker.element;
@@ -268,6 +272,42 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       procGuide.append(procBold, procSpan);
 
       skillBox.append(skillHead, skDesc, kepGuide, procGuide);
+
+      // 9n: per-character panel (F1-F3 + passives) for the non-spear characters; spear keeps the original text.
+      paintCharInfo = (id: string): void => {
+        const spear = id === DEFAULT_CHARACTER_ID;
+        kepGuide.style.display = spear ? '' : 'none';
+        procGuide.style.display = spear ? '' : 'none';
+        skStats.style.display = spear ? '' : 'none';
+        skIcon.replaceChildren();
+        if (spear) {
+          charName.textContent = t('char.thuong.name');
+          weaponPill.textContent = `${t('select.weaponLabel')}: ${t('char.thuong.weapon')}`;
+          charDesc.textContent = t('char.thuong.desc');
+          skTitle.textContent = `${t('select.skillLabel')}: ${t('char.thuong.skillName')}`;
+          skDesc.textContent = t('char.thuong.skillDesc');
+          skIcon.appendChild(createPhongLoiSkillSvg());
+          return;
+        }
+        const def = getCharacter(id);
+        charName.textContent = t(def.nameKey);
+        weaponPill.textContent = `${t('select.weaponLabel')}: ${t(`charinfo.${id}.weapon`)}`;
+        charDesc.textContent = t(`charinfo.${id}.desc`);
+        skTitle.textContent = `${t('select.skillLabel')}: ${def.skills.filter(Boolean).map((sk) => t(`skill.${sk}`)).join(' · ')}`;
+        const firstSkill = def.skills.find(Boolean);
+        const icon = firstSkill ? createSkillIcon(firstSkill) : null;
+        if (icon) skIcon.appendChild(icon);
+        skDesc.replaceChildren();
+        for (const key of ['f1', 'f2', 'f3', 'pass']) {
+          const text = t(`charinfo.${id}.${key}`);
+          if (text === `charinfo.${id}.${key}`) continue; // line not defined for this character
+          const line = document.createElement('div');
+          line.textContent = text;
+          line.style.marginBottom = '4px';
+          skDesc.appendChild(line);
+        }
+      };
+      paintCharInfo(currentConfig.playerCharacter ?? DEFAULT_CHARACTER_ID);
 
       // Variant selector (Chàm / Đỏ)
       const variantGroup = document.createElement('div');

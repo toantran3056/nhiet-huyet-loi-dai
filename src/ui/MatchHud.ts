@@ -10,7 +10,7 @@ import {
   createHpPotionSvg,
   createKepBoltSvg,
   createLockSvg,
-  createPhongLoiSkillSvg,
+  createSkillIcon,
   createSpearMiniSvg,
 } from './svgIcons';
 
@@ -687,7 +687,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           if (def && skillId) {
             slot.title = t(`skill.${skillId}`);
             slot.append(
-              skillId === 'phongLoi' ? createPhongLoiSkillSvg() : createSkillGlyph(t(`skill.${skillId}`)),
+              createSkillIcon(skillId) ?? createSkillGlyph(t(`skill.${skillId}`)),
               skillKeyTags[i]!,
               skillSweeps[i]!
             );

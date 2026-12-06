@@ -46,6 +46,13 @@ const ANIM_LIST: readonly CharacterAnimName[] = [
   'hit',
   'death',
   'victory',
+  'kiemPhap',
+  'lienTien',
+  'nhatKichA',
+  'nhatKichB',
+  'baoDoc',
+  'quyenLien',
+  'chuong',
 ];
 
 const ANIM_LABELS: Record<CharacterAnimName, string> = {
@@ -56,6 +63,13 @@ const ANIM_LABELS: Record<CharacterAnimName, string> = {
   hit: 'Trúng đòn (12t)',
   death: 'Ngã (54t)',
   victory: 'Thắng (220t)',
+  kiemPhap: 'Kiếm khách F1',
+  lienTien: 'Cung thủ F1',
+  nhatKichA: 'Ninja F1 A',
+  nhatKichB: 'Ninja F1 B',
+  baoDoc: 'Ninja F2',
+  quyenLien: 'Quyền sư F2',
+  chuong: 'Quyền sư F3',
 };
 
 function clamp(v: number, min: number, max: number): number {
@@ -517,8 +531,17 @@ function mountCharacterLineup(searchParams: URLSearchParams): () => void {
   const tick = parseNumberParam(searchParams, 'tick', 0);
   const models: CharacterModelHandle[] = [];
   const ctrls: CharacterAnimController[] = [];
+  const bases: THREE.Vector3[] = [];
   const target = new THREE.Vector3(0, 0.9, 0);
   let disposed = false;
+  // `scrub=1`: window.__scrub(tick) re-poses every character (incl. the visual-only root offset) for strip captures.
+  (window as unknown as { __scrub?: (tick: number) => void }).__scrub = (t: number): void => {
+    ctrls.forEach((c, i) => {
+      c.setTick(t);
+      const o = c.getVisualOffset();
+      models[i]!.group.position.set(bases[i]!.x + o.x, 0, bases[i]!.z + o.z);
+    });
+  };
   let rafId = 0;
   sceneHandle.domElement.dataset.ready = 'false';
 
@@ -532,6 +555,7 @@ function mountCharacterLineup(searchParams: URLSearchParams): () => void {
       const c = createCharacterAnimController(m);
       c.play(anim, tick);
       c.setPaused(true);
+      bases.push(m.group.position.clone());
       models.push(m);
       ctrls.push(c);
     }

@@ -61,6 +61,10 @@ interface FighterVisualState {
   smoothErrZ: number;
   smoothErrTimer: number;
   smoothErrDuration: number;
+  /** Visual-only forward offset (m) of skill choreography (sim position stays authoritative). */
+  visOffsetZ: number;
+  /** Arrows already released in the current Cung thủ F1 cast. */
+  arrowsFired: number;
   flashTimer: number;
   deadSeconds: number;
   deadAlpha: number;
@@ -277,9 +281,24 @@ function applyHoverGlowToSingleMaterial(
   snap.material.emissiveIntensity = baseEff + intensity;
 }
 
-function skillToAnim(skillId: string): CharacterAnimName {
-  return skillId === 'phongLoi' ? 'phongLoi' : 'normal';
+const SKILL_ANIMS: Readonly<Record<string, CharacterAnimName>> = {
+  phongLoi: 'phongLoi',
+  kiemPhap: 'kiemPhap',
+  lienTien: 'lienTien',
+  baoDoc: 'baoDoc',
+  quyenLien: 'quyenLien',
+  chuong: 'chuong',
+};
+
+function skillToAnim(skillId: string, variant = 0): CharacterAnimName {
+  if (skillId === 'nhatKich') return variant === 1 ? 'nhatKichB' : 'nhatKichA';
+  return SKILL_ANIMS[skillId] ?? 'normal';
 }
+
+/** Cung thủ F1 arrow release ticks (= sim 0.50 / 0.70 / 0.90 s, matches the lienTien clip's draw/release cycles). */
+const LIEN_TIEN_RELEASE_TICKS: readonly number[] = [30, 42, 54];
+/** Closest a visual-only forward lunge may get to the target (m). */
+const VISUAL_LUNGE_MIN_GAP = 0.9;
 
 function findDashWindow(tick: number): { readonly id: number; readonly startTick: number; readonly endTick: number } | null {
   for (const w of PHONG_LOI_DASH_WINDOWS) {
@@ -364,6 +383,8 @@ export function createMatchPresenter(
       smoothErrZ: 0,
       smoothErrTimer: 0,
       smoothErrDuration: 0.1,
+      visOffsetZ: 0,
+      arrowsFired: 0,
       flashTimer: 0,
       deadSeconds: 0,
       deadAlpha: 1,
@@ -431,6 +452,7 @@ export function createMatchPresenter(
 
   const resetSkillVfxTracking = (v: FighterVisualState): void => {
     v.isCut = false;
+    v.arrowsFired = 0;
     v.lastSkillTick = 0;
     v.activeDashSeg = -1;
     v.dashStreakSpawnedSeg = -1;
@@ -577,10 +599,8 @@ export function createMatchPresenter(
             const tv = findVisual(ev.targetId);
             if (caster && cv && tv) {
               _fxFrom.set(cv.renderX, 1.3, cv.renderZ);
-              if (ev.skillId === 'lienTien') {
-                for (let k = 0; k < 3; k += 1) skillFx.spawnArrow(_fxFrom, ev.targetId, k * 0.2, 0.1);
-                audio.playSfx('whoosh_light');
-              } else if (ev.skillId === 'chuong') {
+              // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
+              if (ev.skillId === 'chuong') {
                 _fxChest.set(tv.renderX, 1.2, tv.renderZ);
                 skillFx.spawnBeam(_fxFrom, _fxChest, 0.35);
               }
@@ -604,7 +624,7 @@ export function createMatchPresenter(
                   Math.hypot(target.x - caster.x, target.z - caster.z)
                 );
               }
-              v.controller.play(skillToAnim(ev.skillId), 0);
+              v.controller.play(skillToAnim(ev.skillId, caster?.cast?.variant ?? 0), 0);
               audio.playSfx(ev.skillId === 'phongLoi' ? 'attack_voice' : 'whoosh_light');
             }
             break;
@@ -1019,7 +1039,7 @@ export function createMatchPresenter(
           }
           v.controller.update(animDt);
         } else if (f.cast !== null) {
-          const skillAnim = skillToAnim(f.cast.skillId);
+          const skillAnim = skillToAnim(f.cast.skillId, f.cast.variant);
           const skillTick = visualClock.update(
             f.id,
             f.cast.skillId,
@@ -1057,6 +1077,36 @@ export function createMatchPresenter(
           }
         }
         if (!lodSkip) lodPendingDt[i] = 0;
+
+        // Visual-only skill choreography offset (Kiếm khách lunge, Cung thủ backflip + glide).
+        {
+          const off = v.controller.getVisualOffset();
+          let tgtZ = f.state === 'dead' ? 0 : off.z;
+          if (tgtZ > 0 && f.cast !== null) {
+            const tf = world.fighters.find((item) => item.id === f.cast!.targetId);
+            if (tf) tgtZ = Math.min(tgtZ, Math.max(0, Math.hypot(tf.x - f.x, tf.z - f.z) - VISUAL_LUNGE_MIN_GAP));
+          }
+          const maxStep = 10 * Math.max(dt, 1 / 60);
+          v.visOffsetZ += Math.max(-maxStep, Math.min(maxStep, tgtZ - v.visOffsetZ));
+          if (Math.abs(v.visOffsetZ) > 1e-4) {
+            v.model.group.position.x += Math.sin(v.renderFacing) * v.visOffsetZ;
+            v.model.group.position.z += Math.cos(v.renderFacing) * v.visOffsetZ;
+            v.model.group.updateMatrixWorld(true);
+          }
+        }
+
+        // Cung thủ F1: each arrow leaves the hands at its release tick of the choreography.
+        if (f.cast !== null && f.cast.skillId === 'lienTien' && activeSkillTick >= 0 && !v.isCut && f.state !== 'dead') {
+          while (v.arrowsFired < LIEN_TIEN_RELEASE_TICKS.length && activeSkillTick >= LIEN_TIEN_RELEASE_TICKS[v.arrowsFired]!) {
+            const bm = v.model.rig.boneMap;
+            bm.hand_L.getWorldPosition(_fxFrom);
+            bm.hand_R.getWorldPosition(_fxChest);
+            _fxFrom.lerp(_fxChest, 0.5);
+            skillFx.spawnArrow(_fxFrom, f.cast.targetId, 0, 0.1);
+            audio.playSfx('whoosh_light');
+            v.arrowsFired += 1;
+          }
+        }
 
         // ===================================================================
         // Per-frame animation-driven VFX & Audio

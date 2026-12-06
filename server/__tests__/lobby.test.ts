@@ -95,14 +95,17 @@ function create(c: Client, name: string, pw: string, size: number, rounds = 3): 
 }
 
 describe('lobby characters', () => {
-  it('rejects locked characters server-side; Thiết Thương stays selectable', () => {
+  it('accepts the 5 playable characters, rejects unknown ones server-side', () => {
     const { hello, advance } = setup();
     const a = hello('An');
     create(a, 'Phòng', '', 2);
     advance(600);
-    a.send(MSG_C_CHAR, 0, 'ninja');
+    a.send(MSG_C_CHAR, 0, 'futureChar');
     expect(a.lastErr).toBe('CHAR_LOCKED');
     expect(a.room!.slots[0]!.char).toBe('thietThuong');
+    advance(600);
+    a.send(MSG_C_CHAR, 0, 'ninja');
+    expect(a.room!.slots[0]!.char).toBe('ninja');
     advance(600);
     a.send(MSG_C_CHAR, 0, 'thietThuong');
     expect(a.room!.slots[0]!.char).toBe('thietThuong');

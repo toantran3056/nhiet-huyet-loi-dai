@@ -281,3 +281,81 @@ export function createWuxiaSpeakerSvg(muted: boolean): SVGSVGElement {
   }
   return svg;
 }
+
+/** Round icon frame shared by the 9n skill icons (stroke = accent colour). */
+function skillIconBase(accent: string, fill: string): SVGSVGElement {
+  const svg = createSvg('0 0 40 40', '34', '34');
+  svg.append(el('circle', { cx: '20', cy: '20', r: '16', fill, stroke: accent, 'stroke-width': '1.2' }));
+  return svg;
+}
+
+const STROKE = { fill: 'none', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } as const;
+
+/** Hotbar icons for the 9n characters, keyed by skill id (see `createSkillIcon`). */
+const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
+  kiemPhap: () => {
+    const svg = skillIconBase('#9fb8e8', 'rgba(120,150,220,0.2)');
+    svg.append(
+      el('path', { d: 'M10 31L29 10', stroke: '#e2e8f0', 'stroke-width': '2.6', ...STROKE }),
+      el('path', { d: 'M26 8l6 6M8 33l5-5', stroke: '#f8da7c', 'stroke-width': '2.2', ...STROKE }),
+      el('path', { d: 'M12 12c5 1 9 5 11 11M17 10c6 0 11 5 12 12', stroke: '#9fb8e8', 'stroke-width': '1.4', opacity: '0.8', ...STROKE })
+    );
+    return svg;
+  },
+  lienTien: () => {
+    const svg = skillIconBase('#7ed8a0', 'rgba(60,160,100,0.2)');
+    svg.append(
+      el('path', { d: 'M9 28L30 12M9 20L31 20M12 12L30 28', stroke: '#f3dfa6', 'stroke-width': '1.8', ...STROKE }),
+      el('path', { d: 'M27 9l5 3-5 3M28 17l5 3-5 3M27 25l5 3-5 3', stroke: '#7ed8a0', 'stroke-width': '1.8', ...STROKE })
+    );
+    return svg;
+  },
+  nhatKich: () => {
+    const svg = skillIconBase('#b9b9c9', 'rgba(150,150,170,0.2)');
+    svg.append(
+      el('path', { d: 'M20 7l3 10 10 3-10 3-3 10-3-10-10-3 10-3z', fill: '#d9dde8', stroke: '#8a8fa3', 'stroke-width': '1.2' }),
+      el('circle', { cx: '20', cy: '20', r: '2.4', fill: '#1a1410' })
+    );
+    return svg;
+  },
+  baoDoc: () => {
+    const svg = skillIconBase('#9bd13b', 'rgba(110,170,40,0.22)');
+    svg.append(
+      el('path', { d: 'M20 8c5 7 8 11 8 15a8 8 0 0 1-16 0c0-4 3-8 8-15z', fill: '#84cc16', stroke: '#d9f99d', 'stroke-width': '1.2' }),
+      el('path', { d: 'M17 22a3 3 0 0 0 3 4', stroke: '#ecfccb', 'stroke-width': '1.4', ...STROKE })
+    );
+    return svg;
+  },
+  luot: () => {
+    const svg = skillIconBase('#c9a24b', 'rgba(201,162,75,0.18)');
+    svg.append(
+      el('path', { d: 'M8 14h14M6 20h18M10 26h14', stroke: '#f3dfa6', 'stroke-width': '1.8', opacity: '0.7', ...STROKE }),
+      el('path', { d: 'M22 12l11 8-11 8z', fill: '#f8da7c' })
+    );
+    return svg;
+  },
+  quyenLien: () => {
+    const svg = skillIconBase('#e0894b', 'rgba(220,120,60,0.2)');
+    svg.append(
+      el('rect', { x: '9', y: '15', width: '13', height: '11', rx: '4', fill: '#f2b27c', stroke: '#7a3d17', 'stroke-width': '1.2' }),
+      el('rect', { x: '19', y: '12', width: '13', height: '11', rx: '4', fill: '#f8c99c', stroke: '#7a3d17', 'stroke-width': '1.2' }),
+      el('path', { d: 'M6 12l-2-3M5 19H2M6 26l-2 3', stroke: '#f3dfa6', 'stroke-width': '1.6', ...STROKE })
+    );
+    return svg;
+  },
+  chuong: () => {
+    const svg = skillIconBase('#ffb35c', 'rgba(255,170,70,0.2)');
+    svg.append(
+      el('path', { d: 'M9 24h8l4-6h7', stroke: '#fff1d6', 'stroke-width': '3', ...STROKE }),
+      el('path', { d: 'M24 10c5 3 8 7 8 12M28 7c6 4 9 10 9 16', stroke: '#ffb35c', 'stroke-width': '1.8', ...STROKE }),
+      el('circle', { cx: '30', cy: '19', r: '3', fill: '#ffd9a0' })
+    );
+    return svg;
+  },
+};
+
+/** SVG hotbar icon for a skill id, or null when there is no custom icon. */
+export function createSkillIcon(skillId: string): SVGSVGElement | null {
+  if (skillId === 'phongLoi') return createPhongLoiSkillSvg();
+  return SKILL_ICON_BUILDERS[skillId]?.() ?? null;
+}

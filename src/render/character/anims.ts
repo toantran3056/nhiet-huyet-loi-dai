@@ -31,7 +31,25 @@ export type CharacterAnimName =
   | 'phongLoi'
   | 'hit'
   | 'death'
-  | 'victory';
+  | 'victory'
+  | 'kiemPhap'
+  | 'lienTien'
+  | 'nhatKichA'
+  | 'nhatKichB'
+  | 'baoDoc'
+  | 'quyenLien'
+  | 'chuong';
+
+/** Skill animations of the 9n characters: mocap arms are kept (weapon follows the mocap hand when armed). */
+export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
+  'kiemPhap',
+  'lienTien',
+  'nhatKichA',
+  'nhatKichB',
+  'baoDoc',
+  'quyenLien',
+  'chuong',
+];
 
 export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   idle: 120,
@@ -41,6 +59,13 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   hit: DEFAULT_CONFIG.hitReactTicks,
   death: 54,
   victory: 220,
+  kiemPhap: Math.round(1.8 * 60),
+  lienTien: 120,
+  nhatKichA: 60,
+  nhatKichB: 60,
+  baoDoc: 60,
+  quyenLien: Math.round(1.3 * 60),
+  chuong: 120,
 };
 
 /**
@@ -113,6 +138,8 @@ export interface CharacterAnimController {
   readonly currentTick: number;
   readonly isPaused: boolean;
   getTickLength(name?: CharacterAnimName): number;
+  /** Visual-only root offset of the current anim/tick (x right, z forward in the character frame). */
+  getVisualOffset(): { readonly x: number; readonly z: number };
   setSkillTarget(distance?: number): void;
   play(name: CharacterAnimName, startTick?: number): void;
   setTick(tick: number): void;
@@ -125,6 +152,26 @@ export interface CharacterAnimController {
 }
 
 const LOOP_ANIMS = new Set<CharacterAnimName>(['idle', 'run']);
+
+/** Extra data carried by character-specific retargeted clips (set by the model loader). */
+export interface CharClipUserData {
+  /** Own mocap clip: keep arm tracks, skip the spear-oriented heroic posture layer. */
+  keepArms?: boolean;
+  /** Visual-only root offset per sim tick in the character's facing frame (z = forward, x = right). */
+  rootOffset?: { readonly x: readonly number[]; readonly z: readonly number[] };
+}
+
+export function getClipUserData(clip: THREE.AnimationClip): CharClipUserData {
+  return (clip as unknown as { userData?: CharClipUserData }).userData ?? {};
+}
+
+export function setClipUserData(clip: THREE.AnimationClip, data: CharClipUserData): void {
+  (clip as unknown as { userData?: CharClipUserData }).userData = data;
+}
+
+function clipKeepsArms(name: CharacterAnimName, clip: THREE.AnimationClip): boolean {
+  return name === 'normal' || CHARACTER_SKILL_ANIMS.includes(name) || getClipUserData(clip).keepArms === true;
+}
 
 const ARM_AND_WEAPON_BONES = new Set<string>([
   'shoulder_L',
@@ -2928,14 +2975,23 @@ function createAllCharacterClips(
     { tick: ANIM_TICK_LENGTHS.victory, pose: victoryPlanted.pose, quats: victoryPlanted.quats },
   ];
 
+  const normalClip = buildClipFromKeyframes('normal', ANIM_TICK_LENGTHS.normal, normalFrames, model);
   const clips: Record<CharacterAnimName, THREE.AnimationClip> = {
     idle: buildClipFromKeyframes('idle', ANIM_TICK_LENGTHS.idle, idleFrames, model),
     run: buildClipFromKeyframes('run', ANIM_TICK_LENGTHS.run, runFrames, model),
-    normal: buildClipFromKeyframes('normal', ANIM_TICK_LENGTHS.normal, normalFrames, model),
+    normal: normalClip,
     phongLoi: phongLoiClip,
     hit: buildClipFromKeyframes('hit', ANIM_TICK_LENGTHS.hit, hitFrames, model),
     death: buildClipFromKeyframes('death', ANIM_TICK_LENGTHS.death, deathFrames, model),
     victory: buildClipFromKeyframes('victory', ANIM_TICK_LENGTHS.victory, victoryFrames, model),
+    // 9n skill anims fall back to a copy of the procedural normal attack until a mocap clip is supplied.
+    kiemPhap: normalClip.clone(),
+    lienTien: normalClip.clone(),
+    nhatKichA: normalClip.clone(),
+    nhatKichB: normalClip.clone(),
+    baoDoc: normalClip.clone(),
+    quyenLien: normalClip.clone(),
+    chuong: normalClip.clone(),
   };
 
   restoreRigToRestPose(model);
@@ -3620,7 +3676,11 @@ export function createCharacterAnimController(
   const mixer = new THREE.AnimationMixer(model.rig.rootBone);
   const actions = {} as Record<CharacterAnimName, THREE.AnimationAction>;
   const hasOverride = new Set<CharacterAnimName>();
-  let normalEdgeHints: THREE.Vector3[] = [];
+  const armsKept = new Set<CharacterAnimName>();
+  const ownClips = new Set<CharacterAnimName>();
+  const rootOffsets = new Map<CharacterAnimName, { readonly x: readonly number[]; readonly z: readonly number[] }>();
+  const edgeHints = new Map<CharacterAnimName, THREE.Vector3[]>();
+  const visualOffset = { x: 0, z: 0 };
 
   const registerClipAction = (name: CharacterAnimName, clip: THREE.AnimationClip, isOverride: boolean) => {
     const existing = actions[name];
@@ -3638,14 +3698,21 @@ export function createCharacterAnimController(
     actions[name] = action;
     if (isOverride) {
       hasOverride.add(name);
-      if (name === 'normal') {
-        normalEdgeHints = buildNormalEdgeHintTable(model, clip);
+      const ud = getClipUserData(clip);
+      if (clipKeepsArms(name, clip)) {
+        armsKept.add(name);
+        edgeHints.set(name, model.gripMode === 'oneHand' || name === 'normal' ? buildNormalEdgeHintTable(model, clip) : []);
       }
+      if (ud.keepArms) ownClips.add(name);
+      else ownClips.delete(name);
+      if (ud.rootOffset) rootOffsets.set(name, ud.rootOffset);
+      else rootOffsets.delete(name);
     } else {
       hasOverride.delete(name);
-      if (name === 'normal') {
-        normalEdgeHints = [];
-      }
+      armsKept.delete(name);
+      ownClips.delete(name);
+      rootOffsets.delete(name);
+      edgeHints.delete(name);
     }
   };
 
@@ -3654,7 +3721,7 @@ export function createCharacterAnimController(
       options.overrideClips?.[name] ??
       (!options.useProceduralFallback ? model.defaultOverrideClips?.[name] : undefined);
     if (override) {
-      const prepared = name === 'normal' ? override : stripArmTracksForWeaponLayer(override);
+      const prepared = clipKeepsArms(name, override) ? override : stripArmTracksForWeaponLayer(override);
       registerClipAction(name, prepared, true);
     } else {
       registerClipAction(name, defaultClips[name], false);
@@ -3777,7 +3844,7 @@ export function createCharacterAnimController(
   const getSpringAmpScale = (): number => (currentAnim === 'phongLoi' ? 2.15 : 1.0);
 
   const applyPostureAndCutOffset = (): void => {
-    if (hasOverride.has(currentAnim)) {
+    if (hasOverride.has(currentAnim) && !ownClips.has(currentAnim)) {
       applyHeroicPostureLayer(
         model,
         currentAnim,
@@ -3810,7 +3877,8 @@ export function createCharacterAnimController(
     const { rightY, leftY } = getActiveGripOffsets();
     const solveLeft = (model.gripMode ?? 'twoHand') === 'twoHand';
 
-    if (hasOverride.has(currentAnim) && currentAnim === 'normal') {
+    if (hasOverride.has(currentAnim) && armsKept.has(currentAnim)) {
+      const normalEdgeHints = edgeHints.get(currentAnim) ?? [];
       // Normal Mixamo attack: weapon follows mocap right hand, shaft aims from hand_L -> hand_R mocap,
       // sharp blade edge leads slash velocity, and left arm IK locks cleanly onto GRIP_LEFT
       _ikChestPos.setFromMatrixPosition(rig.boneMap.chest.matrixWorld);
@@ -3823,7 +3891,15 @@ export function createCharacterAnimController(
       _ikShaftDir.normalize();
 
       model.group.matrixWorld.decompose(_ikScrP, _ikModelQuat, _ikScrS);
-      if (normalEdgeHints.length > 0) {
+      const ownOneHand = model.gripMode === 'oneHand' && ownClips.has(currentAnim);
+      if (ownOneHand) {
+        // One-hand sword in its own mocap: blade continues the forearm, tilted toward the character's front.
+        _ikTipWorld.setFromMatrixPosition(rig.boneMap.forearm_R.matrixWorld);
+        _ikShaftDir.subVectors(_ikDesiredGripR, _ikTipWorld).normalize();
+        _ikOutwardFallback.set(0, 0, 1).applyQuaternion(_ikModelQuat);
+        _ikShaftDir.addScaledVector(_ikOutwardFallback, 0.7).normalize();
+        _ikEdgeDir.set(0, 1, 0);
+      } else if (normalEdgeHints.length > 0) {
         const maxIdx = normalEdgeHints.length - 1;
         const clampedF = Math.max(0, Math.min(maxIdx, currentTick));
         const i0 = Math.floor(clampedF);
@@ -4025,7 +4101,7 @@ export function createCharacterAnimController(
     const mode = model.gripMode ?? 'twoHand';
     if (mode !== 'none') applyTwoHandGripIKInner();
     if (mode === 'twoHand') return;
-    if (hasOverride.has(currentAnim) && currentAnim === 'normal') return;
+    if (hasOverride.has(currentAnim) && armsKept.has(currentAnim)) return;
     model.group.updateMatrixWorld(true);
     solveGuardArm(model.rig, model.group, 'L', mode === 'none' ? GUARD_FIST_L : GUARD_OFFHAND_L);
     if (mode === 'none') solveGuardArm(model.rig, model.group, 'R', GUARD_FIST_R);
@@ -4128,6 +4204,21 @@ export function createCharacterAnimController(
     },
     getTickLength(name?: CharacterAnimName): number {
       return getClipTickLength(name ?? currentAnim);
+    },
+    getVisualOffset(): { readonly x: number; readonly z: number } {
+      const ro = rootOffsets.get(currentAnim);
+      if (!ro || ro.z.length === 0) {
+        visualOffset.x = 0;
+        visualOffset.z = 0;
+        return visualOffset;
+      }
+      const f = Math.max(0, Math.min(ro.z.length - 1, currentTick));
+      const i0 = Math.floor(f);
+      const i1 = Math.min(ro.z.length - 1, i0 + 1);
+      const k = f - i0;
+      visualOffset.z = ro.z[i0]! + (ro.z[i1]! - ro.z[i0]!) * k;
+      visualOffset.x = (ro.x[i0] ?? 0) + ((ro.x[i1] ?? 0) - (ro.x[i0] ?? 0)) * k;
+      return visualOffset;
     },
     setSkillTarget(distance?: number): void {
       const clampedDist = clampSkillTargetDistance(distance);
@@ -4249,7 +4340,7 @@ export function createCharacterAnimController(
     setOverrideClip(name: CharacterAnimName, clip: THREE.AnimationClip | null): void {
       clearAppliedOverlayState(model, overlayState);
       if (clip) {
-        const prepared = name === 'normal' ? clip : stripArmTracksForWeaponLayer(clip);
+        const prepared = clipKeepsArms(name, clip) ? clip : stripArmTracksForWeaponLayer(clip);
         registerClipAction(name, prepared, true);
       } else {
         registerClipAction(name, defaultClips[name], false);

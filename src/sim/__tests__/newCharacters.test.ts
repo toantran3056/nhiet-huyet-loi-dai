@@ -26,8 +26,8 @@ const skill = (id: string, actor = 0) => (t: number): Command[] => (t === 0 ? [{
 const hits = (ev: SimEvent[]) => ev.filter((e): e is Extract<SimEvent, { type: 'hit' }> => e.type === 'hit');
 
 describe('9k characters: registry & timings', () => {
-  it('4 new characters are locked; maxHp per character', () => {
-    expect(listAvailableCharacters().map((c) => c.id)).toEqual(['thietThuong']);
+  it('all 5 characters are playable; maxHp per character', () => {
+    expect(listAvailableCharacters().map((c) => c.id)).toEqual(['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu']);
     expect([getCharacter('kiemKhach').maxHp, getCharacter('cungThu').maxHp, getCharacter('ninja').maxHp, getCharacter('quyenSu').maxHp]).toEqual([900, 850, 800, 1100]);
     expect(mk(1, 'ninja').fighters[0].maxHp).toBe(800);
   });

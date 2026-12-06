@@ -7,6 +7,7 @@ import { getTextureMaxAnisotropy } from '../texgen';
 import {
   parseRetargetedClipBundle,
   parseRetargetedClipJson,
+  setClipUserData,
   type CharacterAnimName,
   type ParsedRetargetedClipBundle,
   type PhongLoiSourceClipName,
@@ -159,6 +160,37 @@ function loadDefaultMixamoClips(): Promise<LoadedMixamoClipsResult> {
     })();
   }
   return mixamoClipsPromise;
+}
+
+const charClipsCache = new Map<string, Promise<Partial<Record<CharacterAnimName, THREE.AnimationClip>>>>();
+
+/** Character-specific clips (own arms kept); missing files are skipped so shared clips apply. */
+function loadCharacterClips(cfg: CharacterModelConfig): Promise<Partial<Record<CharacterAnimName, THREE.AnimationClip>>> {
+  if (typeof fetch !== 'function' || cfg.anims.length === 0) return Promise.resolve({});
+  let p = charClipsCache.get(cfg.id);
+  if (!p) {
+    p = (async () => {
+      const out: Partial<Record<CharacterAnimName, THREE.AnimationClip>> = {};
+      await Promise.all(
+        cfg.anims.map(async ([animName, url]) => {
+          try {
+            const resp = await fetch(url);
+            if (!resp.ok) return;
+            const json = (await resp.json()) as Record<string, unknown>;
+            const clip = parseRetargetedClipJson(json, false);
+            const meta = (json.meta ?? {}) as { rootOffset?: { x: number[]; z: number[] } };
+            setClipUserData(clip, { keepArms: true, ...(meta.rootOffset ? { rootOffset: meta.rootOffset } : {}) });
+            out[animName] = clip;
+          } catch {
+            // missing / unreadable clip: shared fallback
+          }
+        })
+      );
+      return out;
+    })();
+    charClipsCache.set(cfg.id, p);
+  }
+  return p;
 }
 
 function countGeoTris(geo: THREE.BufferGeometry): number {
@@ -439,7 +471,7 @@ export async function createCharacterModel(
   group.name = `${cfg.id}-${variant}`;
 
   const shouldLoadMixamo = !options.skipMixamoAnims && !options.glbBuffer;
-  const [gltf, headGltf, pommelGltf, heldGltfs, mixamoLoaded] = await Promise.all([
+  const [gltf, headGltf, pommelGltf, heldGltfs, mixamoLoaded, charClips] = await Promise.all([
     loadGltfAsset(glbUrl, options.glbBuffer),
     spear && !options.weaponAssets
       ? loadGltfAsset(weaponHeadUrl, options.weaponHeadBuffer)
@@ -451,8 +483,9 @@ export async function createCharacterModel(
     shouldLoadMixamo
       ? loadDefaultMixamoClips()
       : Promise.resolve({ overrideClips: {}, phongLoiSourceClips: {} }),
+    shouldLoadMixamo ? loadCharacterClips(cfg) : Promise.resolve({}),
   ]);
-  const defaultOverrideClips = mixamoLoaded.overrideClips;
+  const defaultOverrideClips = { ...mixamoLoaded.overrideClips, ...charClips };
   const defaultPhongLoiSourceClips = mixamoLoaded.phongLoiSourceClips;
 
   const textures = getCharacterTextureBundle(variant);

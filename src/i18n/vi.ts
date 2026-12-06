@@ -151,6 +151,27 @@ export const vi: Record<string, string> = {
   'char.thuong.skillDesc':
     'Lao hình chữ Z tung 5 đường kích chớp nhoáng rồi phi thân giáng búa chấn địa ở hit thứ 6.',
 
+  // 9n: per-character info on the select screen (F1-F3 + passives)
+  'charinfo.kiemKhach.weapon': 'Trường kiếm',
+  'charinfo.kiemKhach.desc': 'Kiếm sĩ thân pháp nhẹ như gió, vừa lướt vừa chém, né đòn bằng bản năng.',
+  'charinfo.kiemKhach.f1': 'F1 Kiếm Pháp: bay nhảy tiến lùi, chém 3 nhát liên tiếp (60/60/80).',
+  'charinfo.kiemKhach.pass': 'Nội tại: né 25% từng đòn trúng; né xong, chiêu kế +30% sát thương. Bạo Kiếm: 20% chém thêm 150%.',
+  'charinfo.cungThu.weapon': 'Tay không (cung sắp ra mắt)',
+  'charinfo.cungThu.desc': 'Xạ thủ tầm xa 8m, lộn ngược lùi 2m rồi lướt tới bắn liên hoàn.',
+  'charinfo.cungThu.f1': 'F1 Liên Tiễn: lộn ngược lùi 2m, lướt về bắn 3 mũi tên tự dẫn (100/100/150).',
+  'charinfo.cungThu.pass': 'Mỗi mũi tên có thể kích hoạt: Xạ Tiễn 50% (+35%), Bạo Tiễn 25% (+90%), Hỏa Tiễn 35% (+65%).',
+  'charinfo.ninja.weapon': 'Tay không (đoản kiếm sắp ra mắt)',
+  'charinfo.ninja.desc': 'Sát thủ bóng đêm, ra đòn chớp nhoáng, né cả chiêu địch rồi trả đòn gấp bội.',
+  'charinfo.ninja.f1': 'F1 Nhất Kích: ngẫu nhiên 1 nhát 150 hoặc 2 nhát 75+75.',
+  'charinfo.ninja.f2': 'F2 Bạo Độc: phóng độc, giảm 250 máu tối đa của địch trong 10s (hồi 10s).',
+  'charinfo.ninja.pass': 'Nội tại Né Chiêu: 35% né cả chiêu, tích sát thương trong 5s. Nhất Kích 25% bạo kích +200%.',
+  'charinfo.quyenSu.weapon': 'Tay không',
+  'charinfo.quyenSu.desc': 'Võ sư quyền cước máu dày 1100, tích liên kích rồi tung một chưởng quyết định.',
+  'charinfo.quyenSu.f1': 'F1 Lướt: áp sát địch trong 4m ngay lập tức; 15% khóa chân 1s.',
+  'charinfo.quyenSu.f2': 'F2 Quyền Liên: 2 đòn (75/75), cộng 1 điểm liên kích (tối đa 5).',
+  'charinfo.quyenSu.f3': 'F3 Chưởng: bắn chưởng 250, tiêu hao liên kích để tăng sát thương (+50% đến +240%).',
+  'charinfo.quyenSu.pass': 'Nổ Chưởng: 35% quyền/chưởng nổ thêm 100%. Liên kích hết sau 4s.',
+
   'loading.title': 'Đang Chuẩn Bị Lôi Đài',
   'loading.models': 'Đang tải mô hình võ giả...',
   'loading.anims': 'Đang nạp thế võ & chân dung...',

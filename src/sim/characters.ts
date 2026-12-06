@@ -28,21 +28,21 @@ export const KIEM_KHACH: CharacterDef = {
   id: 'kiemKhach', nameKey: 'char.kiemKhach', maxHp: 900, attackRange: 1.3,
   skills: ['kiemPhap', null, null, null, null], passives: ['ne'],
   procs: [px('baoKiem', 'kiemPhap', 0.2, 1.5)],
-  dodge: { mode: 'hit', chance: 0.25 }, available: false,
+  dodge: { mode: 'hit', chance: 0.25 }, available: true,
 };
 
 export const CUNG_THU: CharacterDef = {
   id: 'cungThu', nameKey: 'char.cungThu', maxHp: 850,
   skills: ['lienTien', null, null, null, null], passives: [],
   procs: [px('xaTien', 'lienTien', 0.5, 0.35), px('baoTien', 'lienTien', 0.25, 0.9), px('hoaTien', 'lienTien', 0.35, 0.65)],
-  available: false,
+  available: true,
 };
 
 export const NINJA: CharacterDef = {
   id: 'ninja', nameKey: 'char.ninja', maxHp: 800, attackRange: 1.3,
   skills: ['nhatKich', 'baoDoc', null, null, null], passives: ['neChieu'],
   procs: [px('ninjaBaoKich', 'nhatKich', 0.25, 2.0)],
-  dodge: { mode: 'cast', chance: 0.35 }, available: false,
+  dodge: { mode: 'cast', chance: 0.35 }, available: true,
 };
 
 export const QUYEN_SU: CharacterDef = {
@@ -53,10 +53,10 @@ export const QUYEN_SU: CharacterDef = {
     px('noChuong', 'quyenLien', 0.35, 1.0),
     px('noChuong', 'chuong', 0.35, 1.0),
   ],
-  available: false,
+  available: true,
 };
 
-/** Registry of all characters; add new characters here (set `available: false` until playable). */
+/** Registry of all characters; add new characters here (set `available: true` until playable). */
 export const CHARACTERS: Readonly<Record<string, CharacterDef>> = {
   thietThuong: THIET_THUONG,
   kiemKhach: KIEM_KHACH,

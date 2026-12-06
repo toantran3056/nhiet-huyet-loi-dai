@@ -710,6 +710,40 @@ function createNormalAttackTimeWarp(clip, targetRig, totalTicks, commitTick) {
   };
 }
 
+/**
+ * Monotone cubic (Fritsch-Carlson) map built from knots [[tick, srcSec], ...] (ticks ascending, srcSec non-decreasing).
+ * Used to fit a mocap clip so its contact frames land on the sim hit ticks.
+ */
+function buildKnotWarp(knots) {
+  const n = knots.length;
+  const x = knots.map((k) => k[0]);
+  const y = knots.map((k) => k[1]);
+  const d = [];
+  for (let i = 0; i < n - 1; i++) d.push((y[i + 1] - y[i]) / Math.max(1e-9, x[i + 1] - x[i]));
+  const m = new Array(n).fill(0);
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (Math.abs(d[i]) < 1e-12) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i];
+    const b = m[i + 1] / d[i];
+    const h = Math.hypot(a, b);
+    if (h > 3) { m[i] = (3 * a / h) * d[i]; m[i + 1] = (3 * b / h) * d[i]; }
+  }
+  return (t) => {
+    if (t <= x[0]) return y[0];
+    if (t >= x[n - 1]) return y[n - 1];
+    let i = 0;
+    while (i < n - 2 && t > x[i + 1]) i++;
+    const h = x[i + 1] - x[i];
+    const u = (t - x[i]) / h;
+    const u2 = u * u;
+    const u3 = u2 * u;
+    return (2 * u3 - 3 * u2 + 1) * y[i] + (u3 - 2 * u2 + u) * h * m[i] + (-2 * u3 + 3 * u2) * y[i + 1] + (u3 - u2) * h * m[i + 1];
+  };
+}
+
 function resampleRetargetedClip(srcClip, timesTarget, timeMapper, newDuration, clipName) {
   const dummyRoot = new THREE.Group();
   const trackNames = srcClip.tracks.map((t) => t.name);
@@ -1211,6 +1245,54 @@ export function retargetMixamoFbxBuffer(fbxBuffer, targetRig, options = {}) {
     extraMeta.estimatedFootSlipMps = Number((options.targetSpeedMps - stanceSpeedRetimed).toFixed(3));
     extraMeta.minSoleY = Number(minSoleY.toFixed(4));
     extraMeta.tickCount = tickCount;
+  } else if (options.warp) {
+    const { totalTicks, knots } = options.warp;
+    const retimedDuration = totalTicks / SIM_TICK_RATE;
+    const retimedTimes = [];
+    for (let i = 0; i <= totalTicks; i++) retimedTimes.push(i / SIM_TICK_RATE);
+    const mapTick = buildKnotWarp(knots);
+    outClip = resampleRetargetedClip(
+      outClip,
+      retimedTimes,
+      (t) => Math.max(0, Math.min(duration, mapTick(t * SIM_TICK_RATE))),
+      retimedDuration,
+      clipName
+    );
+    extraMeta.retimeMode = 'knotWarp';
+    extraMeta.tickCount = totalTicks;
+    extraMeta.warpKnots = knots;
+    if (options.rootOffset) {
+      const lerpArr = (arr, ts) => {
+        const f = Math.max(0, Math.min(arr.length - 1, (ts / duration) * (arr.length - 1)));
+        const i0 = Math.floor(f);
+        const i1 = Math.min(arr.length - 1, i0 + 1);
+        return arr[i0] + (arr[i1] - arr[i0]) * (f - i0);
+      };
+      const rz = [];
+      const rx = [];
+      for (let i = 0; i <= totalTicks; i++) {
+        const ts = Math.max(0, Math.min(duration, mapTick(i)));
+        rz.push(lerpArr(zMeters, ts));
+        rx.push(lerpArr(xMeters, ts));
+      }
+      // Visual-only offset must return to origin: blend the end residual away over the last `returnFrom..end` ticks.
+      const from = options.rootOffset.returnFromTick ?? totalTicks;
+      const resZ = rz[totalTicks];
+      const resX = rx[totalTicks];
+      for (let i = 0; i <= totalTicks; i++) {
+        if (i > from) {
+          const u = (i - from) / Math.max(1, totalTicks - from);
+          const w = u * u * (3 - 2 * u);
+          rz[i] -= resZ * w;
+          rx[i] -= resX * w;
+        }
+      }
+      const sc = options.rootOffset.scale ?? 1;
+      extraMeta.rootOffset = {
+        z: rz.map((v) => Number((v * sc).toFixed(4))),
+        x: rx.map((v) => Number((v * sc).toFixed(4))),
+      };
+    }
   } else if (options.retimeTicks && options.commitTick) {
     const tickCount = options.retimeTicks;
     const retimedDuration = tickCount / SIM_TICK_RATE;
@@ -1263,6 +1345,17 @@ export function retargetMixamoFbxBuffer(fbxBuffer, targetRig, options = {}) {
       keyMoments,
       primaryMomentSummary,
       ...(stripArms ? { mocapHandRFromHips, mocapHandLFromHips } : {}),
+      ...(options.probe
+        ? {
+            probe: {
+              times: times.map((v) => Number(v.toFixed(4))),
+              handR: rawHandRWorld.map((v, i) => [v.x - rawHipWorldPositions[i].x, v.y, v.z - rawHipWorldPositions[i].z].map((q) => Number(q.toFixed(3)))),
+              handL: rawHandLWorld.map((v, i) => [v.x - rawHipWorldPositions[i].x, v.y, v.z - rawHipWorldPositions[i].z].map((q) => Number(q.toFixed(3)))),
+              hips: rawHipWorldPositions.map((v) => [v.x, v.y, v.z].map((q) => Number(q.toFixed(3)))),
+              footMinY: rawFootMinY.map((v) => Number(v.toFixed(3))),
+            },
+          }
+        : {}),
       scaleY: Number(scaleY.toFixed(6)),
       repairedOutliers,
       ...(validation ? { legRangesDeg: validation.legRangesDeg } : {}),
@@ -1438,8 +1531,144 @@ ${modelConns}
   return new TextEncoder().encode(fbxText).buffer;
 }
 
+/** Per-character clip specs: `--char <dir>` retargets docs/anims/newchar/<dir>/*.fbx to public/anims/<charId>-<clip>.json. */
+import { CHAR_CLIP_SPECS } from './retarget-char-specs.mjs';
+
+async function runProbe(file) {
+  const targetRig = await loadTargetRigFromGlb(DEFAULT_CHARACTER_GLB);
+  const bytes = fs.readFileSync(file);
+  const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  const res = retargetMixamoFbxBuffer(ab, targetRig, { name: 'probe', fps: 30, probe: true, skipLegCheck: true });
+  const p = res.meta.probe;
+  console.log(`${file} dur=${res.meta.duration}s frames=${p.times.length} hipsY ${JSON.stringify(res.meta.hipsHeightRange)}`);
+  const spd = (a, i) => i === 0 ? 0 : Math.hypot(a[i][0]-a[i-1][0], a[i][1]-a[i-1][1], a[i][2]-a[i-1][2]) / (p.times[i]-p.times[i-1]);
+  if (process.env.PEAKS) {
+    for (const [nm, arr] of [['R', p.handR], ['L', p.handL]]) {
+      const pk = [];
+      for (let i = 1; i < p.times.length - 1; i++) {
+        const v = spd(arr, i);
+        if (v > 2.5 && v >= spd(arr, i - 1) && v >= spd(arr, i + 1)) pk.push(`${p.times[i].toFixed(2)}s v${v.toFixed(1)} yz(${arr[i][1]},${arr[i][2]})`);
+      }
+      console.log(`  peaks ${nm}: ${pk.join(' ; ')}`);
+    }
+    const hy = p.hips.map((h) => h[1]);
+    console.log(`  hipsY ${Math.min(...hy).toFixed(2)}..${Math.max(...hy).toFixed(2)} z end ${p.hips.at(-1)[2]} footMax ${Math.max(...p.footMinY)}`);
+    return;
+  }
+  console.log('t | handR(x,y,z rel hips) spd | handL spd | hipsY hipsZ hipsX | footMinY');
+  for (let i = 0; i < p.times.length; i += Number(process.env.STEP ?? 2)) {
+    console.log(`${p.times[i].toFixed(2)} R ${p.handR[i][1]},${p.handR[i][2]} v${spd(p.handR, i).toFixed(1)} | L ${p.handL[i][1]},${p.handL[i][2]} v${spd(p.handL, i).toFixed(1)} | hip y${p.hips[i][1]} z${p.hips[i][2]} x${p.hips[i][0]} | ft${p.footMinY[i]}`);
+  }
+}
+
+/**
+ * Cung thu F1 (Lien Tien, 120 ticks): backflip (flip.fbx body) travelling ~2m BACKWARD while the arms already
+ * draw the bow (banthuong.fbx arms), then a glide back to the origin with three rapid draw/release cycles at
+ * ticks 30/42/54 (= sim release 0.50/0.70/0.90s). Root travel is exported as visual-only `meta.rootOffset`.
+ */
+function composeCungLienTien(flipRes, shotRes, plan) {
+  const flip = THREE.AnimationClip.parse(flipRes.clip);
+  const shot = THREE.AnimationClip.parse(shotRes.clip);
+  const T = plan.totalTicks;
+  const tl = plan.landTick;
+  const smooth = (u) => { const c = Math.max(0, Math.min(1, u)); return c * c * (3 - 2 * c); };
+  const pw = (knots, t) => {
+    if (t <= knots[0][0]) return knots[0][1];
+    for (let i = 0; i < knots.length - 1; i++) {
+      if (t <= knots[i + 1][0]) return knots[i][1] + ((knots[i + 1][1] - knots[i][1]) * (t - knots[i][0])) / (knots[i + 1][0] - knots[i][0]);
+    }
+    return knots[knots.length - 1][1];
+  };
+  const interp = (clip) => Object.fromEntries(clip.tracks.map((tr) => [tr.name, tr.createInterpolant()]));
+  const fI = interp(flip);
+  const sI = interp(shot);
+  const fsrc = (t) => plan.flipSrcStart + ((plan.flipSrcEnd - plan.flipSrcStart) * smooth(t / tl) * 0.35 + (plan.flipSrcEnd - plan.flipSrcStart) * (t / tl) * 0.65);
+  const ssrc = (t) => pw(plan.shotKnots, t);
+  const tracks = [];
+  const times = Array.from({ length: T + 1 }, (_, i) => i / SIM_TICK_RATE);
+  const q0 = new THREE.Quaternion();
+  const q1 = new THREE.Quaternion();
+  for (const tr of flip.tracks) {
+    const isPos = tr.name.endsWith('.position');
+    const bone = tr.name.split('.')[0];
+    const isArm = ARM_BONE_SET.has(bone);
+    const n = isPos ? 3 : 4;
+    const vals = [];
+    const flipEnd = Array.from(fI[tr.name].evaluate(plan.flipSrcEnd));
+    let prev = null;
+    for (let i = 0; i <= T; i++) {
+      let v;
+      const sv = sI[tr.name] ? Array.from(sI[tr.name].evaluate(ssrc(i))) : null;
+      if (isArm && sv) v = sv;
+      else if (i <= tl || !sv) v = Array.from(fI[tr.name].evaluate(Math.min(plan.flipSrcEnd, fsrc(Math.min(i, tl)))));
+      else {
+        const w = smooth((i - tl) / plan.blendTicks);
+        if (isPos) v = flipEnd.map((a, k) => a + (sv[k] - a) * w);
+        else {
+          q0.fromArray(flipEnd);
+          q1.fromArray(sv);
+          q0.slerp(q1, w);
+          v = q0.toArray();
+        }
+      }
+      if (!isPos && prev && prev[0] * v[0] + prev[1] * v[1] + prev[2] * v[2] + prev[3] * v[3] < 0) v = v.map((x) => -x);
+      prev = v;
+      vals.push(...v);
+    }
+    tracks.push(isPos ? new THREE.VectorKeyframeTrack(tr.name, times, vals) : new THREE.QuaternionKeyframeTrack(tr.name, times, vals));
+  }
+  const clip = new THREE.AnimationClip('lienTien', T / SIM_TICK_RATE, tracks);
+  const z = [];
+  for (let i = 0; i <= T; i++) {
+    let v = 0;
+    if (i < tl) v = -plan.backMeters * smooth((i - 2) / (tl - 6));
+    else if (i < plan.glideEndTick) v = -plan.backMeters * (1 - smooth((i - tl) / (plan.glideEndTick - tl)));
+    z.push(Number(v.toFixed(4)));
+  }
+  return {
+    clip: THREE.AnimationClip.toJSON(clip),
+    meta: { name: 'lienTien', duration: T / SIM_TICK_RATE, tickCount: T, hipsHeightRange: { minY: 0, maxY: 0 }, rootOffset: { z, x: z.map(() => 0) }, composedFrom: ['flip.fbx', 'banthuong.fbx'], releaseTicks: plan.releaseTicks },
+  };
+}
+
+async function runCharCli(dir) {
+  const group = CHAR_CLIP_SPECS[dir];
+  if (!group) throw new Error(`unknown --char ${dir}; known: ${Object.keys(CHAR_CLIP_SPECS).join(', ')}`);
+  const targetRig = await loadTargetRigFromGlb(DEFAULT_CHARACTER_GLB);
+  const inDir = path.join('docs/anims/newchar', group.dir);
+  const load = (f) => {
+    const bytes = fs.readFileSync(path.join(inDir, f));
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  };
+  for (const { file, ...spec } of group.files) {
+    if (spec.compose === 'cungLienTien') {
+      const flipRes = retargetMixamoFbxBuffer(load('flip.fbx'), targetRig, { name: 'flip', fps: 30, skipLegCheck: true });
+      const shotRes = retargetMixamoFbxBuffer(load('banthuong.fbx'), targetRig, { name: 'shot', fps: 30, skipLegCheck: true });
+      const res = composeCungLienTien(flipRes, shotRes, spec.plan);
+      const outPath = path.join(DEFAULT_OUTPUT_DIR, `${group.prefix}-${spec.name}.json`);
+      fs.writeFileSync(outPath, JSON.stringify(res) + String.fromCharCode(10), 'utf8');
+      console.log(`[build:anims] flip+banthuong -> ${outPath} ticks=${spec.plan.totalTicks} rootZ=${Math.min(...res.meta.rootOffset.z).toFixed(2)}..${Math.max(...res.meta.rootOffset.z).toFixed(2)}`);
+      continue;
+    }
+    const full = path.join(inDir, file);
+    if (!fs.existsSync(full)) { console.warn(`[build:anims] missing ${full}`); continue; }
+    const bytes = fs.readFileSync(full);
+    const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    const res = retargetMixamoFbxBuffer(ab, targetRig, { fps: 30, skipLegCheck: true, ...spec });
+    const outName = group.prefix ? `${group.prefix}-${spec.name}` : spec.name;
+    const outPath = path.join(DEFAULT_OUTPUT_DIR, `${outName}.json`);
+    fs.writeFileSync(outPath, JSON.stringify(res) + '\n', 'utf8');
+    const ro = res.meta.rootOffset;
+    console.log(`[build:anims] ${full} -> ${outPath} dur=${res.meta.duration}s ticks=${res.meta.tickCount ?? '-'} hipsY=${res.meta.hipsHeightRange.minY}..${res.meta.hipsHeightRange.maxY}${ro ? ` rootZ=${Math.min(...ro.z).toFixed(2)}..${Math.max(...ro.z).toFixed(2)}` : ''}`);
+  }
+}
+
 async function runCli() {
   const args = process.argv.slice(2);
+  const probeIdx = args.indexOf('--probe');
+  if (probeIdx >= 0) return runProbe(args[probeIdx + 1]);
+  const charIdx = args.indexOf('--char');
+  if (charIdx >= 0) return runCharCli(args[charIdx + 1]);
   const runSampleTest = args.includes('--test-sample');
 
   const targetRig = await loadTargetRigFromGlb(DEFAULT_CHARACTER_GLB);
