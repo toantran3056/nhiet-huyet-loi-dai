@@ -43,6 +43,8 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] hit #${ev.hitIndex + 1} ${ev.skillId} -> P${ev.targetId + 1} -${ev.dmg}${ev.proc ? ` (${ev.proc})` : ''}`;
     case 'proc':
       return `[t:${ev.tick}] P${ev.actor + 1} PROC ${ev.procId}`;
+    case 'combo':
+      return `[t:${ev.tick}] P${ev.actor + 1} COMBO x${ev.count}`;
     case 'kep':
       return `[t:${ev.tick}] P${ev.actor + 1} KẸP ×${ev.count}`;
     case 'kepRelease':

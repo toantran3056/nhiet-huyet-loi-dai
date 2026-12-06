@@ -357,5 +357,5 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
 /** SVG hotbar icon for a skill id, or null when there is no custom icon. */
 export function createSkillIcon(skillId: string): SVGSVGElement | null {
   if (skillId === 'phongLoi') return createPhongLoiSkillSvg();
-  return SKILL_ICON_BUILDERS[skillId]?.() ?? null;
+  return SKILL_ICON_BUILDERS[skillId === 'luotNinja' ? 'luot' : skillId]?.() ?? null;
 }

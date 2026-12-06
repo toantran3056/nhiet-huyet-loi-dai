@@ -395,6 +395,8 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   let lastMoveTick = -HOLD_MOVE_INTERVAL_TICKS;
   let latestTickSeen = 0;
   let hoveredTargetId: number | null = null;
+  /** Ninja F1 auto-repeat (client-side input generation): re-sends the skill each time its cast ends. */
+  let repeat: { skillId: string; phase: 'pending' | 'casting'; since: number } | null = null;
 
   const setHoveredTarget = (nextId: number | null): void => {
     if (hoveredTargetId !== nextId) {
@@ -691,7 +693,11 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     } else if (/^F[1-5]$/.test(e.key)) {
       const me = getWorld().fighters.find((f) => f.id === playerId);
       const skillId = me ? getCharacter(me.characterId).skills[Number(e.key.slice(1)) - 1] : null;
-      if (skillId) pendingCommands.push({ actor: playerId, type: 'skill', skillId });
+      if (skillId) {
+        pendingCommands.push({ actor: playerId, type: 'skill', skillId });
+        const ch = me ? getCharacter(me.characterId) : null;
+        repeat = ch?.autoRepeatF1 && Number(e.key.slice(1)) === 1 ? { skillId, phase: 'pending', since: latestTickSeen } : null;
+      }
     } else if (e.key === '1' || e.code === 'Digit1' || e.code === 'Numpad1') {
       pendingCommands.push({ actor: playerId, type: 'potion', kind: 'hp' });
     }
@@ -709,6 +715,30 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     pollTickCommands(currentTick: number): Command[] {
       latestTickSeen = currentTick;
       const out = pendingCommands.splice(0, pendingCommands.length);
+      // Auto-repeat: any move / target / other skill stops the loop. Potions (manual or auto) do not.
+      if (repeat) {
+        const rp = repeat;
+        if (disabled || out.some((c) => !(c.type === 'potion' || (c.type === 'skill' && c.skillId === rp.skillId)))) {
+          repeat = null;
+        } else {
+          const w = getWorld();
+          const me = w.fighters.find((f) => f.id === playerId);
+          const tgt = me && me.targetId !== null ? w.fighters.find((f) => f.id === me.targetId) : undefined;
+          // Right after the key press the sim may not have auto-selected a target yet (resolved when the cast command runs).
+          const waitingForTarget = !tgt && rp.phase === 'pending' && currentTick - rp.since < 20;
+          if (!me || me.state === 'dead' || w.phase !== 'fighting' || (!waitingForTarget && (!tgt || tgt.state === 'dead'))) {
+            repeat = null;
+          } else if (rp.phase === 'pending') {
+            if (me.cast?.skillId === rp.skillId) rp.phase = 'casting';
+            else if (me.chaseSkillId === rp.skillId || currentTick - rp.since < 20) { /* wait for the command to execute / chase */ }
+            else if (me.cast === null && me.state !== 'chase') repeat = null;
+          } else if (me.cast?.skillId !== rp.skillId && me.queuedSkillId === null && me.chaseSkillId !== rp.skillId) {
+            out.push({ actor: playerId, type: 'skill', skillId: rp.skillId });
+            rp.phase = 'pending';
+            rp.since = currentTick;
+          }
+        }
+      }
 
       if (!disabled && isLeftDragging && currentTick - lastMoveTick >= HOLD_MOVE_INTERVAL_TICKS) {
         const rayInfo = updateRayFromClient(lastClientX, lastClientY);
@@ -745,6 +775,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     setDisabled(nextDisabled: boolean): void {
       disabled = nextDisabled;
       if (disabled) {
+        repeat = null;
         isLeftDragging = false;
         rightClassifier.cancel();
         pendingCommands.length = 0;
@@ -755,6 +786,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       return disabled;
     },
     dispose(): void {
+      repeat = null;
       setHoveredTarget(null);
       domElement.removeEventListener('pointerdown', onPointerDown);
       domElement.removeEventListener('pointerleave', onPointerLeave);

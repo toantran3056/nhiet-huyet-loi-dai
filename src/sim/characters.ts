@@ -4,7 +4,7 @@ export const DEFAULT_CHARACTER_ID = 'thietThuong';
 
 /** Thiết Thương procs, all rolled once per Phong Lôi cast (see rollProcs in procs.ts). */
 export const THIET_THUONG_PROCS: readonly ProcDef[] = [
-  { id: 'nguTinh', skillId: 'phongLoi', chance: 0.2, group: 'exclusive' },
+  { id: 'nguTinh', skillId: 'phongLoi', chance: 0.35, group: 'exclusive' },
   { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.25, group: 'exclusive' },
   { id: 'baoKich', skillId: 'phongLoi', chance: 0.35, group: 'independent' },
 ];
@@ -32,16 +32,18 @@ export const KIEM_KHACH: CharacterDef = {
 };
 
 export const CUNG_THU: CharacterDef = {
-  id: 'cungThu', nameKey: 'char.cungThu', maxHp: 850,
+  id: 'cungThu', nameKey: 'char.cungThu', maxHp: 850, attackRange: 11,
   skills: ['lienTien', null, null, null, null], passives: [],
-  procs: [px('xaTien', 'lienTien', 0.5, 0.35), px('baoTien', 'lienTien', 0.25, 0.9), px('hoaTien', 'lienTien', 0.35, 0.65)],
+  procs: [px('xaTien', 'lienTien', 0.3, 0.35), px('baoTien', 'lienTien', 0.6, 0.9), px('hoaTien', 'lienTien', 0.45, 0.65)],
   available: true,
 };
 
 export const NINJA: CharacterDef = {
   id: 'ninja', nameKey: 'char.ninja', maxHp: 800, attackRange: 1.3,
-  skills: ['nhatKich', 'baoDoc', null, null, null], passives: ['neChieu'],
-  procs: [px('ninjaBaoKich', 'nhatKich', 0.25, 2.0)],
+  skills: ['nhatKich', 'baoDoc', 'luotNinja', null, null], passives: ['neChieu'],
+  normal: { duration: 30, commitTick: 12, hits: [{ tick: 12, damage: 50 }] },
+  autoRepeatF1: true,
+  procs: [px('ninjaBaoKich', 'nhatKich', 0.25, 2.0), px('noKich', 'nhatKich', 0.3, 2.0)],
   dodge: { mode: 'cast', chance: 0.35 }, available: true,
 };
 

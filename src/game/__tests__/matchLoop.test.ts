@@ -358,7 +358,8 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
       world,
       getPos
     );
-    expect(state.slots.some((s) => s.active && s.kind === 'heal' && s.text === '+200')).toBe(true);
+    // 9p: no floating "+N" heal text any more
+    expect(state.slots.some((s) => s.active && s.kind === 'heal')).toBe(false);
     expect(state.banner.visible).toBe(true);
     expect(state.banner.title).toBe('Hạ gục!');
     expect(state.banner.subtitle).toBe('Thắng hiệp');

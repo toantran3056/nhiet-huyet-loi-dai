@@ -48,6 +48,6 @@ export function rollProcs(world: World, fighter: FighterState, skillId: string):
 // Phong Lôi proc numbers (derived from the 280 total damage of a cast).
 export const NHAT_DIEM_BONUS = 560; // 200% of 280
 export const BAO_KICH_BONUS = 224; // 80% of 280
-export const NGU_TINH_RADIUS = 3.5;
+export const NGU_TINH_RADIUS = 6;
 export const NGU_TINH_MAX_TARGETS = 4;
 export const NGU_TINH_HIT_DAMAGE = 280;

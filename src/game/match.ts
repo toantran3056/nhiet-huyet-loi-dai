@@ -553,6 +553,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   let vfx: VfxSystemHandle | null = null;
   let presenter: ReturnType<typeof createMatchPresenter> | null = null;
   let portraitUrls: readonly [string | null, string | null] = [null, null];
+  let fighterPortraitUrls: ReadonlyMap<number, string | null> = new Map();
 
   let modelsReady = false;
   let paused = false;
@@ -567,7 +568,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
   const getFighterPos = (id: number): { x: number; z: number; topY: number } => {
     if (presenter) {
-      const p = presenter.getRenderPos(id);
+      const p = presenter.getVisualPos(id);
       return { x: p.x, z: p.z, topY: presenter.getHeadTopY(id) };
     }
     const w = getWorld();
@@ -767,6 +768,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       });
       matchHud.mount(container);
       matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
+      matchHud.setFighterPortraits(fighterPortraitUrls);
 
       countdownOverlay = createCountdownOverlay();
       countdownOverlay.mount(container);
@@ -1082,6 +1084,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         participants.findIndex((p) => p.init.teamId !== participants[0]!.init.teamId)
       );
       portraitUrls = [portraitOf(0), portraitOf(opponentIdx)];
+      fighterPortraitUrls = new Map(participants.map((p, i) => [p.init.id ?? i, portraitOf(i)] as const));
 
       for (const m of models) {
         sceneHandle.scene.add(m.group);
@@ -1116,6 +1119,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       syncCountdownDisplay();
       if (matchHud) {
         matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
+      matchHud.setFighterPortraits(fighterPortraitUrls);
         matchHud.update(world, FIXED_DT, 0);
       }
 

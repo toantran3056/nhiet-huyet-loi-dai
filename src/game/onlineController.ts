@@ -255,7 +255,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
       uiAudio,
       nick,
       serverUrl,
-      onCreate: (name, pw, size, rounds) => lc?.createRoom(name, pw, size, rounds),
+      onCreate: (name, pw, rounds) => lc?.createRoom(name, pw, 5, rounds),
       onJoin: (id, pw) => lc?.joinRoom(id, pw),
       onRefresh: () => lc?.list(),
       onBack: () => {
@@ -277,7 +277,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
       showMessage(null);
       const screen = createOnlineRoomScreen({
         uiAudio,
-        onMove: (slot) => lc?.moveToSlot(slot),
+        onSwitchTeam: (team) => lc?.switchTeam(team),
         onReady: (r) => lc?.setReady(r),
         onAddBot: (slot, diff) => lc?.addBot(slot, diff),
         onCharacter: (slot, id) => lc?.setCharacter(slot, id),

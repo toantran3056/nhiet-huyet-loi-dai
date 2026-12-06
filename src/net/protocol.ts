@@ -53,7 +53,7 @@ export const MSG_S_GO = 19; // [19] load gate opened: the server clock starts no
 // Lobby / room layer (9c). 20..39 client -> server, 40..59 server -> client.
 export const MSG_C_HELLO = 20; // [20, nickname, token?]
 export const MSG_C_LIST = 21; // [21]
-export const MSG_C_CREATE = 22; // [22, roomName, password, size, rounds]
+export const MSG_C_CREATE = 22; // [22, roomName, password, (ignored legacy size), rounds]
 export const MSG_C_ROOM_JOIN = 23; // [23, roomId, password]
 export const MSG_C_LEAVE = 24; // [24]
 export const MSG_C_SLOT = 25; // [25, slot]
@@ -63,6 +63,7 @@ export const MSG_C_REMOVE_BOT = 28; // [28, slot]
 export const MSG_C_KICK = 29; // [29, slot]
 export const MSG_C_START = 30; // [30]
 export const MSG_C_CHAR = 32; // [32, slot, characterId] pick a character (own slot, or host for a bot slot)
+export const MSG_C_TEAM = 33; // [33, 0|1] switch to Blue/Red (first free slot of that team, max 5 each)
 export const MSG_C_BACK = 31; // [31] summary screen closed: return THIS player to the room
 export const MSG_S_HELLO = 40; // [40, token, nickname, 'none'|'room'|'match']
 export const MSG_S_ROOMS = 41; // [41, LobbyRoomSummary[]]
@@ -71,6 +72,8 @@ export const MSG_S_LEFT = 43; // [43, 'left'|'kicked'|'closed']
 export const MSG_S_LOBBY_ERR = 44; // [44, code, message]
 
 export const LOBBY_MAX_ROOMS = 50;
+/** Free-form online rooms: each team holds 0..5 fighters; teams may be uneven. */
+export const LOBBY_TEAM_MAX = 5;
 export const LOBBY_RECONNECT_GRACE_MS = 90_000;
 export const LOBBY_NICK_MAX = 16;
 export const LOBBY_ROOM_NAME_MAX = 24;
@@ -89,6 +92,8 @@ export interface LobbyRoomSummary {
   readonly size: number;
   readonly humans: number;
   readonly slots: number;
+  /** Fighters (humans + bots) per team [blue, red]. */
+  readonly fighters: readonly [number, number];
   readonly locked: boolean;
   readonly stage: LobbyStage;
 }

@@ -1,5 +1,5 @@
 import { DEFAULT_CHARACTER_ID, effectiveRange, getCharacter } from '../sim/characters';
-import { getSkill } from '../sim/skills';
+import { getSkill, getSkillFor } from '../sim/skills';
 import type {
   ArenaObstacle,
   Command,
@@ -475,7 +475,7 @@ export function createAiController(
     if (enemies.length === 0) return [];
     // kẹp: only skills that allow it; try on ~1/3 of casts, 6 ticks before the first hit.
     if (me.cast !== null) {
-      const sk = getSkill(me.cast.skillId);
+      const sk = getSkillFor(me, me.cast.skillId);
       if (sk && sk.canKep && !me.cast.committed) {
         if (me.cast.tick === 0) simplePlannedKep = rng.chance(0.35);
         if (simplePlannedKep && me.cast.tick === Math.max(0, sk.commitTick - 6)) {

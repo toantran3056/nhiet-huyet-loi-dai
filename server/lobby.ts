@@ -5,6 +5,7 @@ import { formatTeamBotDisplayName } from '../src/i18n';
 import {
   LOBBY_MAX_ROOMS,
   LOBBY_PASSWORD_MAX,
+  LOBBY_TEAM_MAX,
   LOBBY_RECONNECT_GRACE_MS,
   LOBBY_ROOM_NAME_MAX,
   MSG_C_ADD_BOT,
@@ -20,6 +21,7 @@ import {
   MSG_C_ROOM_JOIN,
   MSG_C_SLOT,
   MSG_C_START,
+  MSG_C_TEAM,
   MSG_S_HELLO,
   MSG_S_LEFT,
   MSG_S_LOBBY_ERR,
@@ -91,7 +93,6 @@ interface LobbyRoom {
   readonly id: string;
   readonly name: string;
   readonly password: string | null;
-  readonly size: number;
   readonly rounds: 1 | 3 | 5;
   readonly slots: LobbySlot[];
   /** Humans in the order they entered the room: the next host is the earliest connected one. */
@@ -140,12 +141,16 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     rawSend(p, [MSG_S_LOBBY_ERR, code, message]);
   };
 
-  const teamOfSlot = (room: LobbyRoom, idx: number): TeamId => (idx < room.size ? 0 : 1);
+  /** Free-form teams: slots 0..4 are Blue, 5..9 Red; empty slots are just holes. */
+  const teamOfSlot = (_room: LobbyRoom, idx: number): TeamId => (idx < LOBBY_TEAM_MAX ? 0 : 1);
 
+  /** Bots are numbered per team in slot order (1-based), so names stay unique and stable. */
   const botName = (room: LobbyRoom, idx: number, diff: AiDifficulty): string => {
     const team = teamOfSlot(room, idx);
-    const rank = team === 0 ? idx + 1 : idx - room.size + 1;
-    return formatTeamBotDisplayName(diff, rank, team);
+    const from = team === 0 ? 0 : LOBBY_TEAM_MAX;
+    let rank = 0;
+    for (let i = from; i <= idx; i += 1) if (room.slots[i]!.kind === 'bot') rank += 1;
+    return formatTeamBotDisplayName(diff, Math.max(1, rank), team);
   };
 
   const fighterCounts = (room: LobbyRoom): [number, number] => {
@@ -153,7 +158,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     let b = 0;
     room.slots.forEach((s, i) => {
       if (s.kind === 'empty') return;
-      if (i < room.size) a += 1;
+      if (i < LOBBY_TEAM_MAX) a += 1;
       else b += 1;
     });
     return [a, b];
@@ -174,9 +179,10 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
   const summaryOf = (room: LobbyRoom): LobbyRoomSummary => ({
     id: room.id,
     name: room.name,
-    size: room.size,
+    size: LOBBY_TEAM_MAX,
     humans: humansOf(room).length,
-    slots: room.size * 2,
+    slots: LOBBY_TEAM_MAX * 2,
+    fighters: fighterCounts(room),
     locked: room.password !== null,
     stage: room.stage,
   });
@@ -210,7 +216,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     return {
       id: room.id,
       name: room.name,
-      size: room.size,
+      size: LOBBY_TEAM_MAX,
       rounds: room.rounds,
       locked: room.password !== null,
       stage: room.stage === 'playing' && p.backFromSummary ? 'waiting' : room.stage,
@@ -315,7 +321,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     matchCounter += 1;
     const game = createGameRoom({
       roomId: room.id,
-      size: room.size,
+      size: LOBBY_TEAM_MAX,
       seed: 1000 + matchCounter,
       rounds: room.rounds,
       roster,
@@ -344,16 +350,20 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     broadcastRoom(room);
   };
 
+  const firstEmptyOfTeam = (room: LobbyRoom, team: 0 | 1): number => {
+    const from = team === 0 ? 0 : LOBBY_TEAM_MAX;
+    for (let i = from; i < from + LOBBY_TEAM_MAX; i += 1) if (room.slots[i]!.kind === 'empty') return i;
+    return -1;
+  };
+
   const placeInRoom = (room: LobbyRoom, p: Player): boolean => {
     const [a, b] = fighterCounts(room);
     const prefer: Array<0 | 1> = a <= b ? [0, 1] : [1, 0];
     for (const team of prefer) {
-      const from = team === 0 ? 0 : room.size;
-      for (let i = from; i < from + room.size; i += 1) {
-        if (room.slots[i]!.kind === 'empty') {
-          room.slots[i] = { kind: 'human', player: p, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
-          return true;
-        }
+      const i = firstEmptyOfTeam(room, team);
+      if (i >= 0) {
+        room.slots[i] = { kind: 'human', player: p, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
+        return true;
       }
     }
     return false;
@@ -440,7 +450,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (rooms.size >= maxRooms) return sendErr(p, 'TOO_MANY_ROOMS', 'Máy chủ đã đủ số phòng');
     const name = sanitizeText(msg[1], LOBBY_ROOM_NAME_MAX) || `Phòng của ${p.nick}`;
     const pwRaw = typeof msg[2] === 'string' ? msg[2].slice(0, LOBBY_PASSWORD_MAX) : '';
-    const size = Math.max(1, Math.min(5, Math.floor(Number(msg[3]) || 1)));
+    // msg[3] (old fixed team size) is ignored: teams are free-form, max LOBBY_TEAM_MAX each.
     const roundsRaw = Number(msg[4]);
     const rounds = (roundsRaw === 1 || roundsRaw === 5 ? roundsRaw : 3) as 1 | 3 | 5;
     let id = '';
@@ -448,7 +458,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       id = randomBytes(3).toString('hex');
     } while (rooms.has(id));
     const slots: LobbySlot[] = [];
-    for (let i = 0; i < size * 2; i += 1) {
+    for (let i = 0; i < LOBBY_TEAM_MAX * 2; i += 1) {
       slots.push({ kind: 'empty', player: null, diff: null, ready: false, char: DEFAULT_CHARACTER_ID });
     }
     slots[0] = { kind: 'human', player: p, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
@@ -456,7 +466,6 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       id,
       name,
       password: pwRaw.length > 0 ? pwRaw : null,
-      size,
       rounds,
       slots,
       joinOrder: [p],
@@ -499,6 +508,20 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (room.slots[to]!.kind !== 'empty') return sendErr(p, 'SLOT_TAKEN', 'Ô này đã có người');
     const from = room.slots.findIndex((s) => s.player === p);
     if (from < 0) return;
+    room.slots[to] = { kind: 'human', player: p, diff: null, ready: false, char: room.slots[from]!.char };
+    room.slots[from] = { kind: 'empty', player: null, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
+    broadcastRoom(room);
+  };
+
+  const onTeam = (p: Player, msg: unknown[]): void => {
+    const room = mustRoom(p);
+    if (!room || room.stage !== 'waiting') return;
+    const team = Number(msg[1]);
+    if (team !== 0 && team !== 1) return;
+    const from = room.slots.findIndex((s) => s.player === p);
+    if (from < 0 || teamOfSlot(room, from) === team) return;
+    const to = firstEmptyOfTeam(room, team);
+    if (to < 0) return sendErr(p, 'TEAM_FULL', 'Đội đã đủ 5 người');
     room.slots[to] = { kind: 'human', player: p, diff: null, ready: false, char: room.slots[from]!.char };
     room.slots[from] = { kind: 'empty', player: null, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
     broadcastRoom(room);
@@ -556,7 +579,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (!isDiff(diff)) return;
     const slot = room.slots[idx]!;
     if (slot.kind === 'human') return sendErr(p, 'SLOT_TAKEN', 'Ô này đã có người');
-    room.slots[idx] = { kind: 'bot', player: null, diff, ready: false, char: DEFAULT_CHARACTER_ID };
+    const keepChar = slot.kind === 'bot' ? slot.char : DEFAULT_CHARACTER_ID;
+    room.slots[idx] = { kind: 'bot', player: null, diff, ready: false, char: keepChar };
     broadcastRoom(room);
   };
 
@@ -621,6 +645,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         return onBack(p);
       case MSG_C_SLOT:
         return onSlot(p, msg);
+      case MSG_C_TEAM:
+        return onTeam(p, msg);
       case MSG_C_READY:
         return onReady(p, msg);
       case MSG_C_CHAR:

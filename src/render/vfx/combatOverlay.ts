@@ -34,6 +34,7 @@ export const PROC_COLORS: Readonly<Record<string, string>> = {
   ninjaBaoKich: '#fde047',
   khoaChan: '#7dd3fc',
   noChuong: '#f472b6',
+  noKich: '#f43f5e',
 };
 export const KEP_LOST_POPUP_DURATION = 0.8;
 export const ROUND_BANNER_DURATION = 2.0;
@@ -88,6 +89,9 @@ export interface NametagSlotState {
   isSelected: boolean;
   isHovered: boolean;
   hpRatio: number;
+  /** Quyền sư combo stack (0 = none) and seconds until it expires. */
+  combo: number;
+  comboSeconds: number;
   worldX: number;
   worldY: number;
   worldZ: number;
@@ -179,6 +183,8 @@ function createEmptyNametagSlot(): NametagSlotState {
     isSelected: false,
     isHovered: false,
     hpRatio: 1,
+    combo: 0,
+    comboSeconds: 0,
     worldX: 0,
     worldY: NAMETAG_WORLD_Y,
     worldZ: 0,
@@ -290,7 +296,8 @@ function stackPopupOnTarget(
   }
 
   const seq = state.targetStackSeq[targetId] ?? 0;
-  newSlot.offsetPxX = STACK_LANES_X[seq % STACK_LANES_X.length]!;
+  // Proc texts of one cast stack straight up above the caster (no sideways spread), one text height apart.
+  newSlot.offsetPxX = newSlot.kind === 'proc' ? 0 : STACK_LANES_X[seq % STACK_LANES_X.length]!;
   state.targetStackSeq[targetId] = seq + 1;
   newSlot.stackPushPxY = 0;
 
@@ -300,7 +307,7 @@ function stackPopupOnTarget(
 
     const baseStep = Math.max(20, Math.round(Math.max(existing.fontSizePx, newSlot.fontSizePx) * 0.54));
     const critPad = existing.critPrefix || newSlot.critPrefix ? 3 : 0;
-    const stepPx = baseStep + critPad;
+    const stepPx = existing.kind === 'proc' && newSlot.kind === 'proc' ? Math.round(Math.max(existing.fontSizePx, newSlot.fontSizePx) * 1.15) : baseStep + critPad;
     // Priority on same tick: release > proc > normal keeps higher priority at prominent base slot
     if (newSlot.priority < existing.priority && existing.age < 0.02) {
       newSlot.stackPushPxY = Math.max(newSlot.stackPushPxY, existing.stackPushPxY + stepPx);
@@ -416,6 +423,8 @@ export function syncNametagPoolState(
     slot.isSelected = isSelected;
     slot.isHovered = isHovered;
     slot.hpRatio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
+    slot.combo = f.combo;
+    slot.comboSeconds = f.comboTicks / 60;
     slot.worldX = pos.x;
     slot.worldY = headTopY + NAMETAG_HEAD_OFFSET_M;
     slot.worldZ = pos.z;
@@ -516,6 +525,7 @@ export function feedCombatOverlayEvents(
         stackPopupOnTarget(state, ev.targetId, slot);
         break;
       }
+      case 'combo':
       case 'kepDodge':
       case 'proc': {
         // Generic character-proc text floating above the CASTER's head.
@@ -537,46 +547,19 @@ export function feedCombatOverlayEvents(
         slot.worldZ = pos.z;
         slot.riseMeters = 0.6;
         slot.fontSizePx = 30;
-        slot.color = ev.type === 'proc' ? (PROC_COLORS[ev.procId] ?? '#fde047') : '#cbd5e1';
+        slot.color = ev.type === 'proc' ? (PROC_COLORS[ev.procId] ?? '#fde047') : ev.type === 'combo' ? '#fb923c' : '#cbd5e1';
         slot.strokeCss = '3px #140804';
         slot.textShadow = PROC_OUTLINE_SHADOW;
         slot.critPrefix = '';
         slot.badgeText = '';
-        slot.text = ev.type === 'proc' ? t(`proc.${ev.procId}`) : t('combat.evade');
+        slot.text = ev.type === 'proc' ? t(`proc.${ev.procId}`) : ev.type === 'combo' ? t('combat.combo', { count: ev.count }) : t('combat.evade');
         state.lastProcText = slot.text;
         stackPopupOnTarget(state, ev.actor, slot);
         break;
       }
-      case 'potion': {
-        if (ev.kind === 'hp') {
-          const pos = getFighterPos(ev.actor);
-          const baseY = Math.max(
-            DAMAGE_START_WORLD_Y,
-            (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.33
-          );
-          const slot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
-          slot.active = true;
-          slot.age = 0;
-          slot.duration = DAMAGE_POPUP_DURATION;
-          slot.kind = 'heal';
-          slot.priority = POPUP_PRIORITY_NORMAL;
-          slot.targetId = ev.actor;
-          slot.multiplier = 1;
-          slot.worldX = pos.x;
-          slot.worldY = baseY;
-          slot.worldZ = pos.z;
-          slot.riseMeters = 0.55;
-          slot.fontSizePx = 23;
-          slot.color = '#4ade80';
-          slot.strokeCss = '3px #140804';
-          slot.textShadow = DARK_OUTLINE_SHADOW;
-          slot.critPrefix = '';
-          slot.badgeText = '';
-          slot.text = `+${ev.amount}`;
-          stackPopupOnTarget(state, ev.actor, slot);
-        }
+      case 'potion':
+        // No floating "+N" heal text (manual or auto drinks).
         break;
-      }
       case 'kep': {
         if (ev.actor === localId) {
           state.kepCombo = ev.count;
@@ -756,6 +739,7 @@ interface NametagSlotDom {
   readonly nameEl: HTMLDivElement;
   readonly hpBarEl: HTMLDivElement;
   readonly hpFillEl: HTMLDivElement;
+  readonly comboEl: HTMLDivElement;
 }
 
 /**
@@ -829,9 +813,19 @@ export function createCombatOverlay(
     hpFillEl.style.background = 'linear-gradient(90deg, #ef4444 0%, #ff7a6b 100%)';
 
     hpBarEl.appendChild(hpFillEl);
-    el.append(nameEl, hpBarEl);
+    const comboEl = document.createElement('div');
+    comboEl.dataset.testid = 'nametag-combo';
+    comboEl.style.display = 'none';
+    comboEl.style.fontFamily = 'var(--font-body, "Be Vietnam Pro", system-ui, sans-serif)';
+    comboEl.style.fontWeight = '800';
+    comboEl.style.fontSize = '17px';
+    comboEl.style.color = '#fb923c';
+    comboEl.style.webkitTextStroke = '2.4px #1a0b02';
+    comboEl.style.paintOrder = 'stroke fill';
+    comboEl.style.whiteSpace = 'nowrap';
+    el.append(comboEl, nameEl, hpBarEl);
     nametagPoolEl.appendChild(el);
-    nametagNodes.push({ lastStaticKey: '', lastTransform: '', root: el, nameEl, hpBarEl, hpFillEl });
+    nametagNodes.push({ lastStaticKey: '', lastTransform: '', root: el, nameEl, hpBarEl, hpFillEl, comboEl });
   }
 
   // 2. Floating Damage Popup Pool (zIndex 2, above nametags)
@@ -1021,7 +1015,7 @@ export function createCombatOverlay(
 
         // Everything below only changes on events (name/team/target/zoom/hp), not per frame.
         const hpPct = (tag.hpRatio * 100).toFixed(1);
-        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}|${fontSize}|${hpPct}|${tag.name}`;
+        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}|${fontSize}|${hpPct}|${tag.name}|${tag.combo}|${Math.ceil(tag.comboSeconds)}`;
         if (staticKey === dom.lastStaticKey) continue;
         dom.lastStaticKey = staticKey;
 
@@ -1031,6 +1025,13 @@ export function createCombatOverlay(
         dom.root.dataset.hovered = tag.isHovered ? 'true' : 'false';
         dom.root.dataset.fontPx = String(fontSize);
 
+        if (tag.combo > 0) {
+          const ct = `${t('combat.combo', { count: tag.combo })} (${Math.ceil(tag.comboSeconds)}s)`;
+          dom.comboEl.style.display = 'block';
+          if (dom.comboEl.textContent !== ct) dom.comboEl.textContent = ct;
+        } else if (dom.comboEl.style.display !== 'none') {
+          dom.comboEl.style.display = 'none';
+        }
         if (dom.nameEl.textContent !== tag.name) {
           dom.nameEl.textContent = tag.name;
         }

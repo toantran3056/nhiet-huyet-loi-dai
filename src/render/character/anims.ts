@@ -36,8 +36,12 @@ export type CharacterAnimName =
   | 'lienTien'
   | 'nhatKichA'
   | 'nhatKichB'
+  | 'nhatKichC'
+  | 'nhatKichD'
   | 'baoDoc'
-  | 'quyenLien'
+  | 'quyenLienA'
+  | 'quyenLienB'
+  | 'luotNinja'
   | 'chuong';
 
 /** Skill animations of the 9n characters: mocap arms are kept (weapon follows the mocap hand when armed). */
@@ -46,8 +50,11 @@ export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
   'lienTien',
   'nhatKichA',
   'nhatKichB',
+  'nhatKichC',
+  'nhatKichD',
   'baoDoc',
-  'quyenLien',
+  'quyenLienA',
+  'quyenLienB',
   'chuong',
 ];
 
@@ -61,10 +68,14 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   victory: 220,
   kiemPhap: Math.round(1.8 * 60),
   lienTien: 120,
-  nhatKichA: 60,
-  nhatKichB: 60,
+  nhatKichA: 30,
+  nhatKichB: 30,
+  nhatKichC: 30,
+  nhatKichD: 30,
   baoDoc: 60,
-  quyenLien: Math.round(1.3 * 60),
+  quyenLienA: Math.round(1.3 * 60),
+  quyenLienB: Math.round(1.3 * 60),
+  luotNinja: 6,
   chuong: 120,
 };
 
@@ -2989,8 +3000,12 @@ function createAllCharacterClips(
     lienTien: normalClip.clone(),
     nhatKichA: normalClip.clone(),
     nhatKichB: normalClip.clone(),
+    nhatKichC: normalClip.clone(),
+    nhatKichD: normalClip.clone(),
     baoDoc: normalClip.clone(),
-    quyenLien: normalClip.clone(),
+    quyenLienA: normalClip.clone(),
+    quyenLienB: normalClip.clone(),
+    luotNinja: normalClip.clone(),
     chuong: normalClip.clone(),
   };
 
@@ -3897,7 +3912,15 @@ export function createCharacterAnimController(
         _ikTipWorld.setFromMatrixPosition(rig.boneMap.forearm_R.matrixWorld);
         _ikShaftDir.subVectors(_ikDesiredGripR, _ikTipWorld).normalize();
         _ikOutwardFallback.set(0, 0, 1).applyQuaternion(_ikModelQuat);
-        _ikShaftDir.addScaledVector(_ikOutwardFallback, 0.08).normalize();
+        // Idle / run: hold the blade angled forward and away from the leg so it stays visible; attacks keep the mocap line.
+        const carry = currentAnim === 'idle' || currentAnim === 'run';
+        _ikShaftDir.addScaledVector(_ikOutwardFallback, carry ? 0.62 : 0.08);
+        if (carry) {
+          _ikToChest.subVectors(_ikDesiredGripR, _ikChestPos);
+          _ikToChest.y = 0;
+          if (_ikToChest.lengthSq() > 1e-6) _ikShaftDir.addScaledVector(_ikToChest.normalize(), 0.38);
+        }
+        _ikShaftDir.normalize();
         _ikEdgeDir.set(0, 1, 0);
       } else if (normalEdgeHints.length > 0) {
         const maxIdx = normalEdgeHints.length - 1;

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { getSharedAudioEngine, type AudioEngineHandle } from '../audio';
 import { SIM_TICK_RATE } from '../sim/config';
-import { getSkill } from '../sim/skills';
+import { getSkill, getSkillFor, kepWindowOf } from '../sim/skills';
 import { createVisualActionClock } from './visualActionClock';
 import type { FighterState, SimEvent, World } from '../sim/types';
 import {
@@ -116,6 +116,8 @@ export interface MatchPresenterHandle {
     camera?: THREE.Camera
   ): void;
   getRenderPos(fighterId: number): { readonly x: number; readonly z: number };
+  /** Like getRenderPos but includes the visual-only skill offset (Cung thủ backflip, Kiếm khách lunge): where the model really is. */
+  getVisualPos(fighterId: number): { readonly x: number; readonly z: number };
   getFighterPickBounds(fighterId: number): FighterPickBounds;
   getHeadTopY(fighterId: number): number;
   getCurrentAnim(fighterId: number): CharacterAnimName;
@@ -286,12 +288,12 @@ const SKILL_ANIMS: Readonly<Record<string, CharacterAnimName>> = {
   kiemPhap: 'kiemPhap',
   lienTien: 'lienTien',
   baoDoc: 'baoDoc',
-  quyenLien: 'quyenLien',
   chuong: 'chuong',
 };
 
 function skillToAnim(skillId: string, variant = 0): CharacterAnimName {
-  if (skillId === 'nhatKich') return variant === 1 ? 'nhatKichB' : 'nhatKichA';
+  const animId = getSkill(skillId)?.variants?.[variant]?.animId;
+  if (animId) return animId as CharacterAnimName;
   return SKILL_ANIMS[skillId] ?? 'normal';
 }
 
@@ -311,9 +313,9 @@ function findDashWindow(tick: number): { readonly id: number; readonly startTick
 
 function computeKepWindowActive(f: FighterState, world: World): boolean {
   if (f.cast === null || f.state === 'dead') return false;
-  const castSkill = getSkill(f.cast.skillId);
+  const castSkill = getSkillFor(f, f.cast.skillId);
   if (!castSkill || !castSkill.canKep || f.cast.committed) return false;
-  const windowStart = Math.max(0, castSkill.commitTick - world.config.kepWindowTicks);
+  const windowStart = Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, world.config));
   return f.cast.tick >= windowStart && f.cast.tick < castSkill.commitTick;
 }
 
@@ -778,13 +780,13 @@ export function createMatchPresenter(
               const mainPos = posOf(ev.targetId);
               const targets: { x: number; z: number }[] = [];
               if (ev.procId === 'nguTinh' && casterFighter) {
-                // Mirror the sim's extra-target pick: up to 4 nearest other enemies within 3.5 m.
+                // Mirror the sim's extra-target pick: up to 4 nearest other enemies within 6 m.
                 const cands: { x: number; z: number; d: number }[] = [];
                 for (const f of world.fighters) {
                   if (f.id === ev.actor || f.id === ev.targetId || f.teamId === casterFighter.teamId) continue;
                   if (f.state === 'dead' || f.hp <= 0) continue;
                   const d = Math.hypot(f.x - casterFighter.x, f.z - casterFighter.z);
-                  if (d <= 3.5 + 0.5) cands.push({ x: f.x, z: f.z, d });
+                  if (d <= 6 + 0.5) cands.push({ x: f.x, z: f.z, d });
                 }
                 cands.sort((p, q) => p.d - q.d);
                 for (const c of cands.slice(0, 4)) targets.push(c);
@@ -995,10 +997,10 @@ export function createMatchPresenter(
 
         // Weapon head emissive flash + rising-edge ring during kẹp window [commit - kepWindowTicks, commit - 1]
         syncKepWindowSignal(v, f, world);
-        const castSkill = f.cast !== null ? getSkill(f.cast.skillId) : undefined;
+        const castSkill = f.cast !== null ? getSkillFor(f, f.cast.skillId) : undefined;
         const windowStart =
           castSkill !== undefined
-            ? Math.max(0, castSkill.commitTick - world.config.kepWindowTicks)
+            ? Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, world.config))
             : 0;
 
         if (v.inKepWindow && castSkill && f.cast) {
@@ -1317,6 +1319,13 @@ export function createMatchPresenter(
         return v ? _fxChest.set(v.renderX, 1.2, v.renderZ) : null;
       });
       vfx.update(dt, camera);
+    },
+
+    getVisualPos(fighterId: number): { readonly x: number; readonly z: number } {
+      const v = findVisual(fighterId);
+      return v
+        ? { x: v.renderX + Math.sin(v.renderFacing) * v.visOffsetZ, z: v.renderZ + Math.cos(v.renderFacing) * v.visOffsetZ }
+        : { x: 0, z: 0 };
     },
 
     getRenderPos(fighterId: number): { readonly x: number; readonly z: number } {

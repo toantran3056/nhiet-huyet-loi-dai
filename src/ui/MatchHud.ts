@@ -61,6 +61,8 @@ export interface MatchHudOptions {
 export interface MatchHudHandle {
   mount(container: HTMLElement): void;
   setPortraits(playerUrl: string | null, opponentUrl: string | null): void;
+  /** Face portrait per fighter id; the target card shows the selected target's own portrait. */
+  setFighterPortraits(map: ReadonlyMap<number, string | null>): void;
   update(
     world: World,
     deltaSeconds: number,
@@ -75,6 +77,8 @@ interface FighterHudEls {
   readonly root: HTMLDivElement;
   readonly portraitBox: HTMLDivElement;
   readonly nameEl: HTMLDivElement;
+  /** Target card only: second line (character · team). */
+  readonly subEl: HTMLDivElement | null;
   readonly hpMainFill: HTMLDivElement;
   readonly hpTrailFill: HTMLDivElement;
   readonly hpText: HTMLSpanElement;
@@ -141,7 +145,15 @@ function createFighterHudCard(
   setText(mpText, `${t('hud.mp')}: 300/300`);
   mpWrap.append(mpMainFill, mpText);
 
-  barsCol.append(nameEl, hpWrap, mpWrap);
+  let subEl: HTMLDivElement | null = null;
+  if (isOpponent) {
+    subEl = document.createElement('div');
+    setData(subEl, 'testid', 'hud-target-sub');
+    subEl.style.cssText = 'font-size:0.74rem;font-weight:600;letter-spacing:0.02em;margin-top:-2px;text-shadow:0 1px 3px rgba(0,0,0,0.85);';
+    barsCol.append(nameEl, subEl, hpWrap, mpWrap);
+  } else {
+    barsCol.append(nameEl, hpWrap, mpWrap);
+  }
   root.append(portraitBox, barsCol);
 
   // Kẹp bank badge ONLY on player frame (never show opponent kẹp bank)
@@ -174,6 +186,7 @@ function createFighterHudCard(
     root,
     portraitBox,
     nameEl,
+    subEl,
     hpMainFill,
     hpTrailFill,
     hpText,
@@ -229,6 +242,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let potSweep: HTMLDivElement | null = null;
   let potCdText: HTMLSpanElement | null = null;
 
+  let comboEl: HTMLDivElement | null = null;
+  let comboTextEl: HTMLDivElement | null = null;
+  let comboFillEl: HTMLDivElement | null = null;
   let controlsHintEl: HTMLDivElement | null = null;
   let renderedMajority = 0;
 
@@ -250,6 +266,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let rosterBuiltCount = -1;
 
   let cachedPortraitUrls: readonly [string | null, string | null] = [null, null];
+  let fighterPortraits: ReadonlyMap<number, string | null> = new Map();
+  /** Fighter id whose portrait is drawn in the target card (-1 = none yet). */
+  let shownTargetPortraitId = -1;
 
   const buildRosterRow = (f: FighterState, isBlue: boolean): RosterRowEls => {
     const row = document.createElement('div');
@@ -611,9 +630,26 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       setData(spectatingEl, 'testid', 'hud-spectating');
       setStyle(spectatingEl, 'display', 'none');
 
+      // Quyền sư combo indicator (stack count + expiry timer), shown right above the skill bar.
+      comboEl = document.createElement('div');
+      setData(comboEl, 'testid', 'hud-combo');
+      comboEl.style.cssText = 'display:none;align-self:center;min-width:170px;margin-bottom:6px;padding:4px 14px 6px;border-radius:10px;background:rgba(26,12,4,0.82);border:1.5px solid #fb923c;box-shadow:0 0 14px rgba(251,146,60,0.55);text-align:center;font-weight:800;color:#fdba74;text-shadow:0 1px 3px #000;';
+      comboTextEl = document.createElement('div');
+      comboTextEl.style.cssText = 'font-size:1.15rem;letter-spacing:0.03em;';
+      const comboTrack = document.createElement('div');
+      comboTrack.style.cssText = 'height:5px;margin-top:3px;border-radius:99px;background:rgba(0,0,0,0.6);overflow:hidden;';
+      comboFillEl = document.createElement('div');
+      comboFillEl.style.cssText = 'height:100%;background:linear-gradient(90deg,#f97316,#fde047);';
+      comboTrack.appendChild(comboFillEl);
+      comboEl.append(comboTextEl, comboTrack);
+      bottomArea.appendChild(comboEl);
       bottomArea.appendChild(skillBar);
       root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, bottomArea);
       container.appendChild(root);
+    },
+    setFighterPortraits(map: ReadonlyMap<number, string | null>): void {
+      fighterPortraits = map;
+      shownTargetPortraitId = -1;
     },
     setPortraits(playerUrl: string | null, opponentUrl: string | null): void {
       cachedPortraitUrls = [playerUrl, opponentUrl];
@@ -634,18 +670,35 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       const isTeam = opts.mode === 'team' || world.fighters.length > 2;
       const selectedTarget =
         p0.targetId !== null ? world.fighters.find((f) => f.id === p0.targetId) : undefined;
-      const targetCardFighter = isTeam
-        ? (selectedTarget ??
-            world.fighters.find((f) => f.teamId !== p0.teamId && f.state !== 'dead') ??
-            world.fighters.find((f) => f.teamId !== p0.teamId) ??
-            world.fighters[1])
-        : (world.fighters.find((f) => f.id !== p0.id) ?? world.fighters[1]);
+      // Target card: only while an alive enemy is selected; shows that fighter's real name / character / team / HP.
+      const targetCardFighter =
+        selectedTarget && selectedTarget.teamId !== p0.teamId && selectedTarget.state !== 'dead' && selectedTarget.hp > 0
+          ? selectedTarget
+          : undefined;
 
       updateFighterCard(p1Hud, p0, world, dt);
-      if (isTeam && p2Hud.nameEl.textContent !== targetCardFighter.name) {
+      if (targetCardFighter) {
+        setStyle(p2Hud.root, 'visibility', 'visible');
+        setData(p2Hud.root, 'targetId', String(targetCardFighter.id));
+        const ch = getCharacter(targetCardFighter.characterId);
+        const red = targetCardFighter.teamId === 1;
         setText(p2Hud.nameEl, targetCardFighter.name);
+        if (p2Hud.subEl) {
+          setText(p2Hud.subEl, `${t(ch.nameKey)} · ${t(red ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}`);
+          setStyle(p2Hud.subEl, 'color', red ? '#ff9a8c' : '#8fd3ff');
+        }
+        if (shownTargetPortraitId !== targetCardFighter.id) {
+          shownTargetPortraitId = targetCardFighter.id;
+          const url = fighterPortraits.get(targetCardFighter.id) ?? cachedPortraitUrls[1];
+          setClass(p2Hud.portraitBox, `${styles.portraitBox ?? ''} ${red ? (styles.portraitCrimson ?? '') : ''}`);
+          applyPortraitToBox(p2Hud.portraitBox, url);
+        }
+        updateFighterCard(p2Hud, targetCardFighter, world, dt);
+      } else {
+        setStyle(p2Hud.root, 'visibility', 'hidden');
+        setData(p2Hud.root, 'targetId', '');
+        shownTargetPortraitId = -1;
       }
-      updateFighterCard(p2Hud, targetCardFighter, world, dt);
 
       syncTeamRosters(world, p0.targetId, spectatedFighterId);
       if (spectatingEl) {
@@ -708,6 +761,16 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         }
       }
 
+      if (comboEl && comboTextEl && comboFillEl) {
+        if (p0.combo > 0 && p0.state !== 'dead') {
+          setStyle(comboEl, 'display', 'block');
+          setText(comboTextEl, t('combat.combo', { count: p0.combo }) + ` (${Math.ceil(p0.comboTicks / world.config.tickRate)}s)`);
+          setStyle(comboFillEl, 'width', `${Math.min(100, (p0.comboTicks / 240) * 100).toFixed(1)}%`);
+        } else {
+          setStyle(comboEl, 'display', 'none');
+        }
+      }
+
       // Potion slot 1 count + cooldown
       if (potCountEl) {
         setText(potCountEl, Number.isFinite(p0.hpPotions) ? String(p0.hpPotions) : '∞');
@@ -746,6 +809,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       potSweep = null;
       potCdText = null;
       controlsHintEl = null;
+      comboEl = null;
+      comboTextEl = null;
+      comboFillEl = null;
       blueRosterBox = null;
       redRosterBox = null;
       blueRosterHeader = null;

@@ -12,14 +12,15 @@ export const CHAR_CLIP_SPECS = {
     prefix: 'kiemKhach',
     files: [
       { file: 'idle.fbx', ...IDLE },
+      { file: 'kiemrun.fbx', ...RUN },
       // normal attack: hit tick 24 of 60
       { file: 'danhthuong.fbx', name: 'normal', warp: { totalTicks: 60, knots: [[0, 0], [24, 0.62], [60, 1.3]] } },
-      // F1: hits at 0.37/0.53/0.73s over 1.8s
+      // F1 (9p): hits at 0.50/0.65/0.85s over 1.8s (ticks 30/39/51)
       {
         file: 'skill-luuythembaynhayvadichchuyenvitritoilui.fbx',
         name: 'kiemPhap',
-        warp: { totalTicks: 108, knots: [[0, 0], [22, 0.73], [32, 1.67], [44, 2.55], [108, 3.5333]] },
-        rootOffset: { scale: 0.55, returnFromTick: 50 },
+        warp: { totalTicks: 108, knots: [[0, 0], [30, 0.73], [39, 1.67], [51, 2.55], [108, 3.5333]] },
+        rootOffset: { scale: 0.55, returnFromTick: 62 },
       },
     ],
   },
@@ -36,7 +37,7 @@ export const CHAR_CLIP_SPECS = {
         name: 'lienTien',
         compose: 'cungLienTien',
         plan: {
-          totalTicks: 120, landTick: 30, blendTicks: 8, flipSrcStart: 0.5, flipSrcEnd: 1.87, backMeters: 2.0, glideEndTick: 84,
+          totalTicks: 120, landTick: 30, blendTicks: 8, flipSrcStart: 0.5, flipSrcEnd: 1.87, backMeters: 4.0, glideEndTick: 84,
           releaseTicks: [30, 42, 54],
           shotKnots: [[0, 0.1], [30, 0.47], [36, 0.2], [42, 0.47], [48, 0.2], [54, 0.47], [100, 1.0333], [120, 1.0333]],
         },
@@ -48,12 +49,19 @@ export const CHAR_CLIP_SPECS = {
     prefix: 'ninja',
     files: [
       { file: 'idle.fbx', ...IDLE },
-      // A: hit at 0.30s of 1.0s
-      { file: 'skill-1.fbx', name: 'nhatKichA', warp: { totalTicks: 60, knots: [[0, 0], [18, 0.28], [60, 1.1]] } },
-      // normal attack derived from skill-1: hit tick 24 of 60
-      { file: 'skill-1.fbx', name: 'normal', warp: { totalTicks: 60, knots: [[0, 0], [24, 0.28], [60, 1.1]] } },
-      // B: hits at 0.23/0.40s of 1.0s
-      { file: 'skill-2.fbx', name: 'nhatKichB', warp: { totalTicks: 60, knots: [[0, 0], [14, 0.58], [24, 1.35], [60, 2.4333]] } },
+      // ninrun.fbx is a BACKWARD run: reversed in time so the ninja runs forward.
+      { file: 'ninrun.fbx', ...RUN, reverse: true },
+      // 9p: F1 is 0.5s (30 ticks); one random clip of skill-1..4 per cast (sim RNG variant). Hit ticks match skills.ts.
+      // A (skill-1): one hit at tick 9
+      { file: 'skill-1.fbx', name: 'nhatKichA', warp: { totalTicks: 30, knots: [[0, 0], [9, 0.3], [30, 1.1]] } },
+      // normal attack derived from skill-1: 0.5s, hit tick 12
+      { file: 'skill-1.fbx', name: 'normal', warp: { totalTicks: 30, knots: [[0, 0], [12, 0.3], [30, 1.1]] } },
+      // B (skill-2): hits at ticks 7 / 14
+      { file: 'skill-2.fbx', name: 'nhatKichB', warp: { totalTicks: 30, knots: [[0, 0], [7, 0.6], [14, 1.35], [30, 2.4333]] } },
+      // C (skill-3): one hit at tick 9
+      { file: 'skill-3.fbx', name: 'nhatKichC', warp: { totalTicks: 30, knots: [[0, 0], [9, 0.37], [30, 1.0]] } },
+      // D (skill-4): hits at ticks 8 / 15
+      { file: 'skill-4.fbx', name: 'nhatKichD', warp: { totalTicks: 30, knots: [[0, 0], [8, 0.37], [15, 0.63], [30, 1.7667]] } },
       // F2 Bao Doc: derived throw from skill-1 (slow wind-up, thrust at tick 30)
       { file: 'skill-1.fbx', name: 'baoDoc', warp: { totalTicks: 60, knots: [[0, 0], [20, 0.12], [30, 0.28], [60, 1.1]] } },
     ],
@@ -65,8 +73,11 @@ export const CHAR_CLIP_SPECS = {
       { file: 'idle.fbx', ...IDLE },
       { file: 'run.fbx', ...RUN },
       { file: 'punching1.fbx', name: 'normal', warp: { totalTicks: 60, knots: [[0, 0], [24, 0.57], [60, 1.2667]] } },
-      { file: 'punching2.fbx', name: 'quyenLien', warp: { totalTicks: 78, knots: [[0, 0], [24, 0.45], [36, 0.65], [78, 2.2667]] } },
-      { file: 'F3skill.fbx', name: 'chuong', warp: { totalTicks: 120, knots: [[0, 0], [40, 0.73], [120, 2.9]] } },
+      // F2 (1.3s = 78 ticks, hits at 24 / 36): random punch.fbx (A) or punch2.fbx (B)
+      { file: 'punch.fbx', name: 'quyenLienA', warp: { totalTicks: 78, knots: [[0, 0], [24, 0.53], [36, 0.73], [78, 1.2]] } },
+      { file: 'punch2.fbx', name: 'quyenLienB', warp: { totalTicks: 78, knots: [[0, 0], [24, 0.3], [36, 0.43], [78, 1.2667]] } },
+      // F3 Chuong: thrust at tick 40 (sim commit 0.67s)
+      { file: 'F3skill.fbx', name: 'chuong', warp: { totalTicks: 120, knots: [[0, 0], [40, 0.75], [120, 1.9667]] } },
       { file: 'gethit.fbx', name: 'hit', warp: { totalTicks: 12, knots: [[0, 0], [12, 0.5]] } },
     ],
   },

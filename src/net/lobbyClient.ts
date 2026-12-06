@@ -12,6 +12,7 @@ import {
   MSG_C_ROOM_JOIN,
   MSG_C_SLOT,
   MSG_C_START,
+  MSG_C_TEAM,
   MSG_S_HELLO,
   MSG_S_LEFT,
   MSG_S_LOBBY_ERR,
@@ -66,12 +67,15 @@ export interface LobbyClient {
   /** Runs the silence watchdog now (it also runs on its own timer). */
   watchdogTick(): void;
   list(): void;
+  /** `size` is a legacy argument the server ignores (teams are free-form, max 5 each). */
   createRoom(name: string, password: string, size: number, rounds: number): void;
   joinRoom(id: string, password: string): void;
   leaveRoom(): void;
   /** Summary screen closed: ask the server to show THIS player the room again. */
   backToRoom(): void;
   moveToSlot(slot: number): void;
+  /** Switch to the Blue (0) or Red (1) team (server picks the first free slot; rejects if full). */
+  switchTeam(team: 0 | 1): void;
   setReady(ready: boolean): void;
   /** Pick a character for a slot (own slot, or a bot slot as host). Locked characters are rejected by the server. */
   setCharacter(slot: number, characterId: string): void;
@@ -237,6 +241,7 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
     },
     backToRoom: () => send([MSG_C_BACK]),
     moveToSlot: (slot) => send([MSG_C_SLOT, slot]),
+    switchTeam: (team) => send([MSG_C_TEAM, team]),
     setReady: (ready) => send([MSG_C_READY, ready ? 1 : 0]),
     setCharacter: (slot, characterId) => send([MSG_C_CHAR, slot, characterId]),
     addBot: (slot, diff) => send([MSG_C_ADD_BOT, slot, diff]),

@@ -491,8 +491,14 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
     world.fighters[0].kepBank = { targetId: 1, count: 2, lastKepTick: 0 };
     world.fighters[1].kepBank = { targetId: 0, count: 1, lastKepTick: 0 };
 
+    // 9p: the target card is hidden until an enemy is selected, then shows that enemy's own data
+    hud.update(world, 0.016, 0);
+    expect(host.querySelector('[data-testid="hud-opponent-frame"]')?.style.visibility).toBe('hidden');
+    world.fighters[0].targetId = 1;
+
     // Initial full HP & MP (with unlimitedMp=true default, MP bar stays visible & 100% full)
     hud.update(world, 0.016, 0);
+    expect(host.querySelector('[data-testid="hud-opponent-frame"]')?.style.visibility).toBe('visible');
     expect(host.querySelector('[data-testid="hud-p2-mp-text"]')?.textContent).toBe('MP: 300/300');
     expect(host.querySelector('[data-testid="hud-p2-mp-fill"]')?.style.width).toBe('100.0%');
     // Drop opponent HP to 600 -> trail should stay at 1000 during 0.4s hold, then drain
@@ -528,10 +534,9 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
     expect(p1Gems.children[0]!.dataset.lit).toBe('true');
     expect(p1Gems.children[1]!.dataset.lit).toBe('false');
 
-    // Opponent name unifies between HUD and i18n overhead nametags for both AI and Dummy
-    expect(host.querySelector('[data-testid="hud-opponent-name"]')?.textContent).toBe(
-      formatOpponentDisplayName('azure', 'ai', 'normal')
-    );
+    // Target card shows the selected fighter's real name (9p)
+    expect(host.querySelector('[data-testid="hud-opponent-name"]')?.textContent).toBe(world.fighters[1].name);
+    void formatOpponentDisplayName;
     expect(formatOpponentDisplayName('crimson', 'ai', 'hard')).toBe('Thiết Thương (Đỏ) · Máy Khó');
     expect(formatOpponentDisplayName('crimson', 'dummy', 'hard')).toBe('Người Nộm');
 

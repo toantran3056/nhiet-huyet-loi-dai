@@ -50,8 +50,12 @@ const ANIM_LIST: readonly CharacterAnimName[] = [
   'lienTien',
   'nhatKichA',
   'nhatKichB',
+  'nhatKichC',
+  'nhatKichD',
   'baoDoc',
-  'quyenLien',
+  'quyenLienA',
+  'quyenLienB',
+  'luotNinja',
   'chuong',
 ];
 
@@ -67,8 +71,12 @@ const ANIM_LABELS: Record<CharacterAnimName, string> = {
   lienTien: 'Cung thủ F1',
   nhatKichA: 'Ninja F1 A',
   nhatKichB: 'Ninja F1 B',
+  nhatKichC: 'Ninja F1 C',
+  nhatKichD: 'Ninja F1 D',
   baoDoc: 'Ninja F2',
-  quyenLien: 'Quyền sư F2',
+  quyenLienA: 'Quyền sư F2 A',
+  quyenLienB: 'Quyền sư F2 B',
+  luotNinja: 'Ninja F3',
   chuong: 'Quyền sư F3',
 };
 

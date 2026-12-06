@@ -48,7 +48,7 @@ describe('Thiết Thương procs', () => {
     setAutoPotionEnabled(false);
   });
 
-  it('roll distribution ~20/25/55 exclusive and ~35% bạo kích; exclusivity holds', () => {
+  it('roll distribution ~35/25/40 exclusive and ~35% bạo kích; exclusivity holds', () => {
     let ngu = 0;
     let nhat = 0;
     let none = 0;
@@ -64,12 +64,12 @@ describe('Thiết Thương procs', () => {
       else none += 1;
       if (procs.includes('baoKich')) bao += 1;
     }
-    expect(ngu / N).toBeGreaterThan(0.19);
-    expect(ngu / N).toBeLessThan(0.21);
+    expect(ngu / N).toBeGreaterThan(0.34);
+    expect(ngu / N).toBeLessThan(0.36);
     expect(nhat / N).toBeGreaterThan(0.24);
     expect(nhat / N).toBeLessThan(0.26);
-    expect(none / N).toBeGreaterThan(0.54);
-    expect(none / N).toBeLessThan(0.56);
+    expect(none / N).toBeGreaterThan(0.39);
+    expect(none / N).toBeLessThan(0.41);
     expect(bao / N).toBeGreaterThan(0.34);
     expect(bao / N).toBeLessThan(0.36);
   });
@@ -134,7 +134,7 @@ describe('Thiết Thương procs', () => {
     setForcedProcs(null);
   });
 
-  it('Ngũ Tinh: up to 4 nearest other enemies within 3.5m, excludes main/allies/out of range; +224 with Bạo Kích', () => {
+  it('Ngũ Tinh: up to 4 nearest other enemies within 6m, excludes main/allies/out of range; +224 with Bạo Kích', () => {
     setForcedProcs(['nguTinh', 'baoKich']);
     const w = mk(1, [
       { id: 2, x: 2, z: 1 }, // 1.0 from target, d from caster ~2.24

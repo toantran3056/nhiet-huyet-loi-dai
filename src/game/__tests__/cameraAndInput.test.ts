@@ -636,3 +636,84 @@ describe('Camera 08a Upgrades & Global Context Menu Guard', () => {
     }
   });
 });
+
+describe('9p: Ninja F1 auto-repeat (client-side input generation)', () => {
+  it('re-sends F1 after each cast; potions keep it going; move / target / other skills stop it', () => {
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const winStub = new StubDomElement();
+    (globalThis as { window?: unknown }).window = winStub;
+    try {
+      const cam = new THREE.PerspectiveCamera(56, 1280 / 720, 0.2, 260);
+      cam.position.set(0, 6, 12);
+      cam.lookAt(0, 0.9, 0);
+      cam.updateMatrixWorld(true);
+      const dom = new StubDomElement();
+      const world = createWorld({
+        seed: 1,
+        config: { countdownTicks: 0 },
+        fighters: [
+          { id: 0, teamId: 0, x: 0, z: 0, characterId: 'ninja' },
+          { id: 1, teamId: 1, x: 1, z: 0 },
+        ],
+      });
+      const me = world.fighters[0];
+      const input = createMatchInput({
+        domElement: dom as unknown as HTMLElement,
+        camera: cam,
+        playerId: 0,
+        getWorld: () => world,
+        getFighterRenderPos: (id) => {
+          const f = world.fighters.find((item) => item.id === id)!;
+          return { x: f.x, z: f.z };
+        },
+      });
+      const f1 = { actor: 0, type: 'skill', skillId: 'nhatKich' };
+      const startCast = (): void => {
+        me.cast = { skillId: 'nhatKich', targetId: 1, tick: 0, committed: false, procs: [], variant: 0 };
+      };
+      // no target selected yet at key press (the sim auto-selects when the cast command runs)
+      winStub.dispatch('keydown', { key: 'F1', repeat: false });
+      expect(input.pollTickCommands(1)).toEqual([f1]);
+      me.targetId = 1;
+      startCast();
+      expect(input.pollTickCommands(2)).toEqual([]);
+      me.cast = null; // cast ended
+      expect(input.pollTickCommands(3)).toEqual([f1]);
+      startCast();
+      input.pollTickCommands(4);
+      // potion (manual key 1) does not stop the loop
+      winStub.dispatch('keydown', { key: '1', code: 'Digit1', repeat: false });
+      expect(input.pollTickCommands(5)).toEqual([{ actor: 0, type: 'potion', kind: 'hp' }]);
+      me.cast = null;
+      expect(input.pollTickCommands(6)).toEqual([f1]);
+      startCast();
+      input.pollTickCommands(7);
+      // target change stops it
+      winStub.dispatch('keydown', { key: 'Tab', repeat: false });
+      expect(input.pollTickCommands(8).some((c) => c.type === 'target')).toBe(true);
+      me.cast = null;
+      expect(input.pollTickCommands(9)).toEqual([]);
+      // restart, then another skill stops it
+      winStub.dispatch('keydown', { key: 'F1', repeat: false });
+      input.pollTickCommands(10);
+      startCast();
+      input.pollTickCommands(11);
+      winStub.dispatch('keydown', { key: 'F2', repeat: false });
+      expect(input.pollTickCommands(12)).toEqual([{ actor: 0, type: 'skill', skillId: 'baoDoc' }]);
+      me.cast = null;
+      expect(input.pollTickCommands(13)).toEqual([]);
+      // target dies -> stops
+      winStub.dispatch('keydown', { key: 'F1', repeat: false });
+      input.pollTickCommands(14);
+      startCast();
+      input.pollTickCommands(15);
+      world.fighters[1].state = 'dead';
+      me.cast = null;
+      expect(input.pollTickCommands(16)).toEqual([]);
+      input.dispose();
+    } finally {
+      if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = prevWin;
+    }
+  });
+});

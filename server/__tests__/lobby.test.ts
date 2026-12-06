@@ -14,6 +14,7 @@ import {
   MSG_C_SLOT,
   MSG_C_BACK,
   MSG_C_START,
+  MSG_C_TEAM,
   MSG_S_HELLO,
   MSG_S_LEFT,
   MSG_S_LOBBY_ERR,
@@ -112,6 +113,77 @@ describe('lobby characters', () => {
   });
 });
 
+describe('free-form online rooms', () => {
+  it('switches teams (max 5 per team), host-only bots, and builds an uneven 3v1 roster', () => {
+    const { hello, advance, lobby } = setup();
+    const a = hello('An');
+    const b = hello('Binh');
+    const id = create(a, 'R', '', 5);
+    b.send(MSG_C_ROOM_JOIN, id, '');
+    advance(300);
+    expect(b.room!.slots[b.room!.mySlot]!.team).toBe(1); // balance puts the 2nd human on Red
+    b.send(MSG_C_TEAM, 1); // already there: no-op
+    expect(b.room!.slots[b.room!.mySlot]!.team).toBe(1);
+    b.send(MSG_C_TEAM, 7); // invalid
+    expect(b.room!.slots[b.room!.mySlot]!.team).toBe(1);
+    b.send(MSG_C_TEAM, 0);
+    expect(b.room!.slots[b.room!.mySlot]!.team).toBe(0);
+    advance(300);
+    b.send(MSG_C_TEAM, 1);
+    expect(b.room!.slots[b.room!.mySlot]!.team).toBe(1);
+    // Blue fills to 5 with bots; a 6th is impossible and a human cannot join a full team.
+    advance(300);
+    for (let i = 1; i < 5; i += 1) a.send(MSG_C_ADD_BOT, i, 'normal');
+    advance(300);
+    expect(a.room!.slots.filter((s) => s.team === 0 && s.kind !== 'empty')).toHaveLength(5);
+    b.send(MSG_C_TEAM, 0);
+    expect(b.lastErr).toBe('TEAM_FULL');
+    expect(b.room!.slots[b.room!.mySlot]!.team).toBe(1);
+    advance(300);
+    a.send(MSG_C_ADD_BOT, 5, 'normal'); // red slot occupied by Binh
+    expect(a.lastErr).toBe('SLOT_TAKEN');
+    expect(lobby.getRoomList()[0]!.fighters).toEqual([5, 1]);
+    // Remove two bots -> 3v1.
+    a.send(MSG_C_REMOVE_BOT, 3);
+    a.send(MSG_C_REMOVE_BOT, 4);
+    advance(300);
+    expect(lobby.getRoomList()[0]!.fighters).toEqual([3, 1]);
+    a.send(MSG_C_READY, 1);
+    b.send(MSG_C_READY, 1);
+    a.send(MSG_C_START);
+    expect(a.room!.stage).toBe('playing');
+    const start = a.last(MSG_S_MATCH_START)![1] as {
+      fighters: Array<{ id: number; teamId: number; name: string; isBot: boolean }>;
+    };
+    expect(start.fighters.map((f) => f.teamId)).toEqual([0, 0, 0, 1]);
+    expect(start.fighters.map((f) => f.name)).toEqual(['An', 'Máy Xanh 1 (Thường)', 'Máy Xanh 2 (Thường)', 'Binh']);
+    const world = lobby.getGame(id)!.world;
+    expect(world!.fighters.map((f) => f.teamId)).toEqual([0, 0, 0, 1]);
+    // Warm-up spawns: each team lines up inside its own zone, even when uneven (z centred per team).
+    const red = world!.fighters.filter((f) => f.teamId === 1);
+    expect(red).toHaveLength(1);
+    expect(red[0]!.z).toBeCloseTo(0, 5);
+    const blueZ = world!.fighters.filter((f) => f.teamId === 0).map((f) => f.z);
+    expect(blueZ[0]! + blueZ[2]!).toBeCloseTo(0, 5);
+  });
+
+  it('refuses to start without a fighter on each team and ignores team switches mid-match', () => {
+    const { hello, advance } = setup();
+    const a = hello('An');
+    create(a, 'R', '', 5);
+    a.send(MSG_C_READY, 1);
+    a.send(MSG_C_START);
+    expect(a.lastErr).toBe('CANT_START');
+    advance(300);
+    a.send(MSG_C_ADD_BOT, 5, 'easy');
+    a.send(MSG_C_START);
+    expect(a.room!.stage).toBe('playing');
+    advance(300);
+    a.send(MSG_C_TEAM, 1);
+    expect(a.room!.slots[0]!.kind).toBe('human');
+  });
+});
+
 describe('lobby rooms', () => {
   it('creates and lists rooms (name, size, humans/slots, lock, status), never leaking the password', () => {
     const { lobby, hello, advance } = setup();
@@ -122,12 +194,12 @@ describe('lobby rooms', () => {
     advance(600);
     b.send(MSG_C_LIST);
     expect(b.rooms).toEqual([
-      { id, name: 'Phòng thử', size: 2, humans: 1, slots: 4, locked: true, stage: 'waiting' },
+      { id, name: 'Phòng thử', size: 5, humans: 1, slots: 10, fighters: [1, 0], locked: true, stage: 'waiting' },
     ]);
     expect(JSON.stringify(b.inbox)).not.toContain('bi-mat');
     expect(a.room!.isHost).toBe(true);
     expect(a.room!.mySlot).toBe(0);
-    expect(a.room!.slots).toHaveLength(4);
+    expect(a.room!.slots).toHaveLength(10);
   });
 
   it('enforces size/round/name limits and a 50 room cap', () => {
@@ -169,13 +241,13 @@ describe('lobby rooms', () => {
     const bSlot = b.room!.mySlot;
     expect(bSlot).toBeGreaterThanOrEqual(0);
     advance(300);
-    b.send(MSG_C_SLOT, 3);
-    expect(b.room!.mySlot).toBe(3);
-    expect(b.room!.slots[3]!.team).toBe(1);
+    b.send(MSG_C_SLOT, 8);
+    expect(b.room!.mySlot).toBe(8);
+    expect(b.room!.slots[8]!.team).toBe(1);
     advance(300);
     b.send(MSG_C_SLOT, 0);
     expect(b.lastErr).toBe('SLOT_TAKEN');
-    expect(b.room!.mySlot).toBe(3);
+    expect(b.room!.mySlot).toBe(8);
   });
 
   it('host adds, changes and removes AI with the formatted names; non-hosts cannot', () => {
@@ -185,16 +257,17 @@ describe('lobby rooms', () => {
     const id = create(a, 'R', '', 3);
     b.send(MSG_C_ROOM_JOIN, id, '');
     advance(300);
-    b.send(MSG_C_ADD_BOT, 4, 'hard');
+    b.send(MSG_C_ADD_BOT, 6, 'hard');
     expect(b.lastErr).toBe('NOT_HOST');
-    a.send(MSG_C_ADD_BOT, 4, 'hard');
-    expect(a.room!.slots[4]).toMatchObject({ kind: 'bot', name: 'Máy Đỏ 2 (Khó)', diff: 'hard' });
-    a.send(MSG_C_ADD_BOT, 4, 'easy');
-    expect(a.room!.slots[4]).toMatchObject({ kind: 'bot', name: 'Máy Đỏ 2 (Dễ)' });
-    a.send(MSG_C_REMOVE_BOT, 4);
-    expect(a.room!.slots[4]!.kind).toBe('empty');
+    a.send(MSG_C_ADD_BOT, 6, 'hard');
+    expect(a.room!.slots[6]).toMatchObject({ kind: 'bot', name: 'Máy Đỏ 1 (Khó)', diff: 'hard' });
+    a.send(MSG_C_CHAR, 6, 'ninja');
+    a.send(MSG_C_ADD_BOT, 6, 'easy'); // changing difficulty keeps the chosen character
+    expect(a.room!.slots[6]).toMatchObject({ kind: 'bot', name: 'Máy Đỏ 1 (Dễ)', char: 'ninja' });
+    a.send(MSG_C_REMOVE_BOT, 6);
+    expect(a.room!.slots[6]!.kind).toBe('empty');
     a.send(MSG_C_ADD_BOT, 1, 'normal');
-    expect(a.room!.slots[1]).toMatchObject({ kind: 'bot', name: 'Máy Xanh 2 (Thường)' });
+    expect(a.room!.slots[1]).toMatchObject({ kind: 'bot', name: 'Máy Xanh 1 (Thường)' });
   });
 
   it('gates Start on: every human ready and >=1 fighter per team; only the host starts', () => {
@@ -212,7 +285,7 @@ describe('lobby rooms', () => {
     a.send(MSG_C_READY, 1);
     b.send(MSG_C_READY, 1);
     expect(a.room!.canStart).toBe(false); // red team empty
-    a.send(MSG_C_ADD_BOT, 2, 'normal');
+    a.send(MSG_C_ADD_BOT, 5, 'normal');
     expect(a.room!.canStart).toBe(true);
     expect(b.room!.canStart).toBe(false); // not host
     advance(300);
@@ -243,7 +316,7 @@ describe('lobby rooms', () => {
     const { hello, advance, lobby } = setup();
     const a = hello('An');
     const id = create(a, 'R', '', 1, 1);
-    a.send(MSG_C_ADD_BOT, 1, 'easy');
+    a.send(MSG_C_ADD_BOT, 5, 'easy');
     a.send(MSG_C_READY, 1);
     a.send(MSG_C_START);
     expect(a.room!.stage).toBe('playing');
@@ -259,7 +332,7 @@ describe('lobby rooms', () => {
     advance(10);
     expect(a.room!.stage).toBe('waiting');
     expect(a.room!.slots[0]).toMatchObject({ kind: 'human', name: 'An', ready: false });
-    expect(a.room!.slots[1]!.kind).toBe('bot');
+    expect(a.room!.slots[5]!.kind).toBe('bot');
     expect(lobby.getGame(id)).toBeNull();
   }, 120_000);
 
@@ -393,7 +466,7 @@ describe('lobby rooms', () => {
     const id = create(a, 'R', '', 1);
     b.send(MSG_C_ROOM_JOIN, id, '');
     advance(300);
-    b.send(MSG_C_SLOT, 1);
+    b.send(MSG_C_SLOT, 5);
     a.send(MSG_C_READY, 1);
     b.send(MSG_C_READY, 1);
     a.send(MSG_C_START);
@@ -413,7 +486,7 @@ describe('lobby rooms', () => {
 
     b2.drop();
     advance(91_000);
-    expect(a.room!.slots[1]!.kind).toBe('empty');
+    expect(a.room!.slots[5]!.kind).toBe('empty');
   });
 
   it('returns each player to the room only when they click Trở lại (no auto-return before the safety net)', () => {
@@ -423,7 +496,7 @@ describe('lobby rooms', () => {
     const id = create(a, 'R', '', 1, 1);
     b.send(MSG_C_ROOM_JOIN, id, '');
     advance(300);
-    b.send(MSG_C_SLOT, 1);
+    b.send(MSG_C_SLOT, 5);
     a.send(MSG_C_READY, 1);
     b.send(MSG_C_READY, 1);
     a.send(MSG_C_START);
@@ -447,8 +520,7 @@ describe('lobby rooms', () => {
     const id = create(a, 'R', '', 1, 1);
     b.send(MSG_C_ROOM_JOIN, id, '');
     advance(300);
-    b.send(MSG_C_SLOT, 1);
-    a.send(MSG_C_ADD_BOT, 0, 'easy');
+    b.send(MSG_C_SLOT, 5);
     a.send(MSG_C_READY, 1);
     b.send(MSG_C_READY, 1);
     a.send(MSG_C_START);
@@ -458,7 +530,7 @@ describe('lobby rooms', () => {
     a.send(MSG_C_BACK);
     // A is back: not ready, sees B still on the scoreboard, Start disabled with a count (bots excluded).
     expect(a.room!.slots[0]).toMatchObject({ ready: false, onSummary: false });
-    expect(a.room!.slots[1]).toMatchObject({ kind: 'human', ready: false, onSummary: true });
+    expect(a.room!.slots[5]).toMatchObject({ kind: 'human', ready: false, onSummary: true });
     expect(a.room!.waitingBack).toBe(1);
     expect(a.room!.canStart).toBe(false);
     // A can ready up now; this survives B returning (returning never resets others' flag).
@@ -469,7 +541,7 @@ describe('lobby rooms', () => {
     b.send(MSG_C_BACK);
     expect(a.room!.waitingBack).toBe(0);
     expect(a.room!.slots[0]).toMatchObject({ ready: true, onSummary: false });
-    expect(b.room!.slots[1]).toMatchObject({ ready: false, onSummary: false });
+    expect(b.room!.slots[5]).toMatchObject({ ready: false, onSummary: false });
     expect(a.room!.canStart).toBe(false);
     b.send(MSG_C_READY, 1);
     expect(a.room!.canStart).toBe(true);

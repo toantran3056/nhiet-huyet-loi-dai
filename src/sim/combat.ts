@@ -24,7 +24,8 @@ import {
   COMBO_MAX,
   NINJA_STORED_TICKS,
   ROOT_TICKS,
-  getSkill,
+  getSkillFor,
+  kepWindowOf,
   skillBaseTotal,
   skillTiming,
 } from './skills';
@@ -73,6 +74,9 @@ export function tickFighterTimers(fighter: FighterState): void {
 }
 
 /** maxHp removed by Bạo Độc while `poisonTicks > 0`. */
+/** Extra base damage per damaging cast against a poisoned (Bạo Độc) target. */
+export const POISON_BASE_BONUS = 100;
+
 export const POISON_CUT = (BAO_DOC_SKILL.effect as { maxHpCut: number }).maxHpCut;
 
 /** Roll the target's dodge passive once (any mode). Returns false when it has none. */
@@ -299,6 +303,7 @@ export function triggerCommit(
   if (skill.combo === 'build') {
     fighter.combo = fighter.combo >= COMBO_MAX ? 1 : fighter.combo + 1;
     fighter.comboTicks = COMBO_EXPIRE_TICKS;
+    events.push({ type: 'combo', tick: world.tick, actor: fighter.id, count: fighter.combo });
   } else if (skill.combo === 'spend') {
     pct += CHUONG_COMBO_BONUS[fighter.combo] ?? 0;
     fighter.combo = 0;
@@ -315,6 +320,8 @@ export function triggerCommit(
     fighter.storedBonusTicks = 0;
   }
   const hitCount = timing.hits.length;
+  // Bạo Độc: a poisoned target takes +100 base per damaging cast (any attacker), split evenly and counted as base (kẹp-multiplied).
+  const poisonBase = hasHits && target.poisonTicks > 0 ? POISON_BASE_BONUS : 0;
 
   for (let hitIndex = 0; hitIndex < hitCount; hitIndex += 1) {
     const hitDef = timing.hits[hitIndex];
@@ -327,7 +334,10 @@ export function triggerCommit(
       skillId: skill.id,
       hitIndex,
       triggerTick: world.tick + (hitDef.tick - timing.commitTick),
-      baseDamage: hitDef.damage,
+      baseDamage:
+        hitDef.damage +
+        Math.floor((poisonBase * (hitIndex + 1)) / hitCount) -
+        Math.floor((poisonBase * hitIndex) / hitCount),
       multiplier,
       bonus:
         Math.floor((flatTotal * (hitIndex + 1)) / hitCount) -
@@ -396,7 +406,7 @@ export function advanceCast(
   if (!fighter.cast || fighter.state === 'dead') {
     return;
   }
-  const skill = getSkill(fighter.cast.skillId);
+  const skill = getSkillFor(fighter, fighter.cast.skillId);
   if (!skill) {
     fighter.cast = null;
     fighter.state = 'idle';
@@ -507,7 +517,7 @@ export function handleMoveCommand(
   const dest = clampToArena(x, z, world.config.arenaHalfSize);
 
   if (fighter.cast !== null) {
-    const skill = getSkill(fighter.cast.skillId);
+    const skill = getSkillFor(fighter, fighter.cast.skillId);
     if (!skill || !skill.canKep) {
       events.push({
         type: 'cancel',
@@ -527,7 +537,7 @@ export function handleMoveCommand(
       return;
     }
 
-    const windowStart = Math.max(0, skill.commitTick - world.config.kepWindowTicks);
+    const windowStart = Math.max(0, skill.commitTick - kepWindowOf(skill, world.config));
     if (fighter.cast.tick < windowStart) {
       events.push({
         type: 'whiff',
@@ -642,7 +652,7 @@ export function handleSkillCommand(
   if (fighter.state === 'dead') {
     return;
   }
-  const skill = getSkill(skillId);
+  const skill = getSkillFor(fighter, skillId);
   if (!skill) {
     return;
   }
@@ -750,7 +760,7 @@ export function updateFighterAction(
   const stepDist = fighter.rootTicks > 0 ? 0 : fighter.moveSpeed / world.config.tickRate;
 
   if (fighter.queuedSkillId !== null) {
-    const qSkill = getSkill(fighter.queuedSkillId);
+    const qSkill = getSkillFor(fighter, fighter.queuedSkillId);
     if (!qSkill) {
       fighter.queuedSkillId = null;
     } else {
@@ -823,7 +833,7 @@ export function updateFighterAction(
   }
 
   if (fighter.state === 'chase' && fighter.chaseSkillId !== null) {
-    const skill = getSkill(fighter.chaseSkillId);
+    const skill = getSkillFor(fighter, fighter.chaseSkillId);
     const target = resolveTarget(world, fighter);
     if (!skill || !target) {
       fighter.chaseSkillId = null;
@@ -849,7 +859,7 @@ export function updateFighterAction(
   }
 
   if (fighter.state === 'idle' && fighter.autoAttack && fighter.targetId !== null) {
-    const normalSkill = getSkill('normal');
+    const normalSkill = getSkillFor(fighter, 'normal');
     const target = resolveTarget(world, fighter);
     if (!normalSkill || !target) {
       return;

@@ -31,42 +31,69 @@ describe('9k characters: registry & timings', () => {
     expect([getCharacter('kiemKhach').maxHp, getCharacter('cungThu').maxHp, getCharacter('ninja').maxHp, getCharacter('quyenSu').maxHp]).toEqual([900, 850, 800, 1100]);
     expect(mk(1, 'ninja').fighters[0].maxHp).toBe(800);
   });
-  it('Kiếm khách F1: 60/60/80 at 0.37/0.53/0.73s; cannot cast foreign skills', () => {
+  it('Kiếm khách F1: 60/60/80 at 0.50/0.65/0.85s; kẹp window 15; cannot cast foreign skills', () => {
     const w = mk(1, 'kiemKhach');
     const h = hits(run(w, 120, skill('kiemPhap')));
     expect(h.map((e) => e.dmg)).toEqual([60, 60, 80]);
-    expect([h[1]!.tick - h[0]!.tick, h[2]!.tick - h[0]!.tick]).toEqual([10, 22]);
+    expect([h[1]!.tick - h[0]!.tick, h[2]!.tick - h[0]!.tick]).toEqual([9, 21]);
+    const kp = mk(1, 'kiemKhach', 'thietThuong', 1.2);
+    // first hit tick 30, window 15 -> kẹp counts from cast tick 15 (tick 14 is a whiff)
+    run(kp, 15, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'kiemPhap' }] : t === 12 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));
+    expect(kp.fighters[0].kepBank).toBeNull();
+    const kq = mk(1, 'kiemKhach', 'thietThuong', 1.2);
+    run(kq, 20, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'kiemPhap' }] : t === 17 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));
+    expect(kq.fighters[0].kepBank?.count).toBe(1);
     const w2 = mk(1, 'kiemKhach');
     expect(hits(run(w2, 200, skill('phongLoi'))).length).toBe(0);
   });
-  it('Cung thủ F1: arrows land 100/100/150, range 8, kẹp window 18..29', () => {
+  it('Cung thủ F1: arrows land 100/100/150, range 11 (normal too), kẹp window 18..29', () => {
     const w = mk(1, 'cungThu', 'thietThuong', 8);
     const h = hits(run(w, 140, skill('lienTien')));
     expect(h.map((e) => e.dmg)).toEqual([100, 100, 150]);
     expect([h[1]!.tick - h[0]!.tick, h[2]!.tick - h[0]!.tick]).toEqual([12, 24]);
+    const far = mk(1, 'cungThu', 'thietThuong', 11);
+    expect(hits(run(far, 140, skill('lienTien'))).length).toBe(3);
+    expect(far.fighters[0].x).toBe(0);
+    const nr = mk(1, 'cungThu', 'thietThuong', 11);
+    expect(hits(run(nr, 60, skill('normal'))).length).toBe(1);
+    expect(nr.fighters[0].x).toBe(0);
     // kẹp: move at cast tick 20 -> no damage, bank 1
     const w2 = mk(1, 'cungThu', 'thietThuong', 8);
     const ev = run(w2, 60, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'lienTien' }] : t === 21 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));
     expect(hits(ev).length).toBe(0);
     expect(w2.fighters[0].kepBank?.count).toBe(1);
   });
-  it('Ninja F1: variants A (150) / B (75+75) both occur; cannot kẹp', () => {
+  it('Ninja F1 (0.5s, 180 total): 4 variants (1 x 180 / 2 x 90) all occur; cannot kẹp', () => {
     let a = 0;
     let b = 0;
-    for (let s = 1; s <= 40; s += 1) {
+    const seen = new Set<number>();
+    for (let s = 1; s <= 80; s += 1) {
       const w = mk(s, 'ninja');
-      const h = hits(run(w, 80, skill('nhatKich')));
+      const ev = run(w, 80, skill('nhatKich'));
+      const h = hits(ev);
+      expect(h.reduce((x, e) => x + e.dmg, 0)).toBe(180);
+      expect(h[h.length - 1]!.tick).toBeLessThan(30);
       if (h.length === 1) {
-        expect(h[0]!.dmg).toBe(150);
+        expect(h[0]!.dmg).toBe(180);
         a += 1;
       } else {
-        expect(h.map((e) => e.dmg)).toEqual([75, 75]);
-        expect(h[1]!.tick - h[0]!.tick).toBe(10);
+        expect(h.map((e) => e.dmg)).toEqual([90, 90]);
+        expect(h[1]!.tick - h[0]!.tick).toBe(7);
         b += 1;
       }
+      seen.add(w.fighters[0].cast?.variant ?? -1);
     }
-    expect(a).toBeGreaterThan(5);
-    expect(b).toBeGreaterThan(5);
+    expect(a).toBeGreaterThan(15);
+    expect(b).toBeGreaterThan(15);
+    // cast lasts exactly 30 ticks
+    const dur = mk(2, 'ninja');
+    let castTicks = 0;
+    for (let t = 0; t < 60; t += 1) {
+      step(dur, t === 0 ? [{ actor: 0, type: 'skill', skillId: 'nhatKich' }] : []);
+      if (dur.fighters[0].cast !== null) castTicks += 1;
+    }
+    expect(castTicks).toBeGreaterThanOrEqual(29);
+    expect(castTicks).toBeLessThanOrEqual(30);
     const w = mk(3, 'ninja');
     const ev = run(w, 40, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'nhatKich' }] : t === 8 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));
     expect(ev.some((e) => e.type === 'kep')).toBe(false);
@@ -89,7 +116,11 @@ describe('9k characters: procs & passives', () => {
     setForcedProcs(['xaTien']);
     expect(hits(run(mk(1, 'cungThu', 'thietThuong', 6), 140, skill('lienTien'))).reduce((a, e) => a + e.dmg, 0)).toBe(350 + 123);
     setForcedProcs(['ninjaBaoKich']);
-    expect(hits(run(mk(1, 'ninja'), 80, skill('nhatKich'))).reduce((a, e) => a + e.dmg, 0)).toBe(450);
+    expect(hits(run(mk(1, 'ninja'), 80, skill('nhatKich'))).reduce((a, e) => a + e.dmg, 0)).toBe(540);
+    setForcedProcs(['noKich']);
+    expect(hits(run(mk(1, 'ninja'), 80, skill('nhatKich'))).reduce((a, e) => a + e.dmg, 0)).toBe(540);
+    setForcedProcs(['noKich', 'ninjaBaoKich']);
+    expect(hits(run(mk(1, 'ninja'), 80, skill('nhatKich'))).reduce((a, e) => a + e.dmg, 0)).toBe(900);
     setForcedProcs(['noChuong']);
     expect(hits(run(mk(1, 'quyenSu'), 160, skill('chuong'))).reduce((a, e) => a + e.dmg, 0)).toBe(500);
     expect(hits(run(mk(1, 'quyenSu'), 160, skill('quyenLien'))).reduce((a, e) => a + e.dmg, 0)).toBe(300);
@@ -103,9 +134,10 @@ describe('9k characters: procs & passives', () => {
       return n / 8000;
     };
     expect(rate('kiemKhach', 'kiemPhap', 'baoKiem')).toBeCloseTo(0.2, 1);
-    expect(rate('cungThu', 'lienTien', 'xaTien')).toBeCloseTo(0.5, 1);
-    expect(rate('cungThu', 'lienTien', 'baoTien')).toBeCloseTo(0.25, 1);
-    expect(rate('cungThu', 'lienTien', 'hoaTien')).toBeCloseTo(0.35, 1);
+    expect(rate('cungThu', 'lienTien', 'xaTien')).toBeCloseTo(0.3, 1);
+    expect(rate('cungThu', 'lienTien', 'baoTien')).toBeCloseTo(0.6, 1);
+    expect(rate('cungThu', 'lienTien', 'hoaTien')).toBeCloseTo(0.45, 1);
+    expect(rate('ninja', 'nhatKich', 'noKich')).toBeCloseTo(0.3, 1);
     expect(rate('ninja', 'nhatKich', 'ninjaBaoKich')).toBeCloseTo(0.25, 1);
     expect(rate('quyenSu', 'chuong', 'noChuong')).toBeCloseTo(0.35, 1);
     expect(rate('quyenSu', 'luot', 'khoaChan')).toBeCloseTo(0.15, 1);
@@ -250,9 +282,9 @@ describe('9k characters: status skills', () => {
     expect(w.fighters[0].cooldowns.baoDoc ?? 0).toBeGreaterThanOrEqual(0);
   });
 
-  it('Quyền sư dash: range 4, stops in front, 1s cooldown; root 15% blocks movement for 1s', () => {
+  it('Quyền sư dash: range 7, stops in front, 1s cooldown; root 15% blocks movement for 1s', () => {
     setForcedProcs(['khoaChan']);
-    const w = mk(1, 'quyenSu', 'thietThuong', 3.9);
+    const w = mk(1, 'quyenSu', 'thietThuong', 6.9);
     const ev = run(w, 3, skill('luot'));
     expect(ev.some((e) => e.type === 'dash')).toBe(true);
     expect(Math.abs(w.fighters[1].x - w.fighters[0].x)).toBeCloseTo(1.2, 2);
@@ -318,5 +350,109 @@ describe('9k characters: sync', () => {
     const roster = w.fighters.map((x) => ({ id: x.id, teamId: x.teamId, name: x.name, isBot: false, characterId: x.characterId }));
     const back = decompressSnapshot(JSON.parse(JSON.stringify(compressSnapshot(snap))), w.config, roster);
     expect(hashWorld(restoreWorld(back))).toBe(hashWorld(w));
+  });
+});
+
+describe('9p: multi-proc, Bạo Độc bonus, ninja normal/dash, combo event', () => {
+  afterAll(() => setForcedProcs([]));
+
+  it('Cung thủ: independent proc rolls can fire 2-3 in the same cast (all proc events share the commit tick)', () => {
+    setForcedProcs(null);
+    let multi = 0;
+    let triple = 0;
+    for (let s = 1; s <= 300; s += 1) {
+      const w = mk(s * 7, 'cungThu', 'thietThuong', 6);
+      const ev = run(w, 40, skill('lienTien'));
+      const procs = ev.filter((e): e is Extract<SimEvent, { type: 'proc' }> => e.type === 'proc');
+      if (procs.length >= 2) {
+        multi += 1;
+        expect(new Set(procs.map((p) => p.tick)).size).toBe(1);
+        expect(new Set(procs.map((p) => p.procId)).size).toBe(procs.length);
+      }
+      if (procs.length === 3) triple += 1;
+    }
+    expect(multi).toBeGreaterThan(100);
+    expect(triple).toBeGreaterThan(10);
+    setForcedProcs(['xaTien', 'baoTien', 'hoaTien']);
+    const w = mk(1, 'cungThu', 'thietThuong', 6);
+    expect(run(w, 40, skill('lienTien')).filter((e) => e.type === 'proc').length).toBe(3);
+  });
+
+  it('Bạo Độc: +100 base per cast on a poisoned target (any attacker), split over hits, multiplied by kẹp', () => {
+    setForcedProcs([]);
+    const w = mk(1, 'thietThuong', 'kiemKhach');
+    const clean = hits(run(mk(1, 'quyenSu', 'cungThu'), 160, skill('quyenLien'))).reduce((a, e) => a + e.dmg, 0);
+    expect(clean).toBe(150);
+    const p = mk(1, 'quyenSu', 'cungThu');
+    p.fighters[1].poisonTicks = 300;
+    const h = hits(run(p, 160, skill('quyenLien')));
+    expect(h.reduce((a, e) => a + e.dmg, 0)).toBe(250);
+    expect(h.map((e) => e.dmg)).toEqual([125, 125]);
+    // normal attack too
+    const n = mk(1, 'thietThuong', 'cungThu');
+    n.fighters[1].poisonTicks = 300;
+    expect(hits(run(n, 80, skill('normal'))).reduce((a, e) => a + e.dmg, 0)).toBe(150);
+    // base: multiplied by the kẹp bank (x3)
+    const k = mk(1, 'kiemKhach', 'cungThu');
+    k.fighters[1].poisonTicks = 300;
+    k.fighters[0].kepBank = { targetId: 1, count: 2, lastKepTick: 0 };
+    expect(hits(run(k, 120, skill('kiemPhap'))).reduce((a, e) => a + e.dmg, 0)).toBe((200 + 100) * 3);
+    // not poisoned: no bonus; real Bạo Độc cast enables it
+    const real = mk(1, 'ninja', 'cungThu');
+    run(real, 40, skill('baoDoc'));
+    expect(real.fighters[1].poisonTicks).toBeGreaterThan(0);
+    void w;
+  });
+
+  it('Ninja normal attack lasts 0.5s (30 ticks), others keep 1.0s', () => {
+    const w = mk(1, 'ninja', 'thietThuong', 1.2);
+    const ev = run(w, 40, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'normal' }] : []));
+    const h = hits(ev);
+    expect(h.length).toBe(1);
+    expect(h[0]!.tick).toBeLessThanOrEqual(13);
+    expect(w.fighters[0].cast).toBeNull();
+    const t2 = mk(1, 'thietThuong', 'ninja', 1.2);
+    run(t2, 40, skill('normal'));
+    expect(t2.fighters[0].cast).not.toBeNull();
+  });
+
+  it('Ninja F3 Lướt: dash up to 7m, no damage, 8s cooldown, no root proc', () => {
+    setForcedProcs([]);
+    const w = mk(1, 'ninja', 'thietThuong', 6.9);
+    const ev = run(w, 8, skill('luotNinja'));
+    expect(ev.some((e) => e.type === 'dash')).toBe(true);
+    expect(hits(ev).length).toBe(0);
+    expect(Math.abs(w.fighters[1].x - w.fighters[0].x)).toBeCloseTo(1.2, 2);
+    expect(w.fighters[0].cooldowns.luotNinja).toBeGreaterThan(470);
+    expect(w.fighters[1].rootTicks).toBe(0);
+    expect(getCharacter('ninja').skills[2]).toBe('luotNinja');
+  });
+
+  it('Quyền sư F2 stack increments per cast, emits a combo event, and Chưởng consumes it', () => {
+    setForcedProcs([]);
+    const w = mk(1, 'quyenSu', 'thietThuong', 1.2);
+    w.fighters[1].hp = 100000;
+    w.fighters[1].maxHp = 100000;
+    const counts: number[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      const ev = run(w, 80, skill('quyenLien'));
+      counts.push(...ev.filter((e): e is Extract<SimEvent, { type: 'combo' }> => e.type === 'combo').map((e) => e.count));
+      expect(w.fighters[0].cast).toBeNull();
+    }
+    expect(counts).toEqual([1, 2, 3]);
+    // measured F2 length: the cast occupies exactly 1.3s of sim time
+    const m = mk(1, 'quyenSu', 'thietThuong', 1.2);
+    m.fighters[1].hp = 100000;
+    m.fighters[1].maxHp = 100000;
+    let castTicks = 0;
+    for (let t = 0; t < 120; t += 1) {
+      step(m, t === 0 ? [{ actor: 0, type: 'skill', skillId: 'quyenLien' }] : []);
+      if (m.fighters[0].cast !== null) castTicks += 1;
+    }
+    expect(castTicks).toBeGreaterThanOrEqual(77);
+    expect(castTicks).toBeLessThanOrEqual(78);
+    const d = hits(run(w, 160, skill('chuong'))).reduce((a, e) => a + e.dmg, 0);
+    expect(d).toBe(250 + 300);
+    expect(w.fighters[0].combo).toBe(0);
   });
 });

@@ -154,7 +154,7 @@ export interface OnlineLobbyScreenOptions {
   readonly uiAudio: UiAudioController;
   readonly nick: string;
   readonly serverUrl: string;
-  readonly onCreate: (name: string, password: string, size: number, rounds: number) => void;
+  readonly onCreate: (name: string, password: string, rounds: number) => void;
   readonly onJoin: (roomId: string, password: string) => void;
   readonly onRefresh: () => void;
   readonly onBack: () => void;
@@ -211,8 +211,8 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
         lock.appendChild(svg);
       }
       const name = el('span', styles.onlineRoomName, r.name);
-      const size = el('span', styles.onlineRoomMeta, t('select.teamSizeValue', { n: r.size }));
-      const humans = el('span', styles.onlineRoomMeta, t('online.humans', { h: r.humans, s: r.slots }));
+      const size = el('span', styles.onlineRoomMeta, t('online.teamsValue', { a: r.fighters[0], b: r.fighters[1] }));
+      const humans = el('span', styles.onlineRoomMeta, t('online.humansOnly', { h: r.humans }));
       const status = el(
         'span',
         r.stage === 'waiting' ? styles.onlineStatusWaiting : styles.onlineStatusPlaying,
@@ -224,7 +224,7 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
         `room-join-${r.id}`,
         () => joinRoom(r)
       );
-      join.disabled = r.stage !== 'waiting' || r.humans >= r.slots;
+      join.disabled = r.stage !== 'waiting' || r.fighters[0] + r.fighters[1] >= r.slots;
       row.append(lock, name, size, humans, status, join);
       return row;
     });
@@ -297,28 +297,13 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
       stopKeys(createPw);
       pwField.append(el('span', styles.onlineFieldLabel, t('online.password')), createPw);
 
-      let curSize = 2;
       let curRounds = 3;
-      const sizeRow = el('div', styles.teamSizeRow);
-      sizeRow.appendChild(el('span', styles.teamSizeLabel, `${t('online.size')}:`));
-      const sizeBtns = new Map<number, HTMLButtonElement>();
       const roundBtns = new Map<number, HTMLButtonElement>();
       const paintChoices = (): void => {
-        for (const [n, b] of sizeBtns) {
-          b.className = cls(styles.teamSizeBtn, n === curSize ? styles.teamSizeBtnActive : undefined);
-        }
         for (const [n, b] of roundBtns) {
           b.className = cls(styles.teamSizeBtn, n === curRounds ? styles.teamSizeBtnActive : undefined);
         }
       };
-      for (const n of [1, 2, 3, 4, 5]) {
-        const b = staticKit.button(t('select.teamSizeValue', { n }), styles.teamSizeBtn ?? '', `create-size-${n}`, () => {
-          curSize = n;
-          paintChoices();
-        });
-        sizeBtns.set(n, b);
-        sizeRow.appendChild(b);
-      }
       const roundRow = el('div', styles.teamSizeRow);
       roundRow.appendChild(el('span', styles.teamSizeLabel, `${t('online.rounds')}:`));
       for (const n of [1, 3, 5]) {
@@ -336,10 +321,10 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
           form.style.display = 'none';
         }),
         staticKit.button(t('online.createSubmit'), cls(styles.btnPrimary, styles.onlineBtnSmall), 'create-submit', () =>
-          opts.onCreate(nameInput.value, createPw.value, curSize, curRounds)
+          opts.onCreate(nameInput.value, createPw.value, curRounds)
         )
       );
-      form.append(nameField, pwField, sizeRow, roundRow, formBtns);
+      form.append(nameField, pwField, roundRow, formBtns);
 
       const createBtn = staticKit.button(t('online.createRoom'), styles.btnPrimary ?? '', 'btn-create-room', () => {
         form.style.display = form.style.display === 'none' ? 'flex' : 'none';
@@ -381,7 +366,7 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
 
 export interface OnlineRoomScreenOptions {
   readonly uiAudio: UiAudioController;
-  readonly onMove: (slot: number) => void;
+  readonly onSwitchTeam: (team: 0 | 1) => void;
   readonly onReady: (ready: boolean) => void;
   readonly onAddBot: (slot: number, diff: LobbyBotDifficulty) => void;
   readonly onRemoveBot: (slot: number) => void;
@@ -446,7 +431,21 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       else badges.appendChild(badge(t('online.waitingBadge')));
       top.appendChild(badges);
       row.appendChild(top);
-      if (s.slot === room.mySlot) row.appendChild(charPicker(s));
+      if (s.slot === room.mySlot) {
+        row.appendChild(charPicker(s));
+        const other: 0 | 1 = s.team === 0 ? 1 : 0;
+        const otherFull = room.slots.filter((x) => x.team === other && x.kind !== 'empty').length >= room.size;
+        const sw = dynKit.button(
+          t(other === 0 ? 'online.joinBlue' : 'online.joinRed'),
+          styles.lobbyDiffBtn ?? '',
+          `btn-join-team-${other}`,
+          () => opts.onSwitchTeam(other)
+        );
+        sw.disabled = otherFull || room.stage !== 'waiting';
+        const swRow = el('div', styles.onlineSlotActions);
+        swRow.appendChild(sw);
+        row.appendChild(swRow);
+      }
       if (room.isHost && s.slot !== room.mySlot) {
         const actions = el('div', styles.onlineSlotActions);
         actions.appendChild(
@@ -486,7 +485,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
           );
         }
         diffRow.appendChild(
-          dynKit.button(t('online.removeBot'), styles.lobbyDiffBtn ?? '', `slot-${s.slot}-remove`, () =>
+          dynKit.button('×', styles.lobbyDiffBtn ?? '', `slot-${s.slot}-remove`, () =>
             opts.onRemoveBot(s.slot)
           )
         );
@@ -495,28 +494,6 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       return row;
     }
 
-    // empty
-    row.classList.add(styles.onlineSlotEmpty ?? '');
-    top.appendChild(el('div', styles.lobbySlotName, t('online.emptySlot')));
-    row.appendChild(top);
-    const onRowClick = (): void => {
-      opts.uiAudio.playClick();
-      opts.onMove(s.slot);
-    };
-    row.addEventListener('click', onRowClick);
-    row.dataset.team = teamKey;
-    if (room.isHost) {
-      const adds = el('div', styles.lobbyDiffRow);
-      adds.appendChild(el('span', styles.onlineSlotActions, t('online.addBot')));
-      for (const [dVal, dKey] of DIFF_CHOICES) {
-        adds.appendChild(
-          dynKit.button(t(dKey), styles.lobbyDiffBtn ?? '', `slot-${s.slot}-add-${dVal}`, () =>
-            opts.onAddBot(s.slot, dVal)
-          )
-        );
-      }
-      row.appendChild(adds);
-    }
     return row;
   };
 
@@ -526,18 +503,27 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
     dynKit.dispose();
     if (titleEl) titleEl.textContent = t('online.roomTitle', { name: room.name });
     if (metaEl) {
-      metaEl.textContent = `${t('online.roomMeta', { size: room.size, rounds: room.rounds })} · ${room.id}`;
+      metaEl.textContent = `${t('online.roomMeta', { rounds: room.rounds })} · ${room.id}`;
     }
 
     const mk = (team: 0 | 1, col: HTMLDivElement): void => {
-      const slots = room.slots.filter((s) => s.team === team);
-      const filled = slots.filter((s) => s.kind !== 'empty').length;
+      const slots = room.slots.filter((s) => s.team === team && s.kind !== 'empty');
+      const filled = slots.length;
       const hdr = el(
         'div',
         cls(styles.lobbyColHeader, team === 0 ? styles.lobbyColHeaderBlue : styles.lobbyColHeaderRed),
         `${t(team === 0 ? 'lobby.teamBlue' : 'lobby.teamRed')} (${filled}/${room.size})`
       );
-      col.replaceChildren(hdr, ...slots.map((s) => slotRow(room, s)));
+      const nodes: HTMLElement[] = [hdr, ...slots.map((s) => slotRow(room, s))];
+      const freeSlot = room.slots.find((s) => s.team === team && s.kind === 'empty');
+      if (room.isHost && freeSlot && filled < room.size) {
+        const plus = dynKit.button('+', cls(styles.lobbyDiffBtn, styles.lobbyAddBotBtn), `team-${team}-add-bot`, () =>
+          opts.onAddBot(freeSlot.slot, 'normal')
+        );
+        plus.title = t('online.addBot');
+        nodes.push(plus);
+      }
+      col.replaceChildren(...nodes);
     };
     mk(0, blueCol);
     mk(1, redCol);

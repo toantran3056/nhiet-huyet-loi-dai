@@ -1,4 +1,5 @@
-import type { SkillDef, SkillHitDef } from './types';
+import { getCharacter } from './characters';
+import type { SimConfig, SkillDef, SkillHitDef } from './types';
 
 export const NORMAL_SKILL: SkillDef = {
   id: 'normal',
@@ -33,24 +34,30 @@ const T = (sec: number): number => Math.round(sec * 60);
 
 /** Kiếm khách F1. */
 export const KIEM_PHAP_SKILL: SkillDef = {
-  id: 'kiemPhap', duration: T(1.8), commitTick: T(0.37), range: 2.5, mpCost: 0, cooldown: 0, canKep: true,
-  hits: [{ tick: T(0.37), damage: 60 }, { tick: T(0.53), damage: 60 }, { tick: T(0.73), damage: 80 }],
+  id: 'kiemPhap', duration: T(1.8), commitTick: T(0.5), range: 2.5, mpCost: 0, cooldown: 0, canKep: true,
+  kepWindowTicks: 15,
+  hits: [{ tick: T(0.5), damage: 60 }, { tick: T(0.65), damage: 60 }, { tick: T(0.85), damage: 80 }],
 };
 
 /** Cung thủ F1: homing arrows released at 0.50/0.70/0.90s, landing 0.1s later. Commit = first release. */
 export const LIEN_TIEN_SKILL: SkillDef = {
-  id: 'lienTien', duration: T(2.0), commitTick: T(0.5), range: 8, mpCost: 0, cooldown: 0, canKep: true,
+  id: 'lienTien', duration: T(2.0), commitTick: T(0.5), range: 11, mpCost: 0, cooldown: 0, canKep: true,
   visual: 'arrow',
   hits: [{ tick: T(0.6), damage: 100 }, { tick: T(0.8), damage: 100 }, { tick: T(1.0), damage: 150 }],
 };
 
-/** Ninja F1: two random variants (A one 150 hit, B two 75 hits). */
+/**
+ * Ninja F1 (0.5s, 180 base): four random variants, one per clip skill-1..4. Odd clips (skill-1, skill-3) are a single 180 hit,
+ * skill-2 and skill-4 are two 90 hits. Chosen with the sim RNG at cast start so every client shows the same clip.
+ */
 export const NHAT_KICH_SKILL: SkillDef = {
-  id: 'nhatKich', duration: T(1.0), commitTick: T(0.3), range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
-  hits: [{ tick: T(0.3), damage: 150 }],
+  id: 'nhatKich', duration: T(0.5), commitTick: 9, range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
+  hits: [{ tick: 9, damage: 180 }],
   variants: [
-    { animId: 'nhatKichA', commitTick: T(0.3), hits: [{ tick: T(0.3), damage: 150 }] },
-    { animId: 'nhatKichB', commitTick: T(0.23), hits: [{ tick: T(0.23), damage: 75 }, { tick: T(0.4), damage: 75 }] },
+    { animId: 'nhatKichA', commitTick: 9, hits: [{ tick: 9, damage: 180 }] },
+    { animId: 'nhatKichB', commitTick: 7, hits: [{ tick: 7, damage: 90 }, { tick: 14, damage: 90 }] },
+    { animId: 'nhatKichC', commitTick: 9, hits: [{ tick: 9, damage: 180 }] },
+    { animId: 'nhatKichD', commitTick: 8, hits: [{ tick: 8, damage: 90 }, { tick: 15, damage: 90 }] },
   ],
 };
 
@@ -60,16 +67,24 @@ export const BAO_DOC_SKILL: SkillDef = {
   hits: [], effect: { type: 'poison', maxHpCut: 250, durationTicks: T(10) },
 };
 
-/** Quyền sư F1 Lướt: instant dash to a target within 4m. */
+/** Quyền sư F1 Lướt: instant dash to a target within 7m. */
 export const LUOT_SKILL: SkillDef = {
-  id: 'luot', duration: 6, commitTick: 0, range: 4, fixedRange: true, mpCost: 0, cooldown: T(1), canKep: false,
+  id: 'luot', duration: 6, commitTick: 0, range: 7, fixedRange: true, mpCost: 0, cooldown: T(1), canKep: false,
   hits: [], effect: { type: 'dash', stopDistance: 1.2 },
 };
+
+/** Ninja F3 Lướt: same dash as Quyền sư, up to 7m, 8s cooldown, no damage (no root proc for the ninja). */
+export const LUOT_NINJA_SKILL: SkillDef = { ...LUOT_SKILL, id: 'luotNinja', cooldown: T(8) };
 
 /** Quyền sư F2: two hits, +1 combo. */
 export const QUYEN_LIEN_SKILL: SkillDef = {
   id: 'quyenLien', duration: T(1.3), commitTick: T(0.4), range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
   combo: 'build', hits: [{ tick: T(0.4), damage: 75 }, { tick: T(0.6), damage: 75 }],
+  // Two random punch clips (punch.fbx / punch2.fbx), same timing and damage; picked with the sim RNG.
+  variants: [
+    { animId: 'quyenLienA', commitTick: T(0.4), hits: [{ tick: T(0.4), damage: 75 }, { tick: T(0.6), damage: 75 }] },
+    { animId: 'quyenLienB', commitTick: T(0.4), hits: [{ tick: T(0.4), damage: 75 }, { tick: T(0.6), damage: 75 }] },
+  ],
 };
 
 /** Quyền sư F3 Chưởng: ranged beam, bonus by combo, consumes combo. */
@@ -93,6 +108,7 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
   nhatKich: NHAT_KICH_SKILL,
   baoDoc: BAO_DOC_SKILL,
   luot: LUOT_SKILL,
+  luotNinja: LUOT_NINJA_SKILL,
   quyenLien: QUYEN_LIEN_SKILL,
   chuong: CHUONG_SKILL,
 };
@@ -111,4 +127,24 @@ export function skillBaseTotal(skill: SkillDef, variant: number): number {
 /** Look up a skill definition by id. */
 export function getSkill(skillId: string): SkillDef | undefined {
   return Object.prototype.hasOwnProperty.call(SKILLS, skillId) ? SKILLS[skillId] : undefined;
+}
+
+/** Skill definition as seen by `fighter`: the shared normal attack is replaced by the character's own (Ninja 0.5s). */
+const normalCache = new Map<string, SkillDef>();
+export function getSkillFor(fighter: { readonly characterId?: string | null }, skillId: string): SkillDef | undefined {
+  const base = getSkill(skillId);
+  if (skillId !== 'normal' || !base) return base;
+  const ch = getCharacter(fighter.characterId);
+  if (!ch.normal) return base;
+  let sk = normalCache.get(ch.id);
+  if (!sk) {
+    sk = { ...base, duration: ch.normal.duration, commitTick: ch.normal.commitTick, hits: ch.normal.hits };
+    normalCache.set(ch.id, sk);
+  }
+  return sk;
+}
+
+/** Kẹp period (ticks before the first hit) of a skill. */
+export function kepWindowOf(skill: SkillDef, config: Pick<SimConfig, 'kepWindowTicks'>): number {
+  return skill.kepWindowTicks ?? config.kepWindowTicks;
 }

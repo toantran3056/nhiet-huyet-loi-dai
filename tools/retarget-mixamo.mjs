@@ -1026,6 +1026,17 @@ export function retargetMixamoFbxBuffer(fbxBuffer, targetRig, options = {}) {
     repairedOutliers += repairSingleFrameQuaternionOutliers(buf, times.length);
   }
 
+  // 9p: play the source backwards (e.g. ninrun.fbx is a backward run). Frame order is reversed; times stay uniform.
+  if (options.reverse) {
+    const rev = (arr, n) => {
+      const out = [];
+      for (let f = times.length - 1; f >= 0; f--) for (let k = 0; k < n; k++) out.push(arr[f * n + k]);
+      return out;
+    };
+    hipsPositions.splice(0, hipsPositions.length, ...rev(hipsPositions, 3));
+    for (const name of Object.keys(quatBuffers)) quatBuffers[name] = rev(quatBuffers[name], 4);
+  }
+
   const tracks = [new THREE.VectorKeyframeTrack('hips.position', times, hipsPositions)];
   const mappedBones = ['hips'];
   const stripArms = Boolean(options.stripArms);

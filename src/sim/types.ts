@@ -80,6 +80,8 @@ export interface SkillDef {
   readonly effect?: SkillEffect;
   /** Visual hint for the presenter: 'arrow' = homing projectiles, 'beam' = ranged beam. */
   readonly visual?: 'arrow' | 'beam';
+  /** Per-skill kẹp period length in ticks before the first hit (default: SimConfig.kepWindowTicks). */
+  readonly kepWindowTicks?: number;
   /** Quyền sư: combo handling. 'build' = +1 combo at commit; 'spend' = beam bonus by combo, then reset. */
   readonly combo?: 'build' | 'spend';
 }
@@ -153,6 +155,13 @@ export type SimEvent =
       readonly actor: number;
       readonly procId: string;
       readonly targetId: number;
+    }
+  | {
+      /** Quyền sư combo stack gained (count = new stack, 1..5). */
+      readonly type: 'combo';
+      readonly tick: number;
+      readonly actor: number;
+      readonly count: number;
     }
   | {
       readonly type: 'kep';
@@ -335,6 +344,10 @@ export interface CharacterDef {
   readonly maxHp: number;
   /** If set, overrides the range (m) of ALL this character's attacks (normal + skills). */
   readonly attackRange?: number;
+  /** Replaces the shared normal attack (duration / commit / hits) for this character only. */
+  readonly normal?: { readonly duration: number; readonly commitTick: number; readonly hits: readonly SkillHitDef[] };
+  /** Client input hint: after an F1 cast ends the local player re-casts it until any other input (Ninja). */
+  readonly autoRepeatF1?: boolean;
   /** Skill ids for slots F1..F5 (null = empty). */
   readonly skills: readonly (string | null)[];
   readonly passives: readonly string[];
