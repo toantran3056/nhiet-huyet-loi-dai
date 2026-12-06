@@ -2,7 +2,8 @@ import { formatOpponentDisplayName, t } from '../i18n';
 import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../game/flow';
 import type { CharacterVariant } from '../render/character';
 import { SIM_TICK_RATE } from '../sim/config';
-import { PHONG_LOI_SKILL } from '../sim/skills';
+import { getCharacter } from '../sim/characters';
+import { getSkill } from '../sim/skills';
 import type { FighterState, World } from '../sim/types';
 import styles from './styles/ui.module.css';
 import {
@@ -196,6 +197,16 @@ function createFighterHudCard(
  * - Bottom skill bar (F1 with SVG + circular cooldown sweep + low-MP dim; F2-F5 dimmed; 1 HP potion)
  * - Short controls hint pill fading after 10s
  */
+/** Placeholder skill icon: short text label in a ring. */
+function createSkillGlyph(label: string): HTMLSpanElement {
+  const el = document.createElement('span');
+  el.textContent = label.split(' ').map((w) => w[0] ?? '').join('').slice(0, 3);
+  el.style.cssText =
+    'display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;' +
+    'border:1.2px solid #c9a24b;background:rgba(201,162,75,0.18);color:#f3dfa6;font-weight:700;font-size:12px;';
+  return el;
+}
+
 export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let root: HTMLDivElement | null = null;
   let p1Hud: FighterHudEls | null = null;
@@ -206,9 +217,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let p1GemEls: HTMLDivElement[] = [];
   let p2GemEls: HTMLDivElement[] = [];
 
-  let f1Slot: HTMLDivElement | null = null;
-  let f1Sweep: HTMLDivElement | null = null;
-  let f1CdText: HTMLSpanElement | null = null;
+  const skillSlotEls: HTMLDivElement[] = [];
+  const skillSweeps: HTMLDivElement[] = [];
+  const skillCdTexts: HTMLSpanElement[] = [];
+  const skillKeyTags: HTMLSpanElement[] = [];
+  /** Skill id currently drawn in each F-slot (undefined = not drawn yet, null = empty). */
+  const skillShown: (string | null | undefined)[] = [];
 
   let potSlot: HTMLDivElement | null = null;
   let potCountEl: HTMLSpanElement | null = null;
@@ -520,33 +534,32 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       setClass(skillBar, styles.skillBar ?? '');
       setData(skillBar, 'testid', 'hud-skill-bar');
 
-      // F1 Skill Slot
-      f1Slot = document.createElement('div');
-      setClass(f1Slot, styles.skillSlot ?? '');
-      setData(f1Slot, 'testid', 'skill-slot-f1');
-      f1Slot.title = t('hud.skillF1Title');
-      const f1Key = document.createElement('span');
-      setClass(f1Key, styles.slotKeyTag ?? '');
-      setText(f1Key, 'F1');
-      f1Sweep = document.createElement('div');
-      setClass(f1Sweep, styles.cooldownSweep ?? '');
-      setData(f1Sweep, 'testid', 'skill-f1-cooldown');
-      f1CdText = document.createElement('span');
-      setClass(f1CdText, styles.cooldownText ?? '');
-      f1Sweep.appendChild(f1CdText);
-      f1Slot.append(createPhongLoiSkillSvg(), f1Key, f1Sweep);
-      skillBar.appendChild(f1Slot);
-
-      // F2 - F5 Empty Locked Slots
-      for (const fnKey of ['F2', 'F3', 'F4', 'F5'] as const) {
-        const emptySlot = document.createElement('div');
-        setClass(emptySlot, `${styles.skillSlot ?? ''} ${styles.skillSlotEmpty ?? ''}`);
-        setData(emptySlot, 'testid', `skill-slot-${fnKey.toLowerCase()}`);
-        const kTag = document.createElement('span');
-        setClass(kTag, styles.slotKeyTag ?? '');
-        setText(kTag, fnKey);
-        emptySlot.append(createLockSvg(), kTag);
-        skillBar.appendChild(emptySlot);
+      // F1 - F5 skill slots: contents follow the local character's skills (filled in `update`).
+      skillSlotEls.length = 0;
+      skillSweeps.length = 0;
+      skillCdTexts.length = 0;
+      skillKeyTags.length = 0;
+      skillShown.length = 0;
+      for (let i = 0; i < 5; i += 1) {
+        const slot = document.createElement('div');
+        setClass(slot, `${styles.skillSlot ?? ''} ${styles.skillSlotEmpty ?? ''}`);
+        setData(slot, 'testid', `skill-slot-f${i + 1}`);
+        const key = document.createElement('span');
+        setClass(key, styles.slotKeyTag ?? '');
+        setText(key, `F${i + 1}`);
+        const sweep = document.createElement('div');
+        setClass(sweep, styles.cooldownSweep ?? '');
+        setData(sweep, 'testid', `skill-f${i + 1}-cooldown`);
+        const cdText = document.createElement('span');
+        setClass(cdText, styles.cooldownText ?? '');
+        sweep.appendChild(cdText);
+        slot.append(createLockSvg(), key);
+        skillBar.appendChild(slot);
+        skillSlotEls.push(slot);
+        skillSweeps.push(sweep);
+        skillCdTexts.push(cdText);
+        skillKeyTags.push(key);
+        skillShown.push(undefined);
       }
 
       const divider = document.createElement('div');
@@ -662,15 +675,38 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         setData(p2GemEls[i]!, 'lit', lit ? 'true' : 'false');
       }
 
-      // F1 Skill cooldown + low MP state
-      const f1Cd = p0.cooldowns[PHONG_LOI_SKILL.id] ?? 0;
-      const noMp = p0.mp < PHONG_LOI_SKILL.mpCost;
-      if (f1Slot) {
-        setClass(f1Slot, `${styles.skillSlot ?? ''} ${noMp ? (styles.skillSlotNoMp ?? '') : ''}`);
-        setData(f1Slot, 'noMp', noMp ? 'true' : 'false');
-        setData(f1Slot, 'cooldownTicks', String(f1Cd));
+      // F1-F5 skills of the local character: icon, cooldown, low MP
+      const charSkills = getCharacter(p0.characterId).skills;
+      for (let i = 0; i < skillSlotEls.length; i += 1) {
+        const slot = skillSlotEls[i]!;
+        const skillId = charSkills[i] ?? null;
+        const def = skillId ? getSkill(skillId) : undefined;
+        if (skillShown[i] !== skillId) {
+          skillShown[i] = skillId;
+          slot.replaceChildren();
+          if (def && skillId) {
+            slot.title = t(`skill.${skillId}`);
+            slot.append(
+              skillId === 'phongLoi' ? createPhongLoiSkillSvg() : createSkillGlyph(t(`skill.${skillId}`)),
+              skillKeyTags[i]!,
+              skillSweeps[i]!
+            );
+          } else {
+            slot.title = '';
+            slot.append(createLockSvg(), skillKeyTags[i]!);
+          }
+        }
+        if (def) {
+          const cd = p0.cooldowns[def.id] ?? 0;
+          const noMp = p0.mp < def.mpCost;
+          setClass(slot, `${styles.skillSlot ?? ''} ${noMp ? (styles.skillSlotNoMp ?? '') : ''}`);
+          setData(slot, 'noMp', noMp ? 'true' : 'false');
+          setData(slot, 'cooldownTicks', String(cd));
+          updateCooldownOverlay(skillSweeps[i]!, skillCdTexts[i]!, cd, def.cooldown);
+        } else {
+          setClass(slot, `${styles.skillSlot ?? ''} ${styles.skillSlotEmpty ?? ''}`);
+        }
       }
-      updateCooldownOverlay(f1Sweep, f1CdText, f1Cd, PHONG_LOI_SKILL.cooldown);
 
       // Potion slot 1 count + cooldown
       if (potCountEl) {
@@ -700,9 +736,11 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       p2GemsWrap = null;
       p1GemEls = [];
       p2GemEls = [];
-      f1Slot = null;
-      f1Sweep = null;
-      f1CdText = null;
+      skillSlotEls.length = 0;
+      skillSweeps.length = 0;
+      skillCdTexts.length = 0;
+      skillKeyTags.length = 0;
+      skillShown.length = 0;
       potSlot = null;
       potCountEl = null;
       potSweep = null;

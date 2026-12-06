@@ -67,6 +67,12 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.actor + 1} queued ${ev.skillId}`;
     case 'noMp':
       return `[t:${ev.tick}] P${ev.actor + 1} noMp ${ev.skillId}`;
+    case 'kepDodge':
+      return `[t:${ev.tick}] P${ev.actor + 1} NÉ kẹp ${ev.skillId}`;
+    case 'status':
+      return `[t:${ev.tick}] P${ev.targetId + 1} ${ev.status}`;
+    case 'dash':
+      return `[t:${ev.tick}] P${ev.actor + 1} dash -> P${ev.targetId + 1}`;
   }
 }
 

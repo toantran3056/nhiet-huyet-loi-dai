@@ -52,3 +52,14 @@ describe('visual action clock', () => {
     expect(c.update(4, 'a', 9, DT, true)).toBe(0);
   });
 });
+
+import { deadFadeAlpha } from '../presenter';
+describe('dead fighter fade', () => {
+  it('visible until 3s, fades over 0.4s, hidden after', () => {
+    expect(deadFadeAlpha(0)).toBe(1);
+    expect(deadFadeAlpha(3)).toBe(1);
+    expect(deadFadeAlpha(3.2)).toBeCloseTo(0.5, 5);
+    expect(deadFadeAlpha(3.4)).toBe(0);
+    expect(deadFadeAlpha(10)).toBe(0);
+  });
+});

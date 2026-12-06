@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setAutoPotionEnabled } from '../combat';
-import { CHARACTERS, getCharacter } from '../characters';
+import { getCharacter, listAvailableCharacters } from '../characters';
 import { rollProcs, setForcedProcs } from '../procs';
 import { createWorld, step } from '../world';
 import type { Command, SimEvent, World } from '../types';
@@ -30,7 +30,7 @@ const dmgOn = (ev: SimEvent[], id: number) =>
 
 describe('characters', () => {
   it('registry: only Thiết Thương, available, 1000 hp, carried by fighters', () => {
-    expect(Object.keys(CHARACTERS)).toEqual(['thietThuong']);
+    expect(listAvailableCharacters().map((c) => c.id)).toEqual(['thietThuong']);
     expect(getCharacter('thietThuong').available).toBe(true);
     const w = mk(1);
     expect(w.fighters[0].characterId).toBe('thietThuong');

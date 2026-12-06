@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import type { NametagHitRect } from '../render/vfx/combatOverlay';
 import type { Command, FighterState, World } from '../sim/types';
+import { getCharacter } from '../sim/characters';
 import type { FighterPickBounds } from './presenter';
 
 export interface MatchInputOptions {
@@ -687,8 +688,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
           autoAttack: false,
         });
       }
-    } else if (e.key === 'F1') {
-      pendingCommands.push({ actor: playerId, type: 'skill', skillId: 'phongLoi' });
+    } else if (/^F[1-5]$/.test(e.key)) {
+      const me = getWorld().fighters.find((f) => f.id === playerId);
+      const skillId = me ? getCharacter(me.characterId).skills[Number(e.key.slice(1)) - 1] : null;
+      if (skillId) pendingCommands.push({ actor: playerId, type: 'skill', skillId });
     } else if (e.key === '1' || e.code === 'Digit1' || e.code === 'Numpad1') {
       pendingCommands.push({ actor: playerId, type: 'potion', kind: 'hp' });
     }

@@ -8,6 +8,8 @@ import type {
 } from '../game/flow';
 import { getOpponentVariant } from '../game/flow';
 import { t } from '../i18n';
+import { DEFAULT_CHARACTER_ID, isCharacterSelectable } from '../sim/characters';
+import { createCharacterPicker } from './CharacterPicker';
 import type { CharacterVariant } from '../render/character';
 import styles from './styles/ui.module.css';
 import {
@@ -105,51 +107,16 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       rosterTitle.className = styles.sectionTitle ?? '';
       rosterTitle.textContent = t('select.rosterTitle');
 
-      const rosterGrid = document.createElement('div');
-      rosterGrid.className = styles.rosterGrid ?? '';
-
-      const thuongCard = document.createElement('button');
-      thuongCard.type = 'button';
-      thuongCard.className = `${styles.rosterCard ?? ''} ${styles.rosterCardActive ?? ''}`;
-      thuongCard.dataset.testid = 'char-card-thuong';
-      const avatar = document.createElement('div');
-      avatar.className = styles.rosterAvatar ?? '';
-      avatar.appendChild(createSpearMiniSvg());
-      const tName = document.createElement('div');
-      tName.className = styles.rosterName ?? '';
-      tName.textContent = t('char.thuong.name');
-      const tSub = document.createElement('div');
-      tSub.className = styles.rosterSub ?? '';
-      tSub.textContent = t('char.thuong.weapon');
-      thuongCard.append(avatar, tName, tSub);
-      const onThuongClick = () => opts.uiAudio.playClick();
-      thuongCard.addEventListener('click', onThuongClick);
-      cleanups.push(
-        bindUiHoverAudio(thuongCard, opts.uiAudio),
-        () => thuongCard.removeEventListener('click', onThuongClick)
-      );
-      rosterGrid.appendChild(thuongCard);
-
-      const lockedKeys = ['select.lockedSlot1', 'select.lockedSlot2', 'select.lockedSlot3'] as const;
-      lockedKeys.forEach((key, idx) => {
-        const card = document.createElement('button');
-        card.type = 'button';
-        card.disabled = true;
-        card.setAttribute('aria-disabled', 'true');
-        card.className = `${styles.rosterCard ?? ''} ${styles.rosterCardLocked ?? ''}`;
-        card.dataset.testid = `char-card-locked-${idx + 1}`;
-        const av = document.createElement('div');
-        av.className = `${styles.rosterAvatar ?? ''} ${styles.rosterAvatarLocked ?? ''}`;
-        av.appendChild(createLockSvg());
-        const nm = document.createElement('div');
-        nm.className = styles.rosterName ?? '';
-        nm.textContent = t(key);
-        const sb = document.createElement('div');
-        sb.className = styles.rosterSub ?? '';
-        sb.textContent = t('select.comingSoon');
-        card.append(av, nm, sb);
-        rosterGrid.appendChild(card);
+      const picker = createCharacterPicker({
+        selectedId: currentConfig.playerCharacter ?? DEFAULT_CHARACTER_ID,
+        isSelectable: isCharacterSelectable,
+        onPick: (id) => {
+          opts.uiAudio.playClick();
+          updateCfg({ playerCharacter: id });
+        },
       });
+      const rosterGrid = picker.element;
+      rosterGrid.dataset.testid = 'char-picker';
 
       leftPanel.append(rosterTitle, rosterGrid);
 

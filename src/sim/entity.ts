@@ -248,6 +248,13 @@ export function createFighter(
     autoPotionCd: 0,
     hitReactTicks: 0,
     stats: { kills: 0, deaths: 0, damage: 0, bestKep: 0 },
+    rootTicks: 0,
+    poisonTicks: 0,
+    storedBonus: 0,
+    storedBonusTicks: 0,
+    dodgeBuff: 0,
+    combo: 0,
+    comboTicks: 0,
   };
 }
 
@@ -262,6 +269,14 @@ export function resetFighterForRound(
   fighter.x = spawn.x;
   fighter.z = spawn.z;
   fighter.facing = spawn.facing;
+  if (fighter.poisonTicks > 0) fighter.maxHp += 250; // undo Bạo Độc cut (POISON_CUT)
+  fighter.rootTicks = 0;
+  fighter.poisonTicks = 0;
+  fighter.storedBonus = 0;
+  fighter.storedBonusTicks = 0;
+  fighter.dodgeBuff = 0;
+  fighter.combo = 0;
+  fighter.comboTicks = 0;
   fighter.hp = fighter.maxHp;
   fighter.mp = fighter.maxMp;
   fighter.state = 'idle';

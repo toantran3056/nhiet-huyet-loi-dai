@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SIM_TICK_RATE } from '../../sim/config';
 import type { CharacterModelHandle } from '../character/model';
 import { PALETTE } from '../palette';
-import { createSpearVfx } from './spears';
+import { createSpearVfx, type SpearTarget } from './spears';
 import {
   AFTERIMAGE_DURATION,
   AFTERIMAGE_POOL_SIZE,
@@ -104,8 +104,18 @@ export interface VfxSystemHandle {
     dirZ: number,
     crit: boolean
   ): void;
-  triggerSpearHover(owner: number, x: number, z: number, facingRad: number, count: number, colorHex: number): void;
-  triggerSpearDive(owner: number, x: number, y: number, z: number, all: boolean): void;
+  triggerSpearLaunch(
+    owner: number,
+    x: number,
+    z: number,
+    facingRad: number,
+    count: number,
+    colorHex: number,
+    accentHex: number,
+    landSeconds: number,
+    targets: readonly SpearTarget[],
+    converge: boolean
+  ): void;
   getActiveSpears(): number;
   triggerHitFire(x: number, y: number, z: number, dirX: number, dirZ: number): void;
   triggerWhirlwind(x: number, z: number, trackObject?: THREE.Object3D): void;
@@ -1782,11 +1792,8 @@ export function createVfxSystem(): VfxSystemHandle {
 
       spawnSnowDust(x, 0.01, z, 3, 0.55);
     },
-    triggerSpearHover(owner, x, z, facingRad, count, colorHex): void {
-      spears.hover(owner, x, z, facingRad, count, colorHex);
-    },
-    triggerSpearDive(owner, x, y, z, all): void {
-      spears.dive(owner, x, y, z, all);
+    triggerSpearLaunch(owner, x, z, facingRad, count, colorHex, accentHex, landSeconds, targets, converge): void {
+      spears.launch(owner, x, z, facingRad, count, colorHex, accentHex, landSeconds, targets, converge);
     },
     getActiveSpears(): number {
       return spears.activeCount();

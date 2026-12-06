@@ -265,7 +265,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
     expect(playedSfx).toContain('attack_voice');
 
     // 2. Kẹp window opening at tick commit - 8 (22 for phongLoi) -> kep_window SFX (<= 1 frame) + thin spearhead ring
-    world.fighters[0].cast = { skillId: 'phongLoi', targetId: 1, tick: 22, committed: false, procs: [] };
+    world.fighters[0].cast = { skillId: 'phongLoi', targetId: 1, tick: 22, committed: false, procs: [], variant: 0 };
     world.fighters[0].state = 'startup';
     presenter.onTickEvents([], world);
     expect(playedSfx).toContain('kep_window');

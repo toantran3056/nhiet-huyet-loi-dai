@@ -1,0 +1,7 @@
+/** Placeholder look of the 9k characters: they reuse the Thiết Thương model with a colour multiplier. */
+export const CHARACTER_TINTS: Readonly<Record<string, number>> = {
+  kiemKhach: 0xd8e4ff,
+  cungThu: 0x9dffb5,
+  ninja: 0x5c5c70,
+  quyenSu: 0xffb070,
+};

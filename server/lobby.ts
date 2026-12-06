@@ -1,3 +1,4 @@
+import { CHARACTERS, DEFAULT_CHARACTER_ID } from '../src/sim/characters';
 import { randomBytes } from 'node:crypto';
 import type { AiDifficulty } from '../src/game/flow';
 import { formatTeamBotDisplayName } from '../src/i18n';
@@ -7,6 +8,7 @@ import {
   LOBBY_RECONNECT_GRACE_MS,
   LOBBY_ROOM_NAME_MAX,
   MSG_C_ADD_BOT,
+  MSG_C_CHAR,
   MSG_C_CREATE,
   MSG_C_HELLO,
   MSG_C_KICK,
@@ -82,6 +84,7 @@ interface LobbySlot {
   player: Player | null;
   diff: AiDifficulty | null;
   ready: boolean;
+  char: string;
 }
 
 interface LobbyRoom {
@@ -202,6 +205,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       onSummary: onSummary(room, s),
       isHost: s.kind === 'human' && s.player !== null && s.player.pid === room.hostPid,
       diff: s.kind === 'bot' ? s.diff : null,
+      char: s.char,
     }));
     return {
       id: room.id,
@@ -267,7 +271,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         const fid = room.fighterOfSlot.get(idx);
         if (fid !== undefined) room.game?.detachClient(fid);
       }
-      room.slots[idx] = { kind: 'empty', player: null, diff: null, ready: false };
+      room.slots[idx] = { kind: 'empty', player: null, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
     }
     const oi = room.joinOrder.indexOf(p);
     if (oi >= 0) room.joinOrder.splice(oi, 1);
@@ -302,9 +306,9 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       room.fighterOfSlot.set(i, fid);
       const team = teamOfSlot(room, i);
       if (s.kind === 'bot' && s.diff) {
-        roster.push({ teamId: team, name: botName(room, i, s.diff), bot: s.diff });
+        roster.push({ teamId: team, name: botName(room, i, s.diff), bot: s.diff, characterId: s.char });
       } else if (s.player) {
-        roster.push({ teamId: team, name: s.player.nick, bot: null });
+        roster.push({ teamId: team, name: s.player.nick, bot: null, characterId: s.char });
         humanSlots.push({ player: s.player, fighterId: fid });
       }
     });
@@ -347,7 +351,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       const from = team === 0 ? 0 : room.size;
       for (let i = from; i < from + room.size; i += 1) {
         if (room.slots[i]!.kind === 'empty') {
-          room.slots[i] = { kind: 'human', player: p, diff: null, ready: false };
+          room.slots[i] = { kind: 'human', player: p, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
           return true;
         }
       }
@@ -445,9 +449,9 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     } while (rooms.has(id));
     const slots: LobbySlot[] = [];
     for (let i = 0; i < size * 2; i += 1) {
-      slots.push({ kind: 'empty', player: null, diff: null, ready: false });
+      slots.push({ kind: 'empty', player: null, diff: null, ready: false, char: DEFAULT_CHARACTER_ID });
     }
-    slots[0] = { kind: 'human', player: p, diff: null, ready: false };
+    slots[0] = { kind: 'human', player: p, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
     const room: LobbyRoom = {
       id,
       name,
@@ -495,8 +499,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (room.slots[to]!.kind !== 'empty') return sendErr(p, 'SLOT_TAKEN', 'Ô này đã có người');
     const from = room.slots.findIndex((s) => s.player === p);
     if (from < 0) return;
-    room.slots[to] = { kind: 'human', player: p, diff: null, ready: false };
-    room.slots[from] = { kind: 'empty', player: null, diff: null, ready: false };
+    room.slots[to] = { kind: 'human', player: p, diff: null, ready: false, char: room.slots[from]!.char };
+    room.slots[from] = { kind: 'empty', player: null, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
     broadcastRoom(room);
   };
 
@@ -509,6 +513,27 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     const slot = room.slots.find((s) => s.player === p);
     if (!slot) return;
     slot.ready = Boolean(Number(msg[1]));
+    broadcastRoom(room);
+  };
+
+  const onChar = (p: Player, msg: unknown[]): void => {
+    const room = mustRoom(p);
+    if (!room) return;
+    const inRoomView = room.stage === 'waiting' || (room.stage === 'playing' && p.backFromSummary);
+    if (!inRoomView) return;
+    const idx = Number(msg[1]);
+    const id = msg[2];
+    if (!Number.isInteger(idx) || idx < 0 || idx >= room.slots.length || typeof id !== 'string') return;
+    // The server never honours the dev-only unlock: only `available` characters can be picked.
+    const def = Object.prototype.hasOwnProperty.call(CHARACTERS, id) ? CHARACTERS[id] : undefined;
+    if (!def || !def.available) return sendErr(p, 'CHAR_LOCKED', 'Nhân vật chưa mở');
+    const slot = room.slots[idx]!;
+    if (slot.kind === 'human') {
+      if (slot.player !== p) return;
+    } else if (slot.kind === 'bot') {
+      if (room.hostPid !== p.pid || room.stage !== 'waiting') return;
+    } else return;
+    slot.char = id;
     broadcastRoom(room);
   };
 
@@ -531,7 +556,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (!isDiff(diff)) return;
     const slot = room.slots[idx]!;
     if (slot.kind === 'human') return sendErr(p, 'SLOT_TAKEN', 'Ô này đã có người');
-    room.slots[idx] = { kind: 'bot', player: null, diff, ready: false };
+    room.slots[idx] = { kind: 'bot', player: null, diff, ready: false, char: DEFAULT_CHARACTER_ID };
     broadcastRoom(room);
   };
 
@@ -541,7 +566,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     const idx = Number(msg[1]);
     if (!Number.isInteger(idx) || idx < 0 || idx >= room.slots.length) return;
     if (room.slots[idx]!.kind !== 'bot') return;
-    room.slots[idx] = { kind: 'empty', player: null, diff: null, ready: false };
+    room.slots[idx] = { kind: 'empty', player: null, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
     broadcastRoom(room);
   };
 
@@ -598,6 +623,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         return onSlot(p, msg);
       case MSG_C_READY:
         return onReady(p, msg);
+      case MSG_C_CHAR:
+        return onChar(p, msg);
       case MSG_C_ADD_BOT:
         return onAddBot(p, msg);
       case MSG_C_REMOVE_BOT:

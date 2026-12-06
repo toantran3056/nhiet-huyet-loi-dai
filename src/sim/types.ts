@@ -51,6 +51,19 @@ export interface SkillHitDef {
   readonly damage: number;
 }
 
+/** Alternative timing for a skill; one variant is picked per cast with the sim RNG (e.g. Ninja F1). */
+export interface SkillVariantDef {
+  /** Animation / VFX id of this variant. */
+  readonly animId: string;
+  readonly commitTick: number;
+  readonly hits: readonly SkillHitDef[];
+}
+
+/** Non-damage effect resolved at commit. */
+export type SkillEffect =
+  | { readonly type: 'dash'; readonly stopDistance: number }
+  | { readonly type: 'poison'; readonly maxHpCut: number; readonly durationTicks: number };
+
 export interface SkillDef {
   readonly id: string;
   readonly duration: number;
@@ -60,6 +73,13 @@ export interface SkillDef {
   readonly cooldown: number;
   readonly canKep: boolean;
   readonly hits: readonly SkillHitDef[];
+  /** Per-cast random timing variants (replace commitTick/hits). */
+  readonly variants?: readonly SkillVariantDef[];
+  readonly effect?: SkillEffect;
+  /** Visual hint for the presenter: 'arrow' = homing projectiles, 'beam' = ranged beam. */
+  readonly visual?: 'arrow' | 'beam';
+  /** Quyền sư: combo handling. 'build' = +1 combo at commit; 'spend' = beam bonus by combo, then reset. */
+  readonly combo?: 'build' | 'spend';
 }
 
 export type Command =
@@ -154,6 +174,30 @@ export type SimEvent =
       readonly targetId: number;
       readonly reason: KepLostReason;
     }
+  | {
+      /** A kẹp attempt on `actor` (the dodger) was dodged: the attempt does not count. */
+      readonly type: 'kepDodge';
+      readonly tick: number;
+      readonly actor: number;
+      readonly attackerId: number;
+      readonly skillId: string;
+    }
+  | {
+      /** A status was applied to `targetId` ('root' | 'poison'). */
+      readonly type: 'status';
+      readonly tick: number;
+      readonly actor: number;
+      readonly targetId: number;
+      readonly status: 'root' | 'poison';
+    }
+  | {
+      readonly type: 'dash';
+      readonly tick: number;
+      readonly actor: number;
+      readonly targetId: number;
+      readonly fromX: number;
+      readonly fromZ: number;
+    }
   | { readonly type: 'whiff'; readonly tick: number; readonly actor: number; readonly skillId: string }
   | { readonly type: 'cancel'; readonly tick: number; readonly actor: number; readonly skillId: string }
   | { readonly type: 'queued'; readonly tick: number; readonly actor: number; readonly skillId: string }
@@ -177,6 +221,8 @@ export interface ActiveCast {
   committed: boolean;
   /** Proc ids rolled once at cast start; only take effect if the cast commits. */
   procs: string[];
+  /** Random timing variant index (skills with `variants`), else 0. */
+  variant: number;
 }
 
 export interface FighterState {
@@ -212,6 +258,18 @@ export interface FighterState {
   hitReactTicks: number;
   /** Whole-match counters (kept across rounds; part of snapshot/hash). */
   stats: FighterStats;
+  /** Ticks left of root (cannot move). */
+  rootTicks: number;
+  /** Ticks left of the Bạo Độc maxHp cut (maxHp is reduced while > 0). */
+  poisonTicks: number;
+  /** Ninja: flat damage stored from a dodged skill, added to the next hit. */
+  storedBonus: number;
+  storedBonusTicks: number;
+  /** Kiếm khách: pending flat bonus fraction for the next hit (after a dodge). */
+  dodgeBuff: number;
+  /** Quyền sư combo (0..5) and ticks until it expires. */
+  combo: number;
+  comboTicks: number;
 }
 
 export interface FighterStats {
@@ -260,6 +318,10 @@ export interface ProcDef {
   readonly id: string;
   readonly skillId: string;
   readonly chance: number;
+  /** Flat bonus as a fraction of the skill's BASE total damage (added together, not kẹp-multiplied). */
+  readonly bonusPct?: number;
+  /** Status applied to the target instead of damage ('root'). */
+  readonly status?: 'root';
   /** 'exclusive' procs share one roll (at most one fires); 'independent' procs roll separately. */
   readonly group: 'exclusive' | 'independent';
 }
@@ -273,6 +335,8 @@ export interface CharacterDef {
   readonly skills: readonly (string | null)[];
   readonly passives: readonly string[];
   readonly procs: readonly ProcDef[];
+  /** Incoming-damage dodge passive: 'hit' rolls per hit, 'cast' once per incoming cast. */
+  readonly dodge?: { readonly mode: 'hit' | 'cast'; readonly chance: number };
   /** False = listed but not selectable yet. */
   readonly available: boolean;
 }

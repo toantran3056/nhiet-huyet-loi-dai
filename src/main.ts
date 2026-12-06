@@ -7,6 +7,7 @@ import {
   getSharedAudioEngine,
 } from './audio';
 import { attachGlobalContextMenuGuard } from './ui';
+import { setUnlockAllCharacters } from './sim/characters';
 
 declare global {
   interface Window {
@@ -28,6 +29,8 @@ const viewMode = searchParams.get('view');
 const isDebug = searchParams.get('debug') === '1';
 const scriptMode = searchParams.get('script');
 const onlineUrl = searchParams.get('online');
+// Dev-only: offline testing of the locked characters (ignored online; the server rejects them anyway).
+setUnlockAllCharacters(searchParams.get('unlockAll') === '1' && !onlineUrl);
 
 const audioEngine = getSharedAudioEngine();
 audioEngine.attachAutoplayUnlock(window);

@@ -20,10 +20,59 @@ export const THIET_THUONG: CharacterDef = {
   available: true,
 };
 
+const px = (id: string, skillId: string, chance: number, bonusPct: number): ProcDef =>
+  ({ id, skillId, chance, bonusPct, group: 'independent' });
+
+export const KIEM_KHACH: CharacterDef = {
+  id: 'kiemKhach', nameKey: 'char.kiemKhach', maxHp: 900,
+  skills: ['kiemPhap', null, null, null, null], passives: ['ne'],
+  procs: [px('baoKiem', 'kiemPhap', 0.2, 1.5)],
+  dodge: { mode: 'hit', chance: 0.25 }, available: false,
+};
+
+export const CUNG_THU: CharacterDef = {
+  id: 'cungThu', nameKey: 'char.cungThu', maxHp: 850,
+  skills: ['lienTien', null, null, null, null], passives: [],
+  procs: [px('xaTien', 'lienTien', 0.5, 0.35), px('baoTien', 'lienTien', 0.25, 0.9), px('hoaTien', 'lienTien', 0.35, 0.65)],
+  available: false,
+};
+
+export const NINJA: CharacterDef = {
+  id: 'ninja', nameKey: 'char.ninja', maxHp: 800,
+  skills: ['nhatKich', 'baoDoc', null, null, null], passives: ['neChieu'],
+  procs: [px('ninjaBaoKich', 'nhatKich', 0.25, 2.0)],
+  dodge: { mode: 'cast', chance: 0.35 }, available: false,
+};
+
+export const QUYEN_SU: CharacterDef = {
+  id: 'quyenSu', nameKey: 'char.quyenSu', maxHp: 1100,
+  skills: ['luot', 'quyenLien', 'chuong', null, null], passives: [],
+  procs: [
+    { id: 'khoaChan', skillId: 'luot', chance: 0.15, group: 'independent', status: 'root' },
+    px('noChuong', 'quyenLien', 0.35, 1.0),
+    px('noChuong', 'chuong', 0.35, 1.0),
+  ],
+  available: false,
+};
+
 /** Registry of all characters; add new characters here (set `available: false` until playable). */
 export const CHARACTERS: Readonly<Record<string, CharacterDef>> = {
   thietThuong: THIET_THUONG,
+  kiemKhach: KIEM_KHACH,
+  cungThu: CUNG_THU,
+  ninja: NINJA,
+  quyenSu: QUYEN_SU,
 };
+
+/** Dev-only (`?unlockAll=1`, offline): treat locked characters as playable. */
+let unlockAll = false;
+export function setUnlockAllCharacters(on: boolean): void {
+  unlockAll = on;
+}
+export function isCharacterSelectable(id: string): boolean {
+  const c = CHARACTERS[id];
+  return !!c && (c.available || unlockAll);
+}
 
 /** Look up a character; unknown ids fall back to the default character. */
 export function getCharacter(characterId: string | undefined | null): CharacterDef {
@@ -35,4 +84,8 @@ export function getCharacter(characterId: string | undefined | null): CharacterD
 
 export function listAvailableCharacters(): CharacterDef[] {
   return Object.values(CHARACTERS).filter((c) => c.available);
+}
+
+export function listAllCharacters(): CharacterDef[] {
+  return Object.values(CHARACTERS);
 }

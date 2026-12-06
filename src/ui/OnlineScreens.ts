@@ -1,4 +1,6 @@
 import { t } from '../i18n';
+import { CHARACTERS, DEFAULT_CHARACTER_ID } from '../sim/characters';
+import { createCharacterPicker } from './CharacterPicker';
 import {
   LOBBY_NICK_MAX,
   LOBBY_PASSWORD_MAX,
@@ -384,6 +386,7 @@ export interface OnlineRoomScreenOptions {
   readonly onAddBot: (slot: number, diff: LobbyBotDifficulty) => void;
   readonly onRemoveBot: (slot: number) => void;
   readonly onKick: (slot: number) => void;
+  readonly onCharacter: (slot: number, characterId: string) => void;
   readonly onStart: () => void;
   readonly onLeave: () => void;
 }
@@ -411,6 +414,15 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
   const staticKit = createBtnKit(opts.uiAudio);
   const dynKit = createBtnKit(opts.uiAudio);
 
+  /** Character cards for a slot (own slot / bot slot as host). Online, only `available` characters are selectable. */
+  const charPicker = (s: LobbySlotView): HTMLElement =>
+    createCharacterPicker({
+      selectedId: s.char ?? DEFAULT_CHARACTER_ID,
+      isSelectable: (id) => CHARACTERS[id]?.available === true,
+      onPick: (id) => opts.onCharacter(s.slot, id),
+      testIdPrefix: `slot-${s.slot}-char`,
+    }).element;
+
   const badge = (text: string, extra?: string): HTMLSpanElement => el('span', cls(styles.onlineBadge, extra), text);
 
   const slotRow = (room: LobbyRoomView, s: LobbySlotView): HTMLDivElement => {
@@ -433,6 +445,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       else badges.appendChild(badge(t('online.waitingBadge')));
       top.appendChild(badges);
       row.appendChild(top);
+      if (s.slot === room.mySlot) row.appendChild(charPicker(s));
       if (room.isHost && s.slot !== room.mySlot) {
         const actions = el('div', styles.onlineSlotActions);
         actions.appendChild(
@@ -446,6 +459,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
     if (s.kind === 'bot' && s.diff) {
       top.appendChild(el('div', styles.lobbySlotName, s.name, `slot-${s.slot}-name`));
       row.appendChild(top);
+      if (room.isHost) row.appendChild(charPicker(s));
       if (room.isHost) {
         const diffRow = el('div', styles.lobbyDiffRow);
         for (const [dVal, dKey] of DIFF_CHOICES) {

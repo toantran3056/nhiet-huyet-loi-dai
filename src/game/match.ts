@@ -30,6 +30,7 @@ import {
 import { SIM_TICK_RATE, WARMUP_TICKS } from '../sim/config';
 import { createWorld, hashWorld, snapshot, step } from '../sim';
 import { setForcedProcs } from '../sim/procs';
+import { DEFAULT_CHARACTER_ID, isCharacterSelectable, listAllCharacters } from '../sim/characters';
 import type { Command, FighterInit, MatchPhase, SimConfig, SimEvent, TeamId, World } from '../sim/types';
 import {
   createCountdownOverlay,
@@ -343,15 +344,21 @@ function buildMatchParticipants(
   playerVariant: CharacterVariant,
   opponentVariant: CharacterVariant
 ): MatchParticipantSpec[] {
+  const player = isCharacterSelectable(config.playerCharacter ?? '') ? config.playerCharacter! : DEFAULT_CHARACTER_ID;
+  const pool = listAllCharacters().filter((c) => isCharacterSelectable(c.id)).map((c) => c.id);
+  const botChar = (id: number): string =>
+    config.opponentCharacter && isCharacterSelectable(config.opponentCharacter)
+      ? config.opponentCharacter
+      : pool[(config.seed + id) % pool.length] ?? DEFAULT_CHARACTER_ID;
   if (config.mode !== 'team') {
     return [
       {
-        init: { id: 0, teamId: 0, name: playerDisplayName },
+        init: { id: 0, teamId: 0, name: playerDisplayName, characterId: player },
         variant: playerVariant,
         aiDifficulty: null,
       },
       {
-        init: { id: 1, teamId: 1, name: opponentDisplayName },
+        init: { id: 1, teamId: 1, name: opponentDisplayName, characterId: botChar(1) },
         variant: opponentVariant,
         aiDifficulty: config.opponentKind === 'ai' ? config.aiDifficulty : null,
       },
@@ -363,14 +370,14 @@ function buildMatchParticipants(
 
   // Team Blue (teamId = 0, player at id = 0)
   list.push({
-    init: { id: 0, teamId: 0, name: playerDisplayName },
+    init: { id: 0, teamId: 0, name: playerDisplayName, characterId: player },
     variant: 'azure',
     aiDifficulty: null,
   });
   for (let i = 1; i < size; i += 1) {
     const diff = config.blueAiDifficulties[i - 1] ?? 'normal';
     list.push({
-      init: { id: i, teamId: 0, name: formatTeamBotDisplayName(diff, i + 1, 0) },
+      init: { id: i, teamId: 0, name: formatTeamBotDisplayName(diff, i + 1, 0), characterId: botChar(i) },
       variant: 'azure',
       aiDifficulty: diff,
     });
@@ -381,7 +388,7 @@ function buildMatchParticipants(
     const id = size + j;
     const diff = config.redAiDifficulties[j] ?? 'normal';
     list.push({
-      init: { id, teamId: 1, name: formatTeamBotDisplayName(diff, j + 1, 1) },
+      init: { id, teamId: 1, name: formatTeamBotDisplayName(diff, j + 1, 1), characterId: botChar(id) },
       variant: 'crimson',
       aiDifficulty: diff,
     });

@@ -280,6 +280,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         onMove: (slot) => lc?.moveToSlot(slot),
         onReady: (r) => lc?.setReady(r),
         onAddBot: (slot, diff) => lc?.addBot(slot, diff),
+        onCharacter: (slot, id) => lc?.setCharacter(slot, id),
         onRemoveBot: (slot) => lc?.removeBot(slot),
         onKick: (slot) => lc?.kick(slot),
         onStart: () => lc?.start(),

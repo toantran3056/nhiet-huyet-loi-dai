@@ -27,6 +27,13 @@ export const PROC_COLORS: Readonly<Record<string, string>> = {
   nguTinh: '#38bdf8',
   nhatDiem: '#e879f9',
   baoKich: '#fde047',
+  baoKiem: '#fb7185',
+  xaTien: '#86efac',
+  baoTien: '#fde047',
+  hoaTien: '#fb923c',
+  ninjaBaoKich: '#fde047',
+  khoaChan: '#7dd3fc',
+  noChuong: '#f472b6',
 };
 export const KEP_LOST_POPUP_DURATION = 0.8;
 export const ROUND_BANNER_DURATION = 2.0;
@@ -509,6 +516,7 @@ export function feedCombatOverlayEvents(
         stackPopupOnTarget(state, ev.targetId, slot);
         break;
       }
+      case 'kepDodge':
       case 'proc': {
         // Generic character-proc text floating above the CASTER's head.
         const pos = getFighterPos(ev.actor);
@@ -529,12 +537,12 @@ export function feedCombatOverlayEvents(
         slot.worldZ = pos.z;
         slot.riseMeters = 0.6;
         slot.fontSizePx = 30;
-        slot.color = PROC_COLORS[ev.procId] ?? '#fde047';
+        slot.color = ev.type === 'proc' ? (PROC_COLORS[ev.procId] ?? '#fde047') : '#cbd5e1';
         slot.strokeCss = '3px #140804';
         slot.textShadow = PROC_OUTLINE_SHADOW;
         slot.critPrefix = '';
         slot.badgeText = '';
-        slot.text = t(`proc.${ev.procId}`);
+        slot.text = ev.type === 'proc' ? t(`proc.${ev.procId}`) : t('combat.evade');
         state.lastProcText = slot.text;
         stackPopupOnTarget(state, ev.actor, slot);
         break;

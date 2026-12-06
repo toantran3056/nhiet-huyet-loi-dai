@@ -13,6 +13,8 @@ import {
   type CharacterModelHandle,
 } from '../render/character';
 import { createVfxSystem, type VfxStatsSnapshot, type VfxSystemHandle } from '../render/vfx';
+import { CHARACTER_TINTS } from '../render/character/tints';
+import { createSkillFx } from '../render/vfx/skillFx';
 
 export interface FighterPoseSample {
   x: number;
@@ -62,6 +64,8 @@ interface FighterVisualState {
   smoothErrTimer: number;
   smoothErrDuration: number;
   flashTimer: number;
+  deadSeconds: number;
+  deadAlpha: number;
   flashDuration: number;
   flashColorHex: number;
   flashIntensity: number;
@@ -211,6 +215,16 @@ function collectStandardMaterials(
   return list;
 }
 
+/** Defeated fighters stay visible this long (seconds) before fading out. */
+export const DEAD_HIDE_DELAY_SEC = 3;
+export const DEAD_FADE_SEC = 0.4;
+/** Model opacity for a fighter dead for `secondsDead` (1 = fully visible, 0 = hidden). */
+export function deadFadeAlpha(secondsDead: number): number {
+  if (secondsDead <= DEAD_HIDE_DELAY_SEC) return 1;
+  if (secondsDead >= DEAD_HIDE_DELAY_SEC + DEAD_FADE_SEC) return 0;
+  return Math.max(0, 1 - (secondsDead - DEAD_HIDE_DELAY_SEC) / DEAD_FADE_SEC);
+}
+
 function applyFlashToMaterials(
   snapshots: readonly MaterialEmissiveSnapshot[],
   intensity01: number,
@@ -300,6 +314,9 @@ export function createMatchPresenter(
   const ownsVfx = !options.vfx;
   const vfx = options.vfx ?? createVfxSystem();
   const audio = options.audio ?? getSharedAudioEngine();
+  const skillFx = createSkillFx();
+  const _fxChest = new THREE.Vector3();
+  const _fxFrom = new THREE.Vector3();
   const localPlayerId = options.localPlayerId ?? 0;
 
   const animLodActive = options.animLod ?? ((): boolean => false);
@@ -315,6 +332,7 @@ export function createMatchPresenter(
       const targetParent = options.scene ?? models[0]!.group.parent;
       if (targetParent) {
         targetParent.add(vfx.group);
+        targetParent.add(skillFx.group);
         sceneAttached = true;
       }
     }
@@ -329,12 +347,17 @@ export function createMatchPresenter(
     const f = initialFighters[idx]!;
     const model = models[idx]!;
     const headMat = model.weapon.headMaterial;
+    const tint = CHARACTER_TINTS[f.characterId];
+    const bodyMaterials = collectStandardMaterials(model.group, headMat);
+    if (tint !== undefined) {
+      for (const snap of bodyMaterials) snap.material.color.multiply(new THREE.Color(tint));
+    }
     return {
       idx,
       id: f.id,
       model,
       controller: controllers[idx]!,
-      materials: collectStandardMaterials(model.group, headMat),
+      materials: bodyMaterials,
       weaponHeadSnap: {
         material: headMat,
         baseColorHex: headMat.emissive.getHex(),
@@ -348,6 +371,8 @@ export function createMatchPresenter(
       smoothErrTimer: 0,
       smoothErrDuration: 0.1,
       flashTimer: 0,
+      deadSeconds: 0,
+      deadAlpha: 1,
       flashDuration: HIT_FLASH_SECONDS,
       flashColorHex: HIT_FLASH_COLOR,
       flashIntensity: HIT_FLASH_INTENSITY,
@@ -551,6 +576,27 @@ export function createMatchPresenter(
             }
             break;
           }
+          case 'commit': {
+            const caster = world.fighters.find((f) => f.id === ev.actor);
+            const cv = findVisual(ev.actor);
+            const tv = findVisual(ev.targetId);
+            if (caster && cv && tv) {
+              _fxFrom.set(cv.renderX, 1.3, cv.renderZ);
+              if (ev.skillId === 'lienTien') {
+                for (let k = 0; k < 3; k += 1) skillFx.spawnArrow(_fxFrom, ev.targetId, k * 0.2, 0.1);
+                audio.playSfx('whoosh_light');
+              } else if (ev.skillId === 'chuong') {
+                _fxChest.set(tv.renderX, 1.2, tv.renderZ);
+                skillFx.spawnBeam(_fxFrom, _fxChest, 0.35);
+              }
+            }
+            break;
+          }
+          case 'dash': {
+            const cv = findVisual(ev.actor);
+            if (cv) skillFx.spawnDashStreak(ev.fromX, ev.fromZ, cv.renderX, cv.renderZ);
+            break;
+          }
           case 'castStart': {
             const v = findVisual(ev.actor);
             if (v) {
@@ -670,11 +716,6 @@ export function createMatchPresenter(
             const tx = targetVis ? targetVis.renderX : targetFighter?.x ?? 0;
             const tz = targetVis ? targetVis.renderZ : targetFighter?.z ?? 0;
             vfx.triggerHit(tx, 1.16, tz, dirX, dirZ, isReleaseLastHit);
-            if (ev.proc === 'nguTinh') {
-              vfx.triggerSpearDive(ev.actor, tx, 1.3, tz, false);
-            } else if (ev.hitIndex === 5 && ev.skillId === 'phongLoi') {
-              vfx.triggerSpearDive(ev.actor, tx, 1.3, tz, true);
-            }
             if (ev.skillId === 'phongLoi') {
               vfx.triggerHitFire(tx, 1.16, tz, dirX, dirZ);
               if (ev.tick - lastFireSfxTick >= 6) {
@@ -710,17 +751,41 @@ export function createMatchPresenter(
             break;
           }
           case 'proc': {
-            // Spears for Nhất Điểm Ngũ Thành / Ngũ Tinh Thương: rise from the caster's back and hover until the final hit.
+            // Spears for Nhất Điểm Ngũ Thành / Ngũ Tinh Thương: launch now, land at the final hit (tick 66 - commit 30).
             if (ev.procId === 'nguTinh' || ev.procId === 'nhatDiem') {
               const casterVis = findVisual(ev.actor);
               const casterFighter = world.fighters.find((f) => f.id === ev.actor);
-              vfx.triggerSpearHover(
+              const posOf = (id: number): { x: number; z: number } | null => {
+                const v = findVisual(id);
+                const f = world.fighters.find((it) => it.id === id);
+                return v ? { x: v.renderX, z: v.renderZ } : f ? { x: f.x, z: f.z } : null;
+              };
+              const mainPos = posOf(ev.targetId);
+              const targets: { x: number; z: number }[] = [];
+              if (ev.procId === 'nguTinh' && casterFighter) {
+                // Mirror the sim's extra-target pick: up to 4 nearest other enemies within 3.5 m.
+                const cands: { x: number; z: number; d: number }[] = [];
+                for (const f of world.fighters) {
+                  if (f.id === ev.actor || f.id === ev.targetId || f.teamId === casterFighter.teamId) continue;
+                  if (f.state === 'dead' || f.hp <= 0) continue;
+                  const d = Math.hypot(f.x - casterFighter.x, f.z - casterFighter.z);
+                  if (d <= 3.5 + 0.5) cands.push({ x: f.x, z: f.z, d });
+                }
+                cands.sort((p, q) => p.d - q.d);
+                for (const c of cands.slice(0, 4)) targets.push(c);
+              }
+              if (targets.length === 0 && mainPos) targets.push(mainPos);
+              vfx.triggerSpearLaunch(
                 ev.actor,
                 casterVis ? casterVis.renderX : casterFighter?.x ?? 0,
                 casterVis ? casterVis.renderZ : casterFighter?.z ?? 0,
                 casterVis ? casterVis.renderFacing : casterFighter?.facing ?? 0,
                 4,
-                ev.procId === 'nguTinh' ? 0x7dd3fc : 0xf0abfc
+                ev.procId === 'nguTinh' ? 0x7dd3fc : 0xc084fc,
+                ev.procId === 'nguTinh' ? 0xffffff : 0xffd36b,
+                (66 - 30) / 60,
+                ev.procId === 'nhatDiem' && mainPos ? [mainPos] : targets,
+                ev.procId === 'nhatDiem'
               );
             }
             break;
@@ -885,6 +950,20 @@ export function createMatchPresenter(
 
         v.model.group.position.set(smoothedX + kbOffsetX, 0, smoothedZ + kbOffsetZ);
         v.model.group.rotation.y = v.renderFacing;
+
+        // Defeated fighters fade out 3s after death (render-only); back to normal on respawn.
+        {
+          v.deadSeconds = f.state === 'dead' ? v.deadSeconds + dt : 0;
+          const a = deadFadeAlpha(v.deadSeconds);
+          if (a !== v.deadAlpha) {
+            v.deadAlpha = a;
+            for (const snap of v.materials) {
+              snap.material.transparent = a < 1;
+              snap.material.opacity = a;
+            }
+            v.model.group.visible = a > 0;
+          }
+        }
 
         // Temporary hit / release flash decay, or subtle hover highlight on aimed opponent
         let flash01 = 0;
@@ -1182,6 +1261,14 @@ export function createMatchPresenter(
         }
       }
 
+      for (const f of world.fighters) {
+        const v = findVisual(f.id);
+        if (v) skillFx.setStatus(f.id, v.renderX, v.renderZ, f.rootTicks > 0 && f.state !== 'dead', f.poisonTicks > 0 && f.state !== 'dead');
+      }
+      skillFx.update(dt, (id) => {
+        const v = findVisual(id);
+        return v ? _fxChest.set(v.renderX, 1.2, v.renderZ) : null;
+      });
       vfx.update(dt, camera);
     },
 
@@ -1296,6 +1383,7 @@ export function createMatchPresenter(
     },
 
     dispose(): void {
+      skillFx.dispose();
       if (ownsVfx) {
         vfx.dispose();
       }

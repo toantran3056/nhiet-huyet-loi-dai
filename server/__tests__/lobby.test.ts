@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MSG_C_ADD_BOT,
+  MSG_C_CHAR,
   MSG_C_CREATE,
   MSG_C_HELLO,
   MSG_C_KICK,
@@ -92,6 +93,21 @@ function create(c: Client, name: string, pw: string, size: number, rounds = 3): 
   c.send(MSG_C_CREATE, name, pw, size, rounds);
   return c.room!.id;
 }
+
+describe('lobby characters', () => {
+  it('rejects locked characters server-side; Thiết Thương stays selectable', () => {
+    const { hello, advance } = setup();
+    const a = hello('An');
+    create(a, 'Phòng', '', 2);
+    advance(600);
+    a.send(MSG_C_CHAR, 0, 'ninja');
+    expect(a.lastErr).toBe('CHAR_LOCKED');
+    expect(a.room!.slots[0]!.char).toBe('thietThuong');
+    advance(600);
+    a.send(MSG_C_CHAR, 0, 'thietThuong');
+    expect(a.room!.slots[0]!.char).toBe('thietThuong');
+  });
+});
 
 describe('lobby rooms', () => {
   it('creates and lists rooms (name, size, humans/slots, lock, status), never leaking the password', () => {

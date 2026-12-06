@@ -1,8 +1,10 @@
+import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
 import { getSkill } from '../sim/skills';
 import type {
   ArenaObstacle,
   Command,
   FighterPhaseState,
+  FighterState,
   MatchPhase,
   SimEvent,
   TeamId,
@@ -463,6 +465,69 @@ export function createAiController(
   let releaseCasts = 0;
   let normalBaitCasts = 0;
   let sidesteps = 0;
+
+  // --- Simple generic bot used for every character except Thiết Thương (9k) ---
+  let simpleWait = 0;
+  let simplePlannedKep = false;
+  const simpleCharacterCommands = (world: World, me: FighterState): Command[] => {
+    if (world.phase !== 'fighting' || me.state === 'dead' || me.hp <= 0) return [];
+    const enemies = world.fighters.filter((f) => f.teamId !== me.teamId && f.state !== 'dead' && f.hp > 0);
+    if (enemies.length === 0) return [];
+    // kẹp: only skills that allow it; try on ~1/3 of casts, 6 ticks before the first hit.
+    if (me.cast !== null) {
+      const sk = getSkill(me.cast.skillId);
+      if (sk && sk.canKep && !me.cast.committed) {
+        if (me.cast.tick === 0) simplePlannedKep = rng.chance(0.35);
+        if (simplePlannedKep && me.cast.tick === Math.max(0, sk.commitTick - 6)) {
+          simplePlannedKep = false;
+          return [{ actor: me.id, type: 'move', x: me.x + 0.05, z: me.z }];
+        }
+      }
+      return [];
+    }
+    if (simpleWait > 0) {
+      simpleWait -= 1;
+      return [];
+    }
+    simpleWait = rng.nextInt(cfg.reactionDelayTicks[0], cfg.reactionDelayTicks[1]);
+    let target = enemies.find((e) => e.id === me.targetId) ?? null;
+    if (!target) {
+      target = enemies.reduce((a, b) =>
+        Math.hypot(b.x - me.x, b.z - me.z) < Math.hypot(a.x - me.x, a.z - me.z) ? b : a
+      );
+    }
+    const dist = Math.hypot(target.x - me.x, target.z - me.z);
+    const cmds: Command[] = [];
+    if (me.targetId !== target.id) cmds.push({ actor: me.id, type: 'target', targetId: target.id, autoAttack: false });
+    if (me.state === 'chase' && me.chaseSkillId !== null) return cmds;
+    const ready = (id: string | null | undefined): id is string =>
+      !!id && (me.cooldowns[id] ?? 0) === 0 && getCharacter(me.characterId).skills.includes(id);
+    let pick: string | null = null;
+    switch (me.characterId) {
+      case 'quyenSu':
+        if (me.combo >= 3 && dist <= 5) pick = 'chuong';
+        else if (dist > 3.2 && ready('luot')) pick = 'luot';
+        else pick = 'quyenLien';
+        break;
+      case 'ninja':
+        pick = ready('baoDoc') && target.poisonTicks === 0 && dist <= 3 ? 'baoDoc' : 'nhatKich';
+        break;
+      case 'kiemKhach':
+        pick = 'kiemPhap';
+        break;
+      case 'cungThu':
+        pick = 'lienTien';
+        break;
+      default:
+        pick = getCharacter(me.characterId).skills.find((id) => ready(id)) ?? null;
+    }
+    if (pick && ready(pick)) {
+      cmds.push({ actor: me.id, type: 'skill', skillId: pick });
+    } else if (!me.autoAttack || me.state === 'idle') {
+      cmds.push({ actor: me.id, type: 'target', targetId: target.id, autoAttack: true });
+    }
+    return cmds;
+  };
 
   const sampleReaction = (): number =>
     rng.nextInt(cfg.reactionDelayTicks[0], cfg.reactionDelayTicks[1]);
@@ -986,6 +1051,8 @@ export function createAiController(
       }
     },
     nextCommands(world: World): Command[] {
+      const me = world.fighters.find((f) => f.id === actorId);
+      if (me && me.characterId !== DEFAULT_CHARACTER_ID) return simpleCharacterCommands(world, me);
       const obs = extractAiObservation(world, actorId);
       if (!obs) return [];
       return nextCommandsFromObs(obs);

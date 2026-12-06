@@ -65,6 +65,8 @@ export interface GameRosterEntry {
   readonly name: string;
   /** null = human (seated later via `seatClient`). */
   readonly bot: AiDifficulty | null;
+  /** Character id (defaults to Thiết Thương). */
+  readonly characterId?: string;
 }
 
 export interface CreateGameRoomOptions {
@@ -127,6 +129,7 @@ interface SlotMeta {
   client: RoomClient | null;
   botDifficulty: AiDifficulty | null;
   name: string;
+  characterId: string;
 }
 
 export interface GameRoom {
@@ -194,6 +197,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         client: null,
         botDifficulty: entry.bot,
         name: entry.name,
+        characterId: entry.characterId ?? DEFAULT_CHARACTER_ID,
       });
     });
   }
@@ -205,6 +209,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       client: null,
       botDifficulty: null,
       name: formatTeamBotDisplayName(defaultBotDiff, i + 1, 0),
+      characterId: DEFAULT_CHARACTER_ID,
     });
   }
   for (let j = 0; j < (rosterMode ? 0 : size); j += 1) {
@@ -215,6 +220,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       client: null,
       botDifficulty: null,
       name: formatTeamBotDisplayName(defaultBotDiff, j + 1, 1),
+      characterId: DEFAULT_CHARACTER_ID,
     });
   }
 
@@ -273,7 +279,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       teamId: s.teamId,
       name: s.client ? s.client.name : formatTeamBotDisplayName(s.botDifficulty ?? defaultBotDiff, s.slotInTeam, s.teamId),
       isBot: s.client === null,
-      characterId: DEFAULT_CHARACTER_ID,
+      characterId: s.characterId,
     }));
 
   const broadcastRoomInfo = (nowMs: number): void => {
@@ -377,13 +383,13 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         teamId: s.teamId,
         name: s.name,
         isBot: s.client === null,
-        characterId: DEFAULT_CHARACTER_ID,
+        characterId: s.characterId,
       });
       fighterInits.push({
         id: s.id,
         teamId: s.teamId,
         name: s.name,
-        characterId: DEFAULT_CHARACTER_ID,
+        characterId: s.characterId,
       });
     }
 

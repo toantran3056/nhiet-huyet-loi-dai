@@ -1,9 +1,11 @@
+import { getCharacter } from './characters';
 import {
   clampToArena,
   distanceBetween,
   facingToward,
   findFighter,
   findNearestEnemy,
+  resolvePositionWithObstacles,
   stepTowards,
 } from './entity';
 import {
@@ -15,7 +17,17 @@ import {
   rollProcs,
 } from './procs';
 import { nextRandom } from './rng';
-import { getSkill } from './skills';
+import {
+  BAO_DOC_SKILL,
+  CHUONG_COMBO_BONUS,
+  COMBO_EXPIRE_TICKS,
+  COMBO_MAX,
+  NINJA_STORED_TICKS,
+  ROOT_TICKS,
+  getSkill,
+  skillBaseTotal,
+  skillTiming,
+} from './skills';
 import type { FighterState, PendingHit, SimEvent, SkillDef, World } from './types';
 
 const RANGE_EPSILON = 1e-9;
@@ -44,6 +56,43 @@ export function tickFighterTimers(fighter: FighterState): void {
   }
   if (fighter.hitReactTicks > 0) {
     fighter.hitReactTicks -= 1;
+  }
+  if (fighter.rootTicks > 0) fighter.rootTicks -= 1;
+  if (fighter.poisonTicks > 0) {
+    fighter.poisonTicks -= 1;
+    if (fighter.poisonTicks === 0) fighter.maxHp += POISON_CUT;
+  }
+  if (fighter.storedBonusTicks > 0) {
+    fighter.storedBonusTicks -= 1;
+    if (fighter.storedBonusTicks === 0) fighter.storedBonus = 0;
+  }
+  if (fighter.comboTicks > 0) {
+    fighter.comboTicks -= 1;
+    if (fighter.comboTicks === 0) fighter.combo = 0;
+  }
+}
+
+/** maxHp removed by Bạo Độc while `poisonTicks > 0`. */
+export const POISON_CUT = (BAO_DOC_SKILL.effect as { maxHpCut: number }).maxHpCut;
+
+/** Roll the target's dodge passive once (any mode). Returns false when it has none. */
+function rollDodge(world: World, target: FighterState): boolean {
+  const d = getCharacter(target.characterId).dodge;
+  if (!d) return false;
+  const roll = nextRandom(world.rngState);
+  world.rngState = roll.nextState;
+  return roll.value < d.chance;
+}
+
+/** Passive reward after a successful dodge (Kiếm khách buff / Ninja stored bonus). */
+function applyDodgeReward(target: FighterState, skillBaseDamage: number): void {
+  const d = getCharacter(target.characterId).dodge;
+  if (!d) return;
+  if (d.mode === 'hit') {
+    target.dodgeBuff = 0.3;
+  } else if (skillBaseDamage > 0) {
+    target.storedBonus = skillBaseDamage;
+    target.storedBonusTicks = NINJA_STORED_TICKS;
   }
 }
 
@@ -145,8 +194,59 @@ export function triggerCommit(
     return;
   }
 
+  const timing = skillTiming(skill, fighter.cast.variant);
+  const baseTotal = skillBaseTotal(skill, fighter.cast.variant);
+  const procs = fighter.cast.procs;
+  const procDefs = getCharacter(fighter.characterId).procs.filter((p) => p.skillId === skill.id);
+
+  if (skill.effect?.type === 'dash') {
+    const dx = target.x - fighter.x;
+    const dz = target.z - fighter.z;
+    const d = Math.sqrt(dx * dx + dz * dz);
+    events.push({
+      type: 'dash',
+      tick: world.tick,
+      actor: fighter.id,
+      targetId,
+      fromX: fighter.x,
+      fromZ: fighter.z,
+    });
+    if (d > skill.effect.stopDistance) {
+      const k = (d - skill.effect.stopDistance) / d;
+      const pos = resolvePositionWithObstacles(
+        fighter.x + dx * k,
+        fighter.z + dz * k,
+        world.config.arenaHalfSize,
+        world.config.obstacles,
+        fighter.x,
+        fighter.z,
+      );
+      fighter.x = pos.x;
+      fighter.z = pos.z;
+    }
+    fighter.facing = facingToward(fighter.x, fighter.z, target.x, target.z, fighter.facing);
+  }
+
+  // Ninja-style passive: one dodge roll per incoming cast; a dodged cast does nothing (bank is kept).
+  const castDodge = getCharacter(target.characterId).dodge;
+  if (castDodge?.mode === 'cast' && rollDodge(world, target)) {
+    applyDodgeReward(target, baseTotal);
+    events.push({
+      type: 'hit',
+      tick: world.tick,
+      actor: fighter.id,
+      targetId,
+      skillId: skill.id,
+      dmg: 0,
+      evaded: true,
+      hitIndex: 0,
+      multiplier: 1,
+    });
+    return;
+  }
+
   let multiplier = 1;
-  if (skill.canKep && fighter.kepBank !== null) {
+  if (skill.canKep && timing.hits.length > 0 && fighter.kepBank !== null) {
     const bank = fighter.kepBank;
     fighter.kepBank = null;
     if (bank.targetId === targetId) {
@@ -170,17 +270,54 @@ export function triggerCommit(
     }
   }
 
-  const procs = fighter.cast.procs;
   for (const procId of procs) {
     events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId, targetId });
   }
-  // Flat proc bonus on the main target (not multiplied by kẹp), split evenly over the hits.
-  const flatTotal =
-    (procs.includes('nhatDiem') ? NHAT_DIEM_BONUS : 0) + (procs.includes('baoKich') ? BAO_KICH_BONUS : 0);
-  const hitCount = skill.hits.length;
+  if (procDefs.some((p) => p.status === 'root' && procs.includes(p.id))) {
+    target.rootTicks = ROOT_TICKS;
+    events.push({ type: 'status', tick: world.tick, actor: fighter.id, targetId, status: 'root' });
+  }
+  if (skill.effect?.type === 'poison') {
+    if (target.poisonTicks === 0) {
+      target.maxHp = Math.max(1, target.maxHp - skill.effect.maxHpCut);
+      target.hp = Math.min(target.hp, target.maxHp);
+    }
+    target.poisonTicks = skill.effect.durationTicks;
+    events.push({ type: 'status', tick: world.tick, actor: fighter.id, targetId, status: 'poison' });
+  }
 
-  for (let hitIndex = 0; hitIndex < skill.hits.length; hitIndex += 1) {
-    const hitDef = skill.hits[hitIndex];
+  const hasHits = timing.hits.length > 0;
+  // Flat bonuses on the cast's BASE total (never multiplied by kẹp), split evenly over the hits.
+  let pct = 0;
+  for (const p of procDefs) {
+    if (procs.includes(p.id) && p.bonusPct !== undefined) pct += p.bonusPct;
+  }
+  if (hasHits && fighter.dodgeBuff > 0) {
+    pct += fighter.dodgeBuff;
+    fighter.dodgeBuff = 0;
+  }
+  if (skill.combo === 'build') {
+    fighter.combo = fighter.combo >= COMBO_MAX ? 1 : fighter.combo + 1;
+    fighter.comboTicks = COMBO_EXPIRE_TICKS;
+  } else if (skill.combo === 'spend') {
+    pct += CHUONG_COMBO_BONUS[fighter.combo] ?? 0;
+    fighter.combo = 0;
+    fighter.comboTicks = 0;
+  }
+  const flatTotal =
+    (procs.includes('nhatDiem') ? NHAT_DIEM_BONUS : 0) +
+    (procs.includes('baoKich') ? BAO_KICH_BONUS : 0) +
+    Math.round(baseTotal * pct + 1e-9);
+  let stored = 0;
+  if (hasHits && fighter.storedBonus > 0) {
+    stored = fighter.storedBonus;
+    fighter.storedBonus = 0;
+    fighter.storedBonusTicks = 0;
+  }
+  const hitCount = timing.hits.length;
+
+  for (let hitIndex = 0; hitIndex < hitCount; hitIndex += 1) {
+    const hitDef = timing.hits[hitIndex];
     if (!hitDef) continue;
 
     world.pendingHits.push({
@@ -189,12 +326,13 @@ export function triggerCommit(
       targetId,
       skillId: skill.id,
       hitIndex,
-      triggerTick: world.tick + (hitDef.tick - skill.commitTick),
+      triggerTick: world.tick + (hitDef.tick - timing.commitTick),
       baseDamage: hitDef.damage,
       multiplier,
       bonus:
         Math.floor((flatTotal * (hitIndex + 1)) / hitCount) -
-        Math.floor((flatTotal * hitIndex) / hitCount),
+        Math.floor((flatTotal * hitIndex) / hitCount) +
+        (hitIndex === 0 ? stored : 0),
       procs: hitIndex === hitCount - 1 ? [...procs] : [],
     });
     world.nextHitId += 1;
@@ -219,13 +357,21 @@ export function startCast(
   fighter.moveTarget = null;
   fighter.rememberedMove = null;
   fighter.chaseSkillId = null;
-  fighter.state = skill.commitTick === 0 ? 'recovery' : 'startup';
+  let variant = 0;
+  if (skill.variants && skill.variants.length > 0) {
+    const roll = nextRandom(world.rngState);
+    world.rngState = roll.nextState;
+    variant = Math.min(skill.variants.length - 1, Math.floor(roll.value * skill.variants.length));
+  }
+  const commitTick = skillTiming(skill, variant).commitTick;
+  fighter.state = commitTick === 0 ? 'recovery' : 'startup';
   fighter.cast = {
     skillId: skill.id,
     targetId: target.id,
     tick: 0,
     committed: false,
     procs: rollProcs(world, fighter, skill.id),
+    variant,
   };
 
   events.push({
@@ -236,7 +382,7 @@ export function startCast(
     skillId: skill.id,
   });
 
-  if (skill.commitTick === 0) {
+  if (commitTick === 0) {
     triggerCommit(world, fighter, skill, events);
   }
 }
@@ -258,7 +404,7 @@ export function advanceCast(
   }
 
   fighter.cast.tick += 1;
-  if (!fighter.cast.committed && fighter.cast.tick === skill.commitTick) {
+  if (!fighter.cast.committed && fighter.cast.tick === skillTiming(skill, fighter.cast.variant).commitTick) {
     triggerCommit(world, fighter, skill, events);
   }
   if (fighter.cast.tick >= skill.duration) {
@@ -403,7 +549,17 @@ export function handleMoveCommand(
     } else {
       const castTargetId = fighter.cast.targetId;
       const target = findFighter(world, castTargetId);
-      if (target && target.state !== 'dead') {
+      if (target && target.state !== 'dead' && rollDodge(world, target)) {
+        // Dodged kẹp attempt: does not count, bank neither grows nor is lost.
+        applyDodgeReward(target, skillBaseTotal(skill, 0));
+        events.push({
+          type: 'kepDodge',
+          tick: world.tick,
+          actor: target.id,
+          attackerId: fighter.id,
+          skillId: skill.id,
+        });
+      } else if (target && target.state !== 'dead') {
         if (fighter.kepBank !== null && fighter.kepBank.targetId !== castTargetId) {
           const prevTargetId = fighter.kepBank.targetId;
           fighter.kepBank = null;
@@ -488,6 +644,9 @@ export function handleSkillCommand(
   }
   const skill = getSkill(skillId);
   if (!skill) {
+    return;
+  }
+  if (skillId !== 'normal' && !getCharacter(fighter.characterId).skills.includes(skillId)) {
     return;
   }
 
@@ -588,7 +747,7 @@ export function updateFighterAction(
     return;
   }
 
-  const stepDist = fighter.moveSpeed / world.config.tickRate;
+  const stepDist = fighter.rootTicks > 0 ? 0 : fighter.moveSpeed / world.config.tickRate;
 
   if (fighter.queuedSkillId !== null) {
     const qSkill = getSkill(fighter.queuedSkillId);
@@ -728,6 +887,14 @@ function dealHit(world: World, hit: PendingHit, events: SimEvent[], proc?: strin
     const roll = nextRandom(world.rngState);
     world.rngState = roll.nextState;
     evaded = roll.value < evadeChance;
+  }
+
+  const dodgeDef = getCharacter(target.characterId).dodge;
+  if (!evaded && dodgeDef && (dodgeDef.mode === 'hit' || proc !== undefined)) {
+    if (rollDodge(world, target)) {
+      evaded = true;
+      applyDodgeReward(target, hit.baseDamage);
+    }
   }
 
   const dmg = evaded ? 0 : Math.round(hit.baseDamage * hit.multiplier + hit.bonus);

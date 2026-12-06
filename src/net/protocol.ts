@@ -62,6 +62,7 @@ export const MSG_C_ADD_BOT = 27; // [27, slot, 'easy'|'normal'|'hard']
 export const MSG_C_REMOVE_BOT = 28; // [28, slot]
 export const MSG_C_KICK = 29; // [29, slot]
 export const MSG_C_START = 30; // [30]
+export const MSG_C_CHAR = 32; // [32, slot, characterId] pick a character (own slot, or host for a bot slot)
 export const MSG_C_BACK = 31; // [31] summary screen closed: return THIS player to the room
 export const MSG_S_HELLO = 40; // [40, token, nickname, 'none'|'room'|'match']
 export const MSG_S_ROOMS = 41; // [41, LobbyRoomSummary[]]
@@ -103,6 +104,8 @@ export interface LobbySlotView {
   readonly onSummary?: boolean;
   readonly isHost: boolean;
   readonly diff: LobbyBotDifficulty | null;
+  /** Selected character id. */
+  readonly char?: string;
 }
 
 export interface LobbyRoomView {
@@ -172,7 +175,9 @@ export interface WireFighterSparse {
   readonly mt?: readonly [number, number];
   readonly rm?: readonly [number, number];
   readonly cs?: number | string;
-  readonly ca?: readonly [number | string, number, number, 0 | 1, (readonly string[])?];
+  readonly ca?: readonly [number | string, number, number, 0 | 1, (readonly string[])?, number?];
+  /** status effects [root, poison, stored, storedTicks, dodgeBuff, combo, comboTicks] */
+  readonly fx?: readonly [number, number, number, number, number, number, number];
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
@@ -411,7 +416,7 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     if (f.chaseSkillId !== null) sp.cs = encodeSkillRef(f.chaseSkillId);
     if (f.cast !== null) {
       const base = [encodeSkillRef(f.cast.skillId), f.cast.targetId, f.cast.tick, f.cast.committed ? 1 : 0] as const;
-      sp.ca = f.cast.procs.length > 0 ? [...base, f.cast.procs] : base;
+      sp.ca = f.cast.variant > 0 ? [...base, f.cast.procs, f.cast.variant] : f.cast.procs.length > 0 ? [...base, f.cast.procs] : base;
     }
     if (f.kepBank !== null) {
       sp.kb = [f.kepBank.targetId, f.kepBank.count, f.kepBank.lastKepTick];
@@ -424,6 +429,9 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     if (f.mpPotionCd !== 0) sp.mpc = f.mpPotionCd;
     if (f.autoPotionCd !== 0) sp.apc = f.autoPotionCd;
     if (f.hitReactTicks !== 0) sp.hr = f.hitReactTicks;
+    if (f.rootTicks || f.poisonTicks || f.storedBonus || f.storedBonusTicks || f.dodgeBuff || f.combo || f.comboTicks) {
+      sp.fx = [f.rootTicks, f.poisonTicks, f.storedBonus, f.storedBonusTicks, f.dodgeBuff, f.combo, f.comboTicks];
+    }
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep) {
       sp.sk = [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
     }
@@ -496,6 +504,7 @@ export function decompressSnapshot(
           tick: sp.ca[2],
           committed: sp.ca[3] === 1,
           procs: sp.ca[4] ? [...sp.ca[4]] : [],
+          variant: sp.ca[5] ?? 0,
         }
       : null;
 
@@ -540,6 +549,13 @@ export function decompressSnapshot(
       stats: sp.sk
         ? { kills: sp.sk[0], deaths: sp.sk[1], damage: sp.sk[2], bestKep: sp.sk[3] }
         : { kills: 0, deaths: 0, damage: 0, bestKep: 0 },
+      rootTicks: sp.fx?.[0] ?? 0,
+      poisonTicks: sp.fx?.[1] ?? 0,
+      storedBonus: sp.fx?.[2] ?? 0,
+      storedBonusTicks: sp.fx?.[3] ?? 0,
+      dodgeBuff: sp.fx?.[4] ?? 0,
+      combo: sp.fx?.[5] ?? 0,
+      comboTicks: sp.fx?.[6] ?? 0,
     };
   });
 

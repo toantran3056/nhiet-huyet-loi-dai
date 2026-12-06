@@ -9,8 +9,8 @@ export {
   DEFAULT_CONFIG,
   resolveConfig,
 } from './config';
-export { NORMAL_SKILL, PHONG_LOI_SKILL, SKILLS, getSkill } from './skills';
-export { CHARACTERS, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters } from './characters';
+export { NORMAL_SKILL, PHONG_LOI_SKILL, SKILLS, getSkill, skillTiming, skillBaseTotal } from './skills';
+export { CHARACTERS, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters, listAllCharacters, isCharacterSelectable, setUnlockAllCharacters } from './characters';
 export { createWorld, step, snapshot, snapshotWorld, restoreWorld, hashWorld } from './world';
 export type { CreateWorldOptions, WorldSnapshot } from './world';
 export { deterministicAtan2 } from './entity';

@@ -18,6 +18,7 @@ import {
   MSG_S_MATCH_START,
   MSG_S_ROOM,
   MSG_S_ROOMS,
+  MSG_C_CHAR,
   type LobbyBotDifficulty,
   type LobbyRoomSummary,
   type LobbyRoomView,
@@ -72,6 +73,8 @@ export interface LobbyClient {
   backToRoom(): void;
   moveToSlot(slot: number): void;
   setReady(ready: boolean): void;
+  /** Pick a character for a slot (own slot, or a bot slot as host). Locked characters are rejected by the server. */
+  setCharacter(slot: number, characterId: string): void;
   addBot(slot: number, diff: LobbyBotDifficulty): void;
   removeBot(slot: number): void;
   kick(slot: number): void;
@@ -235,6 +238,7 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
     backToRoom: () => send([MSG_C_BACK]),
     moveToSlot: (slot) => send([MSG_C_SLOT, slot]),
     setReady: (ready) => send([MSG_C_READY, ready ? 1 : 0]),
+    setCharacter: (slot, characterId) => send([MSG_C_CHAR, slot, characterId]),
     addBot: (slot, diff) => send([MSG_C_ADD_BOT, slot, diff]),
     removeBot: (slot) => send([MSG_C_REMOVE_BOT, slot]),
     kick: (slot) => send([MSG_C_KICK, slot]),

@@ -309,6 +309,7 @@ function cloneCast(cast: ActiveCast | null): ActiveCast | null {
     tick: cast.tick,
     committed: cast.committed,
     procs: [...cast.procs],
+    variant: cast.variant,
   };
 }
 
@@ -364,6 +365,13 @@ function cloneFighter(f: FighterState): FighterState {
     autoPotionCd: f.autoPotionCd,
     hitReactTicks: f.hitReactTicks,
     stats: { ...f.stats },
+    rootTicks: f.rootTicks,
+    poisonTicks: f.poisonTicks,
+    storedBonus: f.storedBonus,
+    storedBonusTicks: f.storedBonusTicks,
+    dodgeBuff: f.dodgeBuff,
+    combo: f.combo,
+    comboTicks: f.comboTicks,
   };
 }
 
@@ -602,6 +610,7 @@ export function hashWorld(world: World): number {
       h = fnvMixU32(h, f.cast.tick);
       h = fnvMixBool(h, f.cast.committed);
       h = fnvMixStr(h, f.cast.procs.join(','));
+      h = fnvMixU32(h, f.cast.variant);
     }
     if (f.kepBank === null) {
       h = fnvMixByte(h, 0);
@@ -631,6 +640,13 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.stats.deaths);
     h = fnvMixF64(h, f.stats.damage);
     h = fnvMixF64(h, f.stats.bestKep);
+    h = fnvMixF64(h, f.rootTicks);
+    h = fnvMixF64(h, f.poisonTicks);
+    h = fnvMixF64(h, f.storedBonus);
+    h = fnvMixF64(h, f.storedBonusTicks);
+    h = fnvMixF64(h, f.dodgeBuff);
+    h = fnvMixF64(h, f.combo);
+    h = fnvMixF64(h, f.comboTicks);
   }
 
   h = fnvMixU32(h, world.pendingHits.length);
