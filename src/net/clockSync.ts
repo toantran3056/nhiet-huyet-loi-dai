@@ -1,4 +1,4 @@
-import { SIM_TICK_MS } from '../sim/config';
+import { getTickMs } from '../sim/config';
 import { LEAD_BUFFER_TICKS, computeMedian } from './protocol';
 
 /** Spike-robust server clock estimate (RTT median + outlier-gated origin) and the tick pacer that follows it. */
@@ -84,26 +84,26 @@ export function createClockSync(): ClockSync {
       rttMs = computeMedian(rtts);
 
       if (!withOrigin) return;
-      const est = srvTick + (srvSubTickMs + rtt * 0.5) / SIM_TICK_MS;
-      push(origins, est - nowMs / SIM_TICK_MS);
+      const est = srvTick + (srvSubTickMs + rtt * 0.5) / getTickMs();
+      push(origins, est - nowMs / getTickMs());
       origin = computeMedian(origins);
       hasSync = true;
     },
     anchorStart(nowMs: number): void {
       origins.length = 0;
-      origin = (rttMs * 0.5) / SIM_TICK_MS - nowMs / SIM_TICK_MS;
+      origin = (rttMs * 0.5) / getTickMs() - nowMs / getTickMs();
       hasSync = true;
     },
     anchorAt(tick: number, nowMs: number): void {
       origins.length = 0;
-      origin = tick - nowMs / SIM_TICK_MS;
+      origin = tick - nowMs / getTickMs();
       hasSync = true;
     },
     serverTickEstimate(nowMs: number): number {
-      return Math.max(0, origin + nowMs / SIM_TICK_MS);
+      return Math.max(0, origin + nowMs / getTickMs());
     },
     targetTick(nowMs: number): number {
-      return this.serverTickEstimate(nowMs) + (rttMs * 0.5) / SIM_TICK_MS + this.bufferTicks;
+      return this.serverTickEstimate(nowMs) + (rttMs * 0.5) / getTickMs() + this.bufferTicks;
     },
   };
 }
@@ -128,7 +128,7 @@ export function createTickPacer(): TickPacer {
       return hardResyncs;
     },
     plan(nowMs, currentTick, target, maxSteps): number {
-      const dtTicks = lastMs < 0 ? 0 : Math.min(12, Math.max(0, (nowMs - lastMs) / SIM_TICK_MS));
+      const dtTicks = lastMs < 0 ? 0 : Math.min(12, Math.max(0, (nowMs - lastMs) / getTickMs()));
       lastMs = nowMs;
       const err = target - currentTick;
       if (!locked) {

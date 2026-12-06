@@ -39,7 +39,7 @@ export function createStatsOverlay(container: HTMLElement): StatsOverlayHandle {
     el.style.display = on ? 'block' : 'none';
   });
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'F8' && !e.repeat) {
+    if (e.code === 'Backquote' && !e.repeat) {
       e.preventDefault();
       setStatsOverlayEnabled(!getStatsOverlayEnabled());
     }

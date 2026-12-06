@@ -448,6 +448,34 @@ describe('lobby rooms', () => {
     expect(lobby.getRoomCount()).toBe(0);
   });
 
+  it('closes a mid-match room 15 s after every human has disconnected (bots alone do not keep it alive)', () => {
+    const { hello, advance, lobby } = setup();
+    const a = hello('An');
+    const b = hello('Binh');
+    const id = create(a, 'R', '', 1);
+    b.send(MSG_C_ROOM_JOIN, id, '');
+    advance(300);
+    b.send(MSG_C_SLOT, 5);
+    a.send(MSG_C_READY, 1);
+    b.send(MSG_C_READY, 1);
+    a.send(MSG_C_START);
+    a.send(MSG_C_LOADED);
+    b.send(MSG_C_LOADED);
+    for (let i = 0; i < 60; i += 1) advance(17);
+    const wait = (ms: number): void => {
+      for (let t = 0; t < ms; t += 500) advance(500);
+    };
+    a.drop();
+    wait(20_000);
+    expect(lobby.getRoomCount()).toBe(1); // Binh still connected: room keeps running
+    b.drop();
+    wait(10_000);
+    expect(lobby.getRoomCount()).toBe(1); // brief blip: still reconnectable
+    wait(6_000);
+    expect(lobby.getRoomCount()).toBe(0);
+    expect(lobby.getGame(id)).toBeNull();
+  });
+
   it('hands over the host when the host connection drops', () => {
     const { hello, advance } = setup();
     const a = hello('An');

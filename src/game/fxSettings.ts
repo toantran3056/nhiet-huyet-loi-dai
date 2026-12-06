@@ -39,7 +39,7 @@ export function onSecondaryFxChange(cb: Listener): () => void {
   };
 }
 
-/** "Chỉ số mạng/FPS" corner readout toggle: default off, persisted, also flipped in-match with F8. */
+/** "Chỉ số mạng/FPS" corner readout toggle: default off, persisted, also flipped in-match with the ` key. */
 export const STATS_OVERLAY_STORAGE_KEY = 'hkghpvp.statsOverlay.v1';
 const statsListeners = new Set<Listener>();
 let statsCached: boolean | null = null;

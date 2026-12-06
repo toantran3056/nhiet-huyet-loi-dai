@@ -27,7 +27,7 @@ import {
   type RoomInfoPayload,
   type WireFighterInit,
 } from '../net';
-import { SIM_TICK_RATE, WARMUP_TICKS } from '../sim/config';
+import { DEFAULT_GAME_SPEED, SIM_TICK_RATE, WARMUP_TICKS, getGameSpeed, setGameSpeed } from '../sim/config';
 import { pAdd, pNow, perf } from './perfProbe';
 import { createWorld, hashWorld, snapshot, step } from '../sim';
 import { setForcedProcs } from '../sim/procs';
@@ -404,6 +404,11 @@ export function buildMatchParticipants(
  * pause/resume without fast-forward, HUD/debug HUD, spectator camera, and leak-free disposal across rematches.
  */
 export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandle {
+  // Offline game speed (time dilation): ?speed=0.5..1 overrides DEFAULT_GAME_SPEED; online the server's MATCH_START value is used.
+  if (!opts.online) {
+    const sp = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('speed')) : NaN;
+    setGameSpeed(Number.isFinite(sp) && sp > 0 ? sp : DEFAULT_GAME_SPEED);
+  }
   const {
     sceneHandle,
     container,
@@ -1194,6 +1199,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       let world = getWorld();
 
       const renderDt = paused ? 0 : Math.min(Math.max(0, rawDt), 0.1);
+      // Time dilation: game-time (sim-synced visuals) runs at speed x real time; camera/UI stay real-time.
+      const gameSpeed = getGameSpeed();
+      const gameDt = renderDt * gameSpeed;
 
       if (online && onlineCallbacks) {
         // Keep clock sync / resend alive even while hidden or loading.
@@ -1202,7 +1210,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
       if (modelsReady && !paused && !document.hidden) {
         if (fightBannerTimer > 0) {
-          fightBannerTimer = Math.max(0, fightBannerTimer - renderDt);
+          fightBannerTimer = Math.max(0, fightBannerTimer - gameDt);
         }
 
         let alpha = 1;
@@ -1227,7 +1235,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           syncPhaseAndInput(world);
         } else {
           const _p0 = pNow();
-          alpha = accumulator.advance(rawDt, stepOneTick);
+          alpha = accumulator.advance(rawDt * gameSpeed, stepOneTick);
           pAdd('sim.step', _p0);
         }
 
@@ -1237,7 +1245,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         }
 
         const _p1 = pNow();
-        presenter?.update(world, prevPoses, currPoses, alpha, renderDt, sceneHandle.camera);
+        presenter?.update(world, prevPoses, currPoses, alpha, gameDt, sceneHandle.camera);
         pAdd('presenter.update(total)', _p1);
 
         if (matchEndWaitTimer > 0) {
@@ -1347,7 +1355,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       pAdd('sceneHandle.update(render)', _p2);
       const _p3 = pNow();
       combatOverlay.syncNametags(world, getFighterPos, localPlayerId, hoveredId);
-      combatOverlay.update(sceneHandle.camera, paused ? 0 : renderDt);
+      combatOverlay.update(sceneHandle.camera, paused ? 0 : gameDt);
       pAdd('combatOverlay', _p3);
       if (perf.on) perf.frames += 1;
       syncCountdownDisplay();
@@ -1370,7 +1378,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       } else if (matchHud) {
         // Medium/Thấp: HUD bars/timers refresh every other frame (invisible at 30+ Hz, halves the DOM work).
         hudFrame += 1;
-        hudPendingDt += paused ? 0 : renderDt;
+        hudPendingDt += paused ? 0 : gameDt;
         if (sceneHandle.getQuality() === 'high' || (hudFrame & 1) === 0) {
           matchHud.update(world, hudPendingDt, firstMatchElapsedSec, spectatingName, spectatedFighterId);
           hudPendingDt = 0;

@@ -1,4 +1,4 @@
-import { SIM_TICK_MS, resolveConfig } from '../sim/config';
+import { setGameSpeed, resolveConfig } from '../sim/config';
 import {
   createWorld,
   hashWorld,
@@ -440,6 +440,8 @@ export function createNetMatchClient(
 
     if (msgType === MSG_S_MATCH_START) {
       const payload = msg[1] as MatchStartPayload;
+      // Server owns the game speed: set before anchoring the clock so tick length matches the server's.
+      setGameSpeed(payload.gameSpeed ?? 1);
       const cfg = decompressConfigOverrides(payload.config);
       matchConfig = cfg;
       roster = payload.fighters;

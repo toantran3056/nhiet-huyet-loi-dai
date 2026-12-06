@@ -39,7 +39,7 @@ import {
   type WireFighterInit,
 } from '../src/net/protocol';
 import { SYSTEM_CLOCK, type NetClock, type NetConnection } from '../src/net/transport';
-import { SIM_TICK_MS, WARMUP_TICKS, resolveConfig } from '../src/sim/config';
+import { getGameSpeed, getTickMs, WARMUP_TICKS, resolveConfig } from '../src/sim/config';
 import type { Command, FighterInit, MatchPhase, SimConfig, TeamId, World } from '../src/sim/types';
 import {
   createWorld,
@@ -352,7 +352,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     gateDeadlineMs = null;
     matchStartMs = nowMs;
     ticksRun = 0;
-    nextTickMs = nowMs + SIM_TICK_MS;
+    nextTickMs = nowMs + getTickMs();
     for (const c of clients) sendToClient(c, [MSG_S_GO]);
   };
 
@@ -418,7 +418,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
 
     matchStartMs = nowMs;
     ticksRun = 0;
-    nextTickMs = matchStartMs + SIM_TICK_MS;
+    nextTickMs = matchStartMs + getTickMs();
     lastBatchSentTick = -1;
     postMatchWallTicks = 0;
     matchEndFlushed = false;
@@ -438,6 +438,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         fighters: roster,
         currentTick: 0,
         ...(gateDeadlineMs !== null ? { gate: 1 as const } : {}),
+        ...(getGameSpeed() !== 1 ? { gameSpeed: getGameSpeed() } : {}),
       };
       sendToClient(c, [MSG_S_MATCH_START, payload]);
     }
@@ -637,7 +638,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         const srvTick = world ? world.tick : 0;
         const subTickMs =
           world && stage === 'playing' && gateDeadlineMs === null
-            ? Math.max(0, Math.min(SIM_TICK_MS, nowMs - (matchStartMs + ticksRun * SIM_TICK_MS)))
+            ? Math.max(0, Math.min(getTickMs(), nowMs - (matchStartMs + ticksRun * getTickMs())))
             : 0;
         sendToClient(c, [MSG_S_PONG, clientSendMs, srvTick, subTickMs]);
         return;
@@ -770,6 +771,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         fighters: matchRoster,
         currentTick: world.tick,
         ...(gateDeadlineMs !== null ? { gate: 1 as const } : {}),
+        ...(getGameSpeed() !== 1 ? { gameSpeed: getGameSpeed() } : {}),
       };
       sendToClient(c, [MSG_S_MATCH_START, payload]);
       sendToClient(c, [MSG_S_SNAP, compressSnapshot(snapshotWorld(world))]);
@@ -861,7 +863,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
           openLoadGate(nowMs);
         }
         let catchup = 0;
-        if (NET_PERF && nowMs - nextTickMs > SIM_TICK_MS) perfStats.behind += 1;
+        if (NET_PERF && nowMs - nextTickMs > getTickMs()) perfStats.behind += 1;
         while (nowMs >= nextTickMs && catchup < MAX_CATCHUP_TICKS && stage === 'playing') {
           const pt0 = NET_PERF ? perfNow() : 0;
           stepServerTick();
@@ -872,12 +874,12 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
             if (d > perfStats.tickMaxMs) perfStats.tickMaxMs = d;
           }
           ticksRun += 1;
-          nextTickMs = matchStartMs + (ticksRun + 1) * SIM_TICK_MS;
+          nextTickMs = matchStartMs + (ticksRun + 1) * getTickMs();
           catchup += 1;
         }
         if (catchup >= MAX_CATCHUP_TICKS && nowMs >= nextTickMs) {
-          matchStartMs = nowMs - ticksRun * SIM_TICK_MS;
-          nextTickMs = nowMs + SIM_TICK_MS;
+          matchStartMs = nowMs - ticksRun * getTickMs();
+          nextTickMs = nowMs + getTickMs();
         }
       }
     },

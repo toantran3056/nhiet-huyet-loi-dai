@@ -50,6 +50,8 @@ export interface LobbyOptions {
   readonly maxRooms?: number;
   readonly reconnectGraceMs?: number;
   readonly endReturnDelayMs?: number;
+  /** A room whose humans are ALL disconnected is closed after this long (default 15 s), match or not. */
+  readonly emptyRoomCloseMs?: number;
   /** Max wait for every human to report "loaded" before the countdown starts (default 20 s). */
   readonly loadWaitMs?: number;
   /** Called after any message / state change so the host loop can wake up. */
@@ -102,6 +104,8 @@ interface LobbyRoom {
   game: GameRoom | null;
   fighterOfSlot: Map<number, number>;
   endedAtMs: number | null;
+  /** When every human in the room lost their connection (null while anyone is connected). */
+  allGoneAtMs: number | null;
 }
 
 function sanitizeText(raw: unknown, max: number): string {
@@ -120,6 +124,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
   const clock = opts.clock ?? SYSTEM_CLOCK;
   const maxRooms = opts.maxRooms ?? LOBBY_MAX_ROOMS;
   const graceMs = opts.reconnectGraceMs ?? LOBBY_RECONNECT_GRACE_MS;
+  const emptyCloseMs = opts.emptyRoomCloseMs ?? 15_000;
   const endDelayMs = opts.endReturnDelayMs ?? END_RETURN_DELAY_MS;
 
   const rooms = new Map<string, LobbyRoom>();
@@ -474,6 +479,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       game: null,
       fighterOfSlot: new Map(),
       endedAtMs: null,
+      allGoneAtMs: null,
     };
     rooms.set(id, room);
     p.roomId = id;
@@ -751,6 +757,18 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     },
     update(nowMs: number = clock.now()): void {
       for (const room of [...rooms.values()]) {
+        // Everyone gone (tabs closed / network lost): don't keep simulating for the full 90 s grace.
+        const present = humansOf(room);
+        if (present.length > 0 && present.every((h) => h.conn === null)) {
+          if (room.allGoneAtMs === null) room.allGoneAtMs = nowMs;
+          else if (nowMs - room.allGoneAtMs >= emptyCloseMs) {
+            for (const h of present) dropSession(h);
+            deleteRoom(room);
+            continue;
+          }
+        } else {
+          room.allGoneAtMs = null;
+        }
         if (room.stage === 'playing' && room.game) {
           room.game.update(nowMs);
           if (room.game.stage === 'ended') {

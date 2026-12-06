@@ -4,6 +4,14 @@ import type { CharacterVariant } from '../render/character';
 import { SIM_TICK_RATE } from '../sim/config';
 import { getCharacter } from '../sim/characters';
 import { getSkill } from '../sim/skills';
+import {
+  FKEY_SLOTS,
+  HP_POTION_ACTION,
+  NUM_SLOTS,
+  getHotbarStore,
+  slotLabel,
+  swapSlots,
+} from '../game/hotbar';
 import type { FighterState, World } from '../sim/types';
 import styles from './styles/ui.module.css';
 import {
@@ -215,8 +223,8 @@ function createSkillGlyph(label: string): HTMLSpanElement {
   const el = document.createElement('span');
   el.textContent = label.split(' ').map((w) => w[0] ?? '').join('').slice(0, 3);
   el.style.cssText =
-    'display:flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:50%;' +
-    'border:1.2px solid #c9a24b;background:rgba(201,162,75,0.18);color:#f3dfa6;font-weight:700;font-size:12px;';
+    'display:flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;' +
+    'border:1.2px solid #c9a24b;background:rgba(201,162,75,0.18);color:#f3dfa6;font-weight:700;font-size:9px;';
   return el;
 }
 
@@ -230,17 +238,50 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let p1GemEls: HTMLDivElement[] = [];
   let p2GemEls: HTMLDivElement[] = [];
 
-  const skillSlotEls: HTMLDivElement[] = [];
-  const skillSweeps: HTMLDivElement[] = [];
-  const skillCdTexts: HTMLSpanElement[] = [];
-  const skillKeyTags: HTMLSpanElement[] = [];
-  /** Skill id currently drawn in each F-slot (undefined = not drawn yet, null = empty). */
-  const skillShown: (string | null | undefined)[] = [];
+  interface HotSlot {
+    id: string;
+    el: HTMLDivElement;
+    key: HTMLSpanElement;
+    count: HTMLSpanElement;
+    sweep: HTMLDivElement;
+    cd: HTMLSpanElement;
+    /** Action currently drawn (undefined = not drawn yet, null = empty). */
+    shown: string | null | undefined;
+  }
+  const hotSlots: HotSlot[] = [];
+  const hotbarStore = getHotbarStore();
+  let hotCharId: string | null = null;
+  let pickedSlot: string | null = null;
+  let hoverSlot: string | null = null;
+  let tipEl: HTMLDivElement | null = null;
+  let tipNameEl: HTMLDivElement | null = null;
+  let tipDescEl: HTMLDivElement | null = null;
+  let hotbarKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 
-  let potSlot: HTMLDivElement | null = null;
-  let potCountEl: HTMLSpanElement | null = null;
-  let potSweep: HTMLDivElement | null = null;
-  let potCdText: HTMLSpanElement | null = null;
+  const actionName = (a: string): string => (a === HP_POTION_ACTION ? t('hud.potionHpTitle') : t(`skill.${a}`));
+  const refreshTip = (): void => {
+    if (!tipEl || !tipNameEl || !tipDescEl) return;
+    const a = hoverSlot ? hotbarStore.get(hotCharId)[hoverSlot] : null;
+    if (!a) {
+      setStyle(tipEl, 'display', 'none');
+      return;
+    }
+    setText(tipNameEl, actionName(a));
+    setText(tipDescEl, t(`skilldesc.${a}`));
+    setStyle(tipEl, 'display', 'block');
+  };
+  const onHotSlotClick = (id: string): void => {
+    const layout = hotbarStore.get(hotCharId);
+    if (pickedSlot === null) {
+      if (layout[id]) pickedSlot = id;
+    } else if (pickedSlot === id) {
+      pickedSlot = null;
+    } else {
+      hotbarStore.set(hotCharId, swapSlots(layout, pickedSlot, id));
+      pickedSlot = null;
+    }
+    refreshTip();
+  };
 
   let comboEl: HTMLDivElement | null = null;
   let comboTextEl: HTMLDivElement | null = null;
@@ -549,62 +590,79 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         bottomArea.appendChild(controlsHintEl);
       }
 
+      const skillBarWrap = document.createElement('div');
+      setClass(skillBarWrap, styles.skillBarWrap ?? '');
       const skillBar = document.createElement('div');
       setClass(skillBar, styles.skillBar ?? '');
       setData(skillBar, 'testid', 'hud-skill-bar');
-
-      // F1 - F5 skill slots: contents follow the local character's skills (filled in `update`).
-      skillSlotEls.length = 0;
-      skillSweeps.length = 0;
-      skillCdTexts.length = 0;
-      skillKeyTags.length = 0;
-      skillShown.length = 0;
-      for (let i = 0; i < 5; i += 1) {
-        const slot = document.createElement('div');
-        setClass(slot, `${styles.skillSlot ?? ''} ${styles.skillSlotEmpty ?? ''}`);
-        setData(slot, 'testid', `skill-slot-f${i + 1}`);
-        const key = document.createElement('span');
-        setClass(key, styles.slotKeyTag ?? '');
-        setText(key, `F${i + 1}`);
-        const sweep = document.createElement('div');
-        setClass(sweep, styles.cooldownSweep ?? '');
-        setData(sweep, 'testid', `skill-f${i + 1}-cooldown`);
-        const cdText = document.createElement('span');
-        setClass(cdText, styles.cooldownText ?? '');
-        sweep.appendChild(cdText);
-        slot.append(createLockSvg(), key);
-        skillBar.appendChild(slot);
-        skillSlotEls.push(slot);
-        skillSweeps.push(sweep);
-        skillCdTexts.push(cdText);
-        skillKeyTags.push(key);
-        skillShown.push(undefined);
+      // Mouse presses on the hotbar are for arranging only: never let them reach the 3D canvas handlers.
+      for (const ev of ['pointerdown', 'pointerup', 'mousedown', 'contextmenu']) {
+        skillBarWrap.addEventListener(ev, (e) => e.stopPropagation());
       }
 
-      const divider = document.createElement('div');
-      setClass(divider, styles.slotDivider ?? '');
-      skillBar.appendChild(divider);
+      hotSlots.length = 0;
+      pickedSlot = null;
+      hoverSlot = null;
+      const buildRow = (ids: readonly string[]): HTMLDivElement => {
+        const row = document.createElement('div');
+        setClass(row, styles.skillRow ?? '');
+        for (const id of ids) {
+          const slot = document.createElement('div');
+          setClass(slot, `${styles.skillSlot ?? ''} ${styles.skillSlotEmpty ?? ''}`);
+          setData(slot, 'testid', `skill-slot-${id}`);
+          const key = document.createElement('span');
+          setClass(key, styles.slotKeyTag ?? '');
+          setText(key, slotLabel(id));
+          const count = document.createElement('span');
+          setClass(count, styles.slotCountTag ?? '');
+          const sweep = document.createElement('div');
+          setClass(sweep, styles.cooldownSweep ?? '');
+          const cd = document.createElement('span');
+          setClass(cd, styles.cooldownText ?? '');
+          sweep.appendChild(cd);
+          slot.addEventListener('click', () => onHotSlotClick(id));
+          slot.addEventListener('mouseenter', () => {
+            hoverSlot = id;
+            refreshTip();
+          });
+          slot.addEventListener('mouseleave', () => {
+            if (hoverSlot === id) hoverSlot = null;
+            refreshTip();
+          });
+          slot.append(key);
+          row.appendChild(slot);
+          hotSlots.push({ id, el: slot, key, count, sweep, cd, shown: undefined });
+        }
+        return row;
+      };
+      skillBar.append(buildRow(FKEY_SLOTS), buildRow(NUM_SLOTS));
 
-      // Potion Slot [1]
-      potSlot = document.createElement('div');
-      setClass(potSlot, styles.skillSlot ?? '');
-      setData(potSlot, 'testid', 'potion-slot-1');
-      potSlot.title = t('hud.potionHpTitle');
-      const potKey = document.createElement('span');
-      setClass(potKey, styles.slotKeyTag ?? '');
-      setText(potKey, '1');
-      potCountEl = document.createElement('span');
-      setClass(potCountEl, styles.slotCountTag ?? '');
-      setData(potCountEl, 'testid', 'potion-1-count');
-      setText(potCountEl, '∞');
-      potSweep = document.createElement('div');
-      setClass(potSweep, styles.cooldownSweep ?? '');
-      setData(potSweep, 'testid', 'potion-1-cooldown');
-      potCdText = document.createElement('span');
-      setClass(potCdText, styles.cooldownText ?? '');
-      potSweep.appendChild(potCdText);
-      potSlot.append(createHpPotionSvg(), potKey, potCountEl, potSweep);
-      skillBar.appendChild(potSlot);
+      tipEl = document.createElement('div');
+      setClass(tipEl, styles.hotbarTip ?? '');
+      setData(tipEl, 'testid', 'hotbar-tooltip');
+      setStyle(tipEl, 'display', 'none');
+      tipNameEl = document.createElement('div');
+      setClass(tipNameEl, styles.hotbarTipName ?? '');
+      tipDescEl = document.createElement('div');
+      tipEl.append(tipNameEl, tipDescEl);
+
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      setClass(resetBtn, styles.hotbarReset ?? '');
+      setData(resetBtn, 'testid', 'hotbar-reset');
+      resetBtn.title = t('hud.hotbarResetTitle');
+      resetBtn.textContent = t('hud.hotbarReset');
+      resetBtn.addEventListener('click', () => {
+        hotbarStore.reset(hotCharId);
+        pickedSlot = null;
+        refreshTip();
+      });
+      skillBarWrap.append(tipEl, skillBar, resetBtn);
+
+      hotbarKeyHandler = (e: KeyboardEvent): void => {
+        if (e.key === 'Escape' && pickedSlot !== null) pickedSlot = null;
+      };
+      window.addEventListener('keydown', hotbarKeyHandler);
 
       // Corner Team Roster Panels (Team Blue left, Team Red right)
       blueRosterBox = document.createElement('div');
@@ -643,7 +701,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       comboTrack.appendChild(comboFillEl);
       comboEl.append(comboTextEl, comboTrack);
       bottomArea.appendChild(comboEl);
-      bottomArea.appendChild(skillBar);
+      bottomArea.appendChild(skillBarWrap);
       root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, bottomArea);
       container.appendChild(root);
     },
@@ -728,36 +786,46 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         setData(p2GemEls[i]!, 'lit', lit ? 'true' : 'false');
       }
 
-      // F1-F5 skills of the local character: icon, cooldown, low MP
-      const charSkills = getCharacter(p0.characterId).skills;
-      for (let i = 0; i < skillSlotEls.length; i += 1) {
-        const slot = skillSlotEls[i]!;
-        const skillId = charSkills[i] ?? null;
-        const def = skillId ? getSkill(skillId) : undefined;
-        if (skillShown[i] !== skillId) {
-          skillShown[i] = skillId;
-          slot.replaceChildren();
-          if (def && skillId) {
-            slot.title = t(`skill.${skillId}`);
-            slot.append(
-              createSkillIcon(skillId) ?? createSkillGlyph(t(`skill.${skillId}`)),
-              skillKeyTags[i]!,
-              skillSweeps[i]!
-            );
+      // Hotbar: each slot shows its saved action (skill or HP potion) with cooldown / low-MP / count state.
+      if (hotCharId !== p0.characterId) {
+        hotCharId = p0.characterId;
+        pickedSlot = null;
+      }
+      const layout = hotbarStore.get(hotCharId);
+      for (const hs of hotSlots) {
+        const action = layout[hs.id] ?? null;
+        const isPotion = action === HP_POTION_ACTION;
+        const def = action && !isPotion ? getSkill(action) : undefined;
+        if (hs.shown !== action) {
+          hs.shown = action;
+          hs.el.replaceChildren();
+          if (isPotion) {
+            setData(hs.sweep, 'testid', 'potion-1-cooldown');
+            setData(hs.count, 'testid', 'potion-1-count');
+            hs.el.append(createHpPotionSvg(), hs.key, hs.count, hs.sweep);
+          } else if (def && action) {
+            setData(hs.sweep, 'testid', `skill-${hs.id}-cooldown`);
+            hs.el.append(createSkillIcon(action) ?? createSkillGlyph(t(`skill.${action}`)), hs.key, hs.sweep);
           } else {
-            slot.title = '';
-            slot.append(createLockSvg(), skillKeyTags[i]!);
+            hs.el.append(hs.key);
           }
+          if (hoverSlot === hs.id) refreshTip();
         }
-        if (def) {
+        const picked = pickedSlot === hs.id ? (styles.skillSlotPicked ?? '') : '';
+        if (isPotion) {
+          setText(hs.count, Number.isFinite(p0.hpPotions) ? String(p0.hpPotions) : '∞');
+          const empty = p0.hpPotions <= 0 ? (styles.skillSlotEmpty ?? '') : '';
+          setClass(hs.el, `${styles.skillSlot ?? ''} ${empty} ${picked}`);
+          updateCooldownOverlay(hs.sweep, hs.cd, p0.hpPotionCd, world.config.potionCooldownTicks);
+        } else if (def) {
           const cd = p0.cooldowns[def.id] ?? 0;
           const noMp = p0.mp < def.mpCost;
-          setClass(slot, `${styles.skillSlot ?? ''} ${noMp ? (styles.skillSlotNoMp ?? '') : ''}`);
-          setData(slot, 'noMp', noMp ? 'true' : 'false');
-          setData(slot, 'cooldownTicks', String(cd));
-          updateCooldownOverlay(skillSweeps[i]!, skillCdTexts[i]!, cd, def.cooldown);
+          setClass(hs.el, `${styles.skillSlot ?? ''} ${noMp ? (styles.skillSlotNoMp ?? '') : ''} ${picked}`);
+          setData(hs.el, 'noMp', noMp ? 'true' : 'false');
+          setData(hs.el, 'cooldownTicks', String(cd));
+          updateCooldownOverlay(hs.sweep, hs.cd, cd, def.cooldown);
         } else {
-          setClass(slot, `${styles.skillSlot ?? ''} ${styles.skillSlotEmpty ?? ''}`);
+          setClass(hs.el, `${styles.skillSlot ?? ''} ${styles.skillSlotEmpty ?? ''}`);
         }
       }
 
@@ -770,15 +838,6 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           setStyle(comboEl, 'display', 'none');
         }
       }
-
-      // Potion slot 1 count + cooldown
-      if (potCountEl) {
-        setText(potCountEl, Number.isFinite(p0.hpPotions) ? String(p0.hpPotions) : '∞');
-      }
-      if (potSlot) {
-        setClass(potSlot, `${styles.skillSlot ?? ''} ${p0.hpPotions <= 0 ? (styles.skillSlotEmpty ?? '') : ''}`);
-      }
-      updateCooldownOverlay(potSweep, potCdText, p0.hpPotionCd, world.config.potionCooldownTicks);
 
       // Fade controls hint after 10s of first match
       if (controlsHintEl) {
@@ -799,15 +858,15 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       p2GemsWrap = null;
       p1GemEls = [];
       p2GemEls = [];
-      skillSlotEls.length = 0;
-      skillSweeps.length = 0;
-      skillCdTexts.length = 0;
-      skillKeyTags.length = 0;
-      skillShown.length = 0;
-      potSlot = null;
-      potCountEl = null;
-      potSweep = null;
-      potCdText = null;
+      if (hotbarKeyHandler) window.removeEventListener('keydown', hotbarKeyHandler);
+      hotbarKeyHandler = null;
+      hotSlots.length = 0;
+      pickedSlot = null;
+      hoverSlot = null;
+      hotCharId = null;
+      tipEl = null;
+      tipNameEl = null;
+      tipDescEl = null;
       controlsHintEl = null;
       comboEl = null;
       comboTextEl = null;

@@ -3,6 +3,7 @@ import type { NametagHitRect } from '../render/vfx/combatOverlay';
 import type { Command, FighterState, World } from '../sim/types';
 import { getCharacter } from '../sim/characters';
 import type { FighterPickBounds } from './presenter';
+import { HP_POTION_ACTION, actionForSlot, getHotbarStore, slotForKey } from './hotbar';
 
 export interface MatchInputOptions {
   readonly domElement: HTMLElement;
@@ -690,16 +691,18 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
           autoAttack: false,
         });
       }
-    } else if (/^F[1-5]$/.test(e.key)) {
+    } else {
+      const slot = slotForKey(e);
+      if (!slot) return;
       const me = getWorld().fighters.find((f) => f.id === playerId);
-      const skillId = me ? getCharacter(me.characterId).skills[Number(e.key.slice(1)) - 1] : null;
-      if (skillId) {
-        pendingCommands.push({ actor: playerId, type: 'skill', skillId });
+      const action = actionForSlot(getHotbarStore().get(me?.characterId), slot);
+      if (action === HP_POTION_ACTION) {
+        pendingCommands.push({ actor: playerId, type: 'potion', kind: 'hp' });
+      } else if (action) {
+        pendingCommands.push({ actor: playerId, type: 'skill', skillId: action });
         const ch = me ? getCharacter(me.characterId) : null;
-        repeat = ch?.autoRepeatF1 && Number(e.key.slice(1)) === 1 ? { skillId, phase: 'pending', since: latestTickSeen } : null;
+        repeat = ch?.autoRepeatF1 && action === ch.skills[0] ? { skillId: action, phase: 'pending', since: latestTickSeen } : null;
       }
-    } else if (e.key === '1' || e.code === 'Digit1' || e.code === 'Numpad1') {
-      pendingCommands.push({ actor: playerId, type: 'potion', kind: 'hp' });
     }
   };
 

@@ -235,6 +235,8 @@ export interface MatchStartPayload {
   readonly currentTick: number;
   /** 1 = the server clock is held until every human sent MSG_C_LOADED (or the gate times out). */
   readonly gate?: 1;
+  /** Time dilation (0.5..1). Absent = 1. Server-owned so client and server tick lengths always agree. */
+  readonly gameSpeed?: number;
 }
 
 export interface RoomInfoPayload {

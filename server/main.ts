@@ -10,6 +10,7 @@ import {
   type NetFaultConfig,
 } from '../src/net/protocol';
 import { SYSTEM_CLOCK, wrapFaultyConnection, type NetConnection } from '../src/net/transport';
+import { DEFAULT_GAME_SPEED, setGameSpeed } from '../src/sim/config';
 import { createLobbyManager } from './lobby';
 import { NET_PERF, perfStats, startPerfLog } from './perf';
 import { createGameRoom, type GameRoom } from './room';
@@ -87,6 +88,8 @@ export interface NetServerHandle {
 export function startNetServer(portOverride?: number): Promise<NetServerHandle> {
   const port = portOverride ?? Math.round(parseEnvNumber('PORT', DEFAULT_SERVER_PORT));
   const host = process.env.HOST || '0.0.0.0';
+  // Server-side game speed (time dilation, 0.5..1). Unset = 1.0. Sent to clients in MATCH_START.
+  setGameSpeed(process.env.GAME_SPEED !== undefined ? parseEnvNumber('GAME_SPEED', DEFAULT_GAME_SPEED) : DEFAULT_GAME_SPEED);
   const allowedOrigins = parseAllowedOrigins();
   const fault: NetFaultConfig = {
     lagMs: Math.max(0, parseEnvNumber('NET_LAG_MS', 0)),

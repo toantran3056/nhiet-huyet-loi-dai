@@ -2,7 +2,33 @@ import type { ArenaObstacle, SimConfig } from './types';
 
 /** Fixed simulation tick rate (Hz) defined by PLAN. */
 export const SIM_TICK_RATE = 60;
+/** Nominal (speed 1.0) tick length. Use getTickMs() for wall-clock pacing. */
 export const SIM_TICK_MS = 1000 / SIM_TICK_RATE;
+
+/**
+ * Global game speed = time dilation. The sim keeps identical tick logic/numbers; only the
+ * wall-clock time per tick changes: (1000/60)/speed ms. 1.0 = normal. Server is the source of
+ * truth online (sent in MATCH_START); offline reads `?speed=`.
+ */
+/** Chosen pace for real play (offline default + server default unless GAME_SPEED env overrides). */
+export const DEFAULT_GAME_SPEED = 0.8;
+export const GAME_SPEED_MIN = 0.5;
+export const GAME_SPEED_MAX = 1.0;
+let gameSpeed = 1;
+export function clampGameSpeed(v: number): number {
+  if (!Number.isFinite(v)) return 1;
+  return Math.min(GAME_SPEED_MAX, Math.max(GAME_SPEED_MIN, v));
+}
+export function getGameSpeed(): number {
+  return gameSpeed;
+}
+export function setGameSpeed(v: number): void {
+  gameSpeed = clampGameSpeed(v);
+}
+/** Wall-clock ms per sim tick at the current game speed. */
+export function getTickMs(): number {
+  return SIM_TICK_MS / gameSpeed;
+}
 export const MAX_FIGHTERS = 10;
 
 /** Radius (m) of the medallion circle painted on the courtyard floor (see render/arena/courtyard). */
