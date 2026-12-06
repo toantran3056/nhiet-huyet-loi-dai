@@ -16,7 +16,7 @@ vẫn tính theo nhịp gốc 60/giây):
 - Tổng thời lượng skill nên 0.7–2.0 giây; đòn trúng đầu tiên ≥ 15 nhịp sau khi bấm nếu skill kẹp được (cửa sổ kẹp = 22 nhịp trước hit đầu).
 
 ## 2. Dự án — đọc trước
-Repo: `C:\Toan\Antigravity\HKGHpvp` (Vite + TypeScript + three.js 0.187 + postprocessing, vitest). Đọc `PLAN.md` (phần tiến độ cuối).
+Repo: thư mục gốc của dự án (Vite + TypeScript + three.js 0.187 + postprocessing, vitest). Đọc `PLAN.md` (phần tiến độ cuối).
 Kiến trúc tách 2 lớp, **không được trộn**:
 - **Sim (luật trận, tất định)** `src/sim/**`: chạy 60 nhịp/giây, chạy cả trên server online (authoritative + rollback).
   - CẤM `Math.random`, `Date`, `performance`, three.js trong sim. Ngẫu nhiên dùng RNG của world (xem cách `variants` của `quyenLien`/`nhatKich` chọn clip).
