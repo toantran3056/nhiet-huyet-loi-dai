@@ -13,6 +13,8 @@ import type { ArenaSceneHandle } from '../render';
 import {
   createLoadingScreen,
   createOnlineLobbyScreen,
+  createScoreboardScreen,
+  type ScoreboardScreenHandle,
   createOnlineNickScreen,
   createOnlineRoomScreen,
   describeLobbyError,
@@ -137,6 +139,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
   let loadingScreen: LoadingScreenHandle | null = null;
   let overlay: HTMLDivElement | null = null;
   let leaveMatchBtn: HTMLButtonElement | null = null;
+  let scoreboard: ScoreboardScreenHandle | null = null;
 
   let matchSession: MatchSessionHandle | null = null;
   let matchClient: NetMatchClient | null = null;
@@ -192,6 +195,8 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
     loadingScreen = null;
     leaveMatchBtn?.remove();
     leaveMatchBtn = null;
+    scoreboard?.unmount();
+    scoreboard = null;
     if (matchSession) {
       matchSession.dispose();
       matchSession = null;
@@ -309,6 +314,16 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         settingsStore,
         uiAudio,
         showControlsHint: true,
+        onMatchComplete: (summary) => {
+          if (disposed || seq !== matchSeq || scoreboard) return;
+          scoreboard = createScoreboardScreen({
+            summary,
+            uiAudio,
+            // Only this player returns to the room, and only when they click.
+            onBack: () => lc?.backToRoom(),
+          });
+          scoreboard.mount(document.body);
+        },
         online: {
           client,
           localFighterId: info.localFighterId,

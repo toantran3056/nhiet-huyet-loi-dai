@@ -4,6 +4,7 @@ import {
   MSG_C_CREATE,
   MSG_C_HELLO,
   MSG_C_KICK,
+  MSG_C_BACK,
   MSG_C_LEAVE,
   MSG_C_LIST,
   MSG_C_READY,
@@ -67,6 +68,8 @@ export interface LobbyClient {
   createRoom(name: string, password: string, size: number, rounds: number): void;
   joinRoom(id: string, password: string): void;
   leaveRoom(): void;
+  /** Summary screen closed: ask the server to show THIS player the room again. */
+  backToRoom(): void;
   moveToSlot(slot: number): void;
   setReady(ready: boolean): void;
   addBot(slot: number, diff: LobbyBotDifficulty): void;
@@ -229,6 +232,7 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
       dropMatch();
       send([MSG_C_LEAVE]);
     },
+    backToRoom: () => send([MSG_C_BACK]),
     moveToSlot: (slot) => send([MSG_C_SLOT, slot]),
     setReady: (ready) => send([MSG_C_READY, ready ? 1 : 0]),
     addBot: (slot, diff) => send([MSG_C_ADD_BOT, slot, diff]),

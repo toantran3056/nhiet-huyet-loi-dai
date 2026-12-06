@@ -1,10 +1,13 @@
 import * as THREE from 'three';
+import { WARMUP_ZONES } from '../sim/config';
 
 export interface ArenaMarkersHandle {
   setTargetIndicator(visible: boolean, x: number, z: number): void;
   setHoverIndicator(visible: boolean, x: number, z: number): void;
   triggerClickMarker(x: number, z: number): void;
   triggerCancelRing(x: number, z: number): void;
+  /** Online warm-up team rectangles. opacity 0 hides them (fade out by lowering over time). */
+  setWarmupZones(opacity: number): void;
   update(deltaSeconds: number): void;
   dispose(): void;
 }
@@ -139,7 +142,61 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
   let cancelLife = 0;
   const CANCEL_DURATION = 0.55;
 
+  // Online warm-up zones: glowing team-coloured rectangle outlines on the floor.
+  const zoneGroup = new THREE.Group();
+  zoneGroup.name = 'warmup-zones';
+  zoneGroup.visible = false;
+  zoneGroup.position.y = 0.04;
+  group.add(zoneGroup);
+  const zoneGeos: THREE.PlaneGeometry[] = [];
+  const zoneMats: { mat: THREE.MeshBasicMaterial; base: number }[] = [];
+  const zoneColors = [0x4aa8ff, 0xff5a46];
+  const addZonePlane = (
+    color: number,
+    base: number,
+    cx: number,
+    cz: number,
+    w: number,
+    d: number,
+  ): void => {
+    const geo = new THREE.PlaneGeometry(w, d);
+    geo.rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshBasicMaterial({
+      color,
+      transparent: true,
+      opacity: base,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(cx, 0, cz);
+    mesh.layers.set(2);
+    zoneGroup.add(mesh);
+    zoneGeos.push(geo);
+    zoneMats.push({ mat, base });
+  };
+  WARMUP_ZONES.forEach((zn, i) => {
+    const c = zoneColors[i]!;
+    const w = zn.maxX - zn.minX;
+    const d = zn.maxZ - zn.minZ;
+    const cx = (zn.minX + zn.maxX) / 2;
+    const cz = (zn.minZ + zn.maxZ) / 2;
+    addZonePlane(c, 0.07, cx, cz, w, d);
+    // [thickness, base opacity]: soft glow band then crisp core line along each edge
+    for (const [th, op] of [[0.9, 0.1], [0.28, 0.35], [0.1, 0.9]] as const) {
+      addZonePlane(c, op, cx, zn.minZ, w + th, th);
+      addZonePlane(c, op, cx, zn.maxZ, w + th, th);
+      addZonePlane(c, op, zn.minX, cz, th, d);
+      addZonePlane(c, op, zn.maxX, cz, th, d);
+    }
+  });
+
   return {
+    setWarmupZones(opacity: number): void {
+      const o = Math.max(0, Math.min(1, opacity));
+      zoneGroup.visible = o > 0.001;
+      for (const z of zoneMats) z.mat.opacity = z.base * o;
+    },
     setTargetIndicator(visible: boolean, x: number, z: number): void {
       targetGroup.visible = visible;
       if (visible) {
@@ -225,6 +282,8 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
       cancelRingMat.dispose();
       cancelInnerGeo.dispose();
       cancelInnerMat.dispose();
+      for (const g of zoneGeos) g.dispose();
+      for (const z of zoneMats) z.mat.dispose();
     },
   };
 }

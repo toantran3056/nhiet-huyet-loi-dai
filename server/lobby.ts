@@ -10,6 +10,7 @@ import {
   MSG_C_CREATE,
   MSG_C_HELLO,
   MSG_C_KICK,
+  MSG_C_BACK,
   MSG_C_LEAVE,
   MSG_C_LIST,
   MSG_C_READY,
@@ -33,7 +34,8 @@ import type { TeamId } from '../src/sim/types';
 import { createGameRoom, type GameRoom, type GameRosterEntry } from './room';
 
 const DIFFS: readonly AiDifficulty[] = ['easy', 'normal', 'hard'];
-const END_RETURN_DELAY_MS = 6000;
+/** Safety net only: players normally return to the room by clicking Trở lại on the summary. */
+const END_RETURN_DELAY_MS = 600_000;
 const LIST_PUSH_INTERVAL_MS = 500;
 const LOBBY_MSG_MAX_CHARS = 2048;
 const LOBBY_RATE_BURST = 20;
@@ -71,6 +73,8 @@ interface Player {
   rateTokens: number;
   rateStampMs: number;
   gameHandler: ((raw: string) => void) | null;
+  /** Clicked Trở lại on the end-of-match summary (sees the room while others still view it). */
+  backFromSummary: boolean;
 }
 
 interface LobbySlot {
@@ -196,7 +200,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       size: room.size,
       rounds: room.rounds,
       locked: room.password !== null,
-      stage: room.stage,
+      stage: room.stage === 'playing' && p.backFromSummary ? 'waiting' : room.stage,
       mySlot: room.slots.findIndex((s) => s.player === p),
       isHost: room.hostPid === p.pid,
       canStart: room.hostPid === p.pid && canStart(room),
@@ -321,6 +325,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     room.stage = 'waiting';
     room.endedAtMs = null;
     for (const s of room.slots) s.ready = false;
+    for (const h of humansOf(room)) h.backFromSummary = false;
     broadcastRoom(room);
   };
 
@@ -408,6 +413,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       rateTokens: LOBBY_RATE_BURST,
       rateStampMs: clock.now(),
       gameHandler: null,
+      backFromSummary: false,
     };
     playersByToken.set(p.token, p);
     ctx.player = p;
@@ -545,6 +551,15 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     startRoom(room);
   };
 
+  const onBack = (p: Player): void => {
+    const room = p.roomId ? rooms.get(p.roomId) : undefined;
+    if (!room || room.stage !== 'playing') return;
+    p.backFromSummary = true;
+    const everyone = humansOf(room).every((h) => h.backFromSummary || h.conn === null);
+    if (everyone) returnToWaiting(room);
+    else rawSend(p, [MSG_S_ROOM, viewFor(room, p)]);
+  };
+
   const onLeave = (p: Player): void => {
     if (!p.roomId) return;
     removeFromRoom(p);
@@ -563,6 +578,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         return onRoomJoin(p, msg);
       case MSG_C_LEAVE:
         return onLeave(p);
+      case MSG_C_BACK:
+        return onBack(p);
       case MSG_C_SLOT:
         return onSlot(p, msg);
       case MSG_C_READY:
@@ -662,6 +679,11 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         if (room.stage === 'playing' && room.game) {
           room.game.update(nowMs);
           if (room.game.stage === 'ended') {
+            const hs = humansOf(room);
+            if (hs.length > 0 && hs.every((h) => h.backFromSummary || h.conn === null)) {
+              returnToWaiting(room);
+              continue;
+            }
             if (room.endedAtMs === null) room.endedAtMs = nowMs;
             else if (nowMs - room.endedAtMs >= endDelayMs) returnToWaiting(room);
           }

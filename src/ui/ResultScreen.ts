@@ -1,6 +1,7 @@
 import type { MatchResultSummary } from '../game/flow';
 import { t } from '../i18n';
 import styles from './styles/ui.module.css';
+import { buildScoreboardTable } from './ScoreboardScreen';
 import { attachCloudCorners } from './svgIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
 
@@ -156,7 +157,8 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
       );
 
       actions.append(rematchBtn, exitBtn);
-      card.append(outcomeEl, scoreEl, modeEl, table, actions);
+      const useScoreboard = isTeamMode && (summary.participants?.length ?? 0) > 0;
+      card.append(outcomeEl, scoreEl, modeEl, useScoreboard ? buildScoreboardTable(summary) : table, actions);
       root.appendChild(card);
       container.appendChild(root);
     },

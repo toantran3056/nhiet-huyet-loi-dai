@@ -10,7 +10,7 @@ import {
   updateFighterAction,
 } from './combat';
 import { MAX_FIGHTERS, resolveConfig } from './config';
-import { createFighter, findFighter, normalizeZero, resetFighterForRound } from './entity';
+import { clampToWarmupZone, createFighter, findFighter, normalizeZero, resetFighterForRound } from './entity';
 import { initRngState } from './rng';
 import type {
   ActiveCast,
@@ -33,6 +33,15 @@ export interface CreateWorldOptions {
   readonly fighters: readonly [FighterInit, FighterInit, ...FighterInit[]];
 }
 
+function initialPhase(config: SimConfig): MatchPhase {
+  if (config.warmupTicks > 0) return 'warmup';
+  return config.countdownTicks > 0 ? 'countdown' : 'fighting';
+}
+
+function initialPhaseTicks(config: SimConfig): number {
+  return config.warmupTicks > 0 ? config.warmupTicks : config.countdownTicks;
+}
+
 /** Create a deterministic simulation world ready for tick-by-tick stepping. */
 export function createWorld(opts: CreateWorldOptions): World {
   if (opts.fighters.length > MAX_FIGHTERS) {
@@ -50,8 +59,8 @@ export function createWorld(opts: CreateWorldOptions): World {
   return {
     tick: 0,
     round: 1,
-    phase: config.countdownTicks > 0 ? 'countdown' : 'fighting',
-    phaseTicksLeft: config.countdownTicks,
+    phase: initialPhase(config),
+    phaseTicksLeft: initialPhaseTicks(config),
     roundStartEmitted: false,
     lastRoundDraw: false,
     scores: [0, 0],
@@ -62,6 +71,38 @@ export function createWorld(opts: CreateWorldOptions): World {
     fighters,
     pendingHits: [],
   };
+}
+
+/** Warm-up tick: only 'move' commands are honoured, positions clamped to the team rectangle. */
+function stepWarmup(world: World, cmds: readonly Command[], events: SimEvent[]): void {
+  if (!world.roundStartEmitted) {
+    events.push({ type: 'roundStart', tick: world.tick, round: world.round });
+    world.roundStartEmitted = true;
+  }
+  for (const cmd of cmds) {
+    if (cmd.type !== 'move') continue;
+    const actor = findFighter(world, cmd.actor);
+    if (!actor || actor.state === 'dead') continue;
+    const dest = clampToWarmupZone(actor.teamId, cmd.x, cmd.z);
+    actor.moveTarget = dest;
+    actor.state = 'move';
+  }
+  for (const fighter of world.fighters) {
+    updateFighterAction(world, fighter, events);
+    const p = clampToWarmupZone(fighter.teamId, fighter.x, fighter.z);
+    fighter.x = p.x;
+    fighter.z = p.z;
+  }
+  world.phaseTicksLeft -= 1;
+  if (world.phaseTicksLeft <= 0) {
+    world.phase = 'fighting';
+    world.phaseTicksLeft = 0;
+    for (const fighter of world.fighters) {
+      fighter.moveTarget = null;
+      if (fighter.state === 'move') fighter.state = 'idle';
+    }
+  }
+  world.tick += 1;
 }
 
 /** Advance simulation by exactly 1 tick, mutating world and returning emitted events. */
@@ -86,6 +127,11 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
     return events;
   }
 
+  if (world.phase === 'warmup') {
+    stepWarmup(world, cmds, events);
+    return events;
+  }
+
   if (world.phase === 'roundEnd') {
     if (world.phaseTicksLeft > 0) {
       world.phaseTicksLeft -= 1;
@@ -100,8 +146,8 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
         world.round += 1;
       }
       world.lastRoundDraw = false;
-      world.phase = world.config.countdownTicks > 0 ? 'countdown' : 'fighting';
-      world.phaseTicksLeft = world.config.countdownTicks;
+      world.phase = initialPhase(world.config);
+      world.phaseTicksLeft = initialPhaseTicks(world.config);
       world.roundStartEmitted = true;
       events.push({ type: 'roundStart', tick: world.tick, round: world.round });
     }
@@ -311,6 +357,7 @@ function cloneFighter(f: FighterState): FighterState {
     hpPotionCd: f.hpPotionCd,
     mpPotionCd: f.mpPotionCd,
     hitReactTicks: f.hitReactTicks,
+    stats: { ...f.stats },
   };
 }
 
@@ -343,6 +390,7 @@ function cloneConfig(cfg: SimConfig): SimConfig {
     kepWindowTicks: cfg.kepWindowTicks,
     kepBankExpireTicks: cfg.kepBankExpireTicks,
     countdownTicks: cfg.countdownTicks,
+    warmupTicks: cfg.warmupTicks,
     roundEndWaitTicks: cfg.roundEndWaitTicks,
     rounds: cfg.rounds,
     unlimitedMp: cfg.unlimitedMp,
@@ -518,6 +566,7 @@ export function hashWorld(world: World): number {
   h = fnvMixF64(h, cfg.kepWindowTicks);
   h = fnvMixF64(h, cfg.kepBankExpireTicks);
   h = fnvMixF64(h, cfg.countdownTicks);
+  h = fnvMixF64(h, cfg.warmupTicks);
   h = fnvMixF64(h, cfg.roundEndWaitTicks);
   h = fnvMixF64(h, cfg.rounds);
   h = fnvMixBool(h, cfg.unlimitedMp);
@@ -575,6 +624,10 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.hpPotionCd);
     h = fnvMixF64(h, f.mpPotionCd);
     h = fnvMixF64(h, f.hitReactTicks);
+    h = fnvMixF64(h, f.stats.kills);
+    h = fnvMixF64(h, f.stats.deaths);
+    h = fnvMixF64(h, f.stats.damage);
+    h = fnvMixF64(h, f.stats.bestKep);
   }
 
   h = fnvMixU32(h, world.pendingHits.length);

@@ -384,6 +384,9 @@ export function handleMoveCommand(
           targetId: castTargetId,
           count: fighter.kepBank.count,
         });
+        if (fighter.kepBank.count > fighter.stats.bestKep) {
+          fighter.stats.bestKep = fighter.kepBank.count;
+        }
       }
     }
 
@@ -716,7 +719,14 @@ export function resolvePendingHits(world: World, events: SimEvent[]): void {
       multiplier: hit.multiplier,
     });
 
+    const attacker = findFighter(world, hit.attackerId);
+    if (attacker && !evaded) {
+      attacker.stats.damage += dmg;
+    }
+
     if (target.hp <= 0) {
+      target.stats.deaths += 1;
+      if (attacker) attacker.stats.kills += 1;
       target.state = 'dead';
       target.cast = null;
       target.queuedSkillId = null;

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_CONFIG } from '../config';
 import { createWorld, snapshot, step } from '../index';
 import type { Command, SimEvent, World } from '../types';
+
+/** First tick inside the kẹp window of Phong Lôi (commit tick 30). */
+const KEP_LO = 30 - DEFAULT_CONFIG.kepWindowTicks;
 
 function makeFightWorld(overrides?: {
   seed?: number;
@@ -136,35 +140,35 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(world.pendingHits).toHaveLength(0);
   });
 
-  it('Required Boundary: tick 21 -> whiff, tick 22 -> kẹp, tick 29 -> kẹp, tick 30 -> non-cancellable + deferred move at tick 150', () => {
+  it('Required Boundary: tick KEP_LO-1 -> whiff, tick KEP_LO -> kẹp, tick 29 -> kẹp, tick 30 -> non-cancellable + deferred move at tick 150', () => {
     // Tick 21 -> whiff
     const w21 = makeFightWorld({ critChance: 0, unlimitedMp: false });
     const ev21 = stepMany(w21, 50, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
-      if (t === 21) return [{ actor: 0, type: 'move', x: -5, z: 0 }];
+      if (t === KEP_LO - 1) return [{ actor: 0, type: 'move', x: -5, z: 0 }];
       return [];
     });
-    expect(ev21.some((e) => e.type === 'whiff' && e.tick === 21 && e.skillId === 'phongLoi')).toBe(true);
+    expect(ev21.some((e) => e.type === 'whiff' && e.tick === KEP_LO - 1 && e.skillId === 'phongLoi')).toBe(true);
     expect(ev21.some((e) => e.type === 'kep' || e.type === 'kepLost')).toBe(false);
     expect(w21.fighters[0].kepBank).toBeNull();
     expect(w21.fighters[1].hp).toBe(1000);
     expect(w21.fighters[0].mp).toBe(280);
 
-    // Tick 22 -> kẹp (window lower bound: commit 30 - 8 = 22)
+    // Tick 22 -> kẹp (window lower bound: commit 30 - kepWindowTicks)
     const w22 = makeFightWorld({ critChance: 0 });
     const ev22 = stepMany(w22, 35, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
-      if (t === 22) return [{ actor: 0, type: 'move', x: -5, z: 0 }];
+      if (t === KEP_LO) return [{ actor: 0, type: 'move', x: -5, z: 0 }];
       return [];
     });
     expect(ev22).toContainEqual({
       type: 'kep',
-      tick: 22,
+      tick: KEP_LO,
       actor: 0,
       targetId: 1,
       count: 1,
     });
-    expect(w22.fighters[0].kepBank).toEqual({ targetId: 1, count: 1, lastKepTick: 22 });
+    expect(w22.fighters[0].kepBank).toEqual({ targetId: 1, count: 1, lastKepTick: KEP_LO });
     expect(w22.fighters[0].x).toBeLessThan(0);
     expect(w22.fighters[1].hp).toBe(1000);
 
@@ -216,14 +220,14 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     const whiffCastStart = world.tick;
     const ev = stepMany(world, 30, (t) => {
       if (t === whiffCastStart) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
-      if (t === whiffCastStart + 21) return [{ actor: 0, type: 'move', x: 0, z: 0 }];
+      if (t === whiffCastStart + KEP_LO - 1) return [{ actor: 0, type: 'move', x: 0, z: 0 }];
       return [];
     });
 
-    expect(ev.some((e) => e.type === 'whiff' && e.tick === whiffCastStart + 21)).toBe(true);
+    expect(ev.some((e) => e.type === 'whiff' && e.tick === whiffCastStart + KEP_LO - 1)).toBe(true);
     expect(ev).toContainEqual({
       type: 'kepLost',
-      tick: whiffCastStart + 21,
+      tick: whiffCastStart + KEP_LO - 1,
       actor: 0,
       targetId: 1,
       reason: 'whiff',

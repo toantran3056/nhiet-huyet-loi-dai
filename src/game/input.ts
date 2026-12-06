@@ -557,11 +557,17 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     const hitOpponent = pickOpponentAt(e.clientX, e.clientY);
     if (hitOpponent) {
       setHoveredTarget(hitOpponent.id);
+      // First click only selects; clicking the already-selected target chases + attacks.
+      let selectedId: number | null =
+        getWorld().fighters.find((f) => f.id === playerId)?.targetId ?? null;
+      for (const c of pendingCommands) {
+        if (c.type === 'target' && c.actor === playerId) selectedId = c.targetId;
+      }
       pendingCommands.push({
         actor: playerId,
         type: 'target',
         targetId: hitOpponent.id,
-        autoAttack: true,
+        autoAttack: selectedId === hitOpponent.id,
       });
       isLeftDragging = false;
       return;

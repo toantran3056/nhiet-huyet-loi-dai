@@ -15,6 +15,13 @@ export { createCountdownOverlay, type CountdownOverlayHandle } from './Countdown
 export { createLoadingScreen, type LoadingScreenHandle } from './LoadingScreen';
 export { createMatchHud, type MatchHudHandle, type MatchHudOptions } from './MatchHud';
 export { createPauseMenu, type PauseMenuHandle, type PauseMenuOptions } from './PauseMenu';
+export {
+  buildScoreboardTable,
+  createScoreboardScreen,
+  sortParticipants,
+  type ScoreboardScreenHandle,
+  type ScoreboardScreenOptions,
+} from './ScoreboardScreen';
 export { createResultScreen, type ResultScreenHandle, type ResultScreenOptions } from './ResultScreen';
 export { createSelectScreen, type SelectScreenHandle, type SelectScreenOptions } from './SelectScreen';
 export {

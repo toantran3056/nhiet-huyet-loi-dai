@@ -61,6 +61,7 @@ export const MSG_C_ADD_BOT = 27; // [27, slot, 'easy'|'normal'|'hard']
 export const MSG_C_REMOVE_BOT = 28; // [28, slot]
 export const MSG_C_KICK = 29; // [29, slot]
 export const MSG_C_START = 30; // [30]
+export const MSG_C_BACK = 31; // [31] summary screen closed: return THIS player to the room
 export const MSG_S_HELLO = 40; // [40, token, nickname, 'none'|'room'|'match']
 export const MSG_S_ROOMS = 41; // [41, LobbyRoomSummary[]]
 export const MSG_S_ROOM = 42; // [42, LobbyRoomView]
@@ -172,6 +173,8 @@ export interface WireFighterSparse {
   readonly hpc?: number;
   readonly mpc?: number;
   readonly hr?: number;
+  /** stats [kills, deaths, damage, bestKep] */
+  readonly sk?: readonly [number, number, number, number];
 }
 
 export type WireFighterEntry =
@@ -196,6 +199,7 @@ export interface CompactWorldSnapshot {
 export interface CompactConfigOverrides {
   readonly rounds?: number;
   readonly countdownTicks?: number;
+  readonly warmupTicks?: number;
   readonly roundEndWaitTicks?: number;
   readonly critChance?: number;
   readonly evadeChance?: number;
@@ -338,6 +342,7 @@ export function compressConfigOverrides(cfg: SimConfig): CompactConfigOverrides 
   const out: Record<string, unknown> = {};
   if (cfg.rounds !== DEFAULT_CONFIG.rounds) out.rounds = cfg.rounds;
   if (cfg.countdownTicks !== DEFAULT_CONFIG.countdownTicks) out.countdownTicks = cfg.countdownTicks;
+  if (cfg.warmupTicks !== DEFAULT_CONFIG.warmupTicks) out.warmupTicks = cfg.warmupTicks;
   if (cfg.roundEndWaitTicks !== DEFAULT_CONFIG.roundEndWaitTicks) {
     out.roundEndWaitTicks = cfg.roundEndWaitTicks;
   }
@@ -361,6 +366,7 @@ export function decompressConfigOverrides(overrides?: CompactConfigOverrides): S
   return resolveConfig({
     rounds: overrides.rounds,
     countdownTicks: overrides.countdownTicks,
+    warmupTicks: overrides.warmupTicks,
     roundEndWaitTicks: overrides.roundEndWaitTicks,
     critChance: overrides.critChance,
     evadeChance: overrides.evadeChance,
@@ -413,6 +419,9 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     if (f.hpPotionCd !== 0) sp.hpc = f.hpPotionCd;
     if (f.mpPotionCd !== 0) sp.mpc = f.mpPotionCd;
     if (f.hitReactTicks !== 0) sp.hr = f.hitReactTicks;
+    if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep) {
+      sp.sk = [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
+    }
 
     const hasSparse = Object.keys(sp).length > 0;
     return hasSparse
@@ -541,6 +550,9 @@ export function decompressSnapshot(
       hpPotionCd: sp.hpc ?? 0,
       mpPotionCd: sp.mpc ?? 0,
       hitReactTicks: sp.hr ?? 0,
+      stats: sp.sk
+        ? { kills: sp.sk[0], deaths: sp.sk[1], damage: sp.sk[2], bestKep: sp.sk[3] }
+        : { kills: 0, deaths: 0, damage: 0, bestKep: 0 },
     };
   });
 

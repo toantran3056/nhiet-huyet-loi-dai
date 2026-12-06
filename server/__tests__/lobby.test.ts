@@ -11,6 +11,7 @@ import {
   MSG_C_REMOVE_BOT,
   MSG_C_ROOM_JOIN,
   MSG_C_SLOT,
+  MSG_C_BACK,
   MSG_C_START,
   MSG_S_HELLO,
   MSG_S_LEFT,
@@ -394,6 +395,30 @@ describe('lobby rooms', () => {
     b2.drop();
     advance(91_000);
     expect(a.room!.slots[1]!.kind).toBe('empty');
+  });
+
+  it('returns each player to the room only when they click Trở lại (no auto-return before the safety net)', () => {
+    const { hello, advance } = setup();
+    const a = hello('An');
+    const b = hello('Binh');
+    const id = create(a, 'R', '', 1, 1);
+    b.send(MSG_C_ROOM_JOIN, id, '');
+    advance(300);
+    b.send(MSG_C_SLOT, 1);
+    a.send(MSG_C_READY, 1);
+    b.send(MSG_C_READY, 1);
+    a.send(MSG_C_START);
+    a.send(MSG_C_LOADED);
+    b.send(MSG_C_LOADED);
+    expect(a.room!.stage).toBe('playing');
+    advance(300);
+    a.send(MSG_C_BACK);
+    expect(a.room!.stage).toBe('waiting'); // only A sees the room
+    advance(300);
+    expect(b.room!.stage).toBe('playing'); // B stays on the summary
+    b.send(MSG_C_BACK);
+    expect(b.room!.stage).toBe('waiting');
+    expect(a.room!.stage).toBe('waiting');
   });
 
   it('rate limits lobby messages and ignores oversized ones', () => {

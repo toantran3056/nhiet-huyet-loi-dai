@@ -40,11 +40,11 @@ export const vi: Record<string, string> = {
   'hud.kepReleaseHint': 'Xả ×{mult}',
   'hud.eventsTitle': '5 sự kiện gần nhất',
   'hud.controlsHint':
-    'Chuột trái: Chạy / Đánh · Chuột phải: Chọn địch / Kéo xoay camera · F1: Phong Lôi · 1: Bình Máu · M: Âm thanh',
+    'Chuột trái: Chạy · Bấm địch: Chọn, bấm lần nữa: Đánh · Chuột phải: Chọn địch / Kéo xoay camera · F1: Phong Lôi · 1: Bình Máu · M: Âm thanh',
   'hud.controlsShort':
-    'Chuột trái: Chạy / Đánh · Chuột phải: Chọn địch / Xoay camera · F1: Phong Lôi · 1: Bình máu · Esc: Tạm dừng',
+    'Chuột trái: Chạy · Bấm địch: Chọn, bấm lần nữa: Đánh · Chuột phải: Chọn địch / Xoay camera · F1: Phong Lôi · 1: Bình máu · Esc: Tạm dừng',
   'hud.controlsShortTeam':
-    'Chuột trái/phải: Chọn địch · Tab: Đổi mục tiêu · F1: Phong Lôi · 1: Bình máu · Esc: Tạm dừng',
+    'Chuột trái: Chọn địch, bấm lần nữa: Đánh · Chuột phải: Chọn địch · Tab: Đổi mục tiêu · F1: Phong Lôi · 1: Bình máu · Esc: Tạm dừng',
   'nametag.player': 'Thiết Thương',
   'nametag.opponent': 'Đối Thủ',
   'nametag.dummy': 'Người Nộm',
@@ -83,7 +83,7 @@ export const vi: Record<string, string> = {
   'select.skillStats': '6 hit · 20 Nội lực · Hồi 0.8s',
   'select.kepGuideTitle': 'Cơ chế Kẹp Chiêu',
   'select.kepGuideBody':
-    'Nhấn di chuyển trong cửa sổ 0.13s trước hit đầu để tích số lần kẹp vào kho (giữ tối đa 8s). Chiêu đánh trúng mục tiêu tiếp theo sẽ xả ×(N+1) sát thương cho từng hit!',
+    'Nhấn di chuyển trong cửa sổ 0.2s trước hit đầu để tích số lần kẹp vào kho (giữ tối đa 8s). Chiêu đánh trúng mục tiêu tiếp theo sẽ xả ×(N+1) sát thương cho từng hit!',
   'select.variantLabel': 'Màu áo',
   'select.variantAzure': 'Chàm',
   'select.variantCrimson': 'Đỏ',
@@ -131,6 +131,9 @@ export const vi: Record<string, string> = {
 
   'countdown.round': 'Hiệp {round}',
   'countdown.fight': 'Chiến!',
+  'countdown.warmup': 'Khởi động',
+  'countdown.warmupGo': 'Bắt đầu!',
+  'countdown.warmupHint': 'Di chuyển trong khu vực của đội · chưa được ra chiêu',
 
   'pause.title': 'Tạm Dừng',
   'pause.resume': 'Tiếp tục',
@@ -157,6 +160,18 @@ export const vi: Record<string, string> = {
   'result.whiffCount': 'Số xịt',
   'result.potionsUsed': 'Bình máu đã dùng',
   'result.critCount': 'Bạo kích',
+  'score.winBlue': 'Đội Xanh thắng!',
+  'score.winRed': 'Đội Đỏ thắng!',
+  'score.tie': 'Hòa!',
+  'score.myTeam': 'Đội của bạn',
+  'score.enemyTeam': 'Đội địch',
+  'score.you': 'Bạn',
+  'score.colName': 'Tên',
+  'score.colKills': 'Hạ gục',
+  'score.colDeaths': 'Bại',
+  'score.colKep': 'Kẹp liên tiếp',
+  'score.colDamage': 'Sát thương',
+  'score.back': 'Trở lại',
   'result.rematch': 'Đấu lại',
   'result.backToSelect': 'Về chọn nhân vật',
 

@@ -32,6 +32,17 @@ export interface FighterMatchStats {
   readonly critCount: number;
 }
 
+/** One scoreboard row (from deterministic per-fighter sim counters). */
+export interface ParticipantStat {
+  readonly id: number;
+  readonly name: string;
+  readonly teamId: 0 | 1;
+  readonly kills: number;
+  readonly deaths: number;
+  readonly damage: number;
+  readonly bestKep: number;
+}
+
 export interface MatchResultSummary {
   readonly winner: number | null;
   readonly scores: readonly [number, number];
@@ -44,6 +55,11 @@ export interface MatchResultSummary {
   readonly mode?: MatchMode;
   readonly teamSize?: TeamSizeOption;
   readonly stats: readonly [FighterMatchStats, FighterMatchStats];
+  /** All fighters (bots included) with whole-match sim counters. */
+  readonly participants?: readonly ParticipantStat[];
+  readonly localFighterId?: number;
+  /** Team that won the match (by round score), null on a tie. */
+  readonly winnerTeam?: 0 | 1 | null;
 }
 
 export type FlowEvent =

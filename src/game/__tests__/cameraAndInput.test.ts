@@ -328,7 +328,7 @@ describe('Camera 08a Upgrades & Global Context Menu Guard', () => {
       dom.dispatch('pointerdown', { button: 0, buttons: 1, clientX: sx2, clientY: sy2, timeStamp: 800 });
       winStub.dispatch('pointerup', { button: 0, buttons: 0, clientX: sx2, clientY: sy2, timeStamp: 820 });
       expect(input.pollTickCommands(4)).toEqual([
-        { actor: 0, type: 'target', targetId: 1, autoAttack: true },
+        { actor: 0, type: 'target', targetId: 1, autoAttack: false },
       ]);
 
       input.dispose();
@@ -448,6 +448,14 @@ describe('Camera 08a Upgrades & Global Context Menu Guard', () => {
       dom.dispatch('pointerdown', { button: 0, buttons: 1, clientX: sx, clientY: sy, timeStamp: 10 });
       winStub.dispatch('pointerup', { button: 0, buttons: 0, clientX: sx, clientY: sy, timeStamp: 30 });
       expect(input.pollTickCommands(1)).toEqual([
+        { actor: 0, type: 'target', targetId: 1, autoAttack: false },
+      ]);
+
+      // Second click on the already-selected target performs the normal attack
+      world.fighters[0].targetId = 1;
+      dom.dispatch('pointerdown', { button: 0, buttons: 1, clientX: sx, clientY: sy, timeStamp: 60 });
+      winStub.dispatch('pointerup', { button: 0, buttons: 0, clientX: sx, clientY: sy, timeStamp: 80 });
+      expect(input.pollTickCommands(2)).toEqual([
         { actor: 0, type: 'target', targetId: 1, autoAttack: true },
       ]);
 
@@ -522,7 +530,7 @@ describe('Camera 08a Upgrades & Global Context Menu Guard', () => {
       dom.dispatch('pointerdown', { button: 0, buttons: 1, clientX: dashSx, clientY: dashSy, timeStamp: 100 });
       winStub.dispatch('pointerup', { button: 0, buttons: 0, clientX: dashSx, clientY: dashSy, timeStamp: 120 });
       expect(input.pollTickCommands(1)).toEqual([
-        { actor: 0, type: 'target', targetId: 1, autoAttack: true },
+        { actor: 0, type: 'target', targetId: 1, autoAttack: false },
       ]);
 
       // 3. Move pointer onto empty ground -> clears hover & cursor

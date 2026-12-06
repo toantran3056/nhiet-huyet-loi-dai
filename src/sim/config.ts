@@ -5,6 +5,24 @@ export const SIM_TICK_RATE = 60;
 export const SIM_TICK_MS = 1000 / SIM_TICK_RATE;
 export const MAX_FIGHTERS = 10;
 
+/** Radius (m) of the medallion circle painted on the courtyard floor (see render/arena/courtyard). */
+export const MEDALLION_RADIUS = 11.8;
+/** Online pre-round warm-up length: 5 seconds. */
+export const WARMUP_TICKS = 300;
+
+export interface WarmupZone {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+/** Per-team warm-up rectangles: entirely outside the medallion, inside the 19.5m arena bounds. */
+export const WARMUP_ZONES: readonly [WarmupZone, WarmupZone] = [
+  { minX: -18.8, maxX: -13.2, minZ: -8, maxZ: 8 },
+  { minX: 13.2, maxX: 18.8, minZ: -8, maxZ: 8 },
+];
+
 /**
  * Shared prop coordinates from "Quảng Trường Tuyết Thành" arena geometry,
  * used by both sim obstacle collision and Three.js prop placement.
@@ -59,9 +77,10 @@ export const DEFAULT_CONFIG: SimConfig = {
   critMultiplier: 1.75,
   evadeChance: 0,
   hitReactTicks: 12,
-  kepWindowTicks: 8,
+  kepWindowTicks: 12,
   kepBankExpireTicks: 480,
   countdownTicks: 180,
+  warmupTicks: 0,
   roundEndWaitTicks: 120,
   rounds: 3,
   unlimitedMp: true,
@@ -95,6 +114,7 @@ export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
     kepWindowTicks: partial.kepWindowTicks ?? DEFAULT_CONFIG.kepWindowTicks,
     kepBankExpireTicks: partial.kepBankExpireTicks ?? DEFAULT_CONFIG.kepBankExpireTicks,
     countdownTicks: partial.countdownTicks ?? DEFAULT_CONFIG.countdownTicks,
+    warmupTicks: partial.warmupTicks ?? DEFAULT_CONFIG.warmupTicks,
     roundEndWaitTicks: partial.roundEndWaitTicks ?? DEFAULT_CONFIG.roundEndWaitTicks,
     rounds: partial.rounds ?? DEFAULT_CONFIG.rounds,
     unlimitedMp: partial.unlimitedMp ?? DEFAULT_CONFIG.unlimitedMp,

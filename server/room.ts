@@ -38,7 +38,7 @@ import {
   type WireFighterInit,
 } from '../src/net/protocol';
 import { SYSTEM_CLOCK, type NetClock, type NetConnection } from '../src/net/transport';
-import { SIM_TICK_MS, resolveConfig } from '../src/sim/config';
+import { SIM_TICK_MS, WARMUP_TICKS, resolveConfig } from '../src/sim/config';
 import type { Command, FighterInit, MatchPhase, SimConfig, TeamId, World } from '../src/sim/types';
 import {
   createWorld,
@@ -387,7 +387,9 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     matchConfig = resolveConfig({
       ...extraOverrides,
       rounds: rounds as 1 | 3 | 5,
-      countdownTicks,
+      // Pre-round phase is the 5s warm-up (replaces the old countdown).
+      countdownTicks: 0,
+      warmupTicks: countdownTicks > 0 ? WARMUP_TICKS : 0,
     });
 
     world = createWorld({

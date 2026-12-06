@@ -1,3 +1,4 @@
+import { WARMUP_ZONES } from './config';
 import type { ArenaObstacle, FighterInit, FighterState, SimConfig, TeamId, World } from './types';
 
 /** Normalize -0 to 0 so numeric snapshots remain canonical. */
@@ -62,6 +63,19 @@ export function clampToArena(
   const cx = Math.max(-arenaHalfSize, Math.min(arenaHalfSize, x));
   const cz = Math.max(-arenaHalfSize, Math.min(arenaHalfSize, z));
   return { x: normalizeZero(cx), z: normalizeZero(cz) };
+}
+
+/** Clamp a coordinate pair to the given team's warm-up rectangle. */
+export function clampToWarmupZone(
+  teamId: TeamId,
+  x: number,
+  z: number,
+): { x: number; z: number } {
+  const zone = WARMUP_ZONES[teamId];
+  return {
+    x: normalizeZero(Math.max(zone.minX, Math.min(zone.maxX, x))),
+    z: normalizeZero(Math.max(zone.minZ, Math.min(zone.maxZ, z))),
+  };
 }
 
 /** Clamp coordinate to arena bounds and push outside any static circular obstacles. */
@@ -157,6 +171,17 @@ export function computeTeamSpawn(
     slotInTeam = 0;
   }
 
+  if (config.warmupTicks > 0) {
+    const zone = WARMUP_ZONES[teamId];
+    const wx = (zone.minX + zone.maxX) / 2;
+    const wgap = teamSize > 1 ? Math.min(3.0, (zone.maxZ - zone.minZ - 2) / (teamSize - 1)) : 0;
+    return {
+      x: wx,
+      z: (slotInTeam - (teamSize - 1) / 2) * wgap,
+      facing: teamId === 0 ? Math.PI / 2 : -Math.PI / 2,
+    };
+  }
+
   const x = teamId === 0 ? -config.spawnDistance / 2 : config.spawnDistance / 2;
   const facing = teamId === 0 ? Math.PI / 2 : -Math.PI / 2;
   const maxSpan = Math.max(0, (config.arenaHalfSize - 1) * 2);
@@ -218,6 +243,7 @@ export function createFighter(
     hpPotionCd: 0,
     mpPotionCd: 0,
     hitReactTicks: 0,
+    stats: { kills: 0, deaths: 0, damage: 0, bestKep: 0 },
   };
 }
 

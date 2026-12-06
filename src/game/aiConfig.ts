@@ -75,8 +75,8 @@ export const AI_DIFFICULTY_CONFIG: Readonly<Record<AiDifficulty, AiLevelConfig>>
   normal: {
     reactionDelayTicks: [18, 30],
     canKep: true,
-    kepTargetTick: 25.5,
-    kepTimingStdDev: 5,
+    kepTargetTick: 27.5,
+    kepTimingStdDev: 7.5,
     targetKepCountRange: [2, 3],
     releaseOnLethalWithPotionBuffer: false,
     releaseExpireGuardSec: 6.4,

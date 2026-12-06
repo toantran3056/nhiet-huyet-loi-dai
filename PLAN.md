@@ -58,7 +58,7 @@ Thông số đo bằng **tick (60/s)**, tất cả nằm trong `sim/config.ts` +
 - Lệnh di chuyển nhận trong lúc chiêu đang diễn (từ Commit trở đi) được **nhớ lại** (giữ lệnh cuối) và thực hiện ngay khi chiêu kết thúc. Lệnh chiêu mới thì xếp hàng chờ (1 ô).
 
 **Kẹp (LUẬT MỚI 2026-12-05, thay luật cũ) — chỉ áp dụng cho chiêu (skill)**
-- **Cửa sổ kẹp** = `KEP_WINDOW_TICKS` (mặc định 8 tick = 0.13s) **liền trước** hit đầu: tick `[commit−8, commit−1]` (Phong Lôi: 22–29).
+- **Cửa sổ kẹp** = `KEP_WINDOW_TICKS` (mặc định 12 tick = 0.2s) **liền trước** hit đầu: tick `[commit−12, commit−1]` (Phong Lôi: 18–29).
 - Lệnh di chuyển **trong cửa sổ** = **kẹp thành công**:
   - Chiêu bị ngắt, không gây sát thương lúc đó.
   - Số đếm combo của **"kho kẹp"** (gắn với **mục tiêu hiện tại**) tăng thêm 1. Kho chỉ lưu số lần kẹp (`count`), không lưu sát thương.
@@ -192,7 +192,7 @@ Archetype: **võ tướng dùng trường binh (thương/kích cán dài)**, uy 
   - client gửi Command kèm tick; server là trọng tài, chạy AI bot;
   - client đoán trước (predict) và cuộn lại (rollback) để thao tác của mình không trễ;
   - server gửi ảnh chụp trạng thái định kỳ để sửa lệch;
-  - **cửa sổ kẹp 8 tick (0.13s) phải được xét theo thời điểm người chơi thực sự bấm** (bù trễ), test với độ trễ giả lập 100ms ± 30ms.
+  - **cửa sổ kẹp 12 tick (0.2s) phải được xét theo thời điểm người chơi thực sự bấm** (bù trễ), test với độ trễ giả lập 100ms ± 30ms.
 - **Ngoại lệ CẤM:** được phép gọi mạng tới **máy chủ game của dự án** (chỉ ở chế độ online). Thư viện thêm được phép: `ws` (server). Thư viện khác phải hỏi.
 - **Các bước:**
   | # | Nội dung | Tiêu chí xong |
@@ -238,3 +238,5 @@ Archetype: **võ tướng dùng trường binh (thương/kích cán dài)**, uy 
 - 2026-12-05: 09d ĐẠT một phần (Claude Sonnet làm; Quản lý chạy lại: typecheck 0, 120 test, build, measure, ai-sim, net-sim PASS; ảnh trước/sau chất lượng như nhau). 5v5 mức Cao ~112 FPS TB / min 94. Thêm chất lượng Cao/Trung bình/Thấp. Dist gzip trừ âm thanh 4.90→2.97MB (GLB meshopt+WebP, bỏ walk.json và font latin-ext), âm thanh tải nền. Online: chờ mọi người tải xong (tối đa 20s) rồi mới chạy, đếm ngược về 3s. Tồn: Thấp + CPU chậm 4× chỉ ~51 FPS (mục tiêu 55); chưa chạy lại kiểm thử trình duyệt online sau handshake — làm ở 9e.
 - 2026-12-05: 09e ĐẠT (Claude Sonnet chuẩn bị, Quản lý triển khai). Client: GitHub Pages https://toantran3056.github.io/nhiet-huyet-loi-dai/ (Actions tự build khi đẩy master). Server: Render free, Singapore, wss://nhiet-huyet-loi-dai.onrender.com (ngủ sau 15 phút, client chờ tối đa 90s). Lịch sử git đã đổi sang email ẩn danh, bỏ file Mixamo gốc. src/sim không dùng hàm lượng giác/pow nên không lo lệch giữa trình duyệt. Kiểm chứng trên trang thật: 3 tab 11/11 PASS, hash khớp.
 - 2026-12-05: 09f ĐẠT (Claude Sonnet làm; Quản lý chạy lại: typecheck 0, 132 test, build, measure, ai-sim, net-sim (a)–(e) PASS). Người chơi báo lag + văng trên Render free (0.1 CPU khựng 100–450ms). Sửa: server bù đủ 90 tick không trôi giờ, bỏ gói rỗng; client đồng hồ co giãn 0.9–1.1×, RTT median lọc nhiễu; chiêu của đối thủ lộ muộn ≤20 tick vẫn chiếu từ khung 0 rồi đuổi kịp ~130ms (giả lập: 160/229 → 0/234 lần nhảy giữa chiêu); giám sát kết nối 2s/6s + tự nối lại 90s, giữ chỗ 90s, báo máy chủ khởi động lại. Còn lại: Render free vẫn tự khựng (người dùng chọn giữ free); nối lại theo tên không có xác thực.
+- 2026-12-06: 09g ĐẠT (Claude Sonnet làm; Quản lý chạy lại: typecheck 0, 142 test, build, measure, ai-sim, net-sim PASS; CDP 09g 17/17, 09c 11/11). Camera online bám đúng nhân vật mình; 5s khởi động mỗi hiệp (online + offline): xuất phát ngoài vòng tròn 11.8m, khung chữ nhật theo đội, chỉ được đi, camera tự do sau lưng; chuột trái lần 1 chọn, lần 2 đánh; cửa sổ kẹp 8→12 tick (0.2s) — máy Thường giãn độ lệch canh kẹp 5→7.5 tick, tâm 27.5 để giữ tỉ lệ 45–65% (50.6%); bảng tổng kết trận (hạ gục, bại, kẹp liên tiếp, sát thương) + nút Trở lại từng người.
+- 2026-12-06: 9g — cửa sổ kẹp nới 8 → 12 tick (0.2s) theo yêu cầu người dùng; pha khởi động 5s (300 tick) trước mỗi hiệp; click địch lần 1 chọn, lần 2 đánh.

@@ -24,6 +24,8 @@ export interface SimConfig {
   readonly kepWindowTicks: number;
   readonly kepBankExpireTicks: number;
   readonly countdownTicks: number;
+  /** Online pre-round warm-up (movement only, clamped to team zone). 0 = disabled. */
+  readonly warmupTicks: number;
   readonly roundEndWaitTicks: number;
   readonly rounds: number;
   readonly unlimitedMp: boolean;
@@ -196,6 +198,17 @@ export interface FighterState {
   hpPotionCd: number;
   mpPotionCd: number;
   hitReactTicks: number;
+  /** Whole-match counters (kept across rounds; part of snapshot/hash). */
+  stats: FighterStats;
+}
+
+export interface FighterStats {
+  kills: number;
+  deaths: number;
+  /** Total damage dealt (non-evaded) over the whole match. */
+  damage: number;
+  /** Largest kẹp bank count reached (longest successful kẹp chain). */
+  bestKep: number;
 }
 
 export interface PendingHit {
@@ -210,7 +223,7 @@ export interface PendingHit {
   critChance: number;
 }
 
-export type MatchPhase = 'countdown' | 'fighting' | 'roundEnd' | 'matchEnd';
+export type MatchPhase = 'countdown' | 'warmup' | 'fighting' | 'roundEnd' | 'matchEnd';
 
 export interface World {
   tick: number;

@@ -1876,3 +1876,54 @@
   z-index: 60;
   pointer-events: auto;
 }
+
+/* ==================== MATCH SCOREBOARD (9g) ==================== */
+.scoreCard {
+  width: min(44rem, 94vw);
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.scoreBanner {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 2.2rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  line-height: 1.1;
+}
+
+.scoreBannerBlue {
+  color: #1d5e9c;
+  text-shadow: 0 2px 12px rgba(74, 168, 255, 0.45);
+}
+
+.scoreBannerRed {
+  color: var(--lacquer-crimson-dark);
+  text-shadow: 0 2px 12px rgba(255, 90, 70, 0.4);
+}
+
+.scoreTable td.scoreName {
+  text-align: left;
+  font-family: var(--font-body);
+}
+
+.scoreTable tr.scoreTeamHead th {
+  text-align: left;
+  letter-spacing: 0.04em;
+}
+
+.scoreTable tr.scoreTeamHeadBlue th {
+  background: rgba(74, 168, 255, 0.2);
+  color: #1d5e9c;
+}
+
+.scoreTable tr.scoreTeamHeadRed th {
+  background: rgba(255, 90, 70, 0.18);
+  color: var(--lacquer-crimson-dark);
+}
+
+.scoreTable tr.scoreMe td {
+  background: rgba(248, 218, 124, 0.5);
+  box-shadow: inset 0 0 0 1px rgba(211, 157, 54, 0.9);
+}

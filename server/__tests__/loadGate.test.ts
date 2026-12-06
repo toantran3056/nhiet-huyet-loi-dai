@@ -65,16 +65,16 @@ function setup(opts: { loadGate?: boolean; bots?: boolean } = {}) {
 }
 
 describe('load handshake before the countdown', () => {
-  it('holds the server clock until every human reported loaded, then sends GO and runs the 180-tick countdown', () => {
+  it('holds the server clock until every human reported loaded, then sends GO and runs the 300-tick warm-up', () => {
     const { room, a, b, advance } = setup();
     const start = a.last(MSG_S_MATCH_START)![1] as MatchStartPayload;
     expect(start.gate).toBe(1);
     expect(start.currentTick).toBe(0);
-    expect(room.getMatchConfig()!.countdownTicks).toBe(180);
+    expect(room.getMatchConfig()!.warmupTicks).toBe(300);
 
     advance(10_000);
     expect(room.world!.tick).toBe(0);
-    expect(room.world!.phase).toBe('countdown');
+    expect(room.world!.phase).toBe('warmup');
 
     a.send(MSG_C_LOADED);
     advance(2_000);
@@ -87,9 +87,9 @@ describe('load handshake before the countdown', () => {
     advance(1_000);
     expect(room.world!.tick).toBeGreaterThan(40);
     expect(room.world!.tick).toBeLessThan(70);
-    expect(room.world!.phase).toBe('countdown');
+    expect(room.world!.phase).toBe('warmup');
 
-    advance(2_300); // 3 s countdown + a little
+    advance(4_500); // 5 s warm-up total
     expect(room.world!.phase).toBe('fighting');
   });
 
