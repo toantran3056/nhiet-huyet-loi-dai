@@ -62,7 +62,7 @@ export const BAO_DOC_SKILL: SkillDef = {
 
 /** Quyền sư F1 Lướt: instant dash to a target within 4m. */
 export const LUOT_SKILL: SkillDef = {
-  id: 'luot', duration: 6, commitTick: 0, range: 4, mpCost: 0, cooldown: T(1), canKep: false,
+  id: 'luot', duration: 6, commitTick: 0, range: 4, fixedRange: true, mpCost: 0, cooldown: T(1), canKep: false,
   hits: [], effect: { type: 'dash', stopDistance: 1.2 },
 };
 

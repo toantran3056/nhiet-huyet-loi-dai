@@ -4,7 +4,7 @@ import { formatOpponentDisplayName, formatTeamBotDisplayName, t } from '../i18n'
 import {
   createArenaScene,
   createCombatOverlay,
-  createThietThuongModel,
+  createCharacterModel,
   createVfxSystem,
   renderCharacterPortrait,
   type ArenaSceneHandle,
@@ -1041,7 +1041,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       if (disposed) return;
 
       const loadedModels = await Promise.all(
-        participants.map((p) => createThietThuongModel({ variant: p.variant }))
+        participants.map((p) =>
+          createCharacterModel({ characterId: p.init.characterId, variant: p.variant })
+        )
       );
       if (disposed) {
         for (const m of loadedModels) {
@@ -1061,20 +1063,20 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       vfx = createVfxSystem();
 
       // Render portraits once per variant before mounting in main scene
-      const variantPortraits = new Map<CharacterVariant, string | null>();
-      for (let i = 0; i < participants.length; i += 1) {
-        const vKey = participants[i]!.variant;
-        if (!variantPortraits.has(vKey)) {
-          variantPortraits.set(
-            vKey,
-            renderCharacterPortrait(sceneHandle.renderer, models[i]!, controllers[i]!)
-          );
+      const portraitByKey = new Map<string, string | null>();
+      const portraitOf = (i: number): string | null => {
+        const m = models[i]!;
+        const key = `${m.characterId ?? ''}:${m.variant}`;
+        if (!portraitByKey.has(key)) {
+          portraitByKey.set(key, renderCharacterPortrait(sceneHandle.renderer, m, controllers[i]!));
         }
-      }
-      portraitUrls = [
-        variantPortraits.get(playerVariant) ?? null,
-        variantPortraits.get(opponentVariant) ?? null,
-      ];
+        return portraitByKey.get(key) ?? null;
+      };
+      const opponentIdx = Math.max(
+        1,
+        participants.findIndex((p) => p.init.teamId !== participants[0]!.init.teamId)
+      );
+      portraitUrls = [portraitOf(0), portraitOf(opponentIdx)];
 
       for (const m of models) {
         sceneHandle.scene.add(m.group);

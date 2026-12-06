@@ -4,7 +4,9 @@ import type { CharacterModelHandle } from './model';
 import type { CharacterVariant } from './textures';
 
 const PORTRAIT_SIZE = 192;
-const portraitCache = new Map<CharacterVariant, string>();
+const portraitCache = new Map<string, string>();
+const portraitKey = (characterId: string, variant: CharacterVariant): string =>
+  `${characterId}:${variant}`;
 
 function linearToSrgbByte(linear01: number): number {
   const c = Math.max(0, Math.min(1, linear01));
@@ -22,8 +24,11 @@ export function clearCharacterPortraitCache(): void {
 /**
  * Returns cached portrait data URL for a variant if already rendered.
  */
-export function getCachedCharacterPortrait(variant: CharacterVariant): string | null {
-  return portraitCache.get(variant) ?? null;
+export function getCachedCharacterPortrait(
+  variant: CharacterVariant,
+  characterId: string = 'thietThuong'
+): string | null {
+  return portraitCache.get(portraitKey(characterId, variant)) ?? null;
 }
 
 /**
@@ -36,7 +41,7 @@ export function renderCharacterPortrait(
   model: CharacterModelHandle,
   ctrl: CharacterAnimController
 ): string | null {
-  const cached = portraitCache.get(model.variant);
+  const cached = portraitCache.get(portraitKey(model.characterId ?? 'thietThuong', model.variant));
   if (cached) return cached;
 
   if (typeof document === 'undefined') return null;
@@ -136,7 +141,7 @@ export function renderCharacterPortrait(
       }
       ctx.putImageData(imgData, 0, 0);
       dataUrl = canvas.toDataURL('image/png');
-      portraitCache.set(model.variant, dataUrl);
+      portraitCache.set(portraitKey(model.characterId ?? 'thietThuong', model.variant), dataUrl);
     }
   } catch {
     dataUrl = null;

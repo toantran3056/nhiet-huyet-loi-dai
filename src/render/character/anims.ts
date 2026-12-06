@@ -7,8 +7,10 @@ import {
   GRIP_RIGHT_LOCAL_Y,
   attachWeaponToMocapRightHandAndSolveLeftIK,
   measureHandGripMetrics,
+  solveArmTwoBoneIK,
   solveTwoHandWeaponIK,
   type BoneName,
+  type CharacterRig,
   type HandGripMetrics,
 } from './rig';
 import {
@@ -203,6 +205,39 @@ export function computeWeaponWorldQuatFromShaftAndEdge(
   _wX.crossVectors(_wY, _wZ).normalize();
   _wMat.makeBasis(_wX, _wY, _wZ);
   return outQuat.setFromRotationMatrix(_wMat);
+}
+
+/** Chest-space fist targets for hands that hold nothing (+X = left, +Z = forward). */
+const GUARD_FIST_L = new THREE.Vector3(0.17, -0.12, 0.32);
+const GUARD_FIST_R = new THREE.Vector3(-0.17, -0.12, 0.34);
+const GUARD_OFFHAND_L = new THREE.Vector3(0.20, -0.22, 0.14);
+const _guardPos = new THREE.Vector3();
+const _guardQuat = new THREE.Quaternion();
+const _guardTarget = new THREE.Vector3();
+const _guardAxis = new THREE.Vector3();
+const _guardPoleL = new THREE.Vector3(0.55, -0.6, -0.4);
+const _guardPoleR = new THREE.Vector3(-0.55, -0.6, -0.4);
+
+function solveGuardArm(
+  rig: CharacterRig,
+  modelRoot: THREE.Object3D,
+  side: 'L' | 'R',
+  chestOffset: THREE.Vector3
+): void {
+  rig.boneMap.chest.getWorldPosition(_guardPos);
+  rig.boneMap.chest.getWorldQuaternion(_guardQuat);
+  _guardTarget.copy(chestOffset).applyQuaternion(_guardQuat).add(_guardPos);
+  _guardAxis.set(0, 1, 0).applyQuaternion(_guardQuat);
+  solveArmTwoBoneIK(
+    rig,
+    modelRoot,
+    side,
+    _guardTarget,
+    _guardAxis,
+    side === 'L' ? _guardPoleL : _guardPoleR,
+    undefined,
+    true
+  );
 }
 
 const SOLVED_ARM_WEAPON_BONES: readonly BoneName[] = [
@@ -3769,10 +3804,11 @@ export function createCharacterAnimController(
   };
 
   // Matrices are fresh right after the model refresh below, so world reads skip the per-call ancestor walk.
-  const applyTwoHandGripIK = (): void => {
+  const applyTwoHandGripIKInner = (): void => {
     const rig = model.rig;
     model.group.updateMatrixWorld(true);
     const { rightY, leftY } = getActiveGripOffsets();
+    const solveLeft = (model.gripMode ?? 'twoHand') === 'twoHand';
 
     if (hasOverride.has(currentAnim) && currentAnim === 'normal') {
       // Normal Mixamo attack: weapon follows mocap right hand, shaft aims from hand_L -> hand_R mocap,
@@ -3813,7 +3849,8 @@ export function createCharacterAnimController(
         rightY,
         leftY,
         _ikPoleLeftHeroic,
-        _ikShoulderLBaseQ
+        _ikShoulderLBaseQ,
+        solveLeft
       );
       return;
     }
@@ -3960,7 +3997,8 @@ export function createCharacterAnimController(
         _ikPoleLeftHeroic,
         _ikPoleRightHeroic,
         _ikShoulderLBaseQ,
-        _ikShoulderRBaseQ
+        _ikShoulderRBaseQ,
+        solveLeft
       );
     } else {
       solveTwoHandWeaponIK(
@@ -3969,9 +4007,29 @@ export function createCharacterAnimController(
         _ikDesiredWeaponPos,
         _ikDesiredWeaponQuat,
         rightY,
-        leftY
+        leftY,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        solveLeft
       );
     }
+  };
+
+  /**
+   * Weapon-hold dispatcher: spear = two-hand IK; one-handed weapon = right-hand IK + relaxed guard left arm;
+   * unarmed = both arms in a fist guard (mocap arms of the `normal` attack are left untouched).
+   */
+  const applyTwoHandGripIK = (): void => {
+    const mode = model.gripMode ?? 'twoHand';
+    if (mode !== 'none') applyTwoHandGripIKInner();
+    if (mode === 'twoHand') return;
+    if (hasOverride.has(currentAnim) && currentAnim === 'normal') return;
+    model.group.updateMatrixWorld(true);
+    solveGuardArm(model.rig, model.group, 'L', mode === 'none' ? GUARD_FIST_L : GUARD_OFFHAND_L);
+    if (mode === 'none') solveGuardArm(model.rig, model.group, 'R', GUARD_FIST_R);
+    model.group.updateMatrixWorld(true);
   };
 
   // Start immediately in idle

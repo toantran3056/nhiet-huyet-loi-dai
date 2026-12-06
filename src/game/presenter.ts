@@ -6,14 +6,12 @@ import { createVisualActionClock } from './visualActionClock';
 import type { FighterState, SimEvent, World } from '../sim/types';
 import {
   ANIM_TICK_LENGTHS,
-  WEAPON_BLADE_BASE_LOCAL_Y,
-  WEAPON_HEAD_CENTER_LOCAL_Y,
   type CharacterAnimController,
   type CharacterAnimName,
   type CharacterModelHandle,
+  SPEAR_WEAPON_FX,
 } from '../render/character';
 import { createVfxSystem, type VfxStatsSnapshot, type VfxSystemHandle } from '../render/vfx';
-import { CHARACTER_TINTS } from '../render/character/tints';
 import { createSkillFx } from '../render/vfx/skillFx';
 
 export interface FighterPoseSample {
@@ -347,11 +345,7 @@ export function createMatchPresenter(
     const f = initialFighters[idx]!;
     const model = models[idx]!;
     const headMat = model.weapon.headMaterial;
-    const tint = CHARACTER_TINTS[f.characterId];
     const bodyMaterials = collectStandardMaterials(model.group, headMat);
-    if (tint !== undefined) {
-      for (const snap of bodyMaterials) snap.material.color.multiply(new THREE.Color(tint));
-    }
     return {
       idx,
       id: f.id,
@@ -421,8 +415,8 @@ export function createMatchPresenter(
   }
 
   // Scratch vectors (zero per-frame allocations)
-  const _bladeBaseLocal = new THREE.Vector3(0, WEAPON_BLADE_BASE_LOCAL_Y, 0);
-  const _weaponHeadLocal = new THREE.Vector3(0, WEAPON_HEAD_CENTER_LOCAL_Y, 0);
+  const _bladeBaseLocal = new THREE.Vector3();
+  const _weaponHeadLocal = new THREE.Vector3();
   const _bladeBaseWorld = new THREE.Vector3();
   const _tipWorld = new THREE.Vector3();
   const _hipsWorld = new THREE.Vector3();
@@ -455,6 +449,7 @@ export function createMatchPresenter(
 
   const triggerKepWindowCue = (v: FighterVisualState, fighter: FighterState): void => {
     v.model.group.updateMatrixWorld(true);
+    _weaponHeadLocal.set(0, (v.model.weaponFx ?? SPEAR_WEAPON_FX).headCenterLocalY, 0);
     _weaponHeadWorld.copy(_weaponHeadLocal).applyMatrix4(v.model.rig.boneMap.weapon.matrixWorld);
     vfx.triggerKepWindowRing(
       _weaponHeadWorld.x,
@@ -1075,9 +1070,11 @@ export function createMatchPresenter(
 
           // 1. Blade trail (activated strictly when spear tip world speed > 8 m/s)
           v.model.weaponTip.getWorldPosition(_tipWorld);
+          const fx = v.model.weaponFx ?? SPEAR_WEAPON_FX;
+          _bladeBaseLocal.set(0, fx.bladeBaseLocalY, 0);
           _bladeBaseWorld.copy(_bladeBaseLocal).applyMatrix4(weaponBone.matrixWorld);
 
-          if (v.hasPrevTip && dt > 1e-5) {
+          if (fx.trail && v.hasPrevTip && dt > 1e-5) {
             const tipSpeed = v.prevTipPos.distanceTo(_tipWorld) / dt;
             if (tipSpeed > BLADE_TRAIL_SPEED_THRESHOLD) {
               vfx.pushBladeTrailSample(v.idx, _bladeBaseWorld, _tipWorld);

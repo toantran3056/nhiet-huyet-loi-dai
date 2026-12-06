@@ -1,4 +1,4 @@
-import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
+import { DEFAULT_CHARACTER_ID, effectiveRange, getCharacter } from '../sim/characters';
 import { getSkill } from '../sim/skills';
 import type {
   ArenaObstacle,
@@ -908,8 +908,8 @@ export function createAiController(
         cmds.push({ actor: self.id, type: 'skill', skillId: phongLoiSkill.id });
         return cmds;
       }
-      if (dist > phongLoiSkill.range - 0.15) {
-        const approach = pickDirectionalPoint(obs, phongLoiSkill.range - 0.35, 0);
+      if (dist > effectiveRange({ characterId: DEFAULT_CHARACTER_ID }, phongLoiSkill) - 0.15) {
+        const approach = pickDirectionalPoint(obs, effectiveRange({ characterId: DEFAULT_CHARACTER_ID }, phongLoiSkill) - 0.35, 0);
         cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
         actionWaitTicks = Math.min(self.phongLoiCd, sampleReaction());
         return cmds;

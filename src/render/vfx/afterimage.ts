@@ -229,7 +229,7 @@ export function createAfterimagePool(
 
       model.group.updateMatrixWorld(true);
       slot.weaponMatrix.copy(model.rig.boneMap.weapon.matrixWorld);
-      slot.hasWeapon = true;
+      slot.hasWeapon = model.weaponFx?.spearGhost ?? true;
 
       const sourceBody = findBodySkinnedMesh(model);
       if (sourceBody && sourceBody.skeleton && sourceBody.skeleton.boneMatrices) {

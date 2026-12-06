@@ -13,6 +13,7 @@ export const THIET_THUONG: CharacterDef = {
   id: 'thietThuong',
   nameKey: 'char.thietThuong',
   maxHp: 1000,
+  attackRange: 2.2,
   /** Skill ids for slots F1..F5 (null = empty slot). */
   skills: ['phongLoi', null, null, null, null],
   passives: [],
@@ -24,7 +25,7 @@ const px = (id: string, skillId: string, chance: number, bonusPct: number): Proc
   ({ id, skillId, chance, bonusPct, group: 'independent' });
 
 export const KIEM_KHACH: CharacterDef = {
-  id: 'kiemKhach', nameKey: 'char.kiemKhach', maxHp: 900,
+  id: 'kiemKhach', nameKey: 'char.kiemKhach', maxHp: 900, attackRange: 1.3,
   skills: ['kiemPhap', null, null, null, null], passives: ['ne'],
   procs: [px('baoKiem', 'kiemPhap', 0.2, 1.5)],
   dodge: { mode: 'hit', chance: 0.25 }, available: false,
@@ -38,14 +39,14 @@ export const CUNG_THU: CharacterDef = {
 };
 
 export const NINJA: CharacterDef = {
-  id: 'ninja', nameKey: 'char.ninja', maxHp: 800,
+  id: 'ninja', nameKey: 'char.ninja', maxHp: 800, attackRange: 1.3,
   skills: ['nhatKich', 'baoDoc', null, null, null], passives: ['neChieu'],
   procs: [px('ninjaBaoKich', 'nhatKich', 0.25, 2.0)],
   dodge: { mode: 'cast', chance: 0.35 }, available: false,
 };
 
 export const QUYEN_SU: CharacterDef = {
-  id: 'quyenSu', nameKey: 'char.quyenSu', maxHp: 1100,
+  id: 'quyenSu', nameKey: 'char.quyenSu', maxHp: 1100, attackRange: 1.3,
   skills: ['luot', 'quyenLien', 'chuong', null, null], passives: [],
   procs: [
     { id: 'khoaChan', skillId: 'luot', chance: 0.15, group: 'independent', status: 'root' },
@@ -88,4 +89,10 @@ export function listAvailableCharacters(): CharacterDef[] {
 
 export function listAllCharacters(): CharacterDef[] {
   return Object.values(CHARACTERS);
+}
+
+/** Effective range (m) of `skill` for a fighter: the character's attackRange override, else the skill's own range. */
+export function effectiveRange(fighter: { readonly characterId?: string | null }, skill: { readonly range: number; readonly fixedRange?: boolean }): number {
+  if (skill.fixedRange) return skill.range;
+  return getCharacter(fighter.characterId).attackRange ?? skill.range;
 }

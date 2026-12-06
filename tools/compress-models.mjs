@@ -9,7 +9,8 @@ import { ALL_EXTENSIONS, EXTMeshoptCompression } from '@gltf-transform/extension
 import { MeshoptDecoder, MeshoptEncoder } from 'meshoptimizer';
 import sharp from 'sharp';
 
-const SRC_DIR = 'docs/models-src';
+// Usage: node tools/compress-models.mjs [srcDir]  (default docs/models-src; raw >20MB AI meshes are skipped)
+const SRC_DIR = process.argv[2] || 'docs/models-src';
 const OUT_DIR = 'public/models';
 const POSITION_MANTISSA_BITS = 14; // <= 0.03 mm error on a 1.8 m character
 const QUALITY = { baseColor: 58, metallicRoughness: 55, normal: 72, emissive: 80 };
@@ -49,7 +50,7 @@ function psnr(a, b) {
 }
 
 const rows = [];
-for (const file of fs.readdirSync(SRC_DIR).filter((f) => f.endsWith('.glb'))) {
+for (const file of fs.readdirSync(SRC_DIR).filter((f) => f.endsWith('.glb') && fs.statSync(path.join(SRC_DIR, f)).size < 20 * 1024 * 1024)) {
   const srcPath = path.join(SRC_DIR, file);
   const doc = await io.read(srcPath);
   const root = doc.getRoot();

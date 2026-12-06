@@ -22,6 +22,9 @@ export {
 } from './anims';
 export {
   createThietThuongModel,
+  createCharacterModel,
+  SPEAR_WEAPON_FX,
+  type CharacterWeaponFx,
   buildWeaponAssetsFromGltfs,
   type CharacterModelHandle,
   type CharacterModelStats,
@@ -82,3 +85,10 @@ export {
   getCachedCharacterPortrait,
   clearCharacterPortraitCache,
 } from './portrait';
+export {
+  getCharacterModelConfig,
+  getGripMode,
+  type CharacterModelConfig,
+  type GripMode,
+  type HeldWeaponConfig,
+} from './characterModels';

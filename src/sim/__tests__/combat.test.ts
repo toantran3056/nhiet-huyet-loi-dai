@@ -54,12 +54,12 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     const castStarts = events.filter((e) => e.type === 'castStart');
     expect(castStarts).toHaveLength(1);
     const castTick = castStarts[0]!.tick;
-    // 10m apart, phongLoi range 3m => need to close 7m at 7m/s => 60 ticks (index 59).
-    expect(castTick).toBe(59);
-    expect(Math.hypot(world.fighters[1].x - world.fighters[0].x, world.fighters[1].z - world.fighters[0].z)).toBeLessThanOrEqual(3.0001);
+    // 10m apart, Thiết Thương attackRange 2.2m => close 7.8m at 7m/s (~66.9 ticks => index 66).
+    expect(castTick).toBe(66);
+    expect(Math.hypot(world.fighters[1].x - world.fighters[0].x, world.fighters[1].z - world.fighters[0].z)).toBeLessThanOrEqual(2.2001);
   });
 
-  it('Rule 1: target command out of range chases into normal range (2.5m) then attacks', () => {
+  it('Rule 1: target command out of range chases into normal range (2.2m for Thiết Thương) then attacks', () => {
     const world = makeFightWorld({
       f0: { x: -5, z: 0 },
       f1: { x: 5, z: 0 },
@@ -72,8 +72,8 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     const castStarts = events.filter((e) => e.type === 'castStart');
     expect(castStarts).toHaveLength(1);
     expect(castStarts[0]).toMatchObject({ actor: 0, skillId: 'normal' });
-    // 10m -> 2.5m requires closing 7.5m at 7m/s (~64.28 ticks => tick index 64).
-    expect(castStarts[0]!.tick).toBe(64);
+    // 10m -> 2.2m requires closing 7.8m at 7m/s (~66.9 ticks => tick index 66).
+    expect(castStarts[0]!.tick).toBe(66);
   });
 
   it('Rule 1: lock-on guarantees hits land even if target runs far away after castStart', () => {
@@ -209,7 +209,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     // Kẹp #1 at tick 25
     stepMany(world, 30, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
-      if (t === 25) return [{ actor: 0, type: 'move', x: -0.5, z: 0 }];
+      if (t === 25) return [{ actor: 0, type: 'move', x: 0.1, z: 0 }]; // kẹp by a tiny step that stays within 2.2m
       return [];
     });
     expect(world.fighters[0].kepBank).toEqual({ targetId: 1, count: 1, lastKepTick: 25 });

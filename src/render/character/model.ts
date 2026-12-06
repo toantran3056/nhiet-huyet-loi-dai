@@ -12,8 +12,10 @@ import {
   type PhongLoiSourceClipName,
 } from './anims';
 import {
+  GRIP_RIGHT_LOCAL_Y,
   buildCharacterRigFromSkeleton,
   calibrateHandGripAnchorsFromMesh,
+  updateRigShaftRadius,
   type CharacterRig,
 } from './rig';
 import {
@@ -22,12 +24,20 @@ import {
   type CharacterVariant,
 } from './textures';
 import {
+  getCharacterModelConfig,
+  getGripMode,
+  type CharacterModelConfig,
+  type GripMode,
+} from './characterModels';
+import {
   applyWeaponHeadGemBloom,
   createBackWeaponArray,
   createLongNguyetKich,
   type BackWeaponArrayHandle,
   type LongNguyetKichHandle,
   type WeaponMeshAssets,
+  WEAPON_BLADE_BASE_LOCAL_Y,
+  WEAPON_HEAD_CENTER_LOCAL_Y,
 } from './weapon';
 
 export interface CharacterModelStats {
@@ -41,8 +51,22 @@ export interface CharacterModelStats {
   readonly generationMs: number;
 }
 
+/** Weapon-dependent VFX anchors in `weapon` bone local space. */
+export interface CharacterWeaponFx {
+  /** Blade trail only for characters that hold a weapon. */
+  readonly trail: boolean;
+  readonly bladeBaseLocalY: number;
+  readonly headCenterLocalY: number;
+  /** Spear silhouette afterimage ghost (Thiết Thương only). */
+  readonly spearGhost: boolean;
+}
+
 export interface CharacterModelHandle {
   readonly group: THREE.Group;
+  /** Defaults (when omitted, e.g. in test doubles): `thietThuong`, `twoHand`, spear FX. */
+  readonly characterId?: string;
+  readonly gripMode?: GripMode;
+  readonly weaponFx?: CharacterWeaponFx;
   readonly variant: CharacterVariant;
   readonly rig: CharacterRig;
   readonly weapon: LongNguyetKichHandle;
@@ -57,6 +81,8 @@ export interface CharacterModelHandle {
 }
 
 export interface CreateCharacterModelOptions {
+  /** Character registry id (default `thietThuong`); selects body GLB + held weapons. */
+  characterId?: string;
   variant?: CharacterVariant;
   glbUrl?: string;
   glbBuffer?: ArrayBuffer;
@@ -288,32 +314,140 @@ export function buildWeaponAssetsFromGltfs(
   };
 }
 
+const EMPTY_BACK_WEAPONS = (): BackWeaponArrayHandle => ({
+  backGroup: new THREE.Group(),
+  meshes: [],
+  solidTriangles: 0,
+  outlineTriangles: 0,
+  dispose(): void {},
+});
+
+interface HeldWeaponsBuild {
+  readonly weapon: LongNguyetKichHandle;
+  readonly fx: CharacterWeaponFx;
+  readonly leftGroups: THREE.Group[];
+  dispose(): void;
+}
+
 /**
- * Loads the optimized 1.80m "Thiết Thương" (`char.thuong`) GLB mesh (`EXT_meshopt_compression` + WebP),
- * wires the runtime skeleton into the shared animation/weapon rig, applies variant hue masking,
- * and attaches the AI-mesh Long Nguyệt Kích & 4-halberd back fan array.
+ * Builds 0/1/2 hand-held weapons from baked GLBs (origin = grip centre, blade along +Y).
+ * The right-hand weapon rides on the `weapon` bone (pinned to the fist by the arm IK at `GRIP_RIGHT_LOCAL_Y`);
+ * a left-hand weapon is mounted on `hand_L` at the calibrated fist anchor.
  */
-export async function createThietThuongModel(
+function buildHeldWeapons(
+  rig: CharacterRig,
+  textures: CharacterTextureBundle,
+  cfg: CharacterModelConfig,
+  gltfs: readonly (GLTF | null)[]
+): HeldWeaponsBuild {
+  const weaponGroup = new THREE.Group();
+  weaponGroup.name = 'held-weapons';
+  rig.boneMap.weapon.add(weaponGroup);
+  const weaponTip = new THREE.Object3D();
+  weaponTip.name = 'weaponTip';
+  weaponGroup.add(weaponTip);
+
+  const meshes: THREE.Object3D[] = [];
+  const mats: THREE.MeshStandardMaterial[] = [];
+  const leftGroups: THREE.Group[] = [];
+  let solidTriangles = 0;
+  let headMaterial: THREE.MeshStandardMaterial | null = null;
+  let tipY = 0;
+  let shaftRadius = 0.0204;
+  let hasRight = false;
+
+  cfg.weapons.forEach((wc, i) => {
+    const gltf = gltfs[i];
+    if (!gltf) return;
+    const src = extractFirstMesh(gltf, `weapon-${i}`);
+    const mat = configureStandardPbrMaterial(
+      Array.isArray(src.material) ? src.material[0]! : src.material,
+      textures,
+      1.0
+    );
+    mats.push(mat);
+    const mesh = new THREE.Mesh(src.geometry, mat);
+    mesh.name = `held-weapon-${wc.hand}`;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    src.geometry.computeBoundingBox();
+    const maxY = src.geometry.boundingBox?.max.y ?? 0.8;
+    solidTriangles += countGeoTris(src.geometry);
+    meshes.push(mesh);
+    if (wc.hand === 'R' && !hasRight) {
+      hasRight = true;
+      headMaterial = mat;
+      shaftRadius = wc.gripRadius;
+      mesh.position.y = GRIP_RIGHT_LOCAL_Y;
+      weaponGroup.add(mesh);
+      tipY = GRIP_RIGHT_LOCAL_Y + maxY;
+      weaponTip.position.set(0, tipY, 0);
+    } else {
+      const g = new THREE.Group();
+      g.name = 'held-weapon-L-mount';
+      g.add(mesh);
+      rig.boneMap.hand_L.add(g);
+      leftGroups.push(g);
+    }
+  });
+
+  if (hasRight) updateRigShaftRadius(rig, shaftRadius);
+  const handle: LongNguyetKichHandle = {
+    weaponGroup,
+    weaponTip,
+    headMaterial: headMaterial ?? new THREE.MeshStandardMaterial(),
+    shaftRadius,
+    meshes,
+    solidTriangles,
+    outlineTriangles: 0,
+    dispose(): void {
+      for (const m of mats) m.dispose();
+      if (!headMaterial) handle.headMaterial.dispose();
+    },
+  };
+  return {
+    weapon: handle,
+    leftGroups,
+    fx: {
+      trail: hasRight,
+      bladeBaseLocalY: GRIP_RIGHT_LOCAL_Y + 0.25,
+      headCenterLocalY: GRIP_RIGHT_LOCAL_Y + tipY * 0.5,
+      spearGhost: false,
+    },
+    dispose: () => handle.dispose(),
+  };
+}
+
+/**
+ * Loads a character's optimized 1.80m GLB body (`EXT_meshopt_compression` + WebP) plus its weapons
+ * (config in `characterModels.ts`; only that character's assets are fetched), wires the runtime skeleton
+ * into the shared animation rig and applies the Thiết Thương variant hue mask.
+ * Thiết Thương holds the AI-mesh Long Nguyệt Kích with the 4-halberd back fan; others hold 0/1/2 baked weapons.
+ */
+export async function createCharacterModel(
   options: CreateCharacterModelOptions = {}
 ): Promise<CharacterModelHandle> {
   const tStart = performance.now();
+  const cfg = getCharacterModelConfig(options.characterId);
   const variant: CharacterVariant = options.variant ?? 'azure';
-  const glbUrl = options.glbUrl ?? DEFAULT_CHARACTER_GLB_URL;
+  const glbUrl = options.glbUrl ?? cfg.bodyUrl;
   const weaponHeadUrl = options.weaponHeadUrl ?? DEFAULT_WEAPON_HEAD_GLB_URL;
   const weaponPommelUrl = options.weaponPommelUrl ?? DEFAULT_WEAPON_POMMEL_GLB_URL;
+  const spear = cfg.spear;
 
   const group = new THREE.Group();
-  group.name = `thiet-thuong-${variant}`;
+  group.name = `${cfg.id}-${variant}`;
 
   const shouldLoadMixamo = !options.skipMixamoAnims && !options.glbBuffer;
-  const [gltf, headGltf, pommelGltf, mixamoLoaded] = await Promise.all([
+  const [gltf, headGltf, pommelGltf, heldGltfs, mixamoLoaded] = await Promise.all([
     loadGltfAsset(glbUrl, options.glbBuffer),
-    options.weaponAssets
-      ? Promise.resolve(null)
-      : loadGltfAsset(weaponHeadUrl, options.weaponHeadBuffer),
-    options.weaponAssets
-      ? Promise.resolve(null)
-      : loadGltfAsset(weaponPommelUrl, options.weaponPommelBuffer),
+    spear && !options.weaponAssets
+      ? loadGltfAsset(weaponHeadUrl, options.weaponHeadBuffer)
+      : Promise.resolve(null),
+    spear && !options.weaponAssets
+      ? loadGltfAsset(weaponPommelUrl, options.weaponPommelBuffer)
+      : Promise.resolve(null),
+    Promise.all(cfg.weapons.map((w) => loadGltfAsset(w.url))),
     shouldLoadMixamo
       ? loadDefaultMixamoClips()
       : Promise.resolve({ overrideClips: {}, phongLoiSourceClips: {} }),
@@ -348,7 +482,7 @@ export async function createThietThuongModel(
     textures,
     0.92
   );
-  if (variant === 'crimson') {
+  if (variant === 'crimson' && spear) {
     applyCrimsonHueMaskShader(bodyMat);
   }
   skinnedBody.material = bodyMat;
@@ -361,21 +495,50 @@ export async function createThietThuongModel(
 
   const rig = buildCharacterRigFromSkeleton(skinnedBody.skeleton, hipsBone);
 
-  const ownsWeaponMats = !options.weaponAssets;
-  const weaponAssets =
-    options.weaponAssets ?? buildWeaponAssetsFromGltfs(headGltf!, pommelGltf!, textures);
+  let weapon: LongNguyetKichHandle;
+  let backWeapons: BackWeaponArrayHandle;
+  let weaponFx: CharacterWeaponFx;
+  let disposeWeapons: () => void;
 
-  const weapon = createLongNguyetKich(rig, textures, weaponAssets, {
-    showEdgeDebug: options.showEdgeDebug,
-  });
-  calibrateHandGripAnchorsFromMesh(rig, skinnedBody, weapon.shaftRadius);
-  const backWeapons = createBackWeaponArray(rig, textures, weaponAssets, variant);
+  if (spear) {
+    const ownsWeaponMats = !options.weaponAssets;
+    const weaponAssets =
+      options.weaponAssets ?? buildWeaponAssetsFromGltfs(headGltf!, pommelGltf!, textures);
+    weapon = createLongNguyetKich(rig, textures, weaponAssets, {
+      showEdgeDebug: options.showEdgeDebug,
+    });
+    calibrateHandGripAnchorsFromMesh(rig, skinnedBody, weapon.shaftRadius);
+    backWeapons = createBackWeaponArray(rig, textures, weaponAssets, variant);
+    weaponFx = {
+      trail: true,
+      bladeBaseLocalY: WEAPON_BLADE_BASE_LOCAL_Y,
+      headCenterLocalY: WEAPON_HEAD_CENTER_LOCAL_Y,
+      spearGhost: true,
+    };
+    disposeWeapons = () => {
+      if (ownsWeaponMats) {
+        weaponAssets.headMaterial.dispose();
+        weaponAssets.pommelMaterial.dispose();
+      }
+      weapon.dispose();
+      backWeapons.dispose();
+    };
+  } else {
+    const held = buildHeldWeapons(rig, textures, cfg, heldGltfs);
+    weapon = held.weapon;
+    calibrateHandGripAnchorsFromMesh(rig, skinnedBody, weapon.shaftRadius);
+    // Left-hand weapons sit at the calibrated left fist anchor.
+    for (const g of held.leftGroups) g.position.copy(rig.handAnchors.L.gripCenterLocal);
+    backWeapons = EMPTY_BACK_WEAPONS();
+    weaponFx = held.fx;
+    disposeWeapons = () => held.dispose();
+  }
 
   const bodyTris = countGeoTris(skinnedBody.geometry);
   const solidTriangles = bodyTris + weapon.solidTriangles + backWeapons.solidTriangles;
   const outlineTriangles = weapon.outlineTriangles + backWeapons.outlineTriangles;
 
-  // 1 body solid + 4 main weapon solid + 4 back array solid = 9 draw calls (+8 weapon draw calls over body)
+  // 1 body solid + weapon draw calls (+ back array for the spear)
   const solidDrawCalls = 1 + weapon.meshes.length + backWeapons.meshes.length;
   const outlineDrawCalls = 0;
 
@@ -394,6 +557,9 @@ export async function createThietThuongModel(
 
   return {
     group,
+    characterId: cfg.id,
+    gripMode: getGripMode(cfg),
+    weaponFx,
     variant,
     rig,
     weapon,
@@ -404,13 +570,18 @@ export async function createThietThuongModel(
     stats,
     dispose(): void {
       bodyMat.dispose();
-      if (ownsWeaponMats) {
-        weaponAssets.headMaterial.dispose();
-        weaponAssets.pommelMaterial.dispose();
-      }
-      weapon.dispose();
-      backWeapons.dispose();
+      disposeWeapons();
       textures.dispose();
     },
   };
 }
+
+export const SPEAR_WEAPON_FX: CharacterWeaponFx = {
+  trail: true,
+  bladeBaseLocalY: WEAPON_BLADE_BASE_LOCAL_Y,
+  headCenterLocalY: WEAPON_HEAD_CENTER_LOCAL_Y,
+  spearGhost: true,
+};
+
+/** Back-compat alias: Thiết Thương unless `options.characterId` says otherwise. */
+export const createThietThuongModel = createCharacterModel;

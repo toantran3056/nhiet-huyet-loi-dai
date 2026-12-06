@@ -10,8 +10,9 @@ import { prune, quantize, reorder, simplify, weld } from '@gltf-transform/functi
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 
-const INPUT_GLB = 'docs/concept/views/front_white.glb';
-const OUTPUT_GLB = 'public/models/thiet-thuong.glb';
+// Usage: node tools/optimize-character.mjs [input.glb] [output.glb]  (defaults: Thiet Thuong)
+const INPUT_GLB = process.argv[2] || 'docs/concept/views/front_white.glb';
+const OUTPUT_GLB = process.argv[3] || 'public/models/thiet-thuong.glb';
 const TARGET_HEIGHT = 1.80;
 const TARGET_TRIS = 53000;
 const DIFFUSION_ROUNDS = 28;
@@ -968,7 +969,7 @@ function attachSkeletonToDocument(doc, meshNode, prim, worldPos, skinData) {
     .setArray(ibmArray)
     .setBuffer(buf);
 
-  const skin = doc.createSkin('thiet_thuong_skin');
+  const skin = doc.createSkin(path.basename(OUTPUT_GLB, '.glb') + '_skin');
   skin.setSkeleton(jointNodes.hips);
   for (const name of BONE_ORDER) {
     skin.addJoint(jointNodes[name]);

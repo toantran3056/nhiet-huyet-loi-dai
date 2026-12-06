@@ -69,6 +69,8 @@ export interface SkillDef {
   readonly duration: number;
   readonly commitTick: number;
   readonly range: number;
+  /** Movement skills (e.g. dash) keep their own range even when the character has an attackRange override. */
+  readonly fixedRange?: boolean;
   readonly mpCost: number;
   readonly cooldown: number;
   readonly canKep: boolean;
@@ -331,6 +333,8 @@ export interface CharacterDef {
   /** i18n key for the display name. */
   readonly nameKey: string;
   readonly maxHp: number;
+  /** If set, overrides the range (m) of ALL this character's attacks (normal + skills). */
+  readonly attackRange?: number;
   /** Skill ids for slots F1..F5 (null = empty). */
   readonly skills: readonly (string | null)[];
   readonly passives: readonly string[];

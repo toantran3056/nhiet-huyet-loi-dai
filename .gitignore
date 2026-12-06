@@ -4,3 +4,10 @@ dist-server/
 .agbridge/
 docs/concept/views/*.glb
 docs/anims/mixamo/
+# Raw AI-generated source meshes (tens of MB each) - keep local only
+docs/models-src/cungthu.glb
+docs/models-src/kiemkhach.glb
+docs/models-src/ninja.glb
+docs/models-src/quyensu.glb
+docs/models-src/vkkiem.glb
+docs/models-src/opt/

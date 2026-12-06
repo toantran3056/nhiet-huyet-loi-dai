@@ -693,7 +693,8 @@ export function solveTwoHandWeaponIK(
   poleLeftChest: THREE.Vector3 = new THREE.Vector3(0.55, -0.60, -0.58),
   poleRightChest: THREE.Vector3 = new THREE.Vector3(-0.55, -0.60, -0.58),
   baseShoulderLQuat?: THREE.Quaternion,
-  baseShoulderRQuat?: THREE.Quaternion
+  baseShoulderRQuat?: THREE.Quaternion,
+  solveLeft: boolean = true
 ): void {
   modelRoot.updateWorldMatrix(true, true);
 
@@ -725,7 +726,11 @@ export function solveTwoHandWeaponIK(
   weapon.position.copy(rig.handAnchors.R.gripCenterLocal).sub(_twoLocalGripVec);
   handR.updateMatrixWorld(true);
 
-  // 3. Solve left arm 2-bone IK to GRIP_LEFT on the pinned weapon shaft
+  // 3. Solve left arm 2-bone IK to GRIP_LEFT on the pinned weapon shaft (skipped for one-handed weapons)
+  if (!solveLeft) {
+    modelRoot.updateMatrixWorld(true);
+    return;
+  }
   _twoGripLeftWorld.set(0, gripLeftY, 0).applyMatrix4(weapon.matrixWorld);
   solveArmTwoBoneIK(
     rig,
@@ -753,7 +758,8 @@ export function attachWeaponToMocapRightHandAndSolveLeftIK(
   gripRightY: number = GRIP_RIGHT_LOCAL_Y,
   gripLeftY: number = GRIP_LEFT_LOCAL_Y,
   poleLeftChest: THREE.Vector3 = new THREE.Vector3(0.55, -0.60, -0.58),
-  baseShoulderLQuat?: THREE.Quaternion
+  baseShoulderLQuat?: THREE.Quaternion,
+  solveLeft: boolean = true
 ): void {
   modelRoot.updateWorldMatrix(true, true);
 
@@ -784,6 +790,10 @@ export function attachWeaponToMocapRightHandAndSolveLeftIK(
   weapon.position.copy(rig.handAnchors.R.gripCenterLocal).sub(_twoLocalGripVec);
   handR.updateMatrixWorld(true);
 
+  if (!solveLeft) {
+    modelRoot.updateMatrixWorld(true);
+    return;
+  }
   _twoGripLeftWorld.set(0, gripLeftY, 0).applyMatrix4(weapon.matrixWorld);
   solveArmTwoBoneIK(
     rig,

@@ -3,7 +3,7 @@ import { getSharedAudioEngine } from '../audio';
 import { parseNetFaultParams, type NetDebugStats } from '../net';
 import {
   createArenaScene,
-  createThietThuongModel,
+  createCharacterModel,
   createVfxSystem,
   type CharacterAnimController,
   type CharacterModelHandle,
@@ -220,7 +220,10 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     settingsModal.mount(document.body);
   };
 
-  const loadSelectPreviewVariant = async (variant: CharacterVariant): Promise<void> => {
+  const loadSelectPreviewVariant = async (
+    variant: CharacterVariant,
+    characterId: string = flow.config.playerCharacter ?? 'thietThuong'
+  ): Promise<void> => {
     const seq = ++previewLoadSeq;
     previewReady = false;
     previewSkillPlaying = false;
@@ -244,7 +247,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     }
 
     try {
-      const m = await createThietThuongModel({ variant });
+      const m = await createCharacterModel({ variant, characterId });
       if (disposed || seq !== previewLoadSeq || flow.state !== 'select') {
         m.group.removeFromParent();
         m.rig.skeleton.dispose();
@@ -379,6 +382,9 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
         initialConfig: flow.config,
         uiAudio,
         onConfigChange: (nextCfg) => {
+          if (nextCfg.playerCharacter !== flow.config.playerCharacter) {
+            void loadSelectPreviewVariant(nextCfg.playerVariant, nextCfg.playerCharacter ?? 'thietThuong');
+          }
           flow.updateConfig(nextCfg);
         },
         onVariantChange: (variant) => {

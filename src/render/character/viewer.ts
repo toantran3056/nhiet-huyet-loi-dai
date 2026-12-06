@@ -10,7 +10,7 @@ import {
   type CharacterAnimController,
   type CharacterAnimName,
 } from './anims';
-import { createThietThuongModel, type CharacterModelHandle } from './model';
+import { createCharacterModel, createThietThuongModel, type CharacterModelHandle } from './model';
 import type { CharacterVariant } from './textures';
 
 export interface CharacterViewerDebugState {
@@ -498,7 +498,66 @@ function mountCharacterFilmstripViewer(
 /**
  * Mounts the `?view=char` interactive character & animation showcase on the Snow Citadel arena.
  */
+
+const LINEUP_IDS = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu'] as const;
+
+/**
+ * `?view=char&lineup=1[&ids=a,b][&anim=idle][&tick=N][&yaw=0][&dist=7][&pitch=6][&spacing=1.5]`:
+ * every character side by side (front yaw 0, side yaw 1.5708). Sets `canvas.dataset.ready`.
+ */
+function mountCharacterLineup(searchParams: URLSearchParams): () => void {
+  const sceneHandle = createArenaScene(document.body);
+  const ids = (searchParams.get('ids') ?? LINEUP_IDS.join(',')).split(',').filter(Boolean);
+  const spacing = parseNumberParam(searchParams, 'spacing', 1.5);
+  const yaw = parseNumberParam(searchParams, 'yaw', 0);
+  const pitch = parseNumberParam(searchParams, 'pitch', 6);
+  const dist = parseNumberParam(searchParams, 'dist', 7.5);
+  const rawAnim = searchParams.get('anim') as CharacterAnimName | null;
+  const anim: CharacterAnimName = rawAnim && ANIM_LIST.includes(rawAnim) ? rawAnim : 'idle';
+  const tick = parseNumberParam(searchParams, 'tick', 0);
+  const models: CharacterModelHandle[] = [];
+  const ctrls: CharacterAnimController[] = [];
+  const target = new THREE.Vector3(0, 0.9, 0);
+  let disposed = false;
+  let rafId = 0;
+  sceneHandle.domElement.dataset.ready = 'false';
+
+  void (async () => {
+    for (let i = 0; i < ids.length; i += 1) {
+      const m = await createCharacterModel({ characterId: ids[i], variant: 'azure' });
+      if (disposed) return;
+      const off = (i - (ids.length - 1) / 2) * spacing;
+      m.group.position.set(Math.cos(yaw) * off, 0, -Math.sin(yaw) * off);
+      sceneHandle.scene.add(m.group);
+      const c = createCharacterAnimController(m);
+      c.play(anim, tick);
+      c.setPaused(true);
+      models.push(m);
+      ctrls.push(c);
+    }
+    sceneHandle.domElement.dataset.ready = 'true';
+  })().catch((err) => console.error('lineup load failed', err));
+
+  const loop = (): void => {
+    if (disposed) return;
+    for (const c of ctrls) c.update(1 / 60);
+    applyOrbitCameraPose(sceneHandle.camera, yaw, pitch, dist, target);
+    sceneHandle.update(1 / 60, target);
+    rafId = requestAnimationFrame(loop);
+  };
+  rafId = requestAnimationFrame(loop);
+
+  return () => {
+    disposed = true;
+    cancelAnimationFrame(rafId);
+    for (const c of ctrls) c.dispose();
+    for (const m of models) m.dispose();
+    sceneHandle.dispose();
+  };
+}
+
 export function mountCharacterViewer(searchParams: URLSearchParams): () => void {
+  if (searchParams.get('lineup') === '1') return mountCharacterLineup(searchParams);
   const stripRaw = searchParams.get('strip');
   if (stripRaw && ANIM_LIST.includes(stripRaw as CharacterAnimName)) {
     return mountCharacterFilmstripViewer(searchParams, stripRaw as CharacterAnimName);

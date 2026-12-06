@@ -1,4 +1,4 @@
-import { getCharacter } from './characters';
+import { effectiveRange, getCharacter } from './characters';
 import {
   clampToArena,
   distanceBetween,
@@ -696,7 +696,7 @@ export function handleSkillCommand(
   fighter.moveTarget = null;
   fighter.rememberedMove = null;
 
-  if (isInRange(fighter, target, skill.range)) {
+  if (isInRange(fighter, target, effectiveRange(fighter, skill))) {
     startCast(world, fighter, target, skill, events);
   } else {
     fighter.chaseSkillId = skillId;
@@ -771,7 +771,7 @@ export function updateFighterAction(
         } else {
           const target = resolveTarget(world, fighter);
           if (target) {
-            if (isInRange(fighter, target, qSkill.range)) {
+            if (isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
               startCast(world, fighter, target, qSkill, events);
               return;
             }
@@ -782,7 +782,7 @@ export function updateFighterAction(
         }
       } else if (fighter.state !== 'move') {
         const target = resolveTarget(world, fighter);
-        if (target && !isInRange(fighter, target, qSkill.range)) {
+        if (target && !isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
           fighter.state = 'chase';
           stepTowards(
             fighter,
@@ -830,7 +830,7 @@ export function updateFighterAction(
       fighter.state = 'idle';
       return;
     }
-    if (isInRange(fighter, target, skill.range)) {
+    if (isInRange(fighter, target, effectiveRange(fighter, skill))) {
       attemptCastOrStop(world, fighter, target, skill, events);
       return;
     }
@@ -842,7 +842,7 @@ export function updateFighterAction(
       world.config.arenaHalfSize,
       world.config.obstacles,
     );
-    if (isInRange(fighter, target, skill.range)) {
+    if (isInRange(fighter, target, effectiveRange(fighter, skill))) {
       attemptCastOrStop(world, fighter, target, skill, events);
     }
     return;
@@ -854,7 +854,7 @@ export function updateFighterAction(
     if (!normalSkill || !target) {
       return;
     }
-    if (isInRange(fighter, target, normalSkill.range)) {
+    if (isInRange(fighter, target, effectiveRange(fighter, normalSkill))) {
       attemptCastOrStop(world, fighter, target, normalSkill, events);
       return;
     }
@@ -868,7 +868,7 @@ export function updateFighterAction(
       world.config.arenaHalfSize,
       world.config.obstacles,
     );
-    if (isInRange(fighter, target, normalSkill.range)) {
+    if (isInRange(fighter, target, effectiveRange(fighter, normalSkill))) {
       attemptCastOrStop(world, fighter, target, normalSkill, events);
     }
   }
