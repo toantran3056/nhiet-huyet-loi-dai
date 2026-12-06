@@ -4,7 +4,6 @@ import {
   COMBAT_POPUP_POOL_SIZE,
   DAMAGE_START_WORLD_Y,
   MAX_RELEASE_FONT_SCALE,
-  NAMETAG_MAX_FONT_PX,
   NAMETAG_MIN_FONT_PX,
   NAMETAG_POOL_SIZE,
   NAMETAG_WORLD_Y,
@@ -194,12 +193,8 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
     expect(state.nametags[0]!.isHovered).toBe(false);
     expect(state.nametags[1]!.isHovered).toBe(false);
     expect(DAMAGE_START_WORLD_Y).toBeGreaterThan(NAMETAG_WORLD_Y);
-    expect(computeNametagFontSizePx(1.0)).toBe(NAMETAG_MAX_FONT_PX);
-    expect(computeNametagFontSizePx(2.5)).toBe(NAMETAG_MAX_FONT_PX);
-    expect(computeNametagFontSizePx(14.5)).toBeGreaterThanOrEqual(NAMETAG_MIN_FONT_PX);
-    expect(computeNametagFontSizePx(14.5)).toBeLessThanOrEqual(NAMETAG_MAX_FONT_PX);
-    expect(computeNametagFontSizePx(22.0)).toBe(NAMETAG_MIN_FONT_PX);
-    expect(computeNametagFontSizePx(50.0)).toBe(NAMETAG_MIN_FONT_PX);
+    // 09t: nametag size is constant in screen px (independent of camera distance).
+    for (const d of [1.0, 2.5, 14.5, 22.0, 50.0]) expect(computeNametagFontSizePx(d)).toBe(NAMETAG_MIN_FONT_PX);
 
     world.fighters[1].state = 'dead';
     world.fighters[1].hp = 0;

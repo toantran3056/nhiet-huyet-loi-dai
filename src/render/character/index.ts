@@ -7,6 +7,8 @@ export {
   MIN_SKILL_TARGET_DISTANCE,
   MAX_SKILL_TARGET_DISTANCE,
   clampSkillTargetDistance,
+  kiemPhapDashOffset,
+  isKiemPhapDashing,
   computeWeaponWorldQuatFromShaftAndEdge,
   stripArmTracksForWeaponLayer,
   parseRetargetedClipBundle,

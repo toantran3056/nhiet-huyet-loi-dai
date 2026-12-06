@@ -14,6 +14,7 @@ import {
   HIT_MARKERS,
   PHONG_LOI_TIME_WARP_TABLE,
   clampSkillTargetDistance,
+  kiemPhapDashOffset,
   createCharacterAnimController,
   parseRetargetedClipBundle,
   parseRetargetedClipJson,
@@ -1131,5 +1132,16 @@ describe('Character skeleton, weapons & animation controller', () => {
     expect(PHONG_LOI_TIME_WARP_TABLE[0]?.tickStart).toBe(0);
     expect(PHONG_LOI_TIME_WARP_TABLE[PHONG_LOI_TIME_WARP_TABLE.length - 1]?.tickEnd).toBe(150);
     expect(PHONG_LOI_TIME_WARP_TABLE.some((s) => s.mirror)).toBe(true);
+  });
+});
+
+describe('9u kiemPhapDashOffset', () => {
+  it('dashes 1m past the target by hit 1, holds through hit 2, is back home by tick 75', () => {
+    expect(kiemPhapDashOffset(0, 1.3)).toBe(0);
+    expect(kiemPhapDashOffset(20, 1.3)).toBe(0);
+    expect(kiemPhapDashOffset(33, 1.3)).toBeCloseTo(2.3, 5);
+    expect(kiemPhapDashOffset(39, 1.3)).toBeCloseTo(2.3, 5);
+    expect(kiemPhapDashOffset(75, 1.3)).toBe(0);
+    expect(kiemPhapDashOffset(108, 1.3)).toBe(0);
   });
 });

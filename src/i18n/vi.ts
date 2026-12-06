@@ -233,6 +233,7 @@ export const vi: Record<string, string> = {
   'settings.sfxVol': 'Âm lượng hiệu ứng',
   'settings.musicVol': 'Âm lượng nhạc',
   'settings.displaySection': 'Hiển thị & Đồ họa',
+  'settings.secondaryFx': 'Hiệu ứng phụ',
   'settings.damageNumbers': 'Hiện số sát thương',
   'settings.graphicsQuality': 'Chất lượng đồ họa',
   'settings.qualityHigh': 'Cao',

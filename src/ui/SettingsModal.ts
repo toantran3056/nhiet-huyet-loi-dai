@@ -1,4 +1,5 @@
 import { SUPPORTED_LOCALES, t } from '../i18n';
+import { getSecondaryFxEnabled, setSecondaryFxEnabled } from '../game/fxSettings';
 import type { SettingsStore } from '../game/settings';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
@@ -135,6 +136,28 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
       );
       dmgRow.append(dmgLbl, dmgBtn);
       displayGroup.appendChild(dmgRow);
+
+      // Secondary effects ("Hiệu ứng phụ") checkbox
+      const fxRow = document.createElement('label');
+      fxRow.className = styles.toggleRow ?? '';
+      const fxLbl = document.createElement('span');
+      fxLbl.style.fontSize = '0.82rem';
+      fxLbl.style.fontWeight = '600';
+      fxLbl.textContent = t('settings.secondaryFx');
+      const fxBox = document.createElement('input');
+      fxBox.type = 'checkbox';
+      fxBox.dataset.testid = 'toggle-secondary-fx';
+      fxBox.checked = getSecondaryFxEnabled();
+      fxBox.style.width = '1.2rem';
+      fxBox.style.height = '1.2rem';
+      const onFxChange = () => {
+        opts.uiAudio.playClick();
+        setSecondaryFxEnabled(fxBox.checked);
+      };
+      fxBox.addEventListener('change', onFxChange);
+      cleanups.push(() => fxBox.removeEventListener('change', onFxChange));
+      fxRow.append(fxLbl, fxBox);
+      displayGroup.appendChild(fxRow);
 
       // Graphics quality selector
       const qualWrap = document.createElement('div');

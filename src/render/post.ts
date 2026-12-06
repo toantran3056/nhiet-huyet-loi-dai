@@ -226,6 +226,7 @@ export function setupLightingAndPost(
     );
   };
 
+  let shadowFrame = 0;
   let gradePass = createGradePass(initialQuality === 'high', initialQuality !== 'low');
 
   const smaaEffect = new SMAAEffect({
@@ -293,6 +294,12 @@ export function setupLightingAndPost(
     },
     render(deltaSeconds?: number): void {
       renderer.info.reset();
+      // 09t: the sun shadow map (arena + 10 fighters) is re-rendered every 2nd frame while fps is healthy; a one-frame shadow lag is
+      // invisible at 60 Hz but halves the shadow-pass cost. Slow frames (<24 fps) refresh every frame so shadows never go visibly stale.
+      shadowFrame += 1;
+      sunLight.shadow.autoUpdate = false;
+      const slow = deltaSeconds !== undefined && deltaSeconds > 1 / 24;
+      if (slow || (shadowFrame & 1) === 0 || !sunLight.shadow.map) sunLight.shadow.needsUpdate = true;
       composer.render(deltaSeconds);
     },
     setSize(width: number, height: number): void {

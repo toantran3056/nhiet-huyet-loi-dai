@@ -552,7 +552,8 @@ function mountCharacterLineup(searchParams: URLSearchParams): () => void {
     });
   };
   // Debug/check hook (.agbridge/check_09r_grip.mjs): live models + controllers + THREE.
-  (window as unknown as { __lineup?: unknown }).__lineup = { models, ctrls, THREE };
+  const cam = { yaw, pitch, dist, target };
+  (window as unknown as { __lineup?: unknown }).__lineup = { models, ctrls, THREE, cam };
   let rafId = 0;
   sceneHandle.domElement.dataset.ready = 'false';
 
@@ -576,8 +577,8 @@ function mountCharacterLineup(searchParams: URLSearchParams): () => void {
   const loop = (): void => {
     if (disposed) return;
     for (const c of ctrls) c.update(1 / 60);
-    applyOrbitCameraPose(sceneHandle.camera, yaw, pitch, dist, target);
-    sceneHandle.update(1 / 60, target);
+    applyOrbitCameraPose(sceneHandle.camera, cam.yaw, cam.pitch, cam.dist, cam.target);
+    sceneHandle.update(1 / 60, cam.target);
     rafId = requestAnimationFrame(loop);
   };
   rafId = requestAnimationFrame(loop);

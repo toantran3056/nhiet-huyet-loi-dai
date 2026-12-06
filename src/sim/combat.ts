@@ -10,7 +10,6 @@ import {
 } from './entity';
 import {
   BAO_KICH_BONUS,
-  NGU_TINH_HIT_DAMAGE,
   NGU_TINH_MAX_TARGETS,
   NGU_TINH_RADIUS,
   NHAT_DIEM_BONUS,
@@ -194,6 +193,13 @@ export function triggerCommit(
     skillId: skill.id,
   });
 
+  // Quyền Liên builds its combo stack on commit even if the cast then misses (dead target, dodge).
+  if (skill.combo === 'build') {
+    fighter.combo = Math.min(COMBO_MAX, fighter.combo + 1);
+    fighter.comboTicks = COMBO_EXPIRE_TICKS;
+    events.push({ type: 'combo', tick: world.tick, actor: fighter.id, count: fighter.combo });
+  }
+
   const target = findFighter(world, targetId);
   if (!target || target.state === 'dead') {
     return;
@@ -201,7 +207,7 @@ export function triggerCommit(
 
   const timing = skillTiming(skill, fighter.cast.variant);
   // Quyền Liên: base damage depends on the combo stack this cast produces (capped at COMBO_MAX), split evenly over its hits.
-  const comboBase = skill.combo === 'build' ? QUYEN_LIEN_DAMAGE[Math.min(COMBO_MAX, fighter.combo + 1)] : undefined;
+  const comboBase = skill.combo === 'build' ? QUYEN_LIEN_DAMAGE[fighter.combo] : undefined;
   const baseTotal = comboBase ?? skillBaseTotal(skill, fighter.cast.variant);
   const procs = fighter.cast.procs;
   const procDefs = getCharacter(fighter.characterId).procs.filter((p) => p.skillId === skill.id);
@@ -303,11 +309,7 @@ export function triggerCommit(
     pct += fighter.dodgeBuff;
     fighter.dodgeBuff = 0;
   }
-  if (skill.combo === 'build') {
-    fighter.combo = Math.min(COMBO_MAX, fighter.combo + 1);
-    fighter.comboTicks = COMBO_EXPIRE_TICKS;
-    events.push({ type: 'combo', tick: world.tick, actor: fighter.id, count: fighter.combo });
-  } else if (skill.combo === 'spend') {
+  if (skill.combo === 'spend') {
     pct += CHUONG_COMBO_BONUS[fighter.combo] ?? 0;
     fighter.combo = 0;
     fighter.comboTicks = 0;
@@ -348,7 +350,8 @@ export function triggerCommit(
         Math.floor((flatTotal * (hitIndex + 1)) / hitCount) -
         Math.floor((flatTotal * hitIndex) / hitCount) +
         (hitIndex === 0 ? stored : 0),
-      procs: hitIndex === hitCount - 1 ? [...procs] : [],
+      // Ngũ Tinh mirrors every hit of the cast onto the side targets; other procs ride the final hit only.
+      procs: hitIndex === hitCount - 1 ? [...procs] : procs.includes('nguTinh') ? ['nguTinh'] : [],
     });
     world.nextHitId += 1;
   }
@@ -967,7 +970,7 @@ function dealHit(world: World, hit: PendingHit, events: SimEvent[], proc?: strin
   }
 }
 
-/** Ngũ Tinh Thương: on the final hit, up to 4 other nearby enemies each take one flat 280 (+Bạo Kích) hit. */
+/** Ngũ Tinh Thương: on every hit of the cast, up to 4 other nearby enemies each take exactly the main hit's damage (same base, multiplier and bonus). */
 function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void {
   const attacker = findFighter(world, hit.attackerId);
   if (!attacker || attacker.state === 'dead') return;
@@ -979,8 +982,7 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
     if (d <= NGU_TINH_RADIUS + RANGE_EPSILON) candidates.push({ f, d });
   }
   candidates.sort((a, b) => (Math.abs(a.d - b.d) > 1e-9 ? a.d - b.d : a.f.id - b.f.id));
-  const bonus = hit.procs.includes('baoKich') ? BAO_KICH_BONUS : 0;
-  candidates.slice(0, NGU_TINH_MAX_TARGETS).forEach(({ f }, k) => {
+  candidates.slice(0, NGU_TINH_MAX_TARGETS).forEach(({ f }) => {
     dealHit(
       world,
       {
@@ -988,11 +990,11 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
         attackerId: hit.attackerId,
         targetId: f.id,
         skillId: hit.skillId,
-        hitIndex: hit.hitIndex + 1 + k,
+        hitIndex: hit.hitIndex,
         triggerTick: world.tick,
-        baseDamage: NGU_TINH_HIT_DAMAGE,
-        multiplier: 1,
-        bonus,
+        baseDamage: hit.baseDamage,
+        multiplier: hit.multiplier,
+        bonus: hit.bonus,
         procs: [],
       },
       events,

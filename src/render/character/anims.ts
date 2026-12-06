@@ -73,8 +73,8 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   nhatKichC: 42,
   nhatKichD: 42,
   baoDoc: 60,
-  quyenLienA: Math.round(1.3 * 60),
-  quyenLienB: Math.round(1.3 * 60),
+  quyenLienA: 66,
+  quyenLienB: 66,
   luotNinja: 6,
   chuong: 120,
 };
@@ -116,6 +116,26 @@ export function clampSkillTargetDistance(distance?: number): number {
     return DEFAULT_SKILL_TARGET_DISTANCE;
   }
   return Math.max(MIN_SKILL_TARGET_DISTANCE, Math.min(MAX_SKILL_TARGET_DISTANCE, distance));
+}
+
+/**
+ * 9u Kiếm khách F1 (kiemPhap) visual-only dash: forward through the target to DASH_PAST m behind it, hold, then back.
+ * Pure function of (cast tick, caster→target distance), so it works online and never lingers after a cancel.
+ */
+export const KIEM_PHAP_DASH_PAST = 1.0;
+const KIEM_PHAP_OUT: readonly [number, number] = [20, 32];
+const KIEM_PHAP_BACK: readonly [number, number] = [51, 70];
+export function kiemPhapDashOffset(tick: number, targetDist: number): number {
+  const far = Math.max(0, targetDist) + KIEM_PHAP_DASH_PAST;
+  const ease = (a: number, b: number): number => {
+    const u = Math.max(0, Math.min(1, (tick - a) / (b - a)));
+    return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2;
+  };
+  return far * (ease(KIEM_PHAP_OUT[0], KIEM_PHAP_OUT[1]) - ease(KIEM_PHAP_BACK[0], KIEM_PHAP_BACK[1]));
+}
+/** True while the character is in one of the two fast dashes (afterimage trail window). */
+export function isKiemPhapDashing(tick: number): boolean {
+  return (tick >= KIEM_PHAP_OUT[0] && tick <= KIEM_PHAP_OUT[1]) || (tick >= KIEM_PHAP_BACK[0] && tick <= KIEM_PHAP_BACK[1]);
 }
 
 export const CUT_OFFSET_RECOVERY_TICKS = 4;
@@ -3347,7 +3367,9 @@ const _ikOutwardFallback = new THREE.Vector3();
 const _ikCarryDir = new THREE.Vector3();
 /** One-hand sword carry directions in character space (+Z forward, -X = right side): guard ~30deg above horizontal / blade trailing. */
 const SWORD_CARRY_IDLE = new THREE.Vector3(-0.15, 0.5, 0.853).normalize();
-const SWORD_CARRY_RUN = new THREE.Vector3(-0.3, 0.12, -0.95).normalize();
+// 09t: run holds the sword forward/up and slightly outward like idle (never trailing behind); the forearm mocap adds the arm swing.
+const SWORD_CARRY_RUN = new THREE.Vector3(-0.3, 0.42, 0.86).normalize();
+const SWORD_CARRY_RUN_WEIGHT = 0.72;
 const CARRY_BLEND_TICKS = 8;
 /** Blade keep-out above the floor (m): tip/pommel centre lines stay this high so the blade width never reaches y=0. */
 const BLADE_FLOOR_MARGIN = 0.17;
@@ -3763,6 +3785,7 @@ export function createCharacterAnimController(
   })();
 
   let skillTargetDistance = DEFAULT_SKILL_TARGET_DISTANCE;
+  let rawSkillTargetDistance = DEFAULT_SKILL_TARGET_DISTANCE;
   let idleBaseline: PhongLoiIdleBaseline = {
     hipsPos: new THREE.Vector3(
       model.rig.restPose.hips.position.x,
@@ -3956,7 +3979,8 @@ export function createCharacterAnimController(
         const w = resolveCarryWeight();
         if (w > 0) {
           _ikCarryDir.copy(currentAnim === 'run' ? SWORD_CARRY_RUN : SWORD_CARRY_IDLE).applyQuaternion(_ikModelQuat);
-          _ikShaftDir.multiplyScalar(1 - w).addScaledVector(_ikCarryDir, w).normalize();
+          const wc = currentAnim === 'run' ? w * SWORD_CARRY_RUN_WEIGHT : w;
+          _ikShaftDir.multiplyScalar(1 - wc).addScaledVector(_ikCarryDir, wc).normalize();
         }
         _ikEdgeDir.set(0, 1, 0);
       } else if (normalEdgeHints.length > 0) {
@@ -4268,6 +4292,11 @@ export function createCharacterAnimController(
       return getClipTickLength(name ?? currentAnim);
     },
     getVisualOffset(): { readonly x: number; readonly z: number } {
+      if (currentAnim === 'kiemPhap') {
+        visualOffset.x = 0;
+        visualOffset.z = kiemPhapDashOffset(currentTick, rawSkillTargetDistance);
+        return visualOffset;
+      }
       const ro = rootOffsets.get(currentAnim);
       if (!ro || ro.z.length === 0) {
         visualOffset.x = 0;
@@ -4283,6 +4312,8 @@ export function createCharacterAnimController(
       return visualOffset;
     },
     setSkillTarget(distance?: number): void {
+      rawSkillTargetDistance =
+        typeof distance === 'number' && Number.isFinite(distance) ? distance : DEFAULT_SKILL_TARGET_DISTANCE;
       const clampedDist = clampSkillTargetDistance(distance);
       if (Math.abs(clampedDist - skillTargetDistance) > 1e-4) {
         skillTargetDistance = clampedDist;

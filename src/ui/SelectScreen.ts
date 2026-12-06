@@ -119,6 +119,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
           opts.uiAudio.playClick();
           updateCfg({ playerCharacter: id });
           paintCharInfo(id);
+          teamLobby?.refreshCharacters();
         },
       });
       const rosterGrid = picker.element;
@@ -196,6 +197,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         initialRedAiDifficulties: currentConfig.redAiDifficulties,
         initialBlueBotCharacters: currentConfig.blueBotCharacters,
         initialRedBotCharacters: currentConfig.redBotCharacters,
+        getPlayerCharacter: () => currentConfig.playerCharacter ?? DEFAULT_CHARACTER_ID,
         onBlueSlotCharacterChange: (slotIdx, id) => {
           const next = [...currentConfig.blueBotCharacters];
           next[slotIdx] = id;

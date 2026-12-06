@@ -238,12 +238,11 @@ export function createCombatOverlayState(
 }
 
 /**
- * Computes distance-compensated overhead nametag font size clamped strictly to [12, 18] px
- * so text stays legible at 22m+ without blowing up at 2.5m close-up.
+ * Overhead nametag font size in screen pixels. Constant regardless of camera distance/zoom (09t): equals the old
+ * far-camera (default 22 m) size, so the default view looks unchanged. The argument is kept for API compatibility.
  */
-export function computeNametagFontSizePx(distanceMeters: number): number {
-  const tNorm = Math.max(0, Math.min(1, (distanceMeters - 2.5) / (22.0 - 2.5)));
-  return Math.round(NAMETAG_MAX_FONT_PX - tNorm * (NAMETAG_MAX_FONT_PX - NAMETAG_MIN_FONT_PX));
+export function computeNametagFontSizePx(_distanceMeters?: number): number {
+  return NAMETAG_MIN_FONT_PX;
 }
 
 function isStackablePopup(kind: CombatPopupKind): boolean {

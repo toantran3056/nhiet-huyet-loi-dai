@@ -151,11 +151,46 @@ describe('Thiết Thương procs', () => {
     }
     const ev = run(w, 80, cast);
     const extraTargets = ev.filter((e) => e.type === 'hit' && e.proc === 'nguTinh').map((e) => (e.type === 'hit' ? e.targetId : -1));
-    expect(extraTargets).toEqual([2, 4, 3, 5]);
-    for (const id of extraTargets) expect(dmgOn(ev, id)).toBe(280 + 224);
+    expect([...new Set(extraTargets)]).toEqual([2, 4, 3, 5]);
+    expect(extraTargets.length).toBe(4 * 6); // mirrored on all 6 hits
+    for (const id of extraTargets) expect(dmgOn(ev, id)).toBe(dmgOn(ev, 1)); // identical to the main target, hit for hit
     expect(dmgOn(ev, 1)).toBe(280 + 224); // main: normal Phong Lôi + bạo kích split
     expect(dmgOn(ev, 6) + dmgOn(ev, 7) + dmgOn(ev, 8)).toBe(0);
     expect(w.fighters[0].stats.damage).toBe(280 + 224 + 4 * (280 + 224));
+    setForcedProcs(null);
+  });
+
+  it('Ngũ Tinh kẹp release: side targets take the same x3 damage as the main target, hit for hit', () => {
+    setForcedProcs([]);
+    const w = mk(1, [{ id: 2, x: 2, z: 1 }, { id: 3, x: 2, z: -2 }]);
+    for (const f of w.fighters) {
+      f.maxHp = 100000;
+      f.hp = 100000;
+    }
+    const ev: SimEvent[] = [];
+    for (let t = 0; t < 400; t += 1) {
+      if (t === 280) setForcedProcs(['nguTinh', 'baoKich']);
+      const cmds: Command[] =
+        t === 0 || t === 100 || t === 280
+          ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }]
+          : t === 25 || t === 125
+            ? [{ actor: 0, type: 'move', x: 0.1, z: 0 }]
+            : [];
+      ev.push(...step(w, cmds));
+    }
+    const rel = ev.find((e) => e.type === 'kepRelease');
+    expect(rel && rel.type === 'kepRelease' ? rel.multiplier : 0).toBe(3);
+    const mainHits = hitsOn(ev, 1).filter((e) => e.type === 'hit' && e.proc === undefined && e.tick >= 280);
+    expect(mainHits.length).toBe(6);
+    for (const id of [2, 3]) {
+      const side = hitsOn(ev, id);
+      expect(side.length).toBe(6);
+      side.forEach((e, i) => {
+        const m = mainHits[i]!;
+        expect(e.type === 'hit' && m.type === 'hit' ? e.dmg - m.dmg : -1).toBe(0);
+        expect(e.type === 'hit' ? e.multiplier : 0).toBe(3);
+      });
+    }
     setForcedProcs(null);
   });
 
@@ -217,5 +252,16 @@ describe('auto potion / MP / crit removal', () => {
     const ev = run(w, 80, cast);
     const hit = ev.find((e) => e.type === 'hit');
     expect(hit && 'crit' in hit).toBe(false);
+  });
+});
+
+describe('distinct character assignment', () => {
+  it('5v5: player + 4 bots and 5 red slots all differ; bot pick avoids used', async () => {
+    const { assignDistinctCharacters, pickUnusedCharacter } = await import('../characters');
+    const blue = assignDistinctCharacters(['ninja'], ['thietThuong', 'thietThuong', 'thietThuong', 'thietThuong'], 4);
+    expect(new Set([...blue, 'ninja']).size).toBe(5);
+    const red = assignDistinctCharacters([], ['thietThuong', 'thietThuong', 'thietThuong', 'thietThuong', 'thietThuong'], 5);
+    expect(new Set(red).size).toBe(5);
+    expect(pickUnusedCharacter(['thietThuong', 'kiemKhach'])).not.toMatch(/^(thietThuong|kiemKhach)$/);
   });
 });

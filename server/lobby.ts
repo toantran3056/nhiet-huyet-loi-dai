@@ -1,4 +1,4 @@
-import { CHARACTERS, DEFAULT_CHARACTER_ID } from '../src/sim/characters';
+import { CHARACTERS, DEFAULT_CHARACTER_ID, pickUnusedCharacter } from '../src/sim/characters';
 import { randomBytes } from 'node:crypto';
 import type { AiDifficulty } from '../src/game/flow';
 import { formatTeamBotDisplayName } from '../src/i18n';
@@ -579,7 +579,15 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (!isDiff(diff)) return;
     const slot = room.slots[idx]!;
     if (slot.kind === 'human') return sendErr(p, 'SLOT_TAKEN', 'Ô này đã có người');
-    const keepChar = slot.kind === 'bot' ? slot.char : DEFAULT_CHARACTER_ID;
+    let keepChar = slot.char;
+    if (slot.kind !== 'bot') {
+      const team = teamOfSlot(room, idx);
+      const used: string[] = [];
+      room.slots.forEach((o, i) => {
+        if (i !== idx && o.kind !== 'empty' && teamOfSlot(room, i) === team) used.push(o.char);
+      });
+      keepChar = pickUnusedCharacter(used);
+    }
     room.slots[idx] = { kind: 'bot', player: null, diff, ready: false, char: keepChar };
     broadcastRoom(room);
   };

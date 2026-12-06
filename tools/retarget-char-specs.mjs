@@ -20,7 +20,6 @@ export const CHAR_CLIP_SPECS = {
         file: 'skill-luuythembaynhayvadichchuyenvitritoilui.fbx',
         name: 'kiemPhap',
         warp: { totalTicks: 108, knots: [[0, 0], [30, 0.73], [39, 1.67], [51, 2.55], [108, 3.5333]] },
-        rootOffset: { scale: 0.55, returnFromTick: 62 },
       },
     ],
   },
@@ -73,9 +72,9 @@ export const CHAR_CLIP_SPECS = {
       { file: 'idle.fbx', ...IDLE },
       { file: 'run.fbx', ...RUN },
       { file: 'punching1.fbx', name: 'normal', warp: { totalTicks: 60, knots: [[0, 0], [24, 0.57], [60, 1.2667]] } },
-      // F2 (1.3s = 78 ticks, hits at 24 / 36): random punch.fbx (A) or punch2.fbx (B)
-      { file: 'punch.fbx', name: 'quyenLienA', warp: { totalTicks: 78, knots: [[0, 0], [24, 0.53], [36, 0.73], [78, 1.2]] } },
-      { file: 'punch2.fbx', name: 'quyenLienB', warp: { totalTicks: 78, knots: [[0, 0], [24, 0.3], [36, 0.43], [78, 1.2667]] } },
+      // F2 (1.1s = 66 ticks, hits at 20 / 30): random punch.fbx (A) or punch2.fbx (B)
+      { file: 'punch.fbx', name: 'quyenLienA', warp: { totalTicks: 66, knots: [[0, 0], [20, 0.53], [30, 0.73], [66, 1.2]] } },
+      { file: 'punch2.fbx', name: 'quyenLienB', warp: { totalTicks: 66, knots: [[0, 0], [20, 0.3], [30, 0.43], [66, 1.2667]] } },
       // F3 Chuong: thrust at tick 40 (sim commit 0.67s)
       { file: 'F3skill.fbx', name: 'chuong', warp: { totalTicks: 120, knots: [[0, 0], [40, 0.75], [120, 1.9667]] } },
       { file: 'gethit.fbx', name: 'hit', warp: { totalTicks: 12, knots: [[0, 0], [12, 0.5]] } },

@@ -78,12 +78,12 @@ export const LUOT_NINJA_SKILL: SkillDef = { ...LUOT_SKILL, id: 'luotNinja', rang
 
 /** Quyền sư F2: two hits, +1 combo. */
 export const QUYEN_LIEN_SKILL: SkillDef = {
-  id: 'quyenLien', duration: T(1.3), commitTick: T(0.4), range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
-  combo: 'build', hits: [{ tick: T(0.4), damage: 75 }, { tick: T(0.6), damage: 75 }],
+  id: 'quyenLien', duration: 66, commitTick: 20, range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
+  combo: 'build', hits: [{ tick: 20, damage: 75 }, { tick: 30, damage: 75 }],
   // Two random punch clips (punch.fbx / punch2.fbx), same timing and damage; picked with the sim RNG.
   variants: [
-    { animId: 'quyenLienA', commitTick: T(0.4), hits: [{ tick: T(0.4), damage: 75 }, { tick: T(0.6), damage: 75 }] },
-    { animId: 'quyenLienB', commitTick: T(0.4), hits: [{ tick: T(0.4), damage: 75 }, { tick: T(0.6), damage: 75 }] },
+    { animId: 'quyenLienA', commitTick: 20, hits: [{ tick: 20, damage: 75 }, { tick: 30, damage: 75 }] },
+    { animId: 'quyenLienB', commitTick: 20, hits: [{ tick: 20, damage: 75 }, { tick: 30, damage: 75 }] },
   ],
 };
 

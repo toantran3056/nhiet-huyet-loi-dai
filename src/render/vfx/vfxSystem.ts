@@ -4,6 +4,7 @@ import type { CharacterModelHandle } from '../character/model';
 import { PALETTE } from '../palette';
 import { createSpearVfx, type SpearTarget } from './spears';
 import { createSwordVfx } from './swordFx';
+import { getSecondaryFxEnabled, onSecondaryFxChange } from '../../game/fxSettings';
 import {
   AFTERIMAGE_DURATION,
   AFTERIMAGE_POOL_SIZE,
@@ -385,6 +386,12 @@ export function createVfxSystem(): VfxSystemHandle {
   group.add(spears.group);
   const sword = createSwordVfx();
   group.add(sword.group);
+  // "Secondary effects" toggle (09t): afterimages, sword-qi glow/arcs/screen flash are skipped while off (live).
+  let secondaryFx = getSecondaryFxEnabled();
+  const unsubSecondaryFx = onSecondaryFxChange((on) => {
+    secondaryFx = on;
+    if (!on) afterimages.clear();
+  });
 
   // =========================================================================
   // 2. Blade Trails & Dash Ribbons (per fighter, up to 10)
@@ -1163,6 +1170,7 @@ export function createVfxSystem(): VfxSystemHandle {
       model: CharacterModelHandle,
       durationSeconds: number = AFTERIMAGE_DURATION
     ): void {
+      if (!secondaryFx) return;
       afterimages.spawn(actorIdx, model, durationSeconds);
     },
     spawnDashStreak(
@@ -1816,9 +1824,11 @@ export function createVfxSystem(): VfxSystemHandle {
       spears.launch(owner, x, z, facingRad, count, colorHex, accentHex, landSeconds, targets, converge);
     },
     setSwordGlow(actorIdx, level, base, tip, gold): void {
+      if (!secondaryFx) return;
       sword.setGlow(actorIdx, level, base, tip, gold);
     },
     triggerSwordSlash(x, y, z, dirX, dirZ, swingRad, scale, gold, bright, ground): void {
+      if (!secondaryFx) return;
       sword.slash(x, y, z, dirX, dirZ, swingRad, scale, gold, bright, ground);
     },
     triggerSwordSparks(at, count, gold): void {
@@ -1828,6 +1838,7 @@ export function createVfxSystem(): VfxSystemHandle {
       sword.glint(at, size, gold);
     },
     triggerSwordFlash(intensity, gold): void {
+      if (!secondaryFx) return;
       sword.flash(intensity, gold);
     },
     getActiveSpears(): number {
@@ -2245,6 +2256,7 @@ export function createVfxSystem(): VfxSystemHandle {
     dispose(): void {
       spears.dispose();
       sword.dispose();
+      unsubSecondaryFx();
       afterimages.dispose();
       for (let i = 0; i < bladeTrails.length; i += 1) {
         bladeTrails[i]!.dispose();

@@ -28,6 +28,7 @@ import {
   type WireFighterInit,
 } from '../net';
 import { SIM_TICK_RATE, WARMUP_TICKS } from '../sim/config';
+import { pAdd, pNow, perf } from './perfProbe';
 import { createWorld, hashWorld, snapshot, step } from '../sim';
 import { setForcedProcs } from '../sim/procs';
 import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable } from '../sim/characters';
@@ -1223,7 +1224,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           }
           syncPhaseAndInput(world);
         } else {
+          const _p0 = pNow();
           alpha = accumulator.advance(rawDt, stepOneTick);
+          pAdd('sim.step', _p0);
         }
 
         if (world.phase === 'countdown' && world.config.countdownTicks > 0) {
@@ -1231,7 +1234,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           orbitCamera.setDesiredPose(initialYaw, 46 - 6 * progress, 20.5 - 6.0 * progress);
         }
 
+        const _p1 = pNow();
         presenter?.update(world, prevPoses, currPoses, alpha, renderDt, sceneHandle.camera);
+        pAdd('presenter.update(total)', _p1);
 
         if (matchEndWaitTimer > 0) {
           matchEndWaitTimer = Math.max(0, matchEndWaitTimer - renderDt);
@@ -1335,9 +1340,14 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       );
       markers.update(paused ? 0 : renderDt);
 
+      const _p2 = pNow();
       sceneHandle.update(paused ? 0 : renderDt, orbitCamera.getTarget());
+      pAdd('sceneHandle.update(render)', _p2);
+      const _p3 = pNow();
       combatOverlay.syncNametags(world, getFighterPos, localPlayerId, hoveredId);
       combatOverlay.update(sceneHandle.camera, paused ? 0 : renderDt);
+      pAdd('combatOverlay', _p3);
+      if (perf.on) perf.frames += 1;
       syncCountdownDisplay();
 
       if (debugHud) {

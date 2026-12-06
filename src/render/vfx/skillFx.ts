@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createFireballFx } from './fireballs';
+import { getSecondaryFxEnabled, onSecondaryFxChange } from '../../game/fxSettings';
 
 /**
  * Simple placeholder VFX for the 9k characters: homing arrows, beam, dash streak and persistent
@@ -23,6 +24,7 @@ export interface SkillFxHandle {
 
 interface Arrow {
   mesh: THREE.Mesh;
+  scale: number;
   from: THREE.Vector3;
   targetId: number;
   delay: number;
@@ -45,6 +47,21 @@ export function createSkillFx(): SkillFxHandle {
   const ringGeo = new THREE.RingGeometry(0.75, 0.95, 32);
   ringGeo.rotateX(-Math.PI / 2);
   const arrows: Arrow[] = [];
+  // Secondary FX off: fireballs fall back to these plain homing arrows (one shared geometry/material, pooled meshes).
+  let fancy = getSecondaryFxEnabled();
+  const arrowGeo = new THREE.ConeGeometry(0.035, 0.7, 6);
+  arrowGeo.rotateX(Math.PI / 2);
+  const arrowMat = new THREE.MeshBasicMaterial({ color: 0xe8d8b0 });
+  const arrowPool: THREE.Mesh[] = [];
+  const _arrowTgt = new THREE.Vector3();
+  const unsubFx = onSecondaryFxChange((on) => {
+    fancy = on;
+    if (!on) fireballs.clear();
+    else {
+      for (const a of arrows) { a.mesh.visible = false; arrowPool.push(a.mesh); }
+      arrows.length = 0;
+    }
+  });
   const timed: Timed[] = [];
   const rings = new Map<number, { root: THREE.Mesh; poison: THREE.Mesh }>();
   const rootMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false });
@@ -60,13 +77,25 @@ export function createSkillFx(): SkillFxHandle {
   return {
     group,
     spawnArrow(from, targetId, delaySec, flightSec, scale = 1): void {
-      fireballs.spawn(from, targetId, delaySec, flightSec, scale);
+      if (fancy) {
+        fireballs.spawn(from, targetId, delaySec, flightSec, scale);
+        return;
+      }
+      let mesh = arrowPool.pop();
+      if (!mesh) {
+        mesh = new THREE.Mesh(arrowGeo, arrowMat);
+        group.add(mesh);
+      }
+      mesh.visible = false;
+      arrows.push({ mesh, scale, from: from.clone(), targetId, delay: delaySec, flight: Math.max(0.03, flightSec), t: 0 });
     },
     setImpactHandler(fn): void {
       impactHandler = fn;
     },
     clearFx(): void {
       fireballs.clear();
+      for (const a of arrows) { a.mesh.visible = false; arrowPool.push(a.mesh); }
+      arrows.length = 0;
     },
     spawnBeam(from, to, durationSec): void {
       const len = from.distanceTo(to);
@@ -108,7 +137,29 @@ export function createSkillFx(): SkillFxHandle {
     },
     update(dt, getTargetChest): void {
       clock += dt;
-      fireballs.update(dt, undefined, getTargetChest, (at, sc) => impactHandler?.(at, sc));
+      if (fancy) fireballs.update(dt, undefined, getTargetChest, (at, sc) => impactHandler?.(at, sc));
+      for (let i = arrows.length - 1; i >= 0; i -= 1) {
+        const a = arrows[i]!;
+        if (a.delay > 0) {
+          a.delay -= dt;
+          if (a.delay > 0) continue;
+          a.t = -a.delay;
+        } else a.t += dt;
+        const tgt = getTargetChest(a.targetId);
+        const k = tgt ? Math.min(1, a.t / a.flight) : 1;
+        if (!tgt || k >= 1) {
+          if (tgt) impactHandler?.(tgt, a.scale);
+          a.mesh.visible = false;
+          arrowPool.push(a.mesh);
+          arrows.splice(i, 1);
+          continue;
+        }
+        _arrowTgt.copy(a.from).lerp(tgt, k);
+        a.mesh.visible = true;
+        a.mesh.position.copy(_arrowTgt);
+        a.mesh.lookAt(tgt);
+        a.mesh.scale.setScalar(Math.max(1, a.scale * 0.8));
+      }
       for (let i = timed.length - 1; i >= 0; i -= 1) {
         const tm = timed[i]!;
         tm.age += dt;
@@ -124,7 +175,10 @@ export function createSkillFx(): SkillFxHandle {
     },
     dispose(): void {
       group.removeFromParent();
+      unsubFx();
       fireballs.dispose();
+      arrowGeo.dispose();
+      arrowMat.dispose();
       ringGeo.dispose();
       rootMat.dispose();
       poisonMat.dispose();

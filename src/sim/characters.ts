@@ -98,3 +98,34 @@ export function effectiveRange(fighter: { readonly characterId?: string | null }
   if (skill.fixedRange) return skill.range;
   return getCharacter(fighter.characterId).attackRange ?? skill.range;
 }
+
+/** First selectable character not in `used`; when all are used, the least-used one (ties by registry order). */
+export function pickUnusedCharacter(used: readonly string[]): string {
+  let best = DEFAULT_CHARACTER_ID;
+  let bestCount = Infinity;
+  for (const id of Object.keys(CHARACTERS)) {
+    if (!isCharacterSelectable(id)) continue;
+    const n = used.filter((u) => u === id).length;
+    if (n < bestCount) {
+      best = id;
+      bestCount = n;
+    }
+  }
+  return best;
+}
+
+/**
+ * Make the first `count` entries of a team distinct as far as possible. `reserved` are characters already taken on the
+ * team (e.g. the player). Earlier slots keep their pick unless it clashes (or is not selectable); returns a new array.
+ */
+export function assignDistinctCharacters(reserved: readonly string[], chars: readonly string[], count: number): string[] {
+  const out = [...chars];
+  const used = [...reserved];
+  for (let i = 0; i < count; i += 1) {
+    const cur = out[i];
+    const pick = cur !== undefined && isCharacterSelectable(cur) && !used.includes(cur) ? cur : pickUnusedCharacter(used);
+    out[i] = pick;
+    used.push(pick);
+  }
+  return out;
+}

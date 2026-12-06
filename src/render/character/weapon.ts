@@ -758,7 +758,7 @@ export function createBackWeaponArray(
 
   const headInst = new THREE.InstancedMesh(assets.headGeometry, assets.headMaterial, fanSpecs.length);
   headInst.name = 'back-weapon-heads';
-  headInst.castShadow = true;
+  headInst.castShadow = false;
   headInst.receiveShadow = true;
 
   const yBottom = -0.08;
@@ -849,17 +849,17 @@ export function createBackWeaponArray(
 
   const harnessMesh = new THREE.Mesh(harnessGeo, harnessMat);
   harnessMesh.name = 'back-weapon-harness';
-  harnessMesh.castShadow = true;
+  harnessMesh.castShadow = false; // 09t perf: back-weapon fan is invisible in the shadow, ~80k tris per Thiết Thương
   harnessMesh.receiveShadow = true;
 
   const shaftMesh = new THREE.Mesh(shaftGeo, shaftMat);
   shaftMesh.name = 'back-weapon-shafts';
-  shaftMesh.castShadow = true;
+  shaftMesh.castShadow = false;
   shaftMesh.receiveShadow = true;
 
   const goldMesh = new THREE.Mesh(goldGeo, goldMat);
   goldMesh.name = 'back-weapon-gold';
-  goldMesh.castShadow = true;
+  goldMesh.castShadow = false;
   goldMesh.receiveShadow = true;
 
   backGroup.add(harnessMesh, shaftMesh, goldMesh, headInst);

@@ -3,9 +3,12 @@ import { getSharedAudioEngine, type AudioEngineHandle } from '../audio';
 import { SIM_TICK_RATE } from '../sim/config';
 import { getSkill, getSkillFor, kepWindowOf } from '../sim/skills';
 import { createVisualActionClock } from './visualActionClock';
+import { getSecondaryFxEnabled } from './fxSettings';
+import { pAdd, pNow } from './perfProbe';
 import type { FighterState, SimEvent, World } from '../sim/types';
 import {
   ANIM_TICK_LENGTHS,
+  isKiemPhapDashing,
   type CharacterAnimController,
   type CharacterAnimName,
   type CharacterModelHandle,
@@ -63,6 +66,7 @@ interface FighterVisualState {
   smoothErrDuration: number;
   /** Visual-only forward offset (m) of skill choreography (sim position stays authoritative). */
   visOffsetZ: number;
+  visDashActive: boolean;
   /** Arrows already released in the current Cung thủ F1 cast. */
   arrowsFired: number;
   flashTimer: number;
@@ -390,6 +394,7 @@ export function createMatchPresenter(
       smoothErrTimer: 0,
       smoothErrDuration: 0.1,
       visOffsetZ: 0,
+      visDashActive: false,
       arrowsFired: 0,
       flashTimer: 0,
       deadSeconds: 0,
@@ -776,7 +781,7 @@ export function createMatchPresenter(
             if (isReleaseLastHit) {
               vfx.triggerReleaseLastHitFlash(tx, tz);
             }
-            if (ev.skillId === 'nhatKich') {
+            if (ev.skillId === 'nhatKich' && getSecondaryFxEnabled()) {
               // Glint on both fists (will sit on the short swords once they exist) + a few sparks.
               const nv = findVisual(ev.actor);
               if (nv) {
@@ -790,7 +795,9 @@ export function createMatchPresenter(
                 }
               }
             }
-            if (ev.skillId === 'quyenLien') {
+            if (!getSecondaryFxEnabled()) {
+              // secondary effects off: no quyền sư ground cracks
+            } else if (ev.skillId === 'quyenLien') {
               vfx.triggerGroundCracks(tx, tz, 0.45 + 0.55 * Math.min(1, Math.max(0, (ev.dmg - 75) / 125)));
             } else if (ev.skillId === 'chuong') {
               vfx.triggerGroundCracks(tx, tz, 1.0 + 0.75 * Math.min(1.6, Math.max(0, ev.dmg / 250 - 1)));
@@ -1097,6 +1104,7 @@ export function createMatchPresenter(
         v.model.backWeapons.backGroup.visible = !lodOn || f.id === localPlayerId;
         const lodSkip = lodOn && f.id !== localPlayerId && f.state !== 'dead' && ((frameSerial + i) & 1) === 1;
         const animDt = dt + (lodPendingDt[i] ?? 0);
+        const _pa = pNow();
         if (lodSkip) {
           lodPendingDt[i] = animDt;
         } else if (f.state === 'dead') {
@@ -1148,18 +1156,26 @@ export function createMatchPresenter(
             v.controller.update(animDt);
           }
         }
+        pAdd('presenter.anim(controller)', _pa);
         if (!lodSkip) lodPendingDt[i] = 0;
 
         // Visual-only skill choreography offset (Kiếm khách lunge, Cung thủ backflip + glide).
         {
           const off = v.controller.getVisualOffset();
           let tgtZ = f.state === 'dead' ? 0 : off.z;
-          if (tgtZ > 0 && f.cast !== null) {
+          const kiemDash = v.controller.currentAnim === 'kiemPhap' && f.cast !== null && f.state !== 'dead';
+          if (!kiemDash && tgtZ > 0 && f.cast !== null) {
             const tf = world.fighters.find((item) => item.id === f.cast!.targetId);
             if (tf) tgtZ = Math.min(tgtZ, Math.max(0, Math.hypot(tf.x - f.x, tf.z - f.z) - VISUAL_LUNGE_MIN_GAP));
           }
           const maxStep = 10 * Math.max(dt, 1 / 60);
-          v.visOffsetZ += Math.max(-maxStep, Math.min(maxStep, tgtZ - v.visOffsetZ));
+          if (kiemDash || v.visDashActive) {
+            // 9u: the kiemPhap dash is a pure function of cast tick, so follow it exactly; snap to 0 on cancel/interrupt.
+            v.visOffsetZ = tgtZ;
+            v.visDashActive = kiemDash;
+          } else {
+            v.visOffsetZ += Math.max(-maxStep, Math.min(maxStep, tgtZ - v.visOffsetZ));
+          }
           if (Math.abs(v.visOffsetZ) > 1e-4) {
             v.model.group.position.x += Math.sin(v.renderFacing) * v.visOffsetZ;
             v.model.group.position.z += Math.cos(v.renderFacing) * v.visOffsetZ;
@@ -1211,6 +1227,18 @@ export function createMatchPresenter(
             if (ghostCd[v.idx]! <= 0) {
               ghostCd[v.idx] = 0.05;
               vfx.spawnAfterimage(v.idx, v.model, 0.3);
+            }
+          }
+          if (
+            f.cast!.skillId === 'kiemPhap' &&
+            v.idx < ghostCd.length &&
+            getSecondaryFxEnabled() &&
+            isKiemPhapDashing(activeSkillTick)
+          ) {
+            ghostCd[v.idx] = ghostCd[v.idx]! - dt;
+            if (ghostCd[v.idx]! <= 0) {
+              ghostCd[v.idx] = 0.04;
+              vfx.spawnAfterimage(v.idx, v.model, 0.25);
             }
           }
           if (f.cast!.skillId === 'kiemPhap' && v.idx < swordProc.length) {
@@ -1408,11 +1436,15 @@ export function createMatchPresenter(
         const v = findVisual(f.id);
         if (v) skillFx.setStatus(f.id, v.renderX, v.renderZ, f.rootTicks > 0 && f.state !== 'dead', f.poisonTicks > 0 && f.state !== 'dead');
       }
+      const _ps = pNow();
       skillFx.update(dt, (id) => {
         const v = findVisual(id);
         return v ? _fxChest.set(v.renderX, 1.2, v.renderZ) : null;
       });
+      pAdd('skillFx.update', _ps);
+      const _pv = pNow();
       vfx.update(dt, camera);
+      pAdd('vfx.update', _pv);
     },
 
     getVisualPos(fighterId: number): { readonly x: number; readonly z: number } {

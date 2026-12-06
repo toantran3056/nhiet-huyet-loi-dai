@@ -1,6 +1,6 @@
 import type { AiDifficulty, TeamSizeOption } from '../game/flow';
 import { formatTeamBotDisplayName, t } from '../i18n';
-import { isCharacterSelectable } from '../sim/characters';
+import { assignDistinctCharacters, DEFAULT_CHARACTER_ID, isCharacterSelectable } from '../sim/characters';
 import { createBotCharSelect } from './CharacterPicker';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
@@ -13,6 +13,8 @@ export interface TeamLobbyPanelOptions {
   readonly initialRedAiDifficulties: readonly AiDifficulty[];
   readonly initialBlueBotCharacters: readonly string[];
   readonly initialRedBotCharacters: readonly string[];
+  /** The player's own character (blue slot 0); bots avoid it so each team stays distinct. */
+  readonly getPlayerCharacter?: () => string;
   readonly onBlueSlotCharacterChange: (slotIndex: number, characterId: string) => void;
   readonly onRedSlotCharacterChange: (slotIndex: number, characterId: string) => void;
   readonly onTeamSizeChange: (size: TeamSizeOption) => void;
@@ -27,6 +29,8 @@ export interface TeamLobbyPanelHandle {
     blueAiDifficulties: readonly AiDifficulty[],
     redAiDifficulties: readonly AiDifficulty[]
   ): void;
+  /** Re-run the distinct-character assignment (e.g. after the player changed character). */
+  refreshCharacters(): void;
   dispose(): void;
 }
 
@@ -55,6 +59,25 @@ export function createTeamLobbyPanel(opts: TeamLobbyPanelOptions): TeamLobbyPane
   const curBlueChars = [...opts.initialBlueBotCharacters];
   const curRedChars = [...opts.initialRedBotCharacters];
 
+  /** Auto-assign: within each team every fighter gets a different character as far as possible (user can still change). */
+  const autoAssign = (): void => {
+    const player = opts.getPlayerCharacter?.() ?? DEFAULT_CHARACTER_ID;
+    const blue = assignDistinctCharacters([player], curBlueChars, Math.max(0, curSize - 1));
+    const red = assignDistinctCharacters([], curRedChars, curSize);
+    blue.forEach((id, i) => {
+      if (curBlueChars[i] !== id) {
+        curBlueChars[i] = id;
+        opts.onBlueSlotCharacterChange(i, id);
+      }
+    });
+    red.forEach((id, i) => {
+      if (curRedChars[i] !== id) {
+        curRedChars[i] = id;
+        opts.onRedSlotCharacterChange(i, id);
+      }
+    });
+  };
+
   // Top bar: Title + Size 1v1..5v5
   const topBar = document.createElement('div');
   topBar.className = styles.teamLobbyTopBar ?? '';
@@ -80,6 +103,7 @@ export function createTeamLobbyPanel(opts: TeamLobbyPanelOptions): TeamLobbyPane
       opts.uiAudio.playClick();
       curSize = n;
       opts.onTeamSizeChange(n);
+      autoAssign();
       renderAll();
     };
     b.addEventListener('click', onClick);
@@ -237,10 +261,15 @@ export function createTeamLobbyPanel(opts: TeamLobbyPanelOptions): TeamLobbyPane
     redCol.replaceChildren(...redNodes);
   };
 
+  autoAssign();
   renderAll();
 
   return {
     root,
+    refreshCharacters(): void {
+      autoAssign();
+      renderAll();
+    },
     sync(
       teamSize: TeamSizeOption,
       blueAiDifficulties: readonly AiDifficulty[],

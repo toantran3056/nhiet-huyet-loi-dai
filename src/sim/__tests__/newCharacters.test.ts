@@ -303,6 +303,20 @@ describe('9k characters: status skills', () => {
     expect(w2.fighters[1].rootTicks).toBe(0);
   });
 
+  it('Quyền sư F2 still builds combo when it misses (target dodges whole cast)', () => {
+    let missedWithCombo = 0;
+    for (let s = 1; s <= 60; s += 1) {
+      setForcedProcs([]);
+      const w = mk(s, 'quyenSu', 'ninja');
+      w.fighters[1].hp = 100000;
+      w.fighters[1].maxHp = 100000;
+      const ev = run(w, 80, skill('quyenLien'));
+      expect(w.fighters[0].combo).toBe(1);
+      if (hits(ev).some((e) => e.evaded)) missedWithCombo += 1;
+    }
+    expect(missedWithCombo).toBeGreaterThan(5);
+  });
+
   it('Quyền sư combo: builds, caps at 5, expires after 4s, F3 bonus table consumes it', () => {
     setForcedProcs([]);
     const w = mk(1, 'quyenSu');
@@ -493,8 +507,8 @@ describe('9p: multi-proc, Bạo Độc bonus, ninja normal/dash, combo event', (
       step(m, t === 0 ? [{ actor: 0, type: 'skill', skillId: 'quyenLien' }] : []);
       if (m.fighters[0].cast !== null) castTicks += 1;
     }
-    expect(castTicks).toBeGreaterThanOrEqual(77);
-    expect(castTicks).toBeLessThanOrEqual(78);
+    expect(castTicks).toBeGreaterThanOrEqual(65);
+    expect(castTicks).toBeLessThanOrEqual(66);
     const d = hits(run(w, 160, skill('chuong'))).reduce((a, e) => a + e.dmg, 0);
     expect(d).toBe(250 + 300);
     expect(w.fighters[0].combo).toBe(0);
