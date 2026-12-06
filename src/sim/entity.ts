@@ -173,7 +173,8 @@ export function computeTeamSpawn(
 
   if (config.warmupTicks > 0) {
     const zone = WARMUP_ZONES[teamId];
-    const wx = (zone.minX + zone.maxX) / 2;
+    // Spawn 2m inward from the zone centre (toward the arena middle) so the warm-up camera clears the wall.
+    const wx = (zone.minX + zone.maxX) / 2 + (teamId === 0 ? 2 : -2);
     const wgap = teamSize > 1 ? Math.min(3.0, (zone.maxZ - zone.minZ - 2) / (teamSize - 1)) : 0;
     return {
       x: wx,

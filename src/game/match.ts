@@ -505,8 +505,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     opts.initialDistance ?? (isTeamMode && participants.length >= 6 ? 17.5 : 14.5);
 
   // Warm-up: camera starts behind the local fighter, looking toward the enemy side.
-  const WARMUP_PITCH_DEG = 54;
-  const WARMUP_DISTANCE = 11.5;
+  const WARMUP_PITCH_DEG = 32;
+  const WARMUP_DISTANCE = 12;
   const warmupYaw = localTeamId === 0 ? -Math.PI / 2 : Math.PI / 2;
   const orbitCamera = createOrbitCamera(sceneHandle.camera, sceneHandle.domElement, {
     yaw: initWorld.config.warmupTicks > 0 ? warmupYaw : initialYaw,
