@@ -51,17 +51,17 @@ export const CHAR_CLIP_SPECS = {
       { file: 'idle.fbx', ...IDLE },
       // ninrun.fbx is a BACKWARD run: reversed in time so the ninja runs forward.
       { file: 'ninrun.fbx', ...RUN, reverse: true },
-      // 9p: F1 is 0.5s (30 ticks); one random clip of skill-1..4 per cast (sim RNG variant). Hit ticks match skills.ts.
-      // A (skill-1): one hit at tick 9
-      { file: 'skill-1.fbx', name: 'nhatKichA', warp: { totalTicks: 30, knots: [[0, 0], [9, 0.3], [30, 1.1]] } },
+      // 9p: F1 is 0.7s (42 ticks, 9q); one random clip of skill-1..4 per cast (sim RNG variant). Hit ticks match skills.ts.
+      // A (skill-1): one hit at tick 13
+      { file: 'skill-1.fbx', name: 'nhatKichA', warp: { totalTicks: 42, knots: [[0, 0], [13, 0.3], [42, 1.1]] } },
       // normal attack derived from skill-1: 0.5s, hit tick 12
       { file: 'skill-1.fbx', name: 'normal', warp: { totalTicks: 30, knots: [[0, 0], [12, 0.3], [30, 1.1]] } },
-      // B (skill-2): hits at ticks 7 / 14
-      { file: 'skill-2.fbx', name: 'nhatKichB', warp: { totalTicks: 30, knots: [[0, 0], [7, 0.6], [14, 1.35], [30, 2.4333]] } },
-      // C (skill-3): one hit at tick 9
-      { file: 'skill-3.fbx', name: 'nhatKichC', warp: { totalTicks: 30, knots: [[0, 0], [9, 0.37], [30, 1.0]] } },
-      // D (skill-4): hits at ticks 8 / 15
-      { file: 'skill-4.fbx', name: 'nhatKichD', warp: { totalTicks: 30, knots: [[0, 0], [8, 0.37], [15, 0.63], [30, 1.7667]] } },
+      // B (skill-2): hits at ticks 10 / 20
+      { file: 'skill-2.fbx', name: 'nhatKichB', warp: { totalTicks: 42, knots: [[0, 0], [10, 0.6], [20, 1.35], [42, 2.4333]] } },
+      // C (skill-3): one hit at tick 13
+      { file: 'skill-3.fbx', name: 'nhatKichC', warp: { totalTicks: 42, knots: [[0, 0], [13, 0.37], [42, 1.0]] } },
+      // D (skill-4): hits at ticks 11 / 21
+      { file: 'skill-4.fbx', name: 'nhatKichD', warp: { totalTicks: 42, knots: [[0, 0], [11, 0.37], [21, 0.63], [42, 1.7667]] } },
       // F2 Bao Doc: derived throw from skill-1 (slow wind-up, thrust at tick 30)
       { file: 'skill-1.fbx', name: 'baoDoc', warp: { totalTicks: 60, knots: [[0, 0], [20, 0.12], [30, 0.28], [60, 1.1]] } },
     ],

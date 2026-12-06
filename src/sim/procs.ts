@@ -1,5 +1,6 @@
 import { getCharacter } from './characters';
 import { nextRandom } from './rng';
+import { NO_CHUONG_CHANCE_HIGH, NO_CHUONG_HIGH_COMBO } from './skills';
 import type { FighterState, World } from './types';
 
 /** Debug-only: force these proc ids on every roll (offline `?forceProc=`); never set online. */
@@ -35,7 +36,9 @@ export function rollProcs(world: World, fighter: FighterState, skillId: string):
     if (p.group !== 'independent') continue;
     const roll = nextRandom(world.rngState);
     world.rngState = roll.nextState;
-    if (roll.value < p.chance) out.push(p.id);
+    // Nộ Chưởng on the Chưởng cast: 65% with combo stack 4-5, else the base 35%.
+    const chance = p.id === 'noChuong' && skillId === 'chuong' && fighter.combo >= NO_CHUONG_HIGH_COMBO ? NO_CHUONG_CHANCE_HIGH : p.chance;
+    if (roll.value < chance) out.push(p.id);
   }
 
   if (forcedProcs !== null) {

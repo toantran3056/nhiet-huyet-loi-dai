@@ -22,6 +22,7 @@ import {
   CHUONG_COMBO_BONUS,
   COMBO_EXPIRE_TICKS,
   COMBO_MAX,
+  QUYEN_LIEN_DAMAGE,
   NINJA_STORED_TICKS,
   ROOT_TICKS,
   getSkillFor,
@@ -199,7 +200,9 @@ export function triggerCommit(
   }
 
   const timing = skillTiming(skill, fighter.cast.variant);
-  const baseTotal = skillBaseTotal(skill, fighter.cast.variant);
+  // Quyền Liên: base damage depends on the combo stack this cast produces (capped at COMBO_MAX), split evenly over its hits.
+  const comboBase = skill.combo === 'build' ? QUYEN_LIEN_DAMAGE[Math.min(COMBO_MAX, fighter.combo + 1)] : undefined;
+  const baseTotal = comboBase ?? skillBaseTotal(skill, fighter.cast.variant);
   const procs = fighter.cast.procs;
   const procDefs = getCharacter(fighter.characterId).procs.filter((p) => p.skillId === skill.id);
 
@@ -301,7 +304,7 @@ export function triggerCommit(
     fighter.dodgeBuff = 0;
   }
   if (skill.combo === 'build') {
-    fighter.combo = fighter.combo >= COMBO_MAX ? 1 : fighter.combo + 1;
+    fighter.combo = Math.min(COMBO_MAX, fighter.combo + 1);
     fighter.comboTicks = COMBO_EXPIRE_TICKS;
     events.push({ type: 'combo', tick: world.tick, actor: fighter.id, count: fighter.combo });
   } else if (skill.combo === 'spend') {
@@ -335,7 +338,9 @@ export function triggerCommit(
       hitIndex,
       triggerTick: world.tick + (hitDef.tick - timing.commitTick),
       baseDamage:
-        hitDef.damage +
+        (comboBase !== undefined
+          ? Math.floor((comboBase * (hitIndex + 1)) / hitCount) - Math.floor((comboBase * hitIndex) / hitCount)
+          : hitDef.damage) +
         Math.floor((poisonBase * (hitIndex + 1)) / hitCount) -
         Math.floor((poisonBase * hitIndex) / hitCount),
       multiplier,

@@ -211,7 +211,9 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
         lock.appendChild(svg);
       }
       const name = el('span', styles.onlineRoomName, r.name);
-      const size = el('span', styles.onlineRoomMeta, t('online.teamsValue', { a: r.fighters[0], b: r.fighters[1] }));
+      // Older servers omit `fighters`; fall back so the row still renders.
+      const fc = r.fighters ?? [r.humans, 0];
+      const size = el('span', styles.onlineRoomMeta, t('online.teamsValue', { a: fc[0], b: fc[1] }));
       const humans = el('span', styles.onlineRoomMeta, t('online.humansOnly', { h: r.humans }));
       const status = el(
         'span',
@@ -224,7 +226,7 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
         `room-join-${r.id}`,
         () => joinRoom(r)
       );
-      join.disabled = r.stage !== 'waiting' || r.fighters[0] + r.fighters[1] >= r.slots;
+      join.disabled = r.stage !== 'waiting' || fc[0] + fc[1] >= r.slots;
       row.append(lock, name, size, humans, status, join);
       return row;
     });

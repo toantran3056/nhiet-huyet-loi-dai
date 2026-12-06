@@ -8,8 +8,8 @@ export const DEFAULT_FIGHTER_HEAD_TOP_Y = 1.80;
 export const NAMETAG_HEAD_OFFSET_M = 0.35;
 export const NAMETAG_WORLD_Y = DEFAULT_FIGHTER_HEAD_TOP_Y + NAMETAG_HEAD_OFFSET_M;
 export const DAMAGE_START_WORLD_Y = 2.65;
-export const NAMETAG_MIN_FONT_PX = 12;
-export const NAMETAG_MAX_FONT_PX = 18;
+export const NAMETAG_MIN_FONT_PX = 6;
+export const NAMETAG_MAX_FONT_PX = 9;
 
 export const POPUP_PRIORITY_NORMAL = 1;
 export const POPUP_PRIORITY_PROC = 2;
@@ -329,14 +329,13 @@ const KEP_OUTLINE_SHADOW =
 const RELEASE_OUTLINE_SHADOW =
   '-3px 0 3px #991b1b, 3px 0 3px #991b1b, 0 -3px 3px #991b1b, 0 3px 3px #991b1b, 0 0 18px rgba(251, 146, 60, 0.9)';
 
-const NAMETAG_OUTLINE_SHADOW =
-  '-1.5px 0 2px #0b0706, 1.5px 0 2px #0b0706, 0 -1.5px 2px #0b0706, 0 1.5px 2px #0b0706, 0 2px 5px rgba(0,0,0,0.92)';
+const NAMETAG_OUTLINE_SHADOW = '0 1px 2px rgba(0,0,0,0.85)';
 
 const NAMETAG_SELECTED_SHADOW =
-  '-1.5px 0 2px #1a0605, 1.5px 0 2px #1a0605, 0 -1.5px 2px #1a0605, 0 1.5px 2px #1a0605, 0 0 10px rgba(255, 136, 118, 0.75)';
+  '0 1px 2px #1a0605, 0 0 8px rgba(255, 136, 118, 0.75)';
 
 const NAMETAG_HOVER_SHADOW =
-  '-1.5px 0 2px #1a0605, 1.5px 0 2px #1a0605, 0 -1.5px 2px #1a0605, 0 1.5px 2px #1a0605, 0 0 12px rgba(254, 240, 138, 0.92)';
+  '0 1px 2px #1a0605, 0 0 9px rgba(254, 240, 138, 0.92)';
 
 /**
  * Computes screen-space hit rectangle for a `translate(-50%, -100%)` nametag anchored at `(screenX, screenY)`.
@@ -789,10 +788,10 @@ export function createCombatOverlay(
     const nameEl = document.createElement('div');
     nameEl.dataset.testid = 'nametag-name';
     nameEl.style.fontFamily = 'var(--font-body, "Be Vietnam Pro", system-ui, sans-serif)';
-    nameEl.style.fontWeight = '700';
+    nameEl.style.fontWeight = '500';
     nameEl.style.lineHeight = '1.15';
     nameEl.style.whiteSpace = 'nowrap';
-    nameEl.style.webkitTextStroke = '2.6px #0b0706';
+    nameEl.style.webkitTextStroke = '1.2px #0b0706';
     nameEl.style.paintOrder = 'stroke fill';
 
     const hpBarEl = document.createElement('div');
@@ -818,9 +817,9 @@ export function createCombatOverlay(
     comboEl.style.display = 'none';
     comboEl.style.fontFamily = 'var(--font-body, "Be Vietnam Pro", system-ui, sans-serif)';
     comboEl.style.fontWeight = '800';
-    comboEl.style.fontSize = '17px';
+    comboEl.style.fontSize = '10px';
     comboEl.style.color = '#fb923c';
-    comboEl.style.webkitTextStroke = '2.4px #1a0b02';
+    comboEl.style.webkitTextStroke = '1.4px #1a0b02';
     comboEl.style.paintOrder = 'stroke fill';
     comboEl.style.whiteSpace = 'nowrap';
     el.append(comboEl, nameEl, hpBarEl);
@@ -1015,7 +1014,7 @@ export function createCombatOverlay(
 
         // Everything below only changes on events (name/team/target/zoom/hp), not per frame.
         const hpPct = (tag.hpRatio * 100).toFixed(1);
-        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}|${fontSize}|${hpPct}|${tag.name}|${tag.combo}|${Math.ceil(tag.comboSeconds)}`;
+        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}|${fontSize}|${hpPct}|${tag.name}|${tag.combo}`;
         if (staticKey === dom.lastStaticKey) continue;
         dom.lastStaticKey = staticKey;
 
@@ -1026,7 +1025,7 @@ export function createCombatOverlay(
         dom.root.dataset.fontPx = String(fontSize);
 
         if (tag.combo > 0) {
-          const ct = `${t('combat.combo', { count: tag.combo })} (${Math.ceil(tag.comboSeconds)}s)`;
+          const ct = t('combat.combo', { count: tag.combo });
           dom.comboEl.style.display = 'block';
           if (dom.comboEl.textContent !== ct) dom.comboEl.textContent = ct;
         } else if (dom.comboEl.style.display !== 'none') {

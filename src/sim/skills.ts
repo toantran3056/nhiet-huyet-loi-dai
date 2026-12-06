@@ -47,17 +47,17 @@ export const LIEN_TIEN_SKILL: SkillDef = {
 };
 
 /**
- * Ninja F1 (0.5s, 180 base): four random variants, one per clip skill-1..4. Odd clips (skill-1, skill-3) are a single 180 hit,
- * skill-2 and skill-4 are two 90 hits. Chosen with the sim RNG at cast start so every client shows the same clip.
+ * Ninja F1 (0.7s, 160 base): four random variants, one per clip skill-1..4. Odd clips (skill-1, skill-3) are a single 160 hit,
+ * skill-2 and skill-4 are two 80 hits. Chosen with the sim RNG at cast start so every client shows the same clip.
  */
 export const NHAT_KICH_SKILL: SkillDef = {
-  id: 'nhatKich', duration: T(0.5), commitTick: 9, range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
-  hits: [{ tick: 9, damage: 180 }],
+  id: 'nhatKich', duration: T(0.7), commitTick: 13, range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
+  hits: [{ tick: 13, damage: 160 }],
   variants: [
-    { animId: 'nhatKichA', commitTick: 9, hits: [{ tick: 9, damage: 180 }] },
-    { animId: 'nhatKichB', commitTick: 7, hits: [{ tick: 7, damage: 90 }, { tick: 14, damage: 90 }] },
-    { animId: 'nhatKichC', commitTick: 9, hits: [{ tick: 9, damage: 180 }] },
-    { animId: 'nhatKichD', commitTick: 8, hits: [{ tick: 8, damage: 90 }, { tick: 15, damage: 90 }] },
+    { animId: 'nhatKichA', commitTick: 13, hits: [{ tick: 13, damage: 160 }] },
+    { animId: 'nhatKichB', commitTick: 10, hits: [{ tick: 10, damage: 80 }, { tick: 20, damage: 80 }] },
+    { animId: 'nhatKichC', commitTick: 13, hits: [{ tick: 13, damage: 160 }] },
+    { animId: 'nhatKichD', commitTick: 11, hits: [{ tick: 11, damage: 80 }, { tick: 21, damage: 80 }] },
   ],
 };
 
@@ -67,14 +67,14 @@ export const BAO_DOC_SKILL: SkillDef = {
   hits: [], effect: { type: 'poison', maxHpCut: 250, durationTicks: T(10) },
 };
 
-/** Quyền sư F1 Lướt: instant dash to a target within 7m. */
+/** Quyền sư F1 Lướt: instant dash to a target within 8m. */
 export const LUOT_SKILL: SkillDef = {
-  id: 'luot', duration: 6, commitTick: 0, range: 7, fixedRange: true, mpCost: 0, cooldown: T(1), canKep: false,
+  id: 'luot', duration: 6, commitTick: 0, range: 8, fixedRange: true, mpCost: 0, cooldown: T(1), canKep: false,
   hits: [], effect: { type: 'dash', stopDistance: 1.2 },
 };
 
 /** Ninja F3 Lướt: same dash as Quyền sư, up to 7m, 8s cooldown, no damage (no root proc for the ninja). */
-export const LUOT_NINJA_SKILL: SkillDef = { ...LUOT_SKILL, id: 'luotNinja', cooldown: T(8) };
+export const LUOT_NINJA_SKILL: SkillDef = { ...LUOT_SKILL, id: 'luotNinja', range: 7, cooldown: T(8) };
 
 /** Quyền sư F2: two hits, +1 combo. */
 export const QUYEN_LIEN_SKILL: SkillDef = {
@@ -95,6 +95,10 @@ export const CHUONG_SKILL: SkillDef = {
 
 /** Combo -> F3 bonus fraction of the 250 base. */
 export const CHUONG_COMBO_BONUS: Readonly<Record<number, number>> = { 2: 0.5, 3: 1.2, 4: 1.6, 5: 2.4 };
+/** Quyền Liên base total by the combo stack the cast produces (1..5); split evenly over its 2 hits. */
+export const QUYEN_LIEN_DAMAGE: Readonly<Record<number, number>> = { 1: 150, 2: 200, 3: 250, 4: 300, 5: 400 };
+export const NO_CHUONG_CHANCE_HIGH = 0.65;
+export const NO_CHUONG_HIGH_COMBO = 4;
 export const COMBO_MAX = 5;
 export const COMBO_EXPIRE_TICKS = 240;
 export const ROOT_TICKS = 60;
