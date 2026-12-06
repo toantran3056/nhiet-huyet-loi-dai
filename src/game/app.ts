@@ -387,9 +387,6 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
           }
           flow.updateConfig(nextCfg);
         },
-        onVariantChange: (variant) => {
-          void loadSelectPreviewVariant(variant);
-        },
         onPreviewSkill: () => {
           if (!previewCtrl || !previewModel || previewSkillPlaying) return;
           previewSkillPlaying = true;
@@ -658,6 +655,11 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
         aiDifficulty,
         opponentPotions,
         seed,
+        // Dev/test: ?char=cungThu&opp=ninja&blue=a,b,c,d&red=a,b,c,d,e (sim character ids).
+        ...(searchParams.get('char') ? { playerCharacter: searchParams.get('char')! } : {}),
+        ...(searchParams.get('opp') ? { opponentCharacter: searchParams.get('opp')! } : {}),
+        ...(searchParams.get('blue') ? { blueBotCharacters: searchParams.get('blue')!.split(',') } : {}),
+        ...(searchParams.get('red') ? { redBotCharacters: searchParams.get('red')!.split(',') } : {}),
         ...(searchParams.get('mode') === 'team'
           ? {
               mode: 'team' as const,

@@ -1,4 +1,5 @@
 import type { CharacterVariant } from '../render/character';
+import { DEFAULT_CHARACTER_ID, isCharacterSelectable } from '../sim/characters';
 
 export type ScreenState = 'title' | 'select' | 'loading' | 'match' | 'paused' | 'result';
 
@@ -25,6 +26,9 @@ export interface MatchConfig {
   readonly teamSize: TeamSizeOption;
   readonly blueAiDifficulties: readonly AiDifficulty[];
   readonly redAiDifficulties: readonly AiDifficulty[];
+  /** Sim character per blue bot slot (slots 2..N, so 4 entries) and per red slot (5 entries). */
+  readonly blueBotCharacters: readonly string[];
+  readonly redBotCharacters: readonly string[];
 }
 
 export interface FighterMatchStats {
@@ -90,6 +94,10 @@ export const DEFAULT_MATCH_CONFIG: MatchConfig = {
   teamSize: 5,
   blueAiDifficulties: ['normal', 'normal', 'normal', 'normal'],
   redAiDifficulties: ['normal', 'normal', 'normal', 'normal', 'normal'],
+  playerCharacter: 'thietThuong',
+  opponentCharacter: 'thietThuong',
+  blueBotCharacters: ['thietThuong', 'thietThuong', 'thietThuong', 'thietThuong'],
+  redBotCharacters: ['thietThuong', 'thietThuong', 'thietThuong', 'thietThuong', 'thietThuong'],
 };
 
 export interface FlowSnapshot {
@@ -134,6 +142,23 @@ function normalizeDifficultyList(
   return out;
 }
 
+function pickCharacter(id: string | undefined): string {
+  return id !== undefined && isCharacterSelectable(id) ? id : DEFAULT_CHARACTER_ID;
+}
+
+function normalizeCharacterList(
+  incoming: readonly string[] | undefined,
+  fallback: readonly string[],
+  len: number
+): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < len; i += 1) {
+    const raw = incoming?.[i] ?? fallback[i];
+    out.push(raw !== undefined && isCharacterSelectable(raw) ? raw : DEFAULT_CHARACTER_ID);
+  }
+  return out;
+}
+
 function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): MatchConfig {
   if (!partial) return base;
   const roundsRaw = partial.rounds ?? base.rounds;
@@ -146,6 +171,8 @@ function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): Ma
   const mode: MatchMode = partial.mode === 'team' ? 'team' : partial.mode === 'solo' ? 'solo' : base.mode;
   return {
     characterId: partial.characterId ?? base.characterId,
+    playerCharacter: pickCharacter(partial.playerCharacter ?? base.playerCharacter),
+    opponentCharacter: pickCharacter(partial.opponentCharacter ?? base.opponentCharacter),
     playerVariant: partial.playerVariant ?? base.playerVariant,
     rounds,
     opponentKind: partial.opponentKind ?? base.opponentKind,
@@ -156,6 +183,8 @@ function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): Ma
     teamSize,
     blueAiDifficulties: normalizeDifficultyList(partial.blueAiDifficulties, base.blueAiDifficulties, 4),
     redAiDifficulties: normalizeDifficultyList(partial.redAiDifficulties, base.redAiDifficulties, 5),
+    blueBotCharacters: normalizeCharacterList(partial.blueBotCharacters, base.blueBotCharacters, 4),
+    redBotCharacters: normalizeCharacterList(partial.redBotCharacters, base.redBotCharacters, 5),
   };
 }
 

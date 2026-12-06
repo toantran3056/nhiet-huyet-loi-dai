@@ -1523,6 +1523,27 @@
   cursor: pointer;
 }
 
+.botCharSelect {
+  flex: 1.5;
+  min-width: 0;
+  padding: 0.16rem 0.2rem;
+  border-radius: 0.28rem;
+  border: 1px solid rgba(185, 140, 52, 0.6);
+  background: rgba(255, 252, 244, 0.95);
+  color: var(--ink-primary);
+  font-family: var(--font-body);
+  font-size: 0.69rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.botCharSelectWide {
+  flex: none;
+  width: 100%;
+  font-size: 0.8rem;
+  padding: 0.3rem 0.4rem;
+}
+
 .lobbyDiffBtnActive {
   background: var(--lacquer-crimson-dark);
   color: #fff9eb;

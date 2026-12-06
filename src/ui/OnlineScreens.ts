@@ -1,6 +1,6 @@
 import { t } from '../i18n';
 import { CHARACTERS, DEFAULT_CHARACTER_ID } from '../sim/characters';
-import { createCharacterPicker } from './CharacterPicker';
+import { createBotCharSelect, createCharacterPicker } from './CharacterPicker';
 import {
   LOBBY_NICK_MAX,
   LOBBY_PASSWORD_MAX,
@@ -421,6 +421,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       isSelectable: (id) => CHARACTERS[id]?.available === true,
       onPick: (id) => opts.onCharacter(s.slot, id),
       testIdPrefix: `slot-${s.slot}-char`,
+      compact: true,
     }).element;
 
   const badge = (text: string, extra?: string): HTMLSpanElement => el('span', cls(styles.onlineBadge, extra), text);
@@ -458,8 +459,20 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
 
     if (s.kind === 'bot' && s.diff) {
       top.appendChild(el('div', styles.lobbySlotName, s.name, `slot-${s.slot}-name`));
+      if (room.isHost) {
+        const sel = createBotCharSelect({
+          selectedId: s.char ?? DEFAULT_CHARACTER_ID,
+          isSelectable: (id) => CHARACTERS[id]?.available === true,
+          onPick: (id) => opts.onCharacter(s.slot, id),
+          testId: `slot-${s.slot}-char-select`,
+        });
+        sel.style.flex = 'none';
+        sel.style.width = '7.2rem';
+        top.appendChild(sel);
+      } else if (s.char) {
+        top.appendChild(el('span', styles.onlineHint, t(`char.${s.char}`), `slot-${s.slot}-char-name`));
+      }
       row.appendChild(top);
-      if (room.isHost) row.appendChild(charPicker(s));
       if (room.isHost) {
         const diffRow = el('div', styles.lobbyDiffRow);
         for (const [dVal, dKey] of DIFF_CHOICES) {

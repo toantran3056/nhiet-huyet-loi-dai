@@ -30,7 +30,7 @@ import {
 import { SIM_TICK_RATE, WARMUP_TICKS } from '../sim/config';
 import { createWorld, hashWorld, snapshot, step } from '../sim';
 import { setForcedProcs } from '../sim/procs';
-import { DEFAULT_CHARACTER_ID, isCharacterSelectable, listAllCharacters } from '../sim/characters';
+import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable } from '../sim/characters';
 import type { Command, FighterInit, MatchPhase, SimConfig, SimEvent, TeamId, World } from '../sim/types';
 import {
   createCountdownOverlay,
@@ -331,25 +331,24 @@ export interface MatchSessionHandle {
   dispose(): void;
 }
 
-interface MatchParticipantSpec {
+export interface MatchParticipantSpec {
   readonly init: FighterInit;
   readonly variant: CharacterVariant;
   readonly aiDifficulty: AiDifficulty | null;
 }
 
-function buildMatchParticipants(
+export function buildMatchParticipants(
   config: MatchConfig,
   playerDisplayName: string,
   opponentDisplayName: string,
   playerVariant: CharacterVariant,
   opponentVariant: CharacterVariant
 ): MatchParticipantSpec[] {
-  const player = isCharacterSelectable(config.playerCharacter ?? '') ? config.playerCharacter! : DEFAULT_CHARACTER_ID;
-  const pool = listAllCharacters().filter((c) => isCharacterSelectable(c.id)).map((c) => c.id);
-  const botChar = (id: number): string =>
-    config.opponentCharacter && isCharacterSelectable(config.opponentCharacter)
-      ? config.opponentCharacter
-      : pool[(config.seed + id) % pool.length] ?? DEFAULT_CHARACTER_ID;
+  const pick = (id: string | undefined): string =>
+    id !== undefined && isCharacterSelectable(id) ? id : DEFAULT_CHARACTER_ID;
+  const player = pick(config.playerCharacter);
+  const botChar = (team: 0 | 1, slot: number): string =>
+    pick(team === 0 ? config.blueBotCharacters[slot] : config.redBotCharacters[slot]);
   if (config.mode !== 'team') {
     return [
       {
@@ -358,7 +357,7 @@ function buildMatchParticipants(
         aiDifficulty: null,
       },
       {
-        init: { id: 1, teamId: 1, name: opponentDisplayName, characterId: botChar(1) },
+        init: { id: 1, teamId: 1, name: opponentDisplayName, characterId: pick(config.opponentCharacter) },
         variant: opponentVariant,
         aiDifficulty: config.opponentKind === 'ai' ? config.aiDifficulty : null,
       },
@@ -377,7 +376,7 @@ function buildMatchParticipants(
   for (let i = 1; i < size; i += 1) {
     const diff = config.blueAiDifficulties[i - 1] ?? 'normal';
     list.push({
-      init: { id: i, teamId: 0, name: formatTeamBotDisplayName(diff, i + 1, 0), characterId: botChar(i) },
+      init: { id: i, teamId: 0, name: formatTeamBotDisplayName(diff, i + 1, 0), characterId: botChar(0, i - 1) },
       variant: 'azure',
       aiDifficulty: diff,
     });
@@ -388,7 +387,7 @@ function buildMatchParticipants(
     const id = size + j;
     const diff = config.redAiDifficulties[j] ?? 'normal';
     list.push({
-      init: { id, teamId: 1, name: formatTeamBotDisplayName(diff, j + 1, 1), characterId: botChar(id) },
+      init: { id, teamId: 1, name: formatTeamBotDisplayName(diff, j + 1, 1), characterId: botChar(1, j) },
       variant: 'crimson',
       aiDifficulty: diff,
     });
@@ -433,10 +432,16 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   const opponentKind: OpponentKind = isTeamMode ? 'ai' : config.opponentKind;
   const dummyMode: OpponentPolicyMode = config.opponentPotions ? 'dummy-pot' : 'dummy';
 
-  const playerDisplayName = localMeta?.name ?? t('nametag.player');
+  const charLabel = (id: string | undefined): string =>
+    t(getCharacter(isCharacterSelectable(id ?? '') ? id : DEFAULT_CHARACTER_ID).nameKey);
+  const playerDisplayName = localMeta?.name ?? charLabel(config.playerCharacter);
   const opponentDisplayName = online
     ? (online.fighters.find((f) => f.teamId !== localTeamId)?.name ?? t('nametag.opponent'))
-    : formatOpponentDisplayName(opponentVariant, opponentKind, config.aiDifficulty);
+    : opponentKind === 'dummy'
+      ? formatOpponentDisplayName(opponentVariant, opponentKind, config.aiDifficulty)
+      : `${charLabel(config.opponentCharacter)} (${t(
+          config.aiDifficulty === 'easy' ? 'select.diffEasy' : config.aiDifficulty === 'hard' ? 'select.diffHard' : 'select.diffNormal'
+        )})`;
 
   const participants: MatchParticipantSpec[] = online
     ? online.fighters.map((f) => ({
@@ -752,7 +757,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         playerVariant,
         opponentVariant,
         localPlayerId,
-        playerName: online ? playerDisplayName : undefined,
+        playerName: playerDisplayName,
         opponentKind,
         aiDifficulty: config.aiDifficulty,
         opponentName: opponentDisplayName,
@@ -1420,6 +1425,8 @@ function mountArenaMatchLocal(searchParams: URLSearchParams, online?: OnlineMatc
       teamSize: DEFAULT_MATCH_CONFIG.teamSize,
       blueAiDifficulties: DEFAULT_MATCH_CONFIG.blueAiDifficulties,
       redAiDifficulties: DEFAULT_MATCH_CONFIG.redAiDifficulties,
+      blueBotCharacters: DEFAULT_MATCH_CONFIG.blueBotCharacters,
+      redBotCharacters: DEFAULT_MATCH_CONFIG.redBotCharacters,
     },
     countdownTicks: 0,
     isDebug,

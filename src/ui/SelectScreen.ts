@@ -9,7 +9,7 @@ import type {
 import { getOpponentVariant } from '../game/flow';
 import { t } from '../i18n';
 import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable } from '../sim/characters';
-import { createCharacterPicker } from './CharacterPicker';
+import { createBotCharSelect, createCharacterPicker } from './CharacterPicker';
 import type { CharacterVariant } from '../render/character';
 import styles from './styles/ui.module.css';
 import {
@@ -27,7 +27,7 @@ export interface SelectScreenOptions {
   readonly initialConfig: MatchConfig;
   readonly uiAudio: UiAudioController;
   readonly onConfigChange: (config: MatchConfig) => void;
-  readonly onVariantChange: (variant: CharacterVariant) => void;
+  readonly onVariantChange?: (variant: CharacterVariant) => void;
   readonly onRotateDrag?: (deltaX: number) => void;
   readonly onPreviewSkill: () => void;
   readonly onBack: () => void;
@@ -56,6 +56,8 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
     ...opts.initialConfig,
     blueAiDifficulties: [...opts.initialConfig.blueAiDifficulties],
     redAiDifficulties: [...opts.initialConfig.redAiDifficulties],
+    blueBotCharacters: [...opts.initialConfig.blueBotCharacters],
+    redBotCharacters: [...opts.initialConfig.redBotCharacters],
   };
   const cleanups: Array<() => void> = [];
 
@@ -192,6 +194,18 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         initialTeamSize: currentConfig.teamSize,
         initialBlueAiDifficulties: currentConfig.blueAiDifficulties,
         initialRedAiDifficulties: currentConfig.redAiDifficulties,
+        initialBlueBotCharacters: currentConfig.blueBotCharacters,
+        initialRedBotCharacters: currentConfig.redBotCharacters,
+        onBlueSlotCharacterChange: (slotIdx, id) => {
+          const next = [...currentConfig.blueBotCharacters];
+          next[slotIdx] = id;
+          updateCfg({ blueBotCharacters: next });
+        },
+        onRedSlotCharacterChange: (slotIdx, id) => {
+          const next = [...currentConfig.redBotCharacters];
+          next[slotIdx] = id;
+          updateCfg({ redBotCharacters: next });
+        },
         onTeamSizeChange: (size: TeamSizeOption) => {
           updateCfg({ teamSize: size });
         },
@@ -309,74 +323,24 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       };
       paintCharInfo(currentConfig.playerCharacter ?? DEFAULT_CHARACTER_ID);
 
-      // Variant selector (Chàm / Đỏ)
-      const variantGroup = document.createElement('div');
-      variantGroup.className = styles.optionGroup ?? '';
-      const variantHeader = document.createElement('div');
-      variantHeader.className = styles.optionLabelRow ?? '';
-      const variantLabel = document.createElement('span');
-      variantLabel.textContent = t('select.variantLabel');
-      const oppNote = document.createElement('span');
-      oppNote.className = styles.optionSubNote ?? '';
-      oppNote.dataset.testid = 'variant-opponent-note';
-      variantHeader.append(variantLabel, oppNote);
-
-      const variantRow = document.createElement('div');
-      variantRow.className = styles.segmentedRow ?? '';
-      const azBtn = document.createElement('button');
-      azBtn.type = 'button';
-      azBtn.dataset.testid = 'variant-azure';
-      const azDot = document.createElement('span');
-      azDot.className = styles.swatchDot ?? '';
-      azDot.style.backgroundColor = '#2b59a6';
-      azBtn.append(azDot, document.createTextNode(t('select.variantAzure')));
-
-      const crBtn = document.createElement('button');
-      crBtn.type = 'button';
-      crBtn.dataset.testid = 'variant-crimson';
-      const crDot = document.createElement('span');
-      crDot.className = styles.swatchDot ?? '';
-      crDot.style.backgroundColor = '#c2352b';
-      crBtn.append(crDot, document.createTextNode(t('select.variantCrimson')));
-
-      const syncVariantUi = (v: CharacterVariant) => {
-        azBtn.className = `${styles.segBtn ?? ''} ${v === 'azure' ? (styles.segBtnActive ?? '') : ''}`;
-        crBtn.className = `${styles.segBtn ?? ''} ${v === 'crimson' ? (styles.segBtnActive ?? '') : ''}`;
-        const oppVar = getOpponentVariant(v);
-        oppNote.textContent = t('select.variantOpponentNote', {
-          variant: t(oppVar === 'azure' ? 'select.variantAzure' : 'select.variantCrimson'),
-        });
-      };
-      syncVariantUi(currentConfig.playerVariant);
-
-      const onAz = () => {
-        opts.uiAudio.playClick();
-        if (currentConfig.playerVariant !== 'azure') {
-          updateCfg({ playerVariant: 'azure' });
-          syncVariantUi('azure');
-          opts.onVariantChange('azure');
-        }
-      };
-      const onCr = () => {
-        opts.uiAudio.playClick();
-        if (currentConfig.playerVariant !== 'crimson') {
-          updateCfg({ playerVariant: 'crimson' });
-          syncVariantUi('crimson');
-          opts.onVariantChange('crimson');
-        }
-      };
-      azBtn.addEventListener('click', onAz);
-      crBtn.addEventListener('click', onCr);
-      cleanups.push(
-        bindUiHoverAudio(azBtn, opts.uiAudio),
-        bindUiHoverAudio(crBtn, opts.uiAudio),
-        () => {
-          azBtn.removeEventListener('click', onAz);
-          crBtn.removeEventListener('click', onCr);
-        }
-      );
-      variantRow.append(azBtn, crBtn);
-      variantGroup.append(variantHeader, variantRow);
+      // Opponent character (Đấu đơn): compact text dropdown.
+      const oppCharGroup = document.createElement('div');
+      oppCharGroup.className = styles.optionGroup ?? '';
+      oppCharGroup.dataset.testid = 'opponent-char-group';
+      const oppCharHdr = document.createElement('div');
+      oppCharHdr.className = styles.optionLabelRow ?? '';
+      oppCharHdr.textContent = t('select.opponentCharLabel');
+      const oppCharSel = createBotCharSelect({
+        selectedId: currentConfig.opponentCharacter ?? DEFAULT_CHARACTER_ID,
+        isSelectable: isCharacterSelectable,
+        onPick: (id) => {
+          opts.uiAudio.playClick();
+          updateCfg({ opponentCharacter: id });
+        },
+        testId: 'opponent-char',
+      });
+      oppCharSel.className = `${oppCharSel.className} ${styles.botCharSelectWide ?? ''}`;
+      oppCharGroup.append(oppCharHdr, oppCharSel);
 
       // Match options title
       const optionsTitle = document.createElement('h3');
@@ -538,7 +502,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         stageBar.style.display = isTeam ? 'none' : 'flex';
         centerStage.style.justifyContent = isTeam ? 'center' : 'flex-end';
         centerStage.style.cursor = isTeam ? 'default' : 'grab';
-        variantGroup.style.display = isTeam ? 'none' : 'flex';
+        oppCharGroup.style.display = isTeam ? 'none' : 'flex';
         oppGroup.style.display = isTeam ? 'none' : 'flex';
         syncOpponentUi(currentConfig.opponentKind);
       };
@@ -555,11 +519,6 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         if (currentConfig.mode !== 'team') {
           updateCfg({ mode: 'team' });
           syncModeUi('team');
-          if (currentConfig.playerVariant !== 'azure') {
-            updateCfg({ playerVariant: 'azure' });
-            syncVariantUi('azure');
-            opts.onVariantChange('azure');
-          }
         }
       };
       soloBtn.addEventListener('click', onSoloMode);
@@ -604,10 +563,10 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         charHead,
         charDesc,
         skillBox,
-        variantGroup,
         optionsTitle,
         roundsGroup,
         oppGroup,
+        oppCharGroup,
         diffGroup,
         potRow
       );

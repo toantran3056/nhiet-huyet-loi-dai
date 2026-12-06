@@ -522,6 +522,7 @@ const LINEUP_IDS = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu'] a
 function mountCharacterLineup(searchParams: URLSearchParams): () => void {
   const sceneHandle = createArenaScene(document.body);
   const ids = (searchParams.get('ids') ?? LINEUP_IDS.join(',')).split(',').filter(Boolean);
+  const vars = (searchParams.get('vars') ?? '').split(',');
   const spacing = parseNumberParam(searchParams, 'spacing', 1.5);
   const yaw = parseNumberParam(searchParams, 'yaw', 0);
   const pitch = parseNumberParam(searchParams, 'pitch', 6);
@@ -547,7 +548,7 @@ function mountCharacterLineup(searchParams: URLSearchParams): () => void {
 
   void (async () => {
     for (let i = 0; i < ids.length; i += 1) {
-      const m = await createCharacterModel({ characterId: ids[i], variant: 'azure' });
+      const m = await createCharacterModel({ characterId: ids[i], variant: vars[i] === 'crimson' ? 'crimson' : 'azure' });
       if (disposed) return;
       const off = (i - (ids.length - 1) / 2) * spacing;
       m.group.position.set(Math.cos(yaw) * off, 0, -Math.sin(yaw) * off);

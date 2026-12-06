@@ -10,6 +10,8 @@ export interface HeldWeaponConfig {
   readonly hand: 'R' | 'L';
   /** Grip thickness used to calibrate the fist anchor. */
   readonly gripRadius: number;
+  /** Per-axis mesh scale about the grip centre (length along Y, blade width X, thickness Z). */
+  readonly scale?: readonly [number, number, number];
 }
 
 export interface CharacterModelConfig {
@@ -32,7 +34,7 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
     id: 'kiemKhach',
     bodyUrl: assetUrl('/models/kiem-khach.glb'),
     spear: false,
-    weapons: [{ url: assetUrl('/models/sword-kiem-khach.glb'), hand: 'R', gripRadius: 0.02 }],
+    weapons: [{ url: assetUrl('/models/sword-kiem-khach.glb'), hand: 'R', gripRadius: 0.02, scale: [1.05, 1.42, 1.2] }],
     // run: shared run (no run clip supplied).
     anims: [
       ['idle', clip('kiemKhach', 'idle')],

@@ -27,6 +27,10 @@ function hex(n: number): string {
 export function createCharacterPicker(opts: CharacterPickerOptions): CharacterPickerHandle {
   const grid = document.createElement('div');
   grid.className = styles.rosterGrid ?? '';
+  if (opts.compact) {
+    grid.style.gridTemplateColumns = 'repeat(3, 1fr)';
+    grid.style.gap = '0.3rem';
+  }
   const prefix = opts.testIdPrefix ?? 'char-card';
   const cards = new Map<string, HTMLButtonElement>();
   let selected = opts.selectedId;
@@ -47,8 +51,16 @@ export function createCharacterPicker(opts: CharacterPickerOptions): CharacterPi
     card.disabled = locked;
     card.setAttribute('aria-disabled', locked ? 'true' : 'false');
     card.dataset.testid = c.id === 'thietThuong' ? `${prefix}-thuong` : `${prefix}-${c.id}`;
+    if (opts.compact) {
+      card.style.padding = '0.3rem 0.2rem';
+      card.style.gap = '0.12rem';
+    }
     const av = document.createElement('div');
     av.className = `${styles.rosterAvatar ?? ''} ${locked ? (styles.rosterAvatarLocked ?? '') : ''}`;
+    if (opts.compact) {
+      av.style.width = '2.1rem';
+      av.style.height = '2.1rem';
+    }
     if (c.id === 'thietThuong' && !locked) {
       av.appendChild(createSpearMiniSvg());
     } else {
@@ -81,4 +93,30 @@ export function createCharacterPicker(opts: CharacterPickerOptions): CharacterPi
       paint();
     },
   };
+}
+
+export interface BotCharSelectOptions {
+  readonly selectedId: string;
+  readonly isSelectable: (characterId: string) => boolean;
+  readonly onPick: (characterId: string) => void;
+  readonly testId: string;
+}
+
+/** Compact text-only dropdown (no portraits) to choose a bot's character. */
+export function createBotCharSelect(opts: BotCharSelectOptions): HTMLSelectElement {
+  const sel = document.createElement('select');
+  sel.className = styles.botCharSelect ?? '';
+  sel.dataset.testid = opts.testId;
+  for (const c of listAllCharacters()) {
+    if (!opts.isSelectable(c.id)) continue;
+    const o = document.createElement('option');
+    o.value = c.id;
+    o.textContent = t(c.nameKey);
+    sel.appendChild(o);
+  }
+  sel.value = opts.selectedId;
+  sel.addEventListener('change', () => opts.onPick(sel.value));
+  // Keep game hotkeys (F1..F5, WASD...) out of the dropdown.
+  sel.addEventListener('keydown', (e) => e.stopPropagation());
+  return sel;
 }

@@ -3897,7 +3897,7 @@ export function createCharacterAnimController(
         _ikTipWorld.setFromMatrixPosition(rig.boneMap.forearm_R.matrixWorld);
         _ikShaftDir.subVectors(_ikDesiredGripR, _ikTipWorld).normalize();
         _ikOutwardFallback.set(0, 0, 1).applyQuaternion(_ikModelQuat);
-        _ikShaftDir.addScaledVector(_ikOutwardFallback, 0.7).normalize();
+        _ikShaftDir.addScaledVector(_ikOutwardFallback, 0.08).normalize();
         _ikEdgeDir.set(0, 1, 0);
       } else if (normalEdgeHints.length > 0) {
         const maxIdx = normalEdgeHints.length - 1;

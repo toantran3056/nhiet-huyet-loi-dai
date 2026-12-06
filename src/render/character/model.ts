@@ -1,3 +1,4 @@
+import { applyTeamColor } from './teamColors';
 import { assetUrl } from '../../assetUrl';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -225,57 +226,6 @@ async function loadGltfAsset(
   return cached;
 }
 
-/**
- * Patches a `MeshStandardMaterial` so indigo/blue-violet armor & cloth (`hue ~200..315 deg`)
- * shifts cleanly to deep crimson (`đỏ thẫm`), preserving gold trims, ivory cloth, skin, hair, and red ribbons.
- */
-function applyCrimsonHueMaskShader(mat: THREE.MeshStandardMaterial): void {
-  mat.customProgramCacheKey = () => 'hkgh-thiet-thuong-crimson-v1';
-  mat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <map_fragment>',
-      /* glsl */ `
-#include <map_fragment>
-{
-  vec3 srgb = pow(max(diffuseColor.rgb, vec3(0.0)), vec3(1.0 / 2.2));
-  float cMax = max(srgb.r, max(srgb.g, srgb.b));
-  float cMin = min(srgb.r, min(srgb.g, srgb.b));
-  float cDelta = cMax - cMin;
-  float hue = 0.0;
-  if (cDelta > 1e-4) {
-    if (cMax == srgb.r) {
-      hue = mod((srgb.g - srgb.b) / cDelta, 6.0);
-    } else if (cMax == srgb.g) {
-      hue = (srgb.b - srgb.r) / cDelta + 2.0;
-    } else {
-      hue = (srgb.r - srgb.g) / cDelta + 4.0;
-    }
-    hue /= 6.0;
-    if (hue < 0.0) hue += 1.0;
-  }
-  float sat = cMax > 1e-4 ? cDelta / cMax : 0.0;
-  float hMask = smoothstep(0.55, 0.63, hue) * (1.0 - smoothstep(0.84, 0.91, hue));
-  float sMask = smoothstep(0.14, 0.27, sat);
-  float vMask = smoothstep(0.04, 0.12, cMax);
-  float bMask = smoothstep(1.02, 1.12, srgb.b / max(srgb.g, 0.001));
-  float indigoMask = hMask * sMask * vMask * bMask;
-  if (indigoMask > 0.001) {
-    float targetSat = clamp(sat * 1.48, 0.56, 0.86);
-    float targetVal = clamp(cMax * 0.98, 0.0, 1.0);
-    vec3 crimSrgb = vec3(
-      targetVal,
-      targetVal * (1.0 - targetSat),
-      targetVal * (1.0 - targetSat * 0.89)
-    );
-    vec3 crimLin = pow(max(crimSrgb, vec3(0.0)), vec3(2.2));
-    diffuseColor.rgb = mix(diffuseColor.rgb, crimLin, indigoMask);
-  }
-}`
-    );
-  };
-  mat.needsUpdate = true;
-}
-
 function configureStandardPbrMaterial(
   srcMat: THREE.Material,
   textures: CharacterTextureBundle,
@@ -403,7 +353,9 @@ function buildHeldWeapons(
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     src.geometry.computeBoundingBox();
-    const maxY = src.geometry.boundingBox?.max.y ?? 0.8;
+    const sc = wc.scale ?? [1, 1, 1];
+    mesh.scale.set(sc[0], sc[1], sc[2]);
+    const maxY = (src.geometry.boundingBox?.max.y ?? 0.8) * sc[1];
     solidTriangles += countGeoTris(src.geometry);
     meshes.push(mesh);
     if (wc.hand === 'R' && !hasRight) {
@@ -515,9 +467,7 @@ export async function createCharacterModel(
     textures,
     0.92
   );
-  if (variant === 'crimson' && spear) {
-    applyCrimsonHueMaskShader(bodyMat);
-  }
+  applyTeamColor(bodyMat, cfg.id, variant);
   skinnedBody.material = bodyMat;
   skinnedBody.name = 'char-body';
   skinnedBody.castShadow = true;

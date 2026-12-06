@@ -130,6 +130,7 @@ export const vi: Record<string, string> = {
   'select.roundsLabel': 'Số hiệp',
   'select.roundsValue': '{n} hiệp',
   'select.opponentLabel': 'Đối thủ',
+  'select.opponentCharLabel': 'Nhân vật đối thủ',
   'select.opponentAi': 'Máy',
   'select.opponentDummy': 'Người nộm luyện tập',
   'select.difficultyLabel': 'Độ khó máy',

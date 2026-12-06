@@ -1,5 +1,7 @@
 import type { AiDifficulty, TeamSizeOption } from '../game/flow';
 import { formatTeamBotDisplayName, t } from '../i18n';
+import { isCharacterSelectable } from '../sim/characters';
+import { createBotCharSelect } from './CharacterPicker';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
@@ -9,6 +11,10 @@ export interface TeamLobbyPanelOptions {
   readonly initialTeamSize: TeamSizeOption;
   readonly initialBlueAiDifficulties: readonly AiDifficulty[];
   readonly initialRedAiDifficulties: readonly AiDifficulty[];
+  readonly initialBlueBotCharacters: readonly string[];
+  readonly initialRedBotCharacters: readonly string[];
+  readonly onBlueSlotCharacterChange: (slotIndex: number, characterId: string) => void;
+  readonly onRedSlotCharacterChange: (slotIndex: number, characterId: string) => void;
   readonly onTeamSizeChange: (size: TeamSizeOption) => void;
   readonly onBlueSlotDifficultyChange: (slotIndex: number, difficulty: AiDifficulty) => void;
   readonly onRedSlotDifficultyChange: (slotIndex: number, difficulty: AiDifficulty) => void;
@@ -46,6 +52,8 @@ export function createTeamLobbyPanel(opts: TeamLobbyPanelOptions): TeamLobbyPane
   let curSize = opts.initialTeamSize;
   let curBlue = [...opts.initialBlueAiDifficulties];
   let curRed = [...opts.initialRedAiDifficulties];
+  const curBlueChars = [...opts.initialBlueBotCharacters];
+  const curRedChars = [...opts.initialRedBotCharacters];
 
   // Top bar: Title + Size 1v1..5v5
   const topBar = document.createElement('div');
@@ -108,7 +116,9 @@ export function createTeamLobbyPanel(opts: TeamLobbyPanelOptions): TeamLobbyPane
     slotIdx: number,
     displayNum: number,
     difficulty: AiDifficulty,
-    onDiffSelect: (d: AiDifficulty) => void
+    onDiffSelect: (d: AiDifficulty) => void,
+    charId: string,
+    onCharSelect: (id: string) => void
   ): HTMLDivElement => {
     const row = document.createElement('div');
     row.className = styles.lobbySlotRow ?? '';
@@ -140,6 +150,19 @@ export function createTeamLobbyPanel(opts: TeamLobbyPanelOptions): TeamLobbyPane
       );
       diffRow.appendChild(btn);
     }
+
+    const charSel = createBotCharSelect({
+      selectedId: charId,
+      isSelectable: isCharacterSelectable,
+      onPick: (id) => {
+        opts.uiAudio.playClick();
+        onCharSelect(id);
+      },
+      testId: `lobby-${teamKey}-${slotIdx}-char`,
+    });
+    charSel.style.flex = 'none';
+    charSel.style.width = '7.2rem';
+    top.appendChild(charSel);
 
     row.append(top, diffRow);
     return row;
@@ -183,6 +206,9 @@ export function createTeamLobbyPanel(opts: TeamLobbyPanelOptions): TeamLobbyPane
           curBlue[botIdx] = nextDiff;
           opts.onBlueSlotDifficultyChange(botIdx, nextDiff);
           renderAll();
+        }, curBlueChars[botIdx] ?? 'thietThuong', (id) => {
+          curBlueChars[botIdx] = id;
+          opts.onBlueSlotCharacterChange(botIdx, id);
         })
       );
     }
@@ -202,6 +228,9 @@ export function createTeamLobbyPanel(opts: TeamLobbyPanelOptions): TeamLobbyPane
           curRed[j] = nextDiff;
           opts.onRedSlotDifficultyChange(j, nextDiff);
           renderAll();
+        }, curRedChars[j] ?? 'thietThuong', (id) => {
+          curRedChars[j] = id;
+          opts.onRedSlotCharacterChange(j, id);
         })
       );
     }
