@@ -234,6 +234,7 @@ export const vi: Record<string, string> = {
   'settings.musicVol': 'Âm lượng nhạc',
   'settings.displaySection': 'Hiển thị & Đồ họa',
   'settings.secondaryFx': 'Hiệu ứng phụ',
+  'settings.statsOverlay': 'Hiện chỉ số FPS/mạng (F8)',
   'settings.damageNumbers': 'Hiện số sát thương',
   'settings.graphicsQuality': 'Chất lượng đồ họa',
   'settings.qualityHigh': 'Cao',

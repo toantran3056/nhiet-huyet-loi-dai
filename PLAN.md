@@ -253,4 +253,5 @@ Archetype: **võ tướng dùng trường binh (thương/kích cán dài)**, uy 
 - 09s ĐẠT: Kiếm khách Bạo Kiếm 40% +250%, né 45%. test/typecheck/build/ai-sim/net-sim đạt.
 - 09t ĐẠT: Quyền sư F2 66 tick, F2 hụt vẫn tích combo; Ngũ Tinh mục tiêu phụ nhận đúng dame mục tiêu chính (cả kẹp); offline/online tự chia nhân vật khác nhau mỗi đội; ô cài đặt Hiệu ứng phụ; kiếm chạy cầm ra trước, đo theo lưới nắm tay (check_09t_grip PASS); tên trên đầu cỡ cố định; tối ưu bóng đổ (headless không đo được khác biệt FPS). test 186/build/ai-sim/net-sim đạt.
 - 09u ĐẠT: Kiếm khách F1 lướt qua ra sau lưng đối thủ (~1m) tới hit 1, giữ tới hit 2, lướt về từ hit 3 (chỉ hình ảnh, sim giữ nguyên), bóng mờ theo ô Hiệu ứng phụ. test 187/build/net-sim/grip đạt.
+- 09v ĐẠT: ô chỉ số góc dưới trái (FPS · Ping · Sửa/s · Tua · Lệch), tắt mặc định, bật trong Cài đặt hoặc F8; thử trận online local 1 người + 7 máy: hiện đúng, F8 bật/tắt được. test 187/build đạt.
 - 2026-12-06: 9g — cửa sổ kẹp nới 8 → 12 tick (0.2s) theo yêu cầu người dùng; pha khởi động 5s (300 tick) trước mỗi hiệp; click địch lần 1 chọn, lần 2 đánh.

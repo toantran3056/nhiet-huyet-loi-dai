@@ -49,6 +49,7 @@ import {
 } from './ai';
 import { ARENA_CAMERA_COLLIDERS, CAMERA_LIMITS, createOrbitCamera, type OrbitCameraPose } from './camera';
 import { createMatchDebugHud, type MatchDebugHudHandle } from './debugHud';
+import { createStatsOverlay } from './statsOverlay';
 import {
   DEFAULT_MATCH_CONFIG,
   getOpponentVariant,
@@ -511,6 +512,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
   const markers = createArenaMarkers(sceneHandle.scene);
   const combatOverlay = createCombatOverlay(container, localPlayerId);
+  const statsOverlay = createStatsOverlay(container);
 
   let debugHud: MatchDebugHudHandle | null = null;
   let matchHud: MatchHudHandle | null = null;
@@ -1349,6 +1351,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       pAdd('combatOverlay', _p3);
       if (perf.on) perf.frames += 1;
       syncCountdownDisplay();
+      statsOverlay.update(fps, online ? online.client.getDebugStats(performance.now()) : null);
 
       if (debugHud) {
         debugHud.update(world, {
@@ -1381,6 +1384,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       input.dispose();
       markers.dispose();
       combatOverlay.dispose();
+      statsOverlay.dispose();
       debugHud?.dispose();
       matchHud?.unmount();
       countdownOverlay?.unmount();

@@ -38,3 +38,37 @@ export function onSecondaryFxChange(cb: Listener): () => void {
     listeners.delete(cb);
   };
 }
+
+/** "Chỉ số mạng/FPS" corner readout toggle: default off, persisted, also flipped in-match with F8. */
+export const STATS_OVERLAY_STORAGE_KEY = 'hkghpvp.statsOverlay.v1';
+const statsListeners = new Set<Listener>();
+let statsCached: boolean | null = null;
+
+export function getStatsOverlayEnabled(): boolean {
+  if (statsCached === null) {
+    try {
+      statsCached = typeof localStorage !== 'undefined' && localStorage.getItem(STATS_OVERLAY_STORAGE_KEY) === '1';
+    } catch {
+      statsCached = false;
+    }
+  }
+  return statsCached;
+}
+
+export function setStatsOverlayEnabled(on: boolean): void {
+  if (statsCached === on) return;
+  statsCached = on;
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(STATS_OVERLAY_STORAGE_KEY, on ? '1' : '0');
+  } catch {
+    // storage unavailable: keep the in-memory value
+  }
+  for (const cb of [...statsListeners]) cb(on);
+}
+
+export function onStatsOverlayChange(cb: Listener): () => void {
+  statsListeners.add(cb);
+  return () => {
+    statsListeners.delete(cb);
+  };
+}

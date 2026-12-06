@@ -1,5 +1,5 @@
 import { SUPPORTED_LOCALES, t } from '../i18n';
-import { getSecondaryFxEnabled, setSecondaryFxEnabled } from '../game/fxSettings';
+import { getSecondaryFxEnabled, setSecondaryFxEnabled, getStatsOverlayEnabled, setStatsOverlayEnabled } from '../game/fxSettings';
 import type { SettingsStore } from '../game/settings';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
@@ -158,6 +158,28 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
       cleanups.push(() => fxBox.removeEventListener('change', onFxChange));
       fxRow.append(fxLbl, fxBox);
       displayGroup.appendChild(fxRow);
+
+      // FPS/ping corner readout ("Chỉ số FPS/mạng"), also F8 in-match
+      const stRow = document.createElement('label');
+      stRow.className = styles.toggleRow ?? '';
+      const stLbl = document.createElement('span');
+      stLbl.style.fontSize = '0.82rem';
+      stLbl.style.fontWeight = '600';
+      stLbl.textContent = t('settings.statsOverlay');
+      const stBox = document.createElement('input');
+      stBox.type = 'checkbox';
+      stBox.dataset.testid = 'toggle-stats-overlay';
+      stBox.checked = getStatsOverlayEnabled();
+      stBox.style.width = '1.2rem';
+      stBox.style.height = '1.2rem';
+      const onStChange = () => {
+        opts.uiAudio.playClick();
+        setStatsOverlayEnabled(stBox.checked);
+      };
+      stBox.addEventListener('change', onStChange);
+      cleanups.push(() => stBox.removeEventListener('change', onStChange));
+      stRow.append(stLbl, stBox);
+      displayGroup.appendChild(stRow);
 
       // Graphics quality selector
       const qualWrap = document.createElement('div');
