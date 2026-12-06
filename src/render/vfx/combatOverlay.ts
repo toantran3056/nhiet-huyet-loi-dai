@@ -12,7 +12,7 @@ export const NAMETAG_MIN_FONT_PX = 12;
 export const NAMETAG_MAX_FONT_PX = 18;
 
 export const POPUP_PRIORITY_NORMAL = 1;
-export const POPUP_PRIORITY_CRIT = 2;
+export const POPUP_PRIORITY_PROC = 2;
 export const POPUP_PRIORITY_RELEASE = 3;
 
 export const BASE_DAMAGE_FONT_PX = 24;
@@ -21,6 +21,13 @@ export const MAX_RELEASE_FONT_SCALE = 2.2;
 export const DAMAGE_POPUP_DURATION = 0.9;
 export const RELEASE_HIT_POPUP_DURATION = 1.15;
 export const KEP_POPUP_DURATION = 0.75;
+export const PROC_POPUP_DURATION = 1.1;
+/** Floating proc-text colours by proc id (generic: add new characters' procs here). */
+export const PROC_COLORS: Readonly<Record<string, string>> = {
+  nguTinh: '#38bdf8',
+  nhatDiem: '#e879f9',
+  baoKich: '#fde047',
+};
 export const KEP_LOST_POPUP_DURATION = 0.8;
 export const ROUND_BANNER_DURATION = 2.0;
 
@@ -29,7 +36,7 @@ const STACK_LANES_X: readonly number[] = [-32, 124, -184, -18, 138, -170];
 
 export type CombatPopupKind =
   | 'damage'
-  | 'crit'
+  | 'proc'
   | 'evade'
   | 'heal'
   | 'kep'
@@ -112,6 +119,7 @@ export interface CombatOverlayState {
   lastKepTick: number;
   lastKepText: string;
   lastReleaseText: string;
+  lastProcText: string;
   visualRngState: number;
   scatterSeq: number;
 }
@@ -210,6 +218,7 @@ export function createCombatOverlayState(
     lastKepTick: -9999,
     lastKepText: '',
     lastReleaseText: '',
+    lastProcText: '',
     visualRngState: 0x9e3779b9,
     scatterSeq: 0,
   };
@@ -227,7 +236,7 @@ export function computeNametagFontSizePx(distanceMeters: number): number {
 function isStackablePopup(kind: CombatPopupKind): boolean {
   return (
     kind === 'damage' ||
-    kind === 'crit' ||
+    kind === 'proc' ||
     kind === 'release' ||
     kind === 'evade' ||
     kind === 'heal'
@@ -285,7 +294,7 @@ function stackPopupOnTarget(
     const baseStep = Math.max(20, Math.round(Math.max(existing.fontSizePx, newSlot.fontSizePx) * 0.54));
     const critPad = existing.critPrefix || newSlot.critPrefix ? 3 : 0;
     const stepPx = baseStep + critPad;
-    // Priority on same tick: release > crit > normal keeps higher priority at prominent base slot
+    // Priority on same tick: release > proc > normal keeps higher priority at prominent base slot
     if (newSlot.priority < existing.priority && existing.age < 0.02) {
       newSlot.stackPushPxY = Math.max(newSlot.stackPushPxY, existing.stackPushPxY + stepPx);
     } else {
@@ -297,7 +306,7 @@ function stackPopupOnTarget(
 const DARK_OUTLINE_SHADOW =
   '-2px 0 2px #140804, 2px 0 2px #140804, 0 -2px 2px #140804, 0 2px 2px #140804, 0 2px 6px rgba(0,0,0,0.85)';
 
-const CRIT_OUTLINE_SHADOW =
+const PROC_OUTLINE_SHADOW =
   '-2px 0 3px #1c1002, 2px 0 3px #1c1002, 0 -2px 3px #1c1002, 0 2px 3px #1c1002, 0 3px 8px rgba(0,0,0,0.9)';
 
 const KEP_OUTLINE_SHADOW =
@@ -440,11 +449,7 @@ export function feedCombatOverlayEvents(
           (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.50
         );
         const isReleaseHit = !ev.evaded && ev.multiplier > 1;
-        const priority = isReleaseHit
-          ? POPUP_PRIORITY_RELEASE
-          : !ev.evaded && ev.crit
-            ? POPUP_PRIORITY_CRIT
-            : POPUP_PRIORITY_NORMAL;
+        const priority = isReleaseHit ? POPUP_PRIORITY_RELEASE : POPUP_PRIORITY_NORMAL;
 
         const slot = allocateSlot(state, priority);
         slot.active = true;
@@ -471,7 +476,7 @@ export function feedCombatOverlayEvents(
         } else if (isReleaseHit) {
           const multScale = Math.min(
             MAX_RELEASE_FONT_SCALE,
-            1.35 + (ev.multiplier - 2) * 0.17 + (ev.crit ? 0.12 : 0)
+            1.35 + (ev.multiplier - 2) * 0.17
           );
           slot.kind = 'release';
           slot.duration = RELEASE_HIT_POPUP_DURATION;
@@ -484,21 +489,10 @@ export function feedCombatOverlayEvents(
           slot.color = '#ffb020';
           slot.strokeCss = '3.5px #991b1b';
           slot.textShadow = RELEASE_OUTLINE_SHADOW;
-          slot.critPrefix = ev.crit ? t('combat.crit') : '';
+          slot.critPrefix = '';
           slot.badgeText = `×${ev.multiplier}`;
           slot.text = String(ev.dmg);
           state.lastReleaseText = `${ev.dmg} ×${ev.multiplier}`;
-        } else if (ev.crit) {
-          slot.kind = 'crit';
-          slot.duration = DAMAGE_POPUP_DURATION;
-          slot.worldY = baseY + 0.04;
-          slot.riseMeters = 0.58;
-          slot.fontSizePx = 34; // 34 / 24 = 1.417x (> 1.4x)
-          slot.color = '#fde047';
-          slot.textShadow = CRIT_OUTLINE_SHADOW;
-          slot.critPrefix = t('combat.crit');
-          slot.badgeText = '';
-          slot.text = String(ev.dmg);
         } else {
           slot.kind = 'damage';
           slot.duration = DAMAGE_POPUP_DURATION;
@@ -513,6 +507,36 @@ export function feedCombatOverlayEvents(
         }
 
         stackPopupOnTarget(state, ev.targetId, slot);
+        break;
+      }
+      case 'proc': {
+        // Generic character-proc text floating above the CASTER's head.
+        const pos = getFighterPos(ev.actor);
+        const baseY = Math.max(
+          DAMAGE_START_WORLD_Y,
+          (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.5
+        );
+        const slot = allocateSlot(state, POPUP_PRIORITY_PROC);
+        slot.active = true;
+        slot.age = 0;
+        slot.duration = PROC_POPUP_DURATION;
+        slot.kind = 'proc';
+        slot.priority = POPUP_PRIORITY_PROC;
+        slot.targetId = ev.actor;
+        slot.multiplier = 1;
+        slot.worldX = pos.x;
+        slot.worldY = baseY;
+        slot.worldZ = pos.z;
+        slot.riseMeters = 0.6;
+        slot.fontSizePx = 30;
+        slot.color = PROC_COLORS[ev.procId] ?? '#fde047';
+        slot.strokeCss = '3px #140804';
+        slot.textShadow = PROC_OUTLINE_SHADOW;
+        slot.critPrefix = '';
+        slot.badgeText = '';
+        slot.text = t(`proc.${ev.procId}`);
+        state.lastProcText = slot.text;
+        stackPopupOnTarget(state, ev.actor, slot);
         break;
       }
       case 'potion': {
@@ -1062,7 +1086,7 @@ export function createCombatOverlay(
         if (slot.kind === 'kep') kepVisible += 1;
         if (slot.kind === 'release') releaseVisible += 1;
         if (slot.kind === 'kepLost') kepLostVisible += 1;
-        if (slot.kind === 'damage' || slot.kind === 'crit' || slot.kind === 'heal' || slot.kind === 'release') {
+        if (slot.kind === 'damage' || slot.kind === 'proc' || slot.kind === 'heal' || slot.kind === 'release') {
           damageVisible += 1;
         }
 
@@ -1141,6 +1165,7 @@ export function createCombatOverlay(
       root.dataset.kepCombo = String(state.kepCombo);
       root.dataset.lastKepText = state.lastKepText;
       root.dataset.lastReleaseText = state.lastReleaseText;
+      root.dataset.lastProcText = state.lastProcText;
       root.dataset.bannerVisible = state.banner.visible ? 'true' : 'false';
       root.dataset.bannerText = state.banner.visible
         ? `${state.banner.title} ${state.banner.subtitle}`

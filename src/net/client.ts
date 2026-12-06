@@ -452,6 +452,7 @@ export function createNetMatchClient(
           id: f.id,
           teamId: f.teamId,
           name: f.name,
+          characterId: f.characterId,
         })) as [FighterInit, FighterInit, ...FighterInit[]],
       });
 

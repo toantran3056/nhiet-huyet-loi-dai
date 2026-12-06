@@ -1,3 +1,4 @@
+import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
 import { DEFAULT_CONFIG, resolveConfig } from '../sim/config';
 import { getSkill } from '../sim/skills';
 import type {
@@ -140,6 +141,8 @@ export interface WireFighterInit {
   readonly teamId: TeamId;
   readonly name: string;
   readonly isBot: boolean;
+  /** Omitted = default character (Thiết Thương). */
+  readonly characterId?: string;
 }
 
 export type WirePendingHit = readonly [
@@ -151,7 +154,8 @@ export type WirePendingHit = readonly [
   triggerTick: number,
   baseDamage: number,
   multiplier?: number,
-  critChance?: number,
+  bonus?: number,
+  procs?: readonly string[],
 ];
 
 export interface WireFighterSparse {
@@ -160,7 +164,7 @@ export interface WireFighterSparse {
   readonly maxHp?: number;
   readonly maxMp?: number;
   readonly ms?: number;
-  readonly cc?: number | null;
+  readonly ch?: string;
   readonly ev?: number | null;
   readonly st?: FighterPhaseState;
   readonly tid?: number | null;
@@ -168,13 +172,14 @@ export interface WireFighterSparse {
   readonly mt?: readonly [number, number];
   readonly rm?: readonly [number, number];
   readonly cs?: number | string;
-  readonly ca?: readonly [number | string, number, number, 0 | 1];
+  readonly ca?: readonly [number | string, number, number, 0 | 1, (readonly string[])?];
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
   readonly hpp?: number;
   readonly mpp?: number;
   readonly hpc?: number;
+  readonly apc?: number;
   readonly mpc?: number;
   readonly hr?: number;
   /** stats [kills, deaths, damage, bestKep] */
@@ -205,9 +210,7 @@ export interface CompactConfigOverrides {
   readonly countdownTicks?: number;
   readonly warmupTicks?: number;
   readonly roundEndWaitTicks?: number;
-  readonly critChance?: number;
   readonly evadeChance?: number;
-  readonly maxHp?: number;
   readonly maxMp?: number;
   readonly unlimitedMp?: boolean;
   readonly hpPotionsPerRound?: number;
@@ -350,9 +353,7 @@ export function compressConfigOverrides(cfg: SimConfig): CompactConfigOverrides 
   if (cfg.roundEndWaitTicks !== DEFAULT_CONFIG.roundEndWaitTicks) {
     out.roundEndWaitTicks = cfg.roundEndWaitTicks;
   }
-  if (cfg.critChance !== DEFAULT_CONFIG.critChance) out.critChance = cfg.critChance;
   if (cfg.evadeChance !== DEFAULT_CONFIG.evadeChance) out.evadeChance = cfg.evadeChance;
-  if (cfg.maxHp !== DEFAULT_CONFIG.maxHp) out.maxHp = cfg.maxHp;
   if (cfg.maxMp !== DEFAULT_CONFIG.maxMp) out.maxMp = cfg.maxMp;
   if (cfg.unlimitedMp !== DEFAULT_CONFIG.unlimitedMp) out.unlimitedMp = cfg.unlimitedMp;
   if (cfg.hpPotionsPerRound !== DEFAULT_CONFIG.hpPotionsPerRound) {
@@ -372,9 +373,7 @@ export function decompressConfigOverrides(overrides?: CompactConfigOverrides): S
     countdownTicks: overrides.countdownTicks,
     warmupTicks: overrides.warmupTicks,
     roundEndWaitTicks: overrides.roundEndWaitTicks,
-    critChance: overrides.critChance,
     evadeChance: overrides.evadeChance,
-    maxHp: overrides.maxHp,
     maxMp: overrides.maxMp,
     unlimitedMp: overrides.unlimitedMp,
     hpPotionsPerRound:
@@ -399,10 +398,10 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     const sp: Record<string, unknown> = {};
     if (f.hp !== f.maxHp) sp.hp = f.hp;
     if (f.mp !== f.maxMp) sp.mp = f.mp;
-    if (f.maxHp !== cfg.maxHp) sp.maxHp = f.maxHp;
+    if (f.maxHp !== getCharacter(f.characterId).maxHp) sp.maxHp = f.maxHp;
     if (f.maxMp !== cfg.maxMp) sp.maxMp = f.maxMp;
     if (f.moveSpeed !== cfg.moveSpeed) sp.ms = f.moveSpeed;
-    if (f.critChance !== null) sp.cc = f.critChance;
+    if (f.characterId !== DEFAULT_CHARACTER_ID) sp.ch = f.characterId;
     if (f.evadeChance !== null) sp.ev = f.evadeChance;
     if (f.state !== 'idle') sp.st = f.state;
     if (f.targetId !== null) sp.tid = f.targetId;
@@ -411,7 +410,8 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     if (f.rememberedMove !== null) sp.rm = [normNum(f.rememberedMove.x), normNum(f.rememberedMove.z)];
     if (f.chaseSkillId !== null) sp.cs = encodeSkillRef(f.chaseSkillId);
     if (f.cast !== null) {
-      sp.ca = [encodeSkillRef(f.cast.skillId), f.cast.targetId, f.cast.tick, f.cast.committed ? 1 : 0];
+      const base = [encodeSkillRef(f.cast.skillId), f.cast.targetId, f.cast.tick, f.cast.committed ? 1 : 0] as const;
+      sp.ca = f.cast.procs.length > 0 ? [...base, f.cast.procs] : base;
     }
     if (f.kepBank !== null) {
       sp.kb = [f.kepBank.targetId, f.kepBank.count, f.kepBank.lastKepTick];
@@ -422,6 +422,7 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     if (f.mpPotions !== cfg.mpPotionsPerRound) sp.mpp = encodeInfinity(f.mpPotions);
     if (f.hpPotionCd !== 0) sp.hpc = f.hpPotionCd;
     if (f.mpPotionCd !== 0) sp.mpc = f.mpPotionCd;
+    if (f.autoPotionCd !== 0) sp.apc = f.autoPotionCd;
     if (f.hitReactTicks !== 0) sp.hr = f.hitReactTicks;
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep) {
       sp.sk = [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
@@ -448,30 +449,7 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
   if (snap.nextHitId !== 1) out.nhi = snap.nextHitId;
   if (snap.pendingHits.length > 0) {
     out.ph = snap.pendingHits.map((h) => {
-      if (h.critChance === cfg.critChance && h.multiplier === 1) {
-        return [
-          h.id,
-          h.attackerId,
-          h.targetId,
-          encodeSkillRef(h.skillId),
-          h.hitIndex,
-          h.triggerTick,
-          h.baseDamage,
-        ] as const;
-      }
-      if (h.critChance === cfg.critChance) {
-        return [
-          h.id,
-          h.attackerId,
-          h.targetId,
-          encodeSkillRef(h.skillId),
-          h.hitIndex,
-          h.triggerTick,
-          h.baseDamage,
-          h.multiplier,
-        ] as const;
-      }
-      return [
+      const base = [
         h.id,
         h.attackerId,
         h.targetId,
@@ -479,9 +457,11 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
         h.hitIndex,
         h.triggerTick,
         h.baseDamage,
-        h.multiplier,
-        h.critChance,
       ] as const;
+      if (h.procs.length > 0) return [...base, h.multiplier, h.bonus, h.procs] as const;
+      if (h.bonus !== 0) return [...base, h.multiplier, h.bonus] as const;
+      if (h.multiplier !== 1) return [...base, h.multiplier] as const;
+      return base;
     });
   }
   return out as unknown as CompactWorldSnapshot;
@@ -505,7 +485,8 @@ export function decompressSnapshot(
     const facing = normNum(entry[3]);
     const sp: WireFighterSparse = entry.length > 4 ? entry[4]! : {};
     const meta = rosterById.get(id);
-    const maxHp = sp.maxHp ?? config.maxHp;
+    const characterId = sp.ch ?? meta?.characterId ?? DEFAULT_CHARACTER_ID;
+    const maxHp = sp.maxHp ?? getCharacter(characterId).maxHp;
     const maxMp = sp.maxMp ?? config.maxMp;
 
     const cast: ActiveCast | null = sp.ca
@@ -514,6 +495,7 @@ export function decompressSnapshot(
           targetId: sp.ca[1],
           tick: sp.ca[2],
           committed: sp.ca[3] === 1,
+          procs: sp.ca[4] ? [...sp.ca[4]] : [],
         }
       : null;
 
@@ -537,7 +519,7 @@ export function decompressSnapshot(
       mp: sp.mp ?? maxMp,
       maxMp,
       moveSpeed: sp.ms ?? config.moveSpeed,
-      critChance: sp.cc ?? null,
+      characterId,
       evadeChance: sp.ev ?? null,
       state: sp.st ?? 'idle',
       targetId: sp.tid ?? null,
@@ -553,6 +535,7 @@ export function decompressSnapshot(
       mpPotions: sp.mpp !== undefined ? decodeInfinity(sp.mpp) : config.mpPotionsPerRound,
       hpPotionCd: sp.hpc ?? 0,
       mpPotionCd: sp.mpc ?? 0,
+      autoPotionCd: sp.apc ?? 0,
       hitReactTicks: sp.hr ?? 0,
       stats: sp.sk
         ? { kills: sp.sk[0], deaths: sp.sk[1], damage: sp.sk[2], bestKep: sp.sk[3] }
@@ -569,7 +552,8 @@ export function decompressSnapshot(
     triggerTick: arr[5],
     baseDamage: arr[6],
     multiplier: arr[7] ?? 1,
-    critChance: arr[8] ?? config.critChance,
+    bonus: arr[8] ?? 0,
+    procs: arr[9] ? [...arr[9]] : [],
   }));
 
   return {

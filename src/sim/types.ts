@@ -6,7 +6,6 @@ export interface ArenaObstacle {
 
 export interface SimConfig {
   readonly tickRate: number;
-  readonly maxHp: number;
   readonly maxMp: number;
   readonly moveSpeed: number;
   readonly arenaHalfSize: number;
@@ -17,8 +16,6 @@ export interface SimConfig {
   readonly potionCooldownTicks: number;
   readonly hpPotionsPerRound: number;
   readonly mpPotionsPerRound: number;
-  readonly critChance: number;
-  readonly critMultiplier: number;
   readonly evadeChance: number;
   readonly hitReactTicks: number;
   readonly kepWindowTicks: number;
@@ -44,8 +41,9 @@ export interface FighterInit {
   readonly hp?: number;
   readonly mp?: number;
   readonly moveSpeed?: number;
-  readonly critChance?: number;
   readonly evadeChance?: number;
+  /** Character id (defaults to Thiết Thương). */
+  readonly characterId?: string;
 }
 
 export interface SkillHitDef {
@@ -120,10 +118,19 @@ export type SimEvent =
       readonly targetId: number;
       readonly skillId: string;
       readonly dmg: number;
-      readonly crit: boolean;
       readonly evaded: boolean;
       readonly hitIndex: number;
       readonly multiplier: number;
+      /** Set for proc-generated extra hits (e.g. 'nguTinh' side targets). */
+      readonly proc?: string;
+    }
+  | {
+      readonly type: 'proc';
+      readonly tick: number;
+      /** Caster; floating proc text is shown above this fighter. */
+      readonly actor: number;
+      readonly procId: string;
+      readonly targetId: number;
     }
   | {
       readonly type: 'kep';
@@ -157,6 +164,7 @@ export type SimEvent =
       readonly actor: number;
       readonly kind: 'hp' | 'mp';
       readonly amount: number;
+      readonly auto?: boolean;
     }
   | { readonly type: 'death'; readonly tick: number; readonly actor: number; readonly killerId: number | null };
 
@@ -167,6 +175,8 @@ export interface ActiveCast {
   targetId: number;
   tick: number;
   committed: boolean;
+  /** Proc ids rolled once at cast start; only take effect if the cast commits. */
+  procs: string[];
 }
 
 export interface FighterState {
@@ -181,7 +191,7 @@ export interface FighterState {
   mp: number;
   maxMp: number;
   moveSpeed: number;
-  critChance: number | null;
+  characterId: string;
   evadeChance: number | null;
   state: FighterPhaseState;
   targetId: number | null;
@@ -197,6 +207,8 @@ export interface FighterState {
   mpPotions: number;
   hpPotionCd: number;
   mpPotionCd: number;
+  /** Ticks until the sim may auto-drink an HP potion again (rate limit). */
+  autoPotionCd: number;
   hitReactTicks: number;
   /** Whole-match counters (kept across rounds; part of snapshot/hash). */
   stats: FighterStats;
@@ -220,7 +232,10 @@ export interface PendingHit {
   triggerTick: number;
   baseDamage: number;
   multiplier: number;
-  critChance: number;
+  /** Flat damage added after the kẹp multiplier (proc bonuses). */
+  bonus: number;
+  /** Procs resolved when this hit lands (only set on the final hit of a cast). */
+  procs: string[];
 }
 
 export type MatchPhase = 'countdown' | 'warmup' | 'fighting' | 'roundEnd' | 'matchEnd';
@@ -239,4 +254,25 @@ export interface World {
   config: SimConfig;
   fighters: [FighterState, FighterState, ...FighterState[]];
   pendingHits: PendingHit[];
+}
+
+export interface ProcDef {
+  readonly id: string;
+  readonly skillId: string;
+  readonly chance: number;
+  /** 'exclusive' procs share one roll (at most one fires); 'independent' procs roll separately. */
+  readonly group: 'exclusive' | 'independent';
+}
+
+export interface CharacterDef {
+  readonly id: string;
+  /** i18n key for the display name. */
+  readonly nameKey: string;
+  readonly maxHp: number;
+  /** Skill ids for slots F1..F5 (null = empty). */
+  readonly skills: readonly (string | null)[];
+  readonly passives: readonly string[];
+  readonly procs: readonly ProcDef[];
+  /** False = listed but not selectable yet. */
+  readonly available: boolean;
 }

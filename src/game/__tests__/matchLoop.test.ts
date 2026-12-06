@@ -8,7 +8,7 @@ import {
   NAMETAG_MIN_FONT_PX,
   NAMETAG_POOL_SIZE,
   NAMETAG_WORLD_Y,
-  POPUP_PRIORITY_CRIT,
+  POPUP_PRIORITY_PROC,
   POPUP_PRIORITY_NORMAL,
   POPUP_PRIORITY_RELEASE,
   advanceCombatOverlayState,
@@ -235,7 +235,6 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
         targetId: 1,
         skillId: 'phongLoi',
         dmg: 40 + i,
-        crit: i === 1,
         evaded: false,
         hitIndex: i % 6,
         multiplier: i === 2 ? 5 : 1,
@@ -244,16 +243,11 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
     feedCombatOverlayEvents(state, burst, world, getPos);
     expect(state.slots.length).toBe(40);
     expect(world.rngState).toBe(initialRngState);
-    // Release (prio 3) and crit (prio 2) were preserved ahead of older normal hits during eviction
+    // Release (prio 3) was preserved ahead of older normal hits during eviction
     expect(state.slots.some((s) => s.active && s.priority === POPUP_PRIORITY_RELEASE)).toBe(true);
-    expect(state.slots.some((s) => s.active && s.priority === POPUP_PRIORITY_CRIT)).toBe(true);
 
     const normalSlot = state.slots.find((s) => s.active && s.kind === 'damage');
-    const critSlot = state.slots.find((s) => s.active && s.kind === 'crit');
     expect(normalSlot).toBeDefined();
-    expect(critSlot).toBeDefined();
-    expect(critSlot!.fontSizePx / normalSlot!.fontSizePx).toBeGreaterThanOrEqual(1.4);
-    expect(critSlot!.critPrefix).toContain('Bạo kích');
     expect(normalSlot!.priority).toBe(POPUP_PRIORITY_NORMAL);
 
     // Clear pool by advancing > 1.2s
@@ -320,7 +314,7 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
             targetId: 1,
             skillId: 'phongLoi',
             dmg: i === 5 ? 400 : 200,
-            crit: false,
+            
             evaded: false,
             hitIndex: i,
             multiplier: 5,

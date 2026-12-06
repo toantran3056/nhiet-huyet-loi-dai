@@ -29,7 +29,6 @@ export interface FighterMatchStats {
   readonly maxRelease: number;
   readonly whiffCount: number;
   readonly hpPotionsUsed: number;
-  readonly critCount: number;
 }
 
 /** One scoreboard row (from deterministic per-fighter sim counters). */

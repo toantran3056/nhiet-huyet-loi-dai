@@ -265,7 +265,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
     expect(playedSfx).toContain('attack_voice');
 
     // 2. Kẹp window opening at tick commit - 8 (22 for phongLoi) -> kep_window SFX (<= 1 frame) + thin spearhead ring
-    world.fighters[0].cast = { skillId: 'phongLoi', targetId: 1, tick: 22, committed: false };
+    world.fighters[0].cast = { skillId: 'phongLoi', targetId: 1, tick: 22, committed: false, procs: [] };
     world.fighters[0].state = 'startup';
     presenter.onTickEvents([], world);
     expect(playedSfx).toContain('kep_window');
@@ -310,7 +310,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           targetId: 1,
           skillId: 'phongLoi',
           dmg: 40,
-          crit: false,
+          
           evaded: false,
           hitIndex: 0,
           multiplier: 1,
@@ -322,7 +322,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           targetId: 1,
           skillId: 'phongLoi',
           dmg: 70,
-          crit: true,
+          proc: 'nguTinh',
           evaded: false,
           hitIndex: 1,
           multiplier: 1,
@@ -334,7 +334,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           targetId: 1,
           skillId: PHONG_LOI_SKILL.id,
           dmg: 80,
-          crit: false,
+          
           evaded: false,
           hitIndex: 5,
           multiplier: 1,
@@ -365,7 +365,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           targetId: 1,
           skillId: 'phongLoi',
           dmg: 40,
-          crit: false,
+          
           evaded: false,
           hitIndex: 0,
           multiplier: 1,
@@ -377,7 +377,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           targetId: 1,
           skillId: 'phongLoi',
           dmg: 40,
-          crit: false,
+          
           evaded: false,
           hitIndex: 1,
           multiplier: 1,
@@ -389,7 +389,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           targetId: 1,
           skillId: 'phongLoi',
           dmg: 40,
-          crit: false,
+          
           evaded: false,
           hitIndex: 2,
           multiplier: 1,
@@ -411,7 +411,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           targetId: 1,
           skillId: PHONG_LOI_SKILL.id,
           dmg: 200,
-          crit: false,
+          
           evaded: false,
           hitIndex: 0,
           multiplier: 5,
@@ -434,7 +434,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           targetId: 1,
           skillId: PHONG_LOI_SKILL.id,
           dmg: 400,
-          crit: false,
+          
           evaded: false,
           hitIndex: 5,
           multiplier: 5,

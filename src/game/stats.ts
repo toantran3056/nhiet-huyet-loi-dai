@@ -17,7 +17,6 @@ interface MutableFighterStats {
   inReleaseCast: boolean;
   whiffCount: number;
   hpPotionsUsed: number;
-  critCount: number;
 }
 
 function createEmptyFighterStats(): MutableFighterStats {
@@ -29,7 +28,6 @@ function createEmptyFighterStats(): MutableFighterStats {
     inReleaseCast: false,
     whiffCount: 0,
     hpPotionsUsed: 0,
-    critCount: 0,
   };
 }
 
@@ -40,7 +38,6 @@ function toPublicFighterStats(s: MutableFighterStats): FighterMatchStats {
     maxRelease: s.maxRelease,
     whiffCount: s.whiffCount,
     hpPotionsUsed: s.hpPotionsUsed,
-    critCount: s.critCount,
   };
 }
 
@@ -101,9 +98,6 @@ export function createMatchStatsTracker(
               const actorRel = perActorRelease.get(ev.actor);
               if (slot) {
                 slot.totalDamage += ev.dmg;
-                if (ev.crit) {
-                  slot.critCount += 1;
-                }
                 if (ev.multiplier > 1 || actorRel?.inRelease) {
                   const nextRel = (actorRel?.activeDmg ?? 0) + ev.dmg;
                   if (actorRel) {

@@ -66,7 +66,7 @@ describe('Team Mode Simulation (up to 5v5)', () => {
   it('prevents targeting teammates and keeps skills single-target lock-on without AoE', () => {
     const world = createWorld({
       seed: 1,
-      config: { countdownTicks: 0, critChance: 0 },
+      config: { countdownTicks: 0, },
       fighters: [
         { id: 0, teamId: 0, x: 0, z: 0 },
         { id: 1, teamId: 0, x: 1.5, z: 0 },
@@ -100,7 +100,7 @@ describe('Team Mode Simulation (up to 5v5)', () => {
     // 2v2: killing 1 enemy does NOT end round; killing 2nd enemy wins round for Team 0; Bo3 ends at 2-0
     const world = createWorld({
       seed: 2,
-      config: { countdownTicks: 0, roundEndWaitTicks: 2, rounds: 3, critChance: 0 },
+      config: { countdownTicks: 0, roundEndWaitTicks: 2, rounds: 3, },
       fighters: [
         { id: 0, teamId: 0, x: 0, z: 0 },
         { id: 1, teamId: 0, x: 0, z: 3 },
@@ -149,7 +149,7 @@ describe('Team Mode Simulation (up to 5v5)', () => {
     // Simultaneous last-member death -> draw & replay round
     const wDraw = createWorld({
       seed: 3,
-      config: { countdownTicks: 0, roundEndWaitTicks: 2, rounds: 3, critChance: 0 },
+      config: { countdownTicks: 0, roundEndWaitTicks: 2, rounds: 3, },
       fighters: [
         { id: 0, teamId: 0, x: 0, z: 0, hp: 50 },
         { id: 1, teamId: 1, x: 1.5, z: 0, hp: 50 },

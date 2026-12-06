@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { setAutoPotionEnabled } from '../combat';
+import { setForcedProcs } from '../procs';
 import {
   createWorld,
   deterministicAtan2,
@@ -11,6 +13,15 @@ import {
 import type { Command } from '../types';
 
 describe('Sim snapshotWorld / restoreWorld / hashWorld / deterministicAtan2', () => {
+  beforeAll(() => {
+    setForcedProcs(null);
+    setAutoPotionEnabled(true);
+  });
+  afterAll(() => {
+    setForcedProcs([]);
+    setAutoPotionEnabled(false);
+  });
+
   it('deterministicAtan2 matches Math.atan2 within 1e-9 rad across all quadrants', () => {
     const samples: Array<[number, number]> = [
       [0, 0],
@@ -35,14 +46,14 @@ describe('Sim snapshotWorld / restoreWorld / hashWorld / deterministicAtan2', ()
     }
   });
 
-  it('produces bit-identical per-tick hashes over 600 ticks with kep + crit + potions when restored at tick 300', () => {
+  it('produces bit-identical per-tick hashes over 600 ticks with kep + procs + potions when restored at tick 300', () => {
     const commandScript = (t: number): Command[] => {
       const cmds: Command[] = [];
       if (t === 0) {
         cmds.push({ actor: 0, type: 'target', targetId: 1, autoAttack: false });
         cmds.push({ actor: 1, type: 'target', targetId: 0, autoAttack: false });
       }
-      // Fighter 0 performs kẹp cycles + release with crit enabled
+      // Fighter 0 performs kẹp cycles + release with procs enabled
       const phase = t % 60;
       if (phase === 1) {
         cmds.push({ actor: 0, type: 'skill', skillId: 'phongLoi' });
@@ -65,7 +76,7 @@ describe('Sim snapshotWorld / restoreWorld / hashWorld / deterministicAtan2', ()
 
     const world = createWorld({
       seed: 20261205,
-      config: { countdownTicks: 0, critChance: 0.35, rounds: 3, roundEndWaitTicks: 5 },
+      config: { countdownTicks: 0, rounds: 3, roundEndWaitTicks: 5 },
       fighters: [
         { id: 0, teamId: 0, x: -1, z: 0 },
         { id: 1, teamId: 1, x: 1, z: 0 },
@@ -74,7 +85,7 @@ describe('Sim snapshotWorld / restoreWorld / hashWorld / deterministicAtan2', ()
 
     let snap300 = snapshotWorld(world);
     const originalHashes: number[] = [];
-    let critSeen = false;
+    let procSeen = false;
     let kepSeen = false;
 
     for (let t = 0; t < 600; t += 1) {
@@ -83,7 +94,7 @@ describe('Sim snapshotWorld / restoreWorld / hashWorld / deterministicAtan2', ()
       }
       const events = step(world, commandScript(t));
       for (const ev of events) {
-        if (ev.type === 'hit' && ev.crit) critSeen = true;
+        if (ev.type === 'proc') procSeen = true;
         if (ev.type === 'kep') kepSeen = true;
       }
       if (t >= 300) {
@@ -92,7 +103,7 @@ describe('Sim snapshotWorld / restoreWorld / hashWorld / deterministicAtan2', ()
     }
 
     expect(kepSeen).toBe(true);
-    expect(critSeen).toBe(true);
+    expect(procSeen).toBe(true);
     expect(originalHashes).toHaveLength(300);
 
     // Restore from tick 300 and replay 300..599 with identical commands

@@ -29,6 +29,7 @@ import {
 } from '../net';
 import { SIM_TICK_RATE, WARMUP_TICKS } from '../sim/config';
 import { createWorld, hashWorld, snapshot, step } from '../sim';
+import { setForcedProcs } from '../sim/procs';
 import type { Command, FighterInit, MatchPhase, SimConfig, SimEvent, TeamId, World } from '../sim/types';
 import {
   createCountdownOverlay,
@@ -432,7 +433,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
   const participants: MatchParticipantSpec[] = online
     ? online.fighters.map((f) => ({
-        init: { id: f.id, teamId: f.teamId, name: f.name },
+        init: { id: f.id, teamId: f.teamId, name: f.name, characterId: f.characterId },
         variant: f.teamId === 0 ? 'azure' : 'crimson',
         aiDifficulty: null,
       }))
@@ -443,6 +444,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         playerVariant,
         opponentVariant
       );
+
+  // Dev-only: `?forceProc=nguTinh,baoKich` forces procs on every Phong Lôi cast; ignored online.
+  const forceProcParam = online ? null : new URLSearchParams(globalThis.location?.search ?? '').get('forceProc');
+  setForcedProcs(forceProcParam ? forceProcParam.split(',').filter(Boolean) : null);
 
   const offlineWorld: World | null = online
     ? null

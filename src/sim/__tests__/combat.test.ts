@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { setForcedProcs } from '../procs';
 import { DEFAULT_CONFIG } from '../config';
 import { createWorld, snapshot, step } from '../index';
 import type { Command, SimEvent, World } from '../types';
@@ -8,7 +9,6 @@ const KEP_LO = 30 - DEFAULT_CONFIG.kepWindowTicks;
 
 function makeFightWorld(overrides?: {
   seed?: number;
-  critChance?: number;
   evadeChance?: number;
   unlimitedMp?: boolean;
   f0?: Partial<{ x: number; z: number; hp: number; mp: number; maxHp: number; maxMp: number }>;
@@ -20,7 +20,6 @@ function makeFightWorld(overrides?: {
     seed: overrides?.seed ?? 1,
     config: {
       countdownTicks: 0,
-      critChance: overrides?.critChance ?? 0,
       evadeChance: overrides?.evadeChance ?? 0,
       ...(overrides?.unlimitedMp !== undefined ? { unlimitedMp: overrides.unlimitedMp } : {}),
     },
@@ -142,7 +141,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
 
   it('Required Boundary: tick KEP_LO-1 -> whiff, tick KEP_LO -> kẹp, tick 29 -> kẹp, tick 30 -> non-cancellable + deferred move at tick 150', () => {
     // Tick 21 -> whiff
-    const w21 = makeFightWorld({ critChance: 0, unlimitedMp: false });
+    const w21 = makeFightWorld({ unlimitedMp: false });
     const ev21 = stepMany(w21, 50, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === KEP_LO - 1) return [{ actor: 0, type: 'move', x: -5, z: 0 }];
@@ -155,7 +154,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(w21.fighters[0].mp).toBe(280);
 
     // Tick 22 -> kẹp (window lower bound: commit 30 - kepWindowTicks)
-    const w22 = makeFightWorld({ critChance: 0 });
+    const w22 = makeFightWorld({ });
     const ev22 = stepMany(w22, 35, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === KEP_LO) return [{ actor: 0, type: 'move', x: -5, z: 0 }];
@@ -173,7 +172,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(w22.fighters[1].hp).toBe(1000);
 
     // Tick 29 -> kẹp (window upper bound: commit - 1 = 29)
-    const w29 = makeFightWorld({ critChance: 0 });
+    const w29 = makeFightWorld({ });
     const ev29 = stepMany(w29, 35, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 29) return [{ actor: 0, type: 'move', x: -5, z: 0 }];
@@ -183,7 +182,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(w29.fighters[1].hp).toBe(1000);
 
     // Tick 30 -> NOT cancelled, runs full 150 ticks, keeps only LAST remembered move, starts moving at tick 150
-    const w30 = makeFightWorld({ critChance: 0 });
+    const w30 = makeFightWorld({ });
     const ev30 = stepMany(w30, 150, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 30) return [{ actor: 0, type: 'move', x: 5, z: 0 }]; // overwritten later
@@ -206,7 +205,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
   });
 
   it('Rule 4: whiff at tick 21 clears existing kepBank, emits kepLost(whiff), deducts 20 MP, and runs 48t cooldown', () => {
-    const world = makeFightWorld({ critChance: 0, unlimitedMp: false });
+    const world = makeFightWorld({ unlimitedMp: false });
     // Kẹp #1 at tick 25
     stepMany(world, 30, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
@@ -239,7 +238,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
   });
 
   it('Rule 4: kẹp x3, whiff, then kẹp x1 and release only releases 1 kẹp bank', () => {
-    const world = makeFightWorld({ critChance: 0, f1: { hp: 2000, maxHp: 2000 } });
+    const world = makeFightWorld({ f1: { hp: 2000, maxHp: 2000 } });
     const events: SimEvent[] = [];
 
     // Kẹp x3
@@ -308,7 +307,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
   });
 
   it('Rule 6: normal attack has no kẹp bank, never emits whiff, cancels anytime, and does not release bank', () => {
-    const world = makeFightWorld({ critChance: 0 });
+    const world = makeFightWorld({ });
     // Pre-commit move on normal at tick 23 -> 0 dmg, NO whiff
     const evPre = stepMany(world, 30, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'normal' }];
@@ -320,7 +319,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(world.fighters[0].kepBank).toBeNull();
 
     // Bank 1 kẹp on target 1, then cast normal attack to commit (tick 24) and cancel at tick 25
-    const wBank = makeFightWorld({ critChance: 0 });
+    const wBank = makeFightWorld({ });
     stepMany(wBank, 50, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 25) return [{ actor: 0, type: 'move', x: 0.5, z: 0 }];
@@ -485,7 +484,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(world.fighters[0].hp).toBe(1000);
     expect(world.fighters[0].mp).toBe(300);
     expect(world.fighters[0].hpPotions).toBe(Infinity);
-    expect(world.fighters[0].mpPotions).toBe(29);
+    expect(world.fighters[0].mpPotions).toBe(Infinity);
 
     // Drink 100 HP potions consecutively (10-tick spacing) without ever running out
     const wUnlim = makeFightWorld({ f0: { hp: 500 } });
@@ -502,7 +501,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     // Optional finite override still respects limit when configured
     const wFinite = createWorld({
       seed: 1,
-      config: { countdownTicks: 0, critChance: 0, hpPotionsPerRound: 5 },
+      config: { countdownTicks: 0, hpPotionsPerRound: 5 },
       fighters: [{ id: 0, x: 0, z: 0, hp: 500 }, { id: 1, x: 2, z: 0 }],
     });
     let finiteCount = 0;
@@ -554,7 +553,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(wDefault.fighters[0].hp).toBe(1000);
     expect(wDefault.fighters[0].mp).toBe(300);
     expect(wDefault.fighters[0].hpPotions).toBe(Infinity);
-    expect(wDefault.fighters[0].mpPotions).toBe(30);
+    expect(wDefault.fighters[0].mpPotions).toBe(Infinity);
 
     // Normal attack cancel at tick 25 still hits for 50 dmg
     const wNormalCancel = makeFightWorld();
@@ -591,7 +590,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
   });
 
   it('Required: kẹp x4 + 5th cast release (crit=0) deals 200,200,200,200,200,400 at cast ticks 30/36/42/48/54/66, resets bank, next cast is x1', () => {
-    const world = makeFightWorld({ critChance: 0, f1: { hp: 2500, maxHp: 2500 } });
+    const world = makeFightWorld({ f1: { hp: 2500, maxHp: 2500 } });
     const events: SimEvent[] = [];
 
     // Kẹp x4 at cast tick 25 (cast starts at 0, 48, 96, 144; release cast starts at 192 -> commits at 222)
@@ -678,46 +677,9 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     ]);
   });
 
-  it('Required: kẹp does NOT advance RNG for crit; crit rolls per hit at explosion (x1.75 on top of multiplier)', () => {
-    // 1. Kẹp never rolls crit (rngState unchanged during kẹp)
-    const wNoRng = makeFightWorld({ seed: 123, critChance: 0.5 });
-    const initialRng = wNoRng.rngState;
-    stepMany(wNoRng, 30, (t) => {
-      if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
-      if (t === 25) return [{ actor: 0, type: 'move', x: 0.1, z: 0 }];
-      return [];
-    });
-    expect(wNoRng.fighters[0].kepBank?.count).toBe(1);
-    expect(wNoRng.rngState).toBe(initialRng);
-
-    // 2. critChance=1 on kẹp x4 release -> each hit x5 x1.75 (350, 350, 350, 350, 350, 700)
-    const wCrit = makeFightWorld({ seed: 1, critChance: 1, f1: { hp: 3000, maxHp: 3000 } });
-    const evCrit: SimEvent[] = [];
-    let critReleaseStarted = false;
-    for (let t = 0; t < 270; t += 1) {
-      const cmds: Command[] = [];
-      const f0 = wCrit.fighters[0];
-      const bankCount = f0.kepBank?.count ?? 0;
-      if (bankCount < 4 && f0.cast !== null && f0.cast.tick === 24) {
-        cmds.push({ actor: 0, type: 'move', x: 0.2, z: 0 });
-      } else if (!critReleaseStarted && f0.cast === null && f0.queuedSkillId === null) {
-        cmds.push({ actor: 0, type: 'skill', skillId: 'phongLoi' });
-      }
-      const ev = step(wCrit, cmds);
-      if (bankCount >= 4 && ev.some((e) => e.type === 'castStart')) {
-        critReleaseStarted = true;
-      }
-      evCrit.push(...ev);
-    }
-    const hits = evCrit.filter((e) => e.type === 'hit');
-    expect(hits).toHaveLength(6);
-    expect(hits.every((h) => h.type === 'hit' && h.crit && h.multiplier === 5)).toBe(true);
-    expect(hits.map((h) => (h.type === 'hit' ? h.dmg : 0))).toEqual([350, 350, 350, 350, 350, 700]);
-  });
-
   it('Required: kẹp target A x2 then kẹp target B emits kepLost(switch) and resets B bank count=1', () => {
     const world = makeFightWorld({
-      critChance: 0,
+      
       f0: { x: 0, z: 0 },
       f1: { x: 2, z: 0 },
       extraFighters: [{ id: 2, x: -2, z: 0 }],
@@ -770,7 +732,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
 
   it('Required: kẹp A then commit onto B emits kepLost(wrongTarget) and B takes only normal hits', () => {
     const world = makeFightWorld({
-      critChance: 0,
+      
       f0: { x: 0, z: 0 },
       f1: { x: 2, z: 0 },
       extraFighters: [{ id: 2, x: -2, z: 0 }],
@@ -816,7 +778,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
 
   it('Required: kẹp bank expires after 481 ticks (expire), still releases after 479 ticks', () => {
     // Subcase A: wait 481 ticks after kẹp -> kepLost(expire)
-    const wExp = makeFightWorld({ critChance: 0 });
+    const wExp = makeFightWorld({ });
     stepMany(wExp, 26, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 25) return [{ actor: 0, type: 'move', x: 0, z: 0 }];
@@ -842,7 +804,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(wExp.fighters[0].kepBank).toBeNull();
 
     // Subcase B: commit release at exact 479 ticks after kẹp (kẹp at 25 -> cast at 474 -> commit at 504)
-    const wRel = makeFightWorld({ critChance: 0, f1: { hp: 2000, maxHp: 2000 } });
+    const wRel = makeFightWorld({ f1: { hp: 2000, maxHp: 2000 } });
     stepMany(wRel, 26, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 25) return [{ actor: 0, type: 'move', x: 0, z: 0 }];
@@ -866,7 +828,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
 
   it('Required: death of holder or target emits kepLost(death) and clears bank', () => {
     // Subcase A: target dies from normal attack while attacker holds kepBank -> kepLost(death)
-    const wTargetDies = makeFightWorld({ critChance: 0, f1: { hp: 50 } });
+    const wTargetDies = makeFightWorld({ f1: { hp: 50 } });
     const evT = stepMany(wTargetDies, 90, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 25) return [{ actor: 0, type: 'move', x: 0, z: 0 }];
@@ -884,7 +846,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(wTargetDies.fighters[0].kepBank).toBeNull();
 
     // Subcase B: holder dies while holding kepBank -> kepLost(death)
-    const wHolderDies = makeFightWorld({ critChance: 0, f0: { hp: 50 } });
+    const wHolderDies = makeFightWorld({ f0: { hp: 50 } });
     const evH = stepMany(wHolderDies, 60, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 25) return [{ actor: 0, type: 'move', x: 0, z: 0 }];
@@ -903,7 +865,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
   });
 
   it('Required: MP limit allows at most 15 kẹps with 300 MP (20 MP each) when unlimitedMp=false', () => {
-    const world = makeFightWorld({ critChance: 0, unlimitedMp: false, f0: { mp: 300, maxMp: 300 } });
+    const world = makeFightWorld({ unlimitedMp: false, f0: { mp: 300, maxMp: 300 } });
     const events: SimEvent[] = [];
 
     for (let i = 0; i < 16; i += 1) {
@@ -925,7 +887,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
 
   it('Required (08d): unlimitedMp defaults to true, keeps MP at 300 across 100 casts/kẹps/whiffs while still checking < mpCost', () => {
     const world = makeFightWorld({
-      critChance: 0,
+      
       f0: { mp: 300, maxMp: 300 },
       f1: { hp: 50000, maxHp: 50000 },
     });
@@ -960,7 +922,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
 
   it('Required Scenario: kẹp x4 + xả kills non-healing 1000 HP, defender can drink potions between hits (cd=10t), and kẹp x6 shocks through 10t healing', () => {
     // 1. 2 raw F1 casts (đánh chay) cannot kill 1000 HP defender
-    const wChay2 = makeFightWorld({ critChance: 0 });
+    const wChay2 = makeFightWorld({ });
     stepMany(wChay2, 310, (t) => {
       if (t === 0 || t === 150) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       return [];
@@ -969,7 +931,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(wChay2.fighters[1].state).not.toBe('dead');
 
     // 2. Kẹp x4 + xả kills 1000 HP non-healing opponent across hits #0..#4 (5*200 = 1000, hit #5 discarded)
-    const wKepNoHeal = makeFightWorld({ critChance: 0 });
+    const wKepNoHeal = makeFightWorld({ });
     const evNoHeal: SimEvent[] = [];
     for (let t = 0; t < 300 && wKepNoHeal.phase === 'fighting'; t += 1) {
       const cmds: Command[] = [];
@@ -989,7 +951,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(evNoHeal.filter((e) => e.type === 'hit')).toHaveLength(5);
 
     // 3. Defender being released on (kẹp x4 -> x5, 200x5+400=1400) CAN drink HP potions between hits (cd=10t -> heals 4x200=800) and survive with 400 HP
-    const wHealBetween = makeFightWorld({ critChance: 0 });
+    const wHealBetween = makeFightWorld({ });
     const evHeal: SimEvent[] = [];
     let healReleaseStarted = false;
     for (let t = 0; t <= 260 && wHealBetween.phase === 'fighting'; t += 1) {
@@ -1017,7 +979,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
 
     // 4. Kẹp x6 (multiplier x7 -> 280x5 + 560 = 1960) kills optimal 10t-healing defender while raw F1 spam cannot in 30s
     const maxTicks30s = 30 * 60;
-    const wChayPot = makeFightWorld({ seed: 42, critChance: 0.1 });
+    const wChayPot = makeFightWorld({ seed: 42, });
     for (let t = 0; t < maxTicks30s && wChayPot.phase === 'fighting'; t += 1) {
       const cmds: Command[] = [];
       const atk = wChayPot.fighters[0];
@@ -1036,7 +998,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(wChayPot.phase).toBe('fighting');
     expect(wChayPot.fighters[1].hp).toBeGreaterThan(0);
 
-    const wKep6Pot = makeFightWorld({ seed: 42, critChance: 0 });
+    const wKep6Pot = makeFightWorld({ seed: 42, });
     let killTick = -1;
     for (let t = 0; t < maxTicks30s && wKep6Pot.phase === 'fighting'; t += 1) {
       const cmds: Command[] = [];
@@ -1083,7 +1045,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     const run = (seed: number) => {
       const world = makeFightWorld({
         seed,
-        critChance: 0.25,
+        
         f1: { hp: 3000, maxHp: 3000 },
       });
       const events: SimEvent[] = [];
@@ -1100,9 +1062,11 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
       return { events, snap: snapshot(world), bank: world.fighters[0].kepBank };
     };
 
+    setForcedProcs(null); // real proc rolls make different seeds diverge
     const rA = run(77);
     const rB = run(77);
     const rDiff = run(999);
+    setForcedProcs([]);
     expect(rA.events).toEqual(rB.events);
     expect(rA.snap).toBe(rB.snap);
     expect(rA.events).not.toEqual(rDiff.events);

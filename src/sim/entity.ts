@@ -1,3 +1,4 @@
+import { getCharacter } from './characters';
 import { WARMUP_ZONES } from './config';
 import type { ArenaObstacle, FighterInit, FighterState, SimConfig, TeamId, World } from './types';
 
@@ -210,7 +211,8 @@ export function createFighter(
     config.arenaHalfSize,
     config.obstacles,
   );
-  const maxHp = init.maxHp ?? config.maxHp;
+  const character = getCharacter(init.characterId);
+  const maxHp = init.maxHp ?? character.maxHp;
   const maxMp = init.maxMp ?? config.maxMp;
   const hp = Math.max(0, Math.min(maxHp, init.hp ?? maxHp));
   const mp = Math.max(0, Math.min(maxMp, init.mp ?? maxMp));
@@ -227,7 +229,7 @@ export function createFighter(
     mp,
     maxMp,
     moveSpeed: init.moveSpeed ?? config.moveSpeed,
-    critChance: init.critChance ?? null,
+    characterId: character.id,
     evadeChance: init.evadeChance ?? null,
     state: hp <= 0 ? 'dead' : 'idle',
     targetId: null,
@@ -243,6 +245,7 @@ export function createFighter(
     mpPotions: config.mpPotionsPerRound,
     hpPotionCd: 0,
     mpPotionCd: 0,
+    autoPotionCd: 0,
     hitReactTicks: 0,
     stats: { kills: 0, deaths: 0, damage: 0, bestKep: 0 },
   };
@@ -275,6 +278,7 @@ export function resetFighterForRound(
   fighter.mpPotions = config.mpPotionsPerRound;
   fighter.hpPotionCd = 0;
   fighter.mpPotionCd = 0;
+  fighter.autoPotionCd = 0;
   fighter.hitReactTicks = 0;
 }
 

@@ -6,11 +6,22 @@ import {
   findNearestEnemy,
   stepTowards,
 } from './entity';
+import {
+  BAO_KICH_BONUS,
+  NGU_TINH_HIT_DAMAGE,
+  NGU_TINH_MAX_TARGETS,
+  NGU_TINH_RADIUS,
+  NHAT_DIEM_BONUS,
+  rollProcs,
+} from './procs';
 import { nextRandom } from './rng';
 import { getSkill } from './skills';
 import type { FighterState, PendingHit, SimEvent, SkillDef, World } from './types';
 
 const RANGE_EPSILON = 1e-9;
+
+/** Minimum ticks between two automatic HP-potion drinks (max 3 per second at 60Hz). */
+export const AUTO_POTION_MIN_TICKS = 20;
 
 /** Decrement active cooldowns and visual hit-reaction timers by 1 tick. */
 export function tickFighterTimers(fighter: FighterState): void {
@@ -27,6 +38,9 @@ export function tickFighterTimers(fighter: FighterState): void {
   }
   if (fighter.mpPotionCd > 0) {
     fighter.mpPotionCd -= 1;
+  }
+  if (fighter.autoPotionCd > 0) {
+    fighter.autoPotionCd -= 1;
   }
   if (fighter.hitReactTicks > 0) {
     fighter.hitReactTicks -= 1;
@@ -156,7 +170,14 @@ export function triggerCommit(
     }
   }
 
-  const critChance = fighter.critChance ?? world.config.critChance;
+  const procs = fighter.cast.procs;
+  for (const procId of procs) {
+    events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId, targetId });
+  }
+  // Flat proc bonus on the main target (not multiplied by kẹp), split evenly over the hits.
+  const flatTotal =
+    (procs.includes('nhatDiem') ? NHAT_DIEM_BONUS : 0) + (procs.includes('baoKich') ? BAO_KICH_BONUS : 0);
+  const hitCount = skill.hits.length;
 
   for (let hitIndex = 0; hitIndex < skill.hits.length; hitIndex += 1) {
     const hitDef = skill.hits[hitIndex];
@@ -171,7 +192,10 @@ export function triggerCommit(
       triggerTick: world.tick + (hitDef.tick - skill.commitTick),
       baseDamage: hitDef.damage,
       multiplier,
-      critChance,
+      bonus:
+        Math.floor((flatTotal * (hitIndex + 1)) / hitCount) -
+        Math.floor((flatTotal * hitIndex) / hitCount),
+      procs: hitIndex === hitCount - 1 ? [...procs] : [],
     });
     world.nextHitId += 1;
   }
@@ -201,6 +225,7 @@ export function startCast(
     targetId: target.id,
     tick: 0,
     committed: false,
+    procs: rollProcs(world, fighter, skill.id),
   };
 
   events.push({
@@ -242,6 +267,41 @@ export function advanceCast(
   }
 }
 
+function drinkHpPotion(world: World, fighter: FighterState, events: SimEvent[], auto: boolean): void {
+  const before = fighter.hp;
+  fighter.hp = Math.min(fighter.maxHp, fighter.hp + world.config.hpPotionHeal);
+  if (Number.isFinite(fighter.hpPotions)) {
+    fighter.hpPotions -= 1;
+  }
+  fighter.hpPotionCd = world.config.potionCooldownTicks;
+  events.push({
+    type: 'potion',
+    tick: world.tick,
+    actor: fighter.id,
+    kind: 'hp',
+    amount: fighter.hp - before,
+    ...(auto ? { auto: true } : {}),
+  });
+}
+
+/**
+ * Every alive fighter drinks an HP potion automatically whenever hurt, subject to the shared potion
+ * cooldown and a stricter auto rate limit (AUTO_POTION_MIN_TICKS). Manual drinks are not rate-limited by it.
+ */
+/** Test hook: legacy tests disable auto-potion; production always leaves it on. */
+let autoPotionEnabled = true;
+export function setAutoPotionEnabled(on: boolean): void {
+  autoPotionEnabled = on;
+}
+
+export function autoDrinkPotion(world: World, fighter: FighterState, events: SimEvent[]): void {
+  if (!autoPotionEnabled) return;
+  if (fighter.state === 'dead' || fighter.hp >= fighter.maxHp) return;
+  if (fighter.hpPotions <= 0 || fighter.hpPotionCd > 0 || fighter.autoPotionCd > 0) return;
+  drinkHpPotion(world, fighter, events, true);
+  fighter.autoPotionCd = AUTO_POTION_MIN_TICKS;
+}
+
 /** Apply potion command in any alive state without interrupting active casts. */
 export function handlePotionCommand(
   world: World,
@@ -257,19 +317,7 @@ export function handlePotionCommand(
     if (fighter.hpPotions <= 0 || fighter.hpPotionCd > 0) {
       return;
     }
-    const before = fighter.hp;
-    fighter.hp = Math.min(fighter.maxHp, fighter.hp + world.config.hpPotionHeal);
-    if (Number.isFinite(fighter.hpPotions)) {
-      fighter.hpPotions -= 1;
-    }
-    fighter.hpPotionCd = world.config.potionCooldownTicks;
-    events.push({
-      type: 'potion',
-      tick: world.tick,
-      actor: fighter.id,
-      kind: 'hp',
-      amount: fighter.hp - before,
-    });
+    drinkHpPotion(world, fighter, events, false);
     return;
   }
 
@@ -667,7 +715,111 @@ export function updateFighterAction(
   }
 }
 
-/** Resolve all pending hits scheduled for the current tick (rolling crit/evade at explosion) and drop hits onto dead targets. */
+/** Apply one hit (evade roll, damage, stats, death handling). Used for scheduled hits and proc extras. */
+function dealHit(world: World, hit: PendingHit, events: SimEvent[], proc?: string): void {
+  const target = findFighter(world, hit.targetId);
+  if (!target || target.state === 'dead' || target.hp <= 0) {
+    return;
+  }
+
+  const evadeChance = target.evadeChance ?? world.config.evadeChance;
+  let evaded = false;
+  if (evadeChance > 0) {
+    const roll = nextRandom(world.rngState);
+    world.rngState = roll.nextState;
+    evaded = roll.value < evadeChance;
+  }
+
+  const dmg = evaded ? 0 : Math.round(hit.baseDamage * hit.multiplier + hit.bonus);
+
+  target.hp = Math.max(0, target.hp - dmg);
+  if (!evaded && world.config.hitReactTicks > 0) {
+    target.hitReactTicks = world.config.hitReactTicks;
+  }
+
+  events.push({
+    type: 'hit',
+    tick: world.tick,
+    actor: hit.attackerId,
+    targetId: hit.targetId,
+    skillId: hit.skillId,
+    dmg,
+    evaded,
+    hitIndex: hit.hitIndex,
+    multiplier: hit.multiplier,
+    ...(proc ? { proc } : {}),
+  });
+
+  const attacker = findFighter(world, hit.attackerId);
+  if (attacker && !evaded) {
+    attacker.stats.damage += dmg;
+  }
+
+  if (target.hp <= 0) {
+    target.stats.deaths += 1;
+    if (attacker) attacker.stats.kills += 1;
+    target.state = 'dead';
+    target.cast = null;
+    target.queuedSkillId = null;
+    target.moveTarget = null;
+    target.rememberedMove = null;
+    target.chaseSkillId = null;
+    target.autoAttack = false;
+    events.push({
+      type: 'death',
+      tick: world.tick,
+      actor: target.id,
+      killerId: hit.attackerId,
+    });
+    clearKepBanksOnDeath(world, target.id, events);
+    for (const other of world.fighters) {
+      if (other.targetId === target.id) {
+        other.targetId = null;
+        other.autoAttack = false;
+        if (other.state === 'chase') {
+          other.chaseSkillId = null;
+          other.state = 'idle';
+        }
+      }
+    }
+  }
+}
+
+/** Ngũ Tinh Thương: on the final hit, up to 4 other nearby enemies each take one flat 280 (+Bạo Kích) hit. */
+function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void {
+  const attacker = findFighter(world, hit.attackerId);
+  if (!attacker || attacker.state === 'dead') return;
+  const candidates: { f: FighterState; d: number }[] = [];
+  for (const f of world.fighters) {
+    if (f.id === attacker.id || f.id === hit.targetId) continue;
+    if (f.teamId === attacker.teamId || f.state === 'dead' || f.hp <= 0) continue;
+    const d = distanceBetween(attacker, f);
+    if (d <= NGU_TINH_RADIUS + RANGE_EPSILON) candidates.push({ f, d });
+  }
+  candidates.sort((a, b) => (Math.abs(a.d - b.d) > 1e-9 ? a.d - b.d : a.f.id - b.f.id));
+  const bonus = hit.procs.includes('baoKich') ? BAO_KICH_BONUS : 0;
+  candidates.slice(0, NGU_TINH_MAX_TARGETS).forEach(({ f }, k) => {
+    dealHit(
+      world,
+      {
+        id: world.nextHitId++,
+        attackerId: hit.attackerId,
+        targetId: f.id,
+        skillId: hit.skillId,
+        hitIndex: hit.hitIndex + 1 + k,
+        triggerTick: world.tick,
+        baseDamage: NGU_TINH_HIT_DAMAGE,
+        multiplier: 1,
+        bonus,
+        procs: [],
+      },
+      events,
+      'nguTinh',
+    );
+  });
+}
+
+/** Resolve all pending hits scheduled for the current tick (rolling evade at impact) and drop hits onto dead targets. */
 export function resolvePendingHits(world: World, events: SimEvent[]): void {
   const futureHits: PendingHit[] = [];
 
@@ -676,81 +828,9 @@ export function resolvePendingHits(world: World, events: SimEvent[]): void {
       futureHits.push(hit);
       continue;
     }
-
-    const target = findFighter(world, hit.targetId);
-    if (!target || target.state === 'dead' || target.hp <= 0) {
-      continue;
-    }
-
-    let crit = false;
-    if (hit.critChance > 0) {
-      const roll = nextRandom(world.rngState);
-      world.rngState = roll.nextState;
-      crit = roll.value < hit.critChance;
-    }
-
-    const evadeChance = target.evadeChance ?? world.config.evadeChance;
-    let evaded = false;
-    if (evadeChance > 0) {
-      const roll = nextRandom(world.rngState);
-      world.rngState = roll.nextState;
-      evaded = roll.value < evadeChance;
-    }
-
-    const dmg = evaded
-      ? 0
-      : Math.round(hit.baseDamage * hit.multiplier * (crit ? world.config.critMultiplier : 1));
-
-    target.hp = Math.max(0, target.hp - dmg);
-    if (!evaded && world.config.hitReactTicks > 0) {
-      target.hitReactTicks = world.config.hitReactTicks;
-    }
-
-    events.push({
-      type: 'hit',
-      tick: world.tick,
-      actor: hit.attackerId,
-      targetId: hit.targetId,
-      skillId: hit.skillId,
-      dmg,
-      crit: evaded ? false : crit,
-      evaded,
-      hitIndex: hit.hitIndex,
-      multiplier: hit.multiplier,
-    });
-
-    const attacker = findFighter(world, hit.attackerId);
-    if (attacker && !evaded) {
-      attacker.stats.damage += dmg;
-    }
-
-    if (target.hp <= 0) {
-      target.stats.deaths += 1;
-      if (attacker) attacker.stats.kills += 1;
-      target.state = 'dead';
-      target.cast = null;
-      target.queuedSkillId = null;
-      target.moveTarget = null;
-      target.rememberedMove = null;
-      target.chaseSkillId = null;
-      target.autoAttack = false;
-      events.push({
-        type: 'death',
-        tick: world.tick,
-        actor: target.id,
-        killerId: hit.attackerId,
-      });
-      clearKepBanksOnDeath(world, target.id, events);
-      for (const other of world.fighters) {
-        if (other.targetId === target.id) {
-          other.targetId = null;
-          other.autoAttack = false;
-          if (other.state === 'chase') {
-            other.chaseSkillId = null;
-            other.state = 'idle';
-          }
-        }
-      }
+    dealHit(world, hit, events);
+    if (hit.procs.includes('nguTinh')) {
+      resolveNguTinh(world, hit, events);
     }
   }
 

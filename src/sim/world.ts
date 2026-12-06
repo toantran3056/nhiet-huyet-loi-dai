@@ -1,5 +1,6 @@
 import {
   advanceCast,
+  autoDrinkPotion,
   handleMoveCommand,
   handlePotionCommand,
   handleSkillCommand,
@@ -163,6 +164,9 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
   for (const fighter of world.fighters) {
     tickFighterTimers(fighter);
   }
+  for (const fighter of world.fighters) {
+    autoDrinkPotion(world, fighter, events);
+  }
   tickKepBanks(world, events);
 
   for (const fighter of world.fighters) {
@@ -304,6 +308,7 @@ function cloneCast(cast: ActiveCast | null): ActiveCast | null {
     targetId: cast.targetId,
     tick: cast.tick,
     committed: cast.committed,
+    procs: [...cast.procs],
   };
 }
 
@@ -340,7 +345,7 @@ function cloneFighter(f: FighterState): FighterState {
     mp: f.mp,
     maxMp: f.maxMp,
     moveSpeed: f.moveSpeed,
-    critChance: f.critChance,
+    characterId: f.characterId,
     evadeChance: f.evadeChance,
     state: f.state,
     targetId: f.targetId,
@@ -356,6 +361,7 @@ function cloneFighter(f: FighterState): FighterState {
     mpPotions: f.mpPotions,
     hpPotionCd: f.hpPotionCd,
     mpPotionCd: f.mpPotionCd,
+    autoPotionCd: f.autoPotionCd,
     hitReactTicks: f.hitReactTicks,
     stats: { ...f.stats },
   };
@@ -372,7 +378,6 @@ function cloneObstacle(obs: ArenaObstacle): ArenaObstacle {
 function cloneConfig(cfg: SimConfig): SimConfig {
   return {
     tickRate: cfg.tickRate,
-    maxHp: cfg.maxHp,
     maxMp: cfg.maxMp,
     moveSpeed: cfg.moveSpeed,
     arenaHalfSize: cfg.arenaHalfSize,
@@ -383,8 +388,6 @@ function cloneConfig(cfg: SimConfig): SimConfig {
     potionCooldownTicks: cfg.potionCooldownTicks,
     hpPotionsPerRound: cfg.hpPotionsPerRound,
     mpPotionsPerRound: cfg.mpPotionsPerRound,
-    critChance: cfg.critChance,
-    critMultiplier: cfg.critMultiplier,
     evadeChance: cfg.evadeChance,
     hitReactTicks: cfg.hitReactTicks,
     kepWindowTicks: cfg.kepWindowTicks,
@@ -407,7 +410,8 @@ function clonePendingHit(h: PendingHit): PendingHit {
     triggerTick: h.triggerTick,
     baseDamage: h.baseDamage,
     multiplier: h.multiplier,
-    critChance: h.critChance,
+    bonus: h.bonus,
+    procs: [...h.procs],
   };
 }
 
@@ -543,7 +547,6 @@ export function hashWorld(world: World): number {
 
   const cfg = world.config;
   h = fnvMixF64(h, cfg.tickRate);
-  h = fnvMixF64(h, cfg.maxHp);
   h = fnvMixF64(h, cfg.maxMp);
   h = fnvMixF64(h, cfg.moveSpeed);
   h = fnvMixF64(h, cfg.arenaHalfSize);
@@ -559,8 +562,6 @@ export function hashWorld(world: World): number {
   h = fnvMixF64(h, cfg.potionCooldownTicks);
   h = fnvMixF64(h, cfg.hpPotionsPerRound);
   h = fnvMixF64(h, cfg.mpPotionsPerRound);
-  h = fnvMixF64(h, cfg.critChance);
-  h = fnvMixF64(h, cfg.critMultiplier);
   h = fnvMixF64(h, cfg.evadeChance);
   h = fnvMixF64(h, cfg.hitReactTicks);
   h = fnvMixF64(h, cfg.kepWindowTicks);
@@ -584,7 +585,7 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.mp);
     h = fnvMixF64(h, f.maxMp);
     h = fnvMixF64(h, f.moveSpeed);
-    h = fnvMixNullableF64(h, f.critChance);
+    h = fnvMixStr(h, f.characterId);
     h = fnvMixNullableF64(h, f.evadeChance);
     h = fnvMixStr(h, f.state);
     h = fnvMixNullableF64(h, f.targetId);
@@ -600,6 +601,7 @@ export function hashWorld(world: World): number {
       h = fnvMixF64(h, f.cast.targetId);
       h = fnvMixU32(h, f.cast.tick);
       h = fnvMixBool(h, f.cast.committed);
+      h = fnvMixStr(h, f.cast.procs.join(','));
     }
     if (f.kepBank === null) {
       h = fnvMixByte(h, 0);
@@ -623,6 +625,7 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.mpPotions);
     h = fnvMixF64(h, f.hpPotionCd);
     h = fnvMixF64(h, f.mpPotionCd);
+    h = fnvMixF64(h, f.autoPotionCd);
     h = fnvMixF64(h, f.hitReactTicks);
     h = fnvMixF64(h, f.stats.kills);
     h = fnvMixF64(h, f.stats.deaths);
@@ -640,7 +643,8 @@ export function hashWorld(world: World): number {
     h = fnvMixU32(h, hit.triggerTick);
     h = fnvMixF64(h, hit.baseDamage);
     h = fnvMixF64(h, hit.multiplier);
-    h = fnvMixF64(h, hit.critChance);
+    h = fnvMixF64(h, hit.bonus);
+    h = fnvMixStr(h, hit.procs.join(','));
   }
 
   return h >>> 0;

@@ -10,12 +10,14 @@ export {
   resolveConfig,
 } from './config';
 export { NORMAL_SKILL, PHONG_LOI_SKILL, SKILLS, getSkill } from './skills';
+export { CHARACTERS, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters } from './characters';
 export { createWorld, step, snapshot, snapshotWorld, restoreWorld, hashWorld } from './world';
 export type { CreateWorldOptions, WorldSnapshot } from './world';
 export { deterministicAtan2 } from './entity';
 export type {
   ActiveCast,
   ArenaObstacle,
+  CharacterDef,
   Command,
   FighterInit,
   FighterPhaseState,
@@ -24,6 +26,7 @@ export type {
   KepLostReason,
   MatchPhase,
   PendingHit,
+  ProcDef,
   SimConfig,
   SimEvent,
   SkillDef,

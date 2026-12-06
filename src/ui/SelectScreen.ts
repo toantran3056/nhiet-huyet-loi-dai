@@ -292,7 +292,15 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       kepSpan.textContent = t('select.kepGuideBody');
       kepGuide.append(kepBold, kepSpan);
 
-      skillBox.append(skillHead, skDesc, kepGuide);
+      const procGuide = document.createElement('div');
+      procGuide.className = styles.kepCallout ?? '';
+      const procBold = document.createElement('strong');
+      procBold.textContent = `${t('select.procGuideTitle')}: `;
+      const procSpan = document.createElement('span');
+      procSpan.textContent = t('select.procGuideBody');
+      procGuide.append(procBold, procSpan);
+
+      skillBox.append(skillHead, skDesc, kepGuide, procGuide);
 
       // Variant selector (Chàm / Đỏ)
       const variantGroup = document.createElement('div');

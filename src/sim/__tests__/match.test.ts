@@ -32,7 +32,7 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
   it('waits 120 ticks after roundEnd then resets HP, MP, potions, and 10m spawn positions', () => {
     const world = createWorld({
       seed: 1,
-      config: { countdownTicks: 0, critChance: 0, rounds: 3 },
+      config: { countdownTicks: 0, rounds: 3 },
       fighters: [
         { id: 0, x: 0, z: 0, hp: 500, mp: 100 },
         { id: 1, x: 2, z: 0, hp: 40 },
@@ -71,18 +71,18 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
     expect(f0.hp).toBe(1000);
     expect(f0.mp).toBe(300);
     expect(f0.hpPotions).toBe(Infinity);
-    expect(f0.mpPotions).toBe(30);
+    expect(f0.mpPotions).toBe(Infinity);
     expect(f1.hp).toBe(1000);
     expect(f1.mp).toBe(300);
     expect(f1.hpPotions).toBe(Infinity);
-    expect(f1.mpPotions).toBe(30);
+    expect(f1.mpPotions).toBe(Infinity);
     expect(Math.hypot(f1.x - f0.x, f1.z - f0.z)).toBe(10);
   });
 
   it('runs Bo3 match to matchEnd when one fighter wins 2 rounds and ignores further steps', () => {
     const world = createWorld({
       seed: 7,
-      config: { countdownTicks: 0, roundEndWaitTicks: 10, rounds: 3, critChance: 0 },
+      config: { countdownTicks: 0, roundEndWaitTicks: 10, rounds: 3, },
       fighters: [{ id: 0 }, { id: 1 }],
     });
 
@@ -120,7 +120,7 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
   it('replays the same round on simultaneous death (draw)', () => {
     const world = createWorld({
       seed: 1,
-      config: { countdownTicks: 0, roundEndWaitTicks: 5, rounds: 3, critChance: 0 },
+      config: { countdownTicks: 0, roundEndWaitTicks: 5, rounds: 3, },
       fighters: [
         { id: 0, x: 0, z: 0, hp: 50 },
         { id: 1, x: 2, z: 0, hp: 50 },
@@ -150,7 +150,7 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
   it('supports Bo5 majority (3 wins required)', () => {
     const world = createWorld({
       seed: 1,
-      config: { countdownTicks: 0, roundEndWaitTicks: 1, rounds: 5, critChance: 0 },
+      config: { countdownTicks: 0, roundEndWaitTicks: 1, rounds: 5, },
       fighters: [{ id: 0 }, { id: 1 }],
     });
 
@@ -200,75 +200,6 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
     expect(snapshot(wA)).toBe(snapshot(wB));
   });
 
-  it('produces different crit outcomes for different RNG seeds', () => {
-    const runWithSeed = (seed: number): boolean[] => {
-      const world = createWorld({
-        seed,
-        config: { countdownTicks: 0, critChance: 0.5, roundEndWaitTicks: 1, rounds: 5 },
-        fighters: [
-          { id: 0, x: 0, z: 0 },
-          { id: 1, x: 2, z: 0, hp: 5000, maxHp: 5000 },
-        ],
-      });
-      const crits: boolean[] = [];
-      for (let t = 0; t < 700; t += 1) {
-        const cmds: Command[] = [];
-        const f0 = world.fighters[0];
-        if ((f0.kepBank?.count ?? 0) < 1 && f0.cast !== null && f0.cast.tick === 24) {
-          cmds.push({ actor: 0, type: 'move', x: 0, z: 0 });
-        } else if (f0.cast === null && f0.queuedSkillId === null) {
-          cmds.push({ actor: 0, type: 'skill', skillId: 'phongLoi' });
-        }
-        if (world.fighters[1].hp <= 4800 && world.fighters[1].hpPotionCd === 0) {
-          cmds.push({ actor: 1, type: 'potion', kind: 'hp' });
-        }
-        const evs = step(world, cmds);
-        for (const e of evs) {
-          if (e.type === 'hit') crits.push(e.crit);
-        }
-      }
-      return crits;
-    };
-
-    const c1 = runWithSeed(101);
-    const c2 = runWithSeed(909);
-    expect(c1.length).toBeGreaterThan(20);
-    expect(c1).not.toEqual(c2);
-  });
-
-  it('supports crit multiplier (x1.75) and configurable evadeChance', () => {
-    const wCrit = createWorld({
-      seed: 1,
-      config: { countdownTicks: 0, critChance: 1, critMultiplier: 1.75 },
-      fighters: [
-        { id: 0, x: 0, z: 0 },
-        { id: 1, x: 2, z: 0 },
-      ],
-    });
-    const evCrit: SimEvent[] = [];
-    for (let t = 0; t < 70; t += 1) {
-      evCrit.push(...step(wCrit, t === 0 ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }] : []));
-    }
-    const critHits = evCrit.filter((e) => e.type === 'hit');
-    expect(critHits).toHaveLength(6);
-    expect(critHits.every((e) => e.type === 'hit' && e.crit)).toBe(true);
-    // 5 * (40 * 1.75 = 70) + (80 * 1.75 = 140) = 490
-    expect(wCrit.fighters[1].hp).toBe(1000 - 490);
-
-    const wEvade = createWorld({
-      seed: 1,
-      config: { countdownTicks: 0, critChance: 0, evadeChance: 1 },
-      fighters: [
-        { id: 0, x: 0, z: 0 },
-        { id: 1, x: 2, z: 0 },
-      ],
-    });
-    for (let t = 0; t < 30; t += 1) {
-      step(wEvade, t === 0 ? [{ actor: 0, type: 'skill', skillId: 'normal' }] : []);
-    }
-    expect(wEvade.fighters[1].hp).toBe(1000);
-  });
-
   it('forbidden imports check: src/sim/**/*.ts (except __tests__) has no three/DOM/Math.random/Date/performance', () => {
     const rawModules = import.meta.glob(['../**/*.ts', '!../__tests__/**'], {
       query: '?raw',
@@ -277,12 +208,14 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
     }) as Record<string, string>;
 
     const entries = Object.entries(rawModules);
-    expect(entries.length).toBe(8);
+    expect(entries.length).toBe(10);
     expect(entries.map(([k]) => k).sort()).toEqual([
+      '../characters.ts',
       '../combat.ts',
       '../config.ts',
       '../entity.ts',
       '../index.ts',
+      '../procs.ts',
       '../rng.ts',
       '../skills.ts',
       '../types.ts',

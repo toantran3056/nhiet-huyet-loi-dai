@@ -1,4 +1,5 @@
 import { createAiController, type AiController } from '../src/game/ai';
+import { DEFAULT_CHARACTER_ID } from '../src/sim/characters';
 import { NET_PERF, perfNow, perfStats } from './perf';
 import type { AiDifficulty } from '../src/game/flow';
 import { formatTeamBotDisplayName } from '../src/i18n';
@@ -272,6 +273,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       teamId: s.teamId,
       name: s.client ? s.client.name : formatTeamBotDisplayName(s.botDifficulty ?? defaultBotDiff, s.slotInTeam, s.teamId),
       isBot: s.client === null,
+      characterId: DEFAULT_CHARACTER_ID,
     }));
 
   const broadcastRoomInfo = (nowMs: number): void => {
@@ -375,11 +377,13 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         teamId: s.teamId,
         name: s.name,
         isBot: s.client === null,
+        characterId: DEFAULT_CHARACTER_ID,
       });
       fighterInits.push({
         id: s.id,
         teamId: s.teamId,
         name: s.name,
+        characterId: DEFAULT_CHARACTER_ID,
       });
     }
 

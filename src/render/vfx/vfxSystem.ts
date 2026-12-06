@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { SIM_TICK_RATE } from '../../sim/config';
 import type { CharacterModelHandle } from '../character/model';
 import { PALETTE } from '../palette';
+import { createSpearVfx } from './spears';
 import {
   AFTERIMAGE_DURATION,
   AFTERIMAGE_POOL_SIZE,
@@ -103,6 +104,9 @@ export interface VfxSystemHandle {
     dirZ: number,
     crit: boolean
   ): void;
+  triggerSpearHover(owner: number, x: number, z: number, facingRad: number, count: number, colorHex: number): void;
+  triggerSpearDive(owner: number, x: number, y: number, z: number, all: boolean): void;
+  getActiveSpears(): number;
   triggerHitFire(x: number, y: number, z: number, dirX: number, dirZ: number): void;
   triggerWhirlwind(x: number, z: number, trackObject?: THREE.Object3D): void;
   triggerLightning(x: number, z: number, includeScreenFlash?: boolean): void;
@@ -349,6 +353,8 @@ export function createVfxSystem(): VfxSystemHandle {
   // =========================================================================
   const afterimages = createAfterimagePool(VFX_AFTERIMAGE_POOL_SIZE);
   group.add(afterimages.group);
+  const spears = createSpearVfx();
+  group.add(spears.group);
 
   // =========================================================================
   // 2. Blade Trails & Dash Ribbons (per fighter, up to 10)
@@ -1776,7 +1782,17 @@ export function createVfxSystem(): VfxSystemHandle {
 
       spawnSnowDust(x, 0.01, z, 3, 0.55);
     },
+    triggerSpearHover(owner, x, z, facingRad, count, colorHex): void {
+      spears.hover(owner, x, z, facingRad, count, colorHex);
+    },
+    triggerSpearDive(owner, x, y, z, all): void {
+      spears.dive(owner, x, y, z, all);
+    },
+    getActiveSpears(): number {
+      return spears.activeCount();
+    },
     resetRound(): void {
+      spears.clear();
       afterimages.clear();
       for (let i = 0; i < bladeTrails.length; i += 1) {
         bladeTrails[i]!.clear();
@@ -1820,6 +1836,7 @@ export function createVfxSystem(): VfxSystemHandle {
       }
 
       afterimages.update(dt);
+      spears.update(dt);
       for (let i = 0; i < bladeTrails.length; i += 1) {
         bladeTrails[i]!.update(dt);
         dashRibbons[i]!.update(dt);
@@ -2182,6 +2199,7 @@ export function createVfxSystem(): VfxSystemHandle {
       return computeCounts();
     },
     dispose(): void {
+      spears.dispose();
       afterimages.dispose();
       for (let i = 0; i < bladeTrails.length; i += 1) {
         bladeTrails[i]!.dispose();

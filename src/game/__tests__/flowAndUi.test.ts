@@ -353,8 +353,8 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
       playerVariant: 'crimson' as const,
       opponentVariant: 'azure' as const,
       stats: [
-        { totalDamage: 3200, kepCount: 9, maxRelease: 1120, whiffCount: 1, hpPotionsUsed: 0, critCount: 4 },
-        { totalDamage: 400, kepCount: 0, maxRelease: 0, whiffCount: 0, hpPotionsUsed: 3, critCount: 0 },
+        { totalDamage: 3200, kepCount: 9, maxRelease: 1120, whiffCount: 1, hpPotionsUsed: 0 },
+        { totalDamage: 400, kepCount: 0, maxRelease: 0, whiffCount: 0, hpPotionsUsed: 3 },
       ] as const,
     };
     expect(flow.dispatch({ type: 'MATCH_END', result: summary })).toBe(true);
@@ -439,19 +439,19 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
   it('tracks accurate two-sided match statistics from SimEvents', () => {
     const tracker = createMatchStatsTracker();
     const events: SimEvent[] = [
-      { type: 'hit', tick: 30, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 40, crit: false, evaded: false, hitIndex: 0, multiplier: 1 },
-      { type: 'hit', tick: 36, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 70, crit: true, evaded: false, hitIndex: 1, multiplier: 1 },
+      { type: 'hit', tick: 30, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 40, evaded: false, hitIndex: 0, multiplier: 1 },
+      { type: 'hit', tick: 36, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 70, evaded: false, hitIndex: 1, multiplier: 1 },
       { type: 'kep', tick: 80, actor: 0, targetId: 1, count: 1 },
       { type: 'whiff', tick: 120, actor: 0, skillId: 'phongLoi' },
       { type: 'kepRelease', tick: 180, actor: 0, targetId: 1, count: 2, multiplier: 3 },
-      { type: 'hit', tick: 180, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 120, crit: false, evaded: false, hitIndex: 0, multiplier: 3 },
-      { type: 'hit', tick: 186, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 120, crit: false, evaded: false, hitIndex: 1, multiplier: 3 },
-      { type: 'hit', tick: 192, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 120, crit: false, evaded: false, hitIndex: 2, multiplier: 3 },
-      { type: 'hit', tick: 198, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 120, crit: false, evaded: false, hitIndex: 3, multiplier: 3 },
-      { type: 'hit', tick: 204, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 120, crit: false, evaded: false, hitIndex: 4, multiplier: 3 },
-      { type: 'hit', tick: 216, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 240, crit: false, evaded: false, hitIndex: 5, multiplier: 3 },
+      { type: 'hit', tick: 180, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 120, evaded: false, hitIndex: 0, multiplier: 3 },
+      { type: 'hit', tick: 186, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 120, evaded: false, hitIndex: 1, multiplier: 3 },
+      { type: 'hit', tick: 192, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 120, evaded: false, hitIndex: 2, multiplier: 3 },
+      { type: 'hit', tick: 198, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 120, evaded: false, hitIndex: 3, multiplier: 3 },
+      { type: 'hit', tick: 204, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 120, evaded: false, hitIndex: 4, multiplier: 3 },
+      { type: 'hit', tick: 216, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 240, evaded: false, hitIndex: 5, multiplier: 3 },
       { type: 'potion', tick: 190, actor: 1, kind: 'hp', amount: 200 },
-      { type: 'hit', tick: 200, actor: 1, targetId: 0, skillId: 'normal', dmg: 50, crit: false, evaded: false, hitIndex: 0, multiplier: 1 },
+      { type: 'hit', tick: 200, actor: 1, targetId: 0, skillId: 'normal', dmg: 50, evaded: false, hitIndex: 0, multiplier: 1 },
     ];
     tracker.record(events);
     const [s0, s1] = tracker.getFighterStats();
@@ -461,7 +461,6 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
       maxRelease: 840,
       whiffCount: 1,
       hpPotionsUsed: 0,
-      critCount: 1,
     });
     expect(s1).toEqual({
       totalDamage: 50,
@@ -469,7 +468,6 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
       maxRelease: 0,
       whiffCount: 0,
       hpPotionsUsed: 1,
-      critCount: 0,
     });
   });
 
@@ -750,8 +748,8 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
         opponentKind: 'ai',
         aiDifficulty: 'hard',
         stats: [
-          { totalDamage: 2240, kepCount: 6, maxRelease: 1120, whiffCount: 0, hpPotionsUsed: 0, critCount: 2 },
-          { totalDamage: 900, kepCount: 3, maxRelease: 560, whiffCount: 0, hpPotionsUsed: 2, critCount: 1 },
+          { totalDamage: 2240, kepCount: 6, maxRelease: 1120, whiffCount: 0, hpPotionsUsed: 0 },
+          { totalDamage: 900, kepCount: 3, maxRelease: 560, whiffCount: 0, hpPotionsUsed: 2 },
         ],
       },
       uiAudio,
@@ -866,8 +864,8 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
         mode: 'team',
         teamSize: 5,
         stats: [
-          { totalDamage: 9000, kepCount: 15, maxRelease: 1400, whiffCount: 1, hpPotionsUsed: 4, critCount: 6 },
-          { totalDamage: 6200, kepCount: 9, maxRelease: 1120, whiffCount: 2, hpPotionsUsed: 5, critCount: 3 },
+          { totalDamage: 9000, kepCount: 15, maxRelease: 1400, whiffCount: 1, hpPotionsUsed: 4 },
+          { totalDamage: 6200, kepCount: 9, maxRelease: 1120, whiffCount: 2, hpPotionsUsed: 5 },
         ],
       },
       uiAudio,

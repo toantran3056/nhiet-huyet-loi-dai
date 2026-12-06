@@ -6,7 +6,7 @@ import type { Command } from '../types';
 const mk = (hp1 = 1000) =>
   createWorld({
     seed: 5,
-    config: { countdownTicks: 0, critChance: 0 },
+    config: { countdownTicks: 0, },
     fighters: [
       { id: 0, teamId: 0, x: -1, z: 0 },
       { id: 1, teamId: 1, x: 1, z: 0, hp: hp1 },

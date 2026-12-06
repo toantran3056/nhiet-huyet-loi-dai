@@ -62,7 +62,6 @@ export const ARENA_OBSTACLES: readonly ArenaObstacle[] = [
 /** Default simulation configuration values. */
 export const DEFAULT_CONFIG: SimConfig = {
   tickRate: SIM_TICK_RATE,
-  maxHp: 1000,
   maxMp: 300,
   moveSpeed: 7,
   arenaHalfSize: 19.5,
@@ -72,9 +71,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   mpPotionRestore: 100,
   potionCooldownTicks: 10,
   hpPotionsPerRound: Infinity,
-  mpPotionsPerRound: 30,
-  critChance: 0.1,
-  critMultiplier: 1.75,
+  mpPotionsPerRound: Infinity,
   evadeChance: 0,
   hitReactTicks: 12,
   kepWindowTicks: 12,
@@ -96,7 +93,6 @@ export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
   }
   return {
     tickRate: partial.tickRate ?? DEFAULT_CONFIG.tickRate,
-    maxHp: partial.maxHp ?? DEFAULT_CONFIG.maxHp,
     maxMp: partial.maxMp ?? DEFAULT_CONFIG.maxMp,
     moveSpeed: partial.moveSpeed ?? DEFAULT_CONFIG.moveSpeed,
     arenaHalfSize: partial.arenaHalfSize ?? DEFAULT_CONFIG.arenaHalfSize,
@@ -107,8 +103,6 @@ export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
     potionCooldownTicks: partial.potionCooldownTicks ?? DEFAULT_CONFIG.potionCooldownTicks,
     hpPotionsPerRound: partial.hpPotionsPerRound ?? DEFAULT_CONFIG.hpPotionsPerRound,
     mpPotionsPerRound: partial.mpPotionsPerRound ?? DEFAULT_CONFIG.mpPotionsPerRound,
-    critChance: partial.critChance ?? DEFAULT_CONFIG.critChance,
-    critMultiplier: partial.critMultiplier ?? DEFAULT_CONFIG.critMultiplier,
     evadeChance: partial.evadeChance ?? DEFAULT_CONFIG.evadeChance,
     hitReactTicks: partial.hitReactTicks ?? DEFAULT_CONFIG.hitReactTicks,
     kepWindowTicks: partial.kepWindowTicks ?? DEFAULT_CONFIG.kepWindowTicks,

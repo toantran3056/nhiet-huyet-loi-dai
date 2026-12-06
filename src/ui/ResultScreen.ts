@@ -106,7 +106,6 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
         [t('result.maxRelease'), s0.maxRelease, s1.maxRelease],
         [t('result.whiffCount'), s0.whiffCount, s1.whiffCount],
         [t('result.potionsUsed'), s0.hpPotionsUsed, s1.hpPotionsUsed],
-        [t('result.critCount'), s0.critCount, s1.critCount],
       ];
 
       for (const [label, v0, v1] of rows) {

@@ -669,7 +669,12 @@ export function createMatchPresenter(
             const targetFighter = world.fighters.find((f) => f.id === ev.targetId);
             const tx = targetVis ? targetVis.renderX : targetFighter?.x ?? 0;
             const tz = targetVis ? targetVis.renderZ : targetFighter?.z ?? 0;
-            vfx.triggerHit(tx, 1.16, tz, dirX, dirZ, ev.crit || isReleaseLastHit);
+            vfx.triggerHit(tx, 1.16, tz, dirX, dirZ, isReleaseLastHit);
+            if (ev.proc === 'nguTinh') {
+              vfx.triggerSpearDive(ev.actor, tx, 1.3, tz, false);
+            } else if (ev.hitIndex === 5 && ev.skillId === 'phongLoi') {
+              vfx.triggerSpearDive(ev.actor, tx, 1.3, tz, true);
+            }
             if (ev.skillId === 'phongLoi') {
               vfx.triggerHitFire(tx, 1.16, tz, dirX, dirZ);
               if (ev.tick - lastFireSfxTick >= 6) {
@@ -691,7 +696,7 @@ export function createMatchPresenter(
             if (isReleaseLastHit) {
               vfx.triggerReleaseLastHitFlash(tx, tz);
             }
-            audio.playSfx(ev.crit ? 'hit_crit' : 'hit');
+            audio.playSfx(ev.proc || (ev.hitIndex === 5 && ev.multiplier > 1) ? 'hit_crit' : 'hit');
             if (
               targetVis &&
               targetFighter &&
@@ -704,8 +709,24 @@ export function createMatchPresenter(
             }
             break;
           }
+          case 'proc': {
+            // Spears for Nhất Điểm Ngũ Thành / Ngũ Tinh Thương: rise from the caster's back and hover until the final hit.
+            if (ev.procId === 'nguTinh' || ev.procId === 'nhatDiem') {
+              const casterVis = findVisual(ev.actor);
+              const casterFighter = world.fighters.find((f) => f.id === ev.actor);
+              vfx.triggerSpearHover(
+                ev.actor,
+                casterVis ? casterVis.renderX : casterFighter?.x ?? 0,
+                casterVis ? casterVis.renderZ : casterFighter?.z ?? 0,
+                casterVis ? casterVis.renderFacing : casterFighter?.facing ?? 0,
+                4,
+                ev.procId === 'nguTinh' ? 0x7dd3fc : 0xf0abfc
+              );
+            }
+            break;
+          }
           case 'potion': {
-            if (ev.kind === 'hp') {
+            if (ev.kind === 'hp' && !ev.auto) {
               const actorVis = findVisual(ev.actor);
               const actorFighter = world.fighters.find((f) => f.id === ev.actor);
               const ax = actorVis ? actorVis.renderX : actorFighter?.x ?? 0;

@@ -30,7 +30,8 @@ describe('Phase 7 AI Opponent (Visibility, Determinism, Mechanics, and Balance)'
       triggerTick: 9999,
       baseDamage: 40,
       multiplier: 1,
-      critChance: 0,
+      bonus: 0,
+      procs: [],
     });
     wB.fighters[0].kepBank = { targetId: 1, count: 3, lastKepTick: 0 };
     wB.fighters[0].queuedSkillId = 'phongLoi';
@@ -182,7 +183,7 @@ describe('Phase 7 AI Opponent (Visibility, Determinism, Mechanics, and Balance)'
           targetId: 1,
           skillId: 'phongLoi',
           dmg: 120,
-          crit: false,
+          
           evaded: false,
           hitIndex: 0,
           multiplier: 3,
