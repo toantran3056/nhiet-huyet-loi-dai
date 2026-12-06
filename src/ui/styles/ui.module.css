@@ -162,6 +162,13 @@
   cursor: default;
 }
 
+.btnPrimary:disabled {
+  opacity: 0.45;
+  filter: grayscale(0.7);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
 .audioPill {
   position: fixed;
   top: 0.9rem;

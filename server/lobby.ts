@@ -178,6 +178,14 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     stage: room.stage,
   });
 
+  /** A connected human who has not yet clicked Trở lại on the end-of-match scoreboard. */
+  const onSummary = (room: LobbyRoom, s: LobbySlot): boolean =>
+    room.stage === 'playing' &&
+    s.kind === 'human' &&
+    s.player !== null &&
+    s.player.conn !== null &&
+    !s.player.backFromSummary;
+
   const viewFor = (room: LobbyRoom, p: Player): LobbyRoomView => {
     const slots: LobbySlotView[] = room.slots.map((s, i) => ({
       slot: i,
@@ -191,6 +199,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
             : '',
       ready: s.kind === 'human' && s.ready,
       connected: s.kind !== 'human' || (s.player?.conn ?? null) !== null,
+      onSummary: onSummary(room, s),
       isHost: s.kind === 'human' && s.player !== null && s.player.pid === room.hostPid,
       diff: s.kind === 'bot' ? s.diff : null,
     }));
@@ -204,6 +213,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       mySlot: room.slots.findIndex((s) => s.player === p),
       isHost: room.hostPid === p.pid,
       canStart: room.hostPid === p.pid && canStart(room),
+      waitingBack: room.slots.filter((s) => onSummary(room, s)).length,
       slots,
     };
   };
@@ -316,6 +326,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     room.game = game;
     room.stage = 'playing';
     room.endedAtMs = null;
+    // Everyone must press Sẵn sàng again after the match, as before a first match.
+    for (const s of room.slots) s.ready = false;
     game.startNow(clock.now());
     broadcastRoom(room);
   };
@@ -324,7 +336,6 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     disposeGame(room);
     room.stage = 'waiting';
     room.endedAtMs = null;
-    for (const s of room.slots) s.ready = false;
     for (const h of humansOf(room)) h.backFromSummary = false;
     broadcastRoom(room);
   };
@@ -491,7 +502,10 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
 
   const onReady = (p: Player, msg: unknown[]): void => {
     const room = mustRoom(p);
-    if (!room || room.stage !== 'waiting') return;
+    if (!room) return;
+    // Players already back from the scoreboard may ready up while others still view it.
+    const inRoomView = room.stage === 'waiting' || (room.stage === 'playing' && p.backFromSummary);
+    if (!inRoomView) return;
     const slot = room.slots.find((s) => s.player === p);
     if (!slot) return;
     slot.ready = Boolean(Number(msg[1]));
@@ -557,7 +571,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     p.backFromSummary = true;
     const everyone = humansOf(room).every((h) => h.backFromSummary || h.conn === null);
     if (everyone) returnToWaiting(room);
-    else rawSend(p, [MSG_S_ROOM, viewFor(room, p)]);
+    else broadcastRoom(room);
   };
 
   const onLeave = (p: Player): void => {

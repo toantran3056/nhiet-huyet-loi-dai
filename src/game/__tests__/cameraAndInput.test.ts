@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { createWorld } from '../../sim';
+import { WARMUP_ZONES } from '../../sim/config';
 import { attachGlobalContextMenuGuard } from '../../ui';
 import {
   ARENA_CAMERA_COLLIDERS,
@@ -163,6 +164,14 @@ describe('Camera 08a Upgrades & Global Context Menu Guard', () => {
     const wallHit = raycastCameraColliders(16.0, 1.2, 0, 1, 0, 0, 12, ARENA_CAMERA_COLLIDERS);
     expect(wallHit).not.toBeNull();
     expect(wallHit!).toBeLessThan(5);
+
+    // Warm-up zones are open ground: no camera collider inside, so no prop can pin the camera.
+    for (const z of WARMUP_ZONES) {
+      for (const [x, zz] of [[(z.minX + z.maxX) / 2, 0], [z.minX, z.minZ], [z.maxX, z.maxZ]] as const) {
+        const hit = raycastCameraColliders(x, 1.2, zz, 0, 0, 1, 0.01, ARENA_CAMERA_COLLIDERS);
+        expect(hit).toBeNull();
+      }
+    }
 
     const prevWin = (globalThis as { window?: unknown }).window;
     const winStub = new StubDomElement();

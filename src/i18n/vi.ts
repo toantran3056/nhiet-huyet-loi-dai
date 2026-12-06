@@ -232,6 +232,8 @@ export const vi: Record<string, string> = {
   'online.ready': 'Sẵn sàng',
   'online.notReady': 'Hủy sẵn sàng',
   'online.start': 'Bắt đầu',
+  'online.onSummaryBadge': 'Đang xem tổng kết',
+  'online.waitingBack': 'Chờ {n} người trở lại',
   'online.startHintHost': 'Bắt đầu khi mọi người đã sẵn sàng và mỗi đội có ít nhất 1 người',
   'online.startHintGuest': 'Chờ chủ phòng bắt đầu',
   'online.host': 'Chủ phòng',

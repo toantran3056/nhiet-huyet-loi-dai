@@ -37,7 +37,7 @@ export type CameraCollider = CameraBoxCollider | CameraCylinderCollider;
 /**
  * Simplified geometric colliders matching the large structures in "Quảng Trường Tuyết Thành":
  * perimeter walls, 4 corner towers, north main hall, south Tam Quan gate & lions,
- * 6 east/west market stalls, center-north snow pine tree, and bronze braziers.
+ * center-north snow pine tree, and bronze braziers.
  */
 export const ARENA_CAMERA_COLLIDERS: readonly CameraCollider[] = [
   // Perimeter walls (walls.ts: wallCenter = 20.9)
@@ -61,13 +61,6 @@ export const ARENA_CAMERA_COLLIDERS: readonly CameraCollider[] = [
   { kind: 'cylinder', x: -1.85, z: 21.1, r: 0.42, minY: 0, maxY: 5.3 },
   { kind: 'cylinder', x: 1.85, z: 21.1, r: 0.42, minY: 0, maxY: 5.3 },
   { kind: 'cylinder', x: 5.1, z: 21.1, r: 0.42, minY: 0, maxY: 5.3 },
-  // 6 East & West Market Stalls (x = ±18.0, z = -7.5, 0, 7.5)
-  { kind: 'box', minX: -19.35, maxX: -16.65, minY: 0, maxY: 2.95, minZ: -9.65, maxZ: -5.35 },
-  { kind: 'box', minX: -19.35, maxX: -16.65, minY: 0, maxY: 2.95, minZ: -2.15, maxZ: 2.15 },
-  { kind: 'box', minX: -19.35, maxX: -16.65, minY: 0, maxY: 2.95, minZ: 5.35, maxZ: 9.65 },
-  { kind: 'box', minX: 16.65, maxX: 19.35, minY: 0, maxY: 2.95, minZ: -9.65, maxZ: -5.35 },
-  { kind: 'box', minX: 16.65, maxX: 19.35, minY: 0, maxY: 2.95, minZ: -2.15, maxZ: 2.15 },
-  { kind: 'box', minX: 16.65, maxX: 19.35, minY: 0, maxY: 2.95, minZ: 5.35, maxZ: 9.65 },
   // Center-north snow pine tree (planter, trunk, canopy)
   {
     kind: 'cylinder',
@@ -420,7 +413,7 @@ export function createOrbitCamera(
       colliders
     );
     if (hit === null) return dist;
-    return clamp(hit - 0.35, 0.75, dist);
+    return clamp(hit - 0.35, Math.min(2.2, dist), dist);
   };
 
   const applyCameraTransform = (): void => {

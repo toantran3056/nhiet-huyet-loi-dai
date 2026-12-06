@@ -98,6 +98,8 @@ export interface LobbySlotView {
   readonly name: string;
   readonly ready: boolean;
   readonly connected: boolean;
+  /** Still on the end-of-match scoreboard (has not returned to the room yet). */
+  readonly onSummary?: boolean;
   readonly isHost: boolean;
   readonly diff: LobbyBotDifficulty | null;
 }
@@ -113,6 +115,8 @@ export interface LobbyRoomView {
   readonly isHost: boolean;
   readonly canStart: boolean;
   readonly slots: readonly LobbySlotView[];
+  /** Connected humans still on the scoreboard (bots excluded). */
+  readonly waitingBack?: number;
 }
 
 /** Strip control chars / angle brackets, collapse whitespace, trim, cap length. */

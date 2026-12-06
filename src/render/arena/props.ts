@@ -827,7 +827,7 @@ transformed.x += waveX;`
   );
 
   // =========================================================================
-  // 4. INSTANCED SWAYING LANTERNS (30 lanterns)
+  // 4. INSTANCED SWAYING LANTERNS (18 lanterns)
   // =========================================================================
   const lanternPositions: Array<{ x: number; y: number; z: number; scale: number }> = [
     { x: pineX - 2.35, y: 2.58, z: pineZ + 0.85, scale: 0.92 },
@@ -848,18 +848,6 @@ transformed.x += waveX;`
     { x: 1.8, y: 4.65, z: -22.5, scale: 1.0 },
     { x: 4.2, y: 4.65, z: -22.5, scale: 1.0 },
     { x: 6.8, y: 4.65, z: -22.5, scale: 1.0 },
-    { x: -16.85, y: 2.15, z: -8.9, scale: 0.76 },
-    { x: -16.85, y: 2.15, z: -6.1, scale: 0.76 },
-    { x: -16.85, y: 2.15, z: -1.4, scale: 0.76 },
-    { x: -16.85, y: 2.15, z: 1.4, scale: 0.76 },
-    { x: -16.85, y: 2.15, z: 6.1, scale: 0.76 },
-    { x: -16.85, y: 2.15, z: 8.9, scale: 0.76 },
-    { x: 16.85, y: 2.15, z: -8.9, scale: 0.76 },
-    { x: 16.85, y: 2.15, z: -6.1, scale: 0.76 },
-    { x: 16.85, y: 2.15, z: -1.4, scale: 0.76 },
-    { x: 16.85, y: 2.15, z: 1.4, scale: 0.76 },
-    { x: 16.85, y: 2.15, z: 6.1, scale: 0.76 },
-    { x: 16.85, y: 2.15, z: 8.9, scale: 0.76 },
   ];
 
   const lanternBodyGeo = new THREE.SphereGeometry(0.24, 14, 12);

@@ -426,7 +426,10 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       if (s.slot === room.mySlot) badges.appendChild(badge(t('online.you')));
       if (s.isHost) badges.appendChild(badge(t('online.host')));
       if (!s.connected) badges.appendChild(badge(t('online.offlineBadge'), styles.onlineBadgeOff));
-      else if (s.ready) badges.appendChild(badge(t('online.readyBadge'), styles.onlineBadgeReady));
+      else if (s.onSummary) {
+        row.style.opacity = '0.55';
+        badges.appendChild(badge(t('online.onSummaryBadge'), styles.onlineBadgeOff));
+      } else if (s.ready) badges.appendChild(badge(t('online.readyBadge'), styles.onlineBadgeReady));
       else badges.appendChild(badge(t('online.waitingBadge')));
       top.appendChild(badges);
       row.appendChild(top);
@@ -526,7 +529,15 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       startBtn.disabled = !room.canStart;
       parts.push(startBtn);
     }
-    const hint = el('span', styles.onlineHint, t(room.isHost ? 'online.startHintHost' : 'online.startHintGuest'));
+    const waiting = room.waitingBack ?? 0;
+    const hint = el(
+      'span',
+      styles.onlineHint,
+      waiting > 0
+        ? t('online.waitingBack', { n: waiting })
+        : t(room.isHost ? 'online.startHintHost' : 'online.startHintGuest'),
+      'online-start-hint'
+    );
     footer.replaceChildren(...parts, hint);
   };
 

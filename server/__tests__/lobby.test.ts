@@ -421,6 +421,41 @@ describe('lobby rooms', () => {
     expect(a.room!.stage).toBe('waiting');
   });
 
+  it('shows truthful room state after a match: summary status, not-ready on return, Start gated', () => {
+    const { hello, advance } = setup();
+    const a = hello('An');
+    const b = hello('Binh');
+    const id = create(a, 'R', '', 1, 1);
+    b.send(MSG_C_ROOM_JOIN, id, '');
+    advance(300);
+    b.send(MSG_C_SLOT, 1);
+    a.send(MSG_C_ADD_BOT, 0, 'easy');
+    a.send(MSG_C_READY, 1);
+    b.send(MSG_C_READY, 1);
+    a.send(MSG_C_START);
+    a.send(MSG_C_LOADED);
+    b.send(MSG_C_LOADED);
+    advance(300);
+    a.send(MSG_C_BACK);
+    // A is back: not ready, sees B still on the scoreboard, Start disabled with a count (bots excluded).
+    expect(a.room!.slots[0]).toMatchObject({ ready: false, onSummary: false });
+    expect(a.room!.slots[1]).toMatchObject({ kind: 'human', ready: false, onSummary: true });
+    expect(a.room!.waitingBack).toBe(1);
+    expect(a.room!.canStart).toBe(false);
+    // A can ready up now; this survives B returning (returning never resets others' flag).
+    a.send(MSG_C_READY, 1);
+    expect(a.room!.slots[0]!.ready).toBe(true);
+    a.send(MSG_C_START);
+    expect(a.room!.stage).toBe('waiting');
+    b.send(MSG_C_BACK);
+    expect(a.room!.waitingBack).toBe(0);
+    expect(a.room!.slots[0]).toMatchObject({ ready: true, onSummary: false });
+    expect(b.room!.slots[1]).toMatchObject({ ready: false, onSummary: false });
+    expect(a.room!.canStart).toBe(false);
+    b.send(MSG_C_READY, 1);
+    expect(a.room!.canStart).toBe(true);
+  });
+
   it('rate limits lobby messages and ignores oversized ones', () => {
     const { hello } = setup();
     const a = hello('An');
