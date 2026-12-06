@@ -31,14 +31,14 @@ describe('9k characters: registry & timings', () => {
     expect([getCharacter('kiemKhach').maxHp, getCharacter('cungThu').maxHp, getCharacter('ninja').maxHp, getCharacter('quyenSu').maxHp]).toEqual([900, 850, 800, 1100]);
     expect(mk(1, 'ninja').fighters[0].maxHp).toBe(800);
   });
-  it('Kiếm khách F1: 60/60/80 at 0.50/0.65/0.85s; kẹp window 15; cannot cast foreign skills', () => {
+  it('Kiếm khách F1: 60/60/80 at 0.50/0.65/0.85s; kẹp window 22 (shared); cannot cast foreign skills', () => {
     const w = mk(1, 'kiemKhach');
     const h = hits(run(w, 120, skill('kiemPhap')));
     expect(h.map((e) => e.dmg)).toEqual([60, 60, 80]);
     expect([h[1]!.tick - h[0]!.tick, h[2]!.tick - h[0]!.tick]).toEqual([9, 21]);
     const kp = mk(1, 'kiemKhach', 'thietThuong', 1.2);
-    // first hit tick 30, window 15 -> kẹp counts from cast tick 15 (tick 14 is a whiff)
-    run(kp, 15, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'kiemPhap' }] : t === 12 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));
+    // first hit tick 30, window 22 -> kẹp counts from cast tick 8 (tick 7 is a whiff)
+    run(kp, 15, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'kiemPhap' }] : t === 7 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));
     expect(kp.fighters[0].kepBank).toBeNull();
     const kq = mk(1, 'kiemKhach', 'thietThuong', 1.2);
     run(kq, 20, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'kiemPhap' }] : t === 17 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));
@@ -498,7 +498,7 @@ describe('9p: multi-proc, Bạo Độc bonus, ninja normal/dash, combo event', (
       expect(w.fighters[0].cast).toBeNull();
     }
     expect(counts).toEqual([1, 2, 3]);
-    // measured F2 length: the cast occupies exactly 1.3s of sim time
+    // measured F2 length (10x: 55 ticks, 20% faster than 66)
     const m = mk(1, 'quyenSu', 'thietThuong', 1.2);
     m.fighters[1].hp = 100000;
     m.fighters[1].maxHp = 100000;
@@ -507,8 +507,8 @@ describe('9p: multi-proc, Bạo Độc bonus, ninja normal/dash, combo event', (
       step(m, t === 0 ? [{ actor: 0, type: 'skill', skillId: 'quyenLien' }] : []);
       if (m.fighters[0].cast !== null) castTicks += 1;
     }
-    expect(castTicks).toBeGreaterThanOrEqual(65);
-    expect(castTicks).toBeLessThanOrEqual(66);
+    expect(castTicks).toBeGreaterThanOrEqual(54);
+    expect(castTicks).toBeLessThanOrEqual(55);
     const d = hits(run(w, 160, skill('chuong'))).reduce((a, e) => a + e.dmg, 0);
     expect(d).toBe(250 + 300);
     expect(w.fighters[0].combo).toBe(0);

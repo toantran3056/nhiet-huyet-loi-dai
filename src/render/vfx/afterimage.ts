@@ -139,7 +139,9 @@ export function createAfterimagePool(
     sourceBody: THREE.SkinnedMesh
   ): void => {
     if (!bodyTemplateGeo) {
-      bodyTemplateGeo = sourceBody.geometry;
+      // Ghost silhouettes only need the coarsest body LOD (translucent fresnel shell).
+      const lodSet = sourceBody.userData.lodSet as { geometries: THREE.BufferGeometry[] } | null | undefined;
+      bodyTemplateGeo = lodSet ? lodSet.geometries[lodSet.geometries.length - 1]! : sourceBody.geometry;
       templateBoneCount = sourceBody.skeleton.bones.length;
     }
     if (slot.bodyMesh && slot.skeleton) {

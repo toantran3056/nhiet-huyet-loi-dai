@@ -1,8 +1,8 @@
 import { assetUrl } from '../../assetUrl';
 import type { CharacterAnimName } from './anims';
 
-/** How the arms hold the weapon: spear = two-hand IK, oneHand = right-hand IK + guard off-hand, none = fists. */
-export type GripMode = 'twoHand' | 'oneHand' | 'none';
+/** How the arms hold the weapon(s): spear = two-hand IK, oneHand = right-hand weapon, oneHandL = left-hand bow, dualHand = weapon per hand, none = fists. */
+export type GripMode = 'twoHand' | 'oneHand' | 'oneHandL' | 'dualHand' | 'none';
 
 export interface HeldWeaponConfig {
   /** GLB baked with origin = grip centre, blade/shaft along +Y, edges facing +/-X. */
@@ -45,14 +45,14 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
       DEATH_CLIP,
     ],
   },
-  // Bow not ready yet: fights bare-handed.
   cungThu: {
     id: 'cungThu',
     // Hair-top (excluding the tall feather ornament) is ~0.1m below the other bodies after the 1.8m normalisation incl. ornaments.
     bodyScale: 1.06,
     bodyUrl: assetUrl('/models/cung-thu.glb'),
     spear: false,
-    weapons: [],
+    // Left-hand bow: cungThu-normal & cungThu-lienTien extend hand_L forward to aim and draw with hand_R.
+    weapons: [{ url: assetUrl('/models/bow-cung-thu.glb'), hand: 'L', gripRadius: 0.02, scale: [1, 1, 1] }],
     anims: [
       ['idle', clip('cungThu', 'idle')],
       ['run', clip('cungThu', 'run')],
@@ -61,12 +61,14 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
       DEATH_CLIP,
     ],
   },
-  // Two short swords (one per hand) will be added later: weapons: [{hand:'R'}, {hand:'L'}].
   ninja: {
     id: 'ninja',
     bodyUrl: assetUrl('/models/ninja.glb'),
     spear: false,
-    weapons: [],
+    weapons: [
+      { url: assetUrl('/models/sword-ninja.glb'), hand: 'R', gripRadius: 0.018, scale: [1, 1, 1] },
+      { url: assetUrl('/models/sword-ninja.glb'), hand: 'L', gripRadius: 0.018, scale: [1, 1, 1] },
+    ],
     anims: [
       ['idle', clip('ninja', 'idle')],
       ['run', clip('ninja', 'run')],
@@ -103,5 +105,10 @@ export function getCharacterModelConfig(characterId: string | undefined): Charac
 
 export function getGripMode(cfg: CharacterModelConfig): GripMode {
   if (cfg.spear) return 'twoHand';
-  return cfg.weapons.some((w) => w.hand === 'R') ? 'oneHand' : 'none';
+  const hasR = cfg.weapons.some((w) => w.hand === 'R');
+  const hasL = cfg.weapons.some((w) => w.hand === 'L');
+  if (hasR && hasL) return 'dualHand';
+  if (hasR) return 'oneHand';
+  if (hasL) return 'oneHandL';
+  return 'none';
 }

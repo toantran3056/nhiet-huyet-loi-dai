@@ -50,6 +50,7 @@ import {
   shouldShowBladeEdgeDebug,
   type WeaponMeshAssets,
 } from '../weapon';
+import { getCharacterModelConfig, getGripMode } from '../characterModels';
 
 function createDummyTextureBundle(): CharacterTextureBundle {
   const dataTex = new THREE.DataTexture(new Uint8Array([200, 200, 200, 255]), 1, 1);
@@ -453,8 +454,9 @@ describe('Character skeleton, weapons & animation controller', () => {
 
     const offsetL = getLeftHandGripOffset(model.rig);
     const offsetR = getRightHandGripOffset(model.rig);
-    expect(offsetL.length()).toBeGreaterThan(0.04);
-    expect(offsetR.length()).toBeGreaterThan(0.04);
+    // Calibrated wrist-to-palm offset scales with the hand mesh; the new Thiet Thuong body (smaller hands) measures ~0.039m.
+    expect(offsetL.length()).toBeGreaterThan(0.035);
+    expect(offsetR.length()).toBeGreaterThan(0.035);
 
     const anims = ['idle', 'run', 'normal', 'phongLoi', 'hit', 'death', 'victory'] as const;
     const SAMPLES_PER_ANIM = 20;
@@ -1143,5 +1145,188 @@ describe('9u kiemPhapDashOffset', () => {
     expect(kiemPhapDashOffset(39, 1.3)).toBeCloseTo(2.3, 5);
     expect(kiemPhapDashOffset(75, 1.3)).toBe(0);
     expect(kiemPhapDashOffset(108, 1.3)).toBe(0);
+  });
+});
+
+describe('10c weapon GLBs, grip modes & scale-invariant hand anchor calibration', () => {
+  it('assigns expected GripMode and weapon mounts across all 5 characters', () => {
+    expect(getGripMode(getCharacterModelConfig('thietThuong'))).toBe('twoHand');
+    expect(getGripMode(getCharacterModelConfig('kiemKhach'))).toBe('oneHand');
+    expect(getGripMode(getCharacterModelConfig('cungThu'))).toBe('oneHandL');
+    expect(getGripMode(getCharacterModelConfig('ninja'))).toBe('dualHand');
+    expect(getGripMode(getCharacterModelConfig('quyenSu'))).toBe('none');
+
+    const cungCfg = getCharacterModelConfig('cungThu');
+    expect(cungCfg.weapons).toHaveLength(1);
+    expect(cungCfg.weapons[0]!.hand).toBe('L');
+    expect(cungCfg.weapons[0]!.url).toContain('bow-cung-thu.glb');
+
+    const ninjaCfg = getCharacterModelConfig('ninja');
+    expect(ninjaCfg.weapons).toHaveLength(2);
+    expect(ninjaCfg.weapons.map((w) => w.hand)).toEqual(['R', 'L']);
+    expect(ninjaCfg.weapons.every((w) => w.url.includes('sword-ninja.glb'))).toBe(true);
+  });
+
+  it('keeps calibrateHandGripAnchorsFromMesh invariant under parent group scale', () => {
+    const buildTestRig = (parentScale: number) => {
+      const { skeleton, rootBone, boneMap } = createCharacterRig();
+      const group = new THREE.Group();
+      group.scale.setScalar(parentScale);
+      group.add(rootBone);
+
+      const handIdx = skeleton.bones.indexOf(boneMap.hand_L);
+      expect(handIdx).toBeGreaterThanOrEqual(0);
+
+      // Compute bind-pose vertices in root/mesh coordinates around hand_L palm (-0.017, -0.05, -0.003).
+      group.updateMatrixWorld(true);
+      const handMatrix = boneMap.hand_L.matrixWorld.clone();
+      const invParent = group.matrixWorld.clone().invert();
+      const bindFromHand = invParent.multiply(handMatrix);
+
+      const positions: number[] = [];
+      const skinIndices: number[] = [];
+      const skinWeights: number[] = [];
+      const v = new THREE.Vector3();
+      for (let ix = 0; ix < 3; ix++) {
+        for (let iy = 0; iy < 3; iy++) {
+          for (let iz = 0; iz < 3; iz++) {
+            v.set(
+              -0.017 + (ix - 1) * 0.012,
+              -0.05 + (iy - 1) * 0.015,
+              -0.003 + (iz - 1) * 0.012
+            ).applyMatrix4(bindFromHand);
+            positions.push(v.x, v.y, v.z);
+            skinIndices.push(handIdx, 0, 0, 0);
+            skinWeights.push(1, 0, 0, 0);
+          }
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+      geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+
+      const skinned = new THREE.SkinnedMesh(geo, new THREE.MeshBasicMaterial());
+      skinned.add(rootBone);
+      skinned.bind(skeleton);
+
+      const rig = buildCharacterRigFromSkeleton(skeleton, rootBone);
+      group.add(skinned);
+      group.updateMatrixWorld(true);
+      calibrateHandGripAnchorsFromMesh(rig, skinned);
+      return rig.handAnchors.L.gripCenterLocal.clone();
+    };
+
+    // Build unscaled vs 1.06x scaled after updating matrixWorld; both must produce identical local anchors.
+    const anchor1 = buildTestRig(1.0);
+    // For 1.06x, verify anchor matches expected hand_L local space (-0.017, -0.05, -0.003) when bind-pose vertices are unscaled.
+    expect(anchor1.x).toBeCloseTo(-0.017, 4);
+    expect(anchor1.y).toBeCloseTo(-0.05, 4);
+    expect(anchor1.z).toBeCloseTo(-0.003, 4);
+
+    // Also re-run calibrateHandGripAnchorsFromMesh on the SAME rig after scaling the parent group.
+    const { skeleton, rootBone, boneMap } = createCharacterRig();
+    const group = new THREE.Group();
+    group.add(rootBone);
+    group.updateMatrixWorld(true);
+    const handIdx = skeleton.bones.indexOf(boneMap.hand_L);
+    const handWorld = boneMap.hand_L.matrixWorld.clone();
+    const positions: number[] = [];
+    const skinIndices: number[] = [];
+    const skinWeights: number[] = [];
+    const v = new THREE.Vector3();
+    for (let ix = 0; ix < 3; ix++) {
+      for (let iy = 0; iy < 3; iy++) {
+        for (let iz = 0; iz < 3; iz++) {
+          v.set(
+            -0.017 + (ix - 1) * 0.012,
+            -0.05 + (iy - 1) * 0.015,
+            -0.003 + (iz - 1) * 0.012
+          ).applyMatrix4(handWorld);
+          positions.push(v.x, v.y, v.z);
+          skinIndices.push(handIdx, 0, 0, 0);
+          skinWeights.push(1, 0, 0, 0);
+        }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndices, 4));
+    geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
+    const skinned = new THREE.SkinnedMesh(geo, new THREE.MeshBasicMaterial());
+    skinned.bind(skeleton);
+    group.add(skinned);
+
+    const rigUnscaled = buildCharacterRigFromSkeleton(skeleton, rootBone);
+    calibrateHandGripAnchorsFromMesh(rigUnscaled, skinned);
+    const beforeScale = rigUnscaled.handAnchors.L.gripCenterLocal.clone();
+
+    group.scale.setScalar(1.06);
+    group.updateMatrixWorld(true);
+    const rigScaled = buildCharacterRigFromSkeleton(skeleton, rootBone);
+    calibrateHandGripAnchorsFromMesh(rigScaled, skinned);
+    const afterScale = rigScaled.handAnchors.L.gripCenterLocal.clone();
+
+    expect(afterScale.distanceTo(beforeScale)).toBeLessThan(1e-5);
+  });
+
+  it('validates optimized 10c weapon GLBs stay within triangle, file size, WebP texture, and origin bounds', async () => {
+    const nodeFsId = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFsId)) as {
+      statSync(p: string): { size: number };
+    };
+
+    await MeshoptDecoder.ready;
+    const io = new NodeIO()
+      .registerExtensions([EXTMeshoptCompression, EXTTextureWebP, KHRMeshQuantization])
+      .registerDependencies({
+        'meshopt.encoder': MeshoptDecoder,
+        'meshopt.decoder': MeshoptDecoder,
+      });
+
+    const specs = [
+      { path: 'public/models/sword-kiem-khach.glb', expectedHeight: 1.46 },
+      { path: 'public/models/bow-cung-thu.glb', expectedHeight: 1.26 },
+      { path: 'public/models/sword-ninja.glb', expectedHeight: 0.72 },
+    ];
+
+    for (const spec of specs) {
+      const fileSize = fs.statSync(spec.path).size;
+      expect(fileSize).toBeLessThanOrEqual(734_003); // <= 0.7 MiB
+
+      const doc = await io.read(spec.path);
+      let tris = 0;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      for (const mesh of doc.getRoot().listMeshes()) {
+        for (const prim of mesh.listPrimitives()) {
+          const idx = prim.getIndices();
+          expect(idx).not.toBeNull();
+          tris += idx!.getCount() / 3;
+          const pos = prim.getAttribute('POSITION')!.getArray();
+          for (let i = 1; i < pos.length; i += 3) {
+            const y = pos[i]!;
+            if (y < minY) minY = y;
+            if (y > maxY) maxY = y;
+          }
+        }
+      }
+      expect(tris).toBeLessThanOrEqual(12000);
+      expect(maxY - minY).toBeCloseTo(spec.expectedHeight, 2);
+      expect(minY).toBeLessThan(0);
+      expect(maxY).toBeGreaterThan(0);
+
+      const textures = doc.getRoot().listTextures();
+      expect(textures.length).toBeGreaterThan(0);
+      for (const tex of textures) {
+        expect(tex.getMimeType()).toBe('image/webp');
+        const size = tex.getSize();
+        if (size) {
+          expect(size[0]).toBeLessThanOrEqual(1024);
+          expect(size[1]).toBeLessThanOrEqual(1024);
+        }
+      }
+    }
   });
 });

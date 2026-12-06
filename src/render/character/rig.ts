@@ -272,8 +272,15 @@ export function calibrateHandGripAnchorsFromMesh(
     const boneIndex = skelBones.indexOf(bone);
     if (boneIndex < 0) return null;
 
-    rig.rootBone.updateMatrixWorld(true);
-    invHandWorld.copy(bone.matrixWorld).invert();
+    const boneInverses = skinnedMesh.skeleton.boneInverses;
+    const boneInv = boneInverses?.[boneIndex];
+    if (boneInv && Math.abs(boneInv.determinant()) > 1e-8) {
+      // Use bind-pose inverse directly so mesh-local vertex coordinates stay independent of parent group scale.
+      invHandWorld.copy(boneInv).multiply(skinnedMesh.bindMatrix);
+    } else {
+      rig.rootBone.updateMatrixWorld(true);
+      invHandWorld.copy(bone.matrixWorld).invert();
+    }
 
     let minX = Infinity;
     let maxX = -Infinity;
@@ -413,6 +420,8 @@ const _twoGripLeftWorld = new THREE.Vector3();
 const _twoShaftWorld = new THREE.Vector3();
 const _twoHandRWorldQ = new THREE.Quaternion();
 const _twoLocalGripVec = new THREE.Vector3();
+const _twoActualGripL = new THREE.Vector3();
+const _twoGripShift = new THREE.Vector3();
 
 const _mGripR = new THREE.Vector3();
 const _mGripL = new THREE.Vector3();
@@ -704,29 +713,119 @@ export function solveTwoHandWeaponIK(
     .applyQuaternion(desiredWeaponQuatWorld)
     .add(desiredWeaponPosWorld);
 
-  // 1. Solve right arm 2-bone IK so right fist grip center lands on GRIP_RIGHT
-  solveArmTwoBoneIK(
-    rig,
-    modelRoot,
-    'R',
-    _twoGripRightWorld,
-    _twoShaftWorld,
-    poleRightChest,
-    baseShoulderRQuat,
-    true
-  );
-
-  // 2. Pin `weapon` under `hand_R` so GRIP_RIGHT sits at `hand_R`'s solved grip center
-  //    while preserving `desiredWeaponQuatWorld`
   const handR = rig.boneMap.hand_R;
+  const handL = rig.boneMap.hand_L;
   const weapon = rig.boneMap.weapon;
-  handR.getWorldQuaternion(_twoHandRWorldQ);
+
+  const solveRightAndPin = () => {
+    solveArmTwoBoneIK(
+      rig,
+      modelRoot,
+      'R',
+      _twoGripRightWorld,
+      _twoShaftWorld,
+      poleRightChest,
+      baseShoulderRQuat,
+      true
+    );
+    handR.getWorldQuaternion(_twoHandRWorldQ);
+    weapon.quaternion.copy(_twoHandRWorldQ).invert().multiply(desiredWeaponQuatWorld);
+    _twoLocalGripVec.set(0, gripRightY, 0).applyQuaternion(weapon.quaternion);
+    weapon.position.copy(rig.handAnchors.R.gripCenterLocal).sub(_twoLocalGripVec);
+    handR.updateMatrixWorld(true);
+  };
+
+  solveRightAndPin();
+
+  // 3. Solve left arm 2-bone IK to GRIP_LEFT on the pinned weapon shaft (skipped for one-handed weapons)
+  if (!solveLeft) {
+    modelRoot.updateMatrixWorld(true);
+    return;
+  }
+  const solveLeftGrip = () => {
+    _twoGripLeftWorld.set(0, gripLeftY, 0).applyMatrix4(weapon.matrixWorld);
+    solveArmTwoBoneIK(
+      rig,
+      modelRoot,
+      'L',
+      _twoGripLeftWorld,
+      _twoShaftWorld,
+      poleLeftChest,
+      baseShoulderLQuat,
+      true
+    );
+  };
+
+  solveLeftGrip();
+
+  // If left arm hit its physical reach limit (e.g. shorter-armed body during wide sweeps), pull the
+  // rigid weapon translation toward hand_L within right arm slack so both hands remain locked on the shaft.
+  for (let pass = 0; pass < 2; pass++) {
+    _twoActualGripL.copy(rig.handAnchors.L.gripCenterLocal).applyMatrix4(handL.matrixWorld);
+    _twoGripShift.subVectors(_twoActualGripL, _twoGripLeftWorld);
+    const errL = _twoGripShift.length();
+    if (errL <= 0.002) break;
+    _twoGripRightWorld.addScaledVector(_twoGripShift, 1.05);
+    solveRightAndPin();
+    solveLeftGrip();
+  }
+
+  modelRoot.updateMatrixWorld(true);
+}
+
+function wrapMocapHandWrist(
+  rig: CharacterRig,
+  side: 'L' | 'R',
+  shaftAxisWorld: THREE.Vector3,
+  outHandWorldQuat: THREE.Quaternion
+): THREE.Bone {
+  const chest = rig.boneMap.chest;
+  const forearm = side === 'L' ? rig.boneMap.forearm_L : rig.boneMap.forearm_R;
+  const hand = side === 'L' ? rig.boneMap.hand_L : rig.boneMap.hand_R;
+
+  chest.getWorldQuaternion(_ikChestQuat);
+  forearm.getWorldPosition(_ikWrapForearmPos);
+  hand.getWorldPosition(_ikWrapHandPos);
+  _ikWrapForearmDir.subVectors(_ikWrapHandPos, _ikWrapForearmPos);
+  if (_ikWrapForearmDir.lengthSq() < 1e-6) {
+    _ikWrapForearmDir.set(0, -1, 0);
+  }
+  _ikWrapForearmDir.normalize();
+
+  computePalmWrapHandQuaternion(side, shaftAxisWorld, _ikWrapForearmDir, _ikChestQuat, _ikTargetHandQuat);
+  forearm.getWorldQuaternion(_ikWrapParentQ);
+  hand.quaternion.copy(_ikWrapParentQ).invert().multiply(_ikTargetHandQuat);
+  hand.updateMatrixWorld(true);
+  hand.getWorldQuaternion(outHandWorldQuat);
+  return hand;
+}
+
+/**
+ * Keeps mocap `shoulder_R -> upperArm_R -> forearm_R` untouched, orients `hand_R` around the wrist
+ * so its grip tunnel wraps `desiredWeaponQuatWorld` shaft axis cleanly, pins `weapon` at `GRIP_RIGHT`
+ * inside `hand_R`'s fist, and solves 2-bone IK on the left arm (`hand_L`) to grip `GRIP_LEFT`.
+ */
+export function attachWeaponToMocapRightHandAndSolveLeftIK(
+  rig: CharacterRig,
+  modelRoot: THREE.Object3D,
+  desiredWeaponQuatWorld: THREE.Quaternion,
+  gripRightY: number = GRIP_RIGHT_LOCAL_Y,
+  gripLeftY: number = GRIP_LEFT_LOCAL_Y,
+  poleLeftChest: THREE.Vector3 = new THREE.Vector3(0.55, -0.60, -0.58),
+  baseShoulderLQuat?: THREE.Quaternion,
+  solveLeft: boolean = true
+): void {
+  modelRoot.updateWorldMatrix(true, true);
+
+  _twoShaftWorld.set(0, 1, 0).applyQuaternion(desiredWeaponQuatWorld).normalize();
+  const handR = wrapMocapHandWrist(rig, 'R', _twoShaftWorld, _twoHandRWorldQ);
+  const weapon = rig.boneMap.weapon;
+
   weapon.quaternion.copy(_twoHandRWorldQ).invert().multiply(desiredWeaponQuatWorld);
   _twoLocalGripVec.set(0, gripRightY, 0).applyQuaternion(weapon.quaternion);
   weapon.position.copy(rig.handAnchors.R.gripCenterLocal).sub(_twoLocalGripVec);
   handR.updateMatrixWorld(true);
 
-  // 3. Solve left arm 2-bone IK to GRIP_LEFT on the pinned weapon shaft (skipped for one-handed weapons)
   if (!solveLeft) {
     modelRoot.updateMatrixWorld(true);
     return;
@@ -747,66 +846,24 @@ export function solveTwoHandWeaponIK(
 }
 
 /**
- * Keeps mocap `shoulder_R -> upperArm_R -> forearm_R` untouched, orients `hand_R` around the wrist
- * so its grip tunnel wraps `desiredWeaponQuatWorld` shaft axis cleanly, pins `weapon` at `GRIP_RIGHT`
- * inside `hand_R`'s fist, and solves 2-bone IK on the left arm (`hand_L`) to grip `GRIP_LEFT`.
+ * Keeps mocap `shoulder_L -> upperArm_L -> forearm_L` untouched, wraps `hand_L` around the left
+ * weapon axis, and orients `held-weapon-L-mount` (anchored at `handAnchors.L.gripCenterLocal`)
+ * to match `desiredWeaponQuatWorld`.
  */
-export function attachWeaponToMocapRightHandAndSolveLeftIK(
+export function attachLeftWeaponToMocapLeftHand(
   rig: CharacterRig,
   modelRoot: THREE.Object3D,
   desiredWeaponQuatWorld: THREE.Quaternion,
-  gripRightY: number = GRIP_RIGHT_LOCAL_Y,
-  gripLeftY: number = GRIP_LEFT_LOCAL_Y,
-  poleLeftChest: THREE.Vector3 = new THREE.Vector3(0.55, -0.60, -0.58),
-  baseShoulderLQuat?: THREE.Quaternion,
-  solveLeft: boolean = true
+  modelFresh: boolean = false
 ): void {
-  modelRoot.updateWorldMatrix(true, true);
-
-  const chest = rig.boneMap.chest;
-  const forearmR = rig.boneMap.forearm_R;
-  const handR = rig.boneMap.hand_R;
-  const weapon = rig.boneMap.weapon;
-
-  chest.getWorldQuaternion(_ikChestQuat);
-  forearmR.getWorldPosition(_ikWrapForearmPos);
-  handR.getWorldPosition(_ikWrapHandPos);
-  _ikWrapForearmDir.subVectors(_ikWrapHandPos, _ikWrapForearmPos);
-  if (_ikWrapForearmDir.lengthSq() < 1e-6) {
-    _ikWrapForearmDir.set(0, -1, 0);
-  }
-  _ikWrapForearmDir.normalize();
-
+  if (!modelFresh) modelRoot.updateWorldMatrix(true, true);
   _twoShaftWorld.set(0, 1, 0).applyQuaternion(desiredWeaponQuatWorld).normalize();
-  computePalmWrapHandQuaternion('R', _twoShaftWorld, _ikWrapForearmDir, _ikChestQuat, _ikTargetHandQuat);
-
-  forearmR.getWorldQuaternion(_ikWrapParentQ);
-  handR.quaternion.copy(_ikWrapParentQ).invert().multiply(_ikTargetHandQuat);
-  handR.updateMatrixWorld(true);
-
-  handR.getWorldQuaternion(_twoHandRWorldQ);
-  weapon.quaternion.copy(_twoHandRWorldQ).invert().multiply(desiredWeaponQuatWorld);
-  _twoLocalGripVec.set(0, gripRightY, 0).applyQuaternion(weapon.quaternion);
-  weapon.position.copy(rig.handAnchors.R.gripCenterLocal).sub(_twoLocalGripVec);
-  handR.updateMatrixWorld(true);
-
-  if (!solveLeft) {
-    modelRoot.updateMatrixWorld(true);
-    return;
+  const handL = wrapMocapHandWrist(rig, 'L', _twoShaftWorld, _twoHandRWorldQ);
+  const mountL = handL.getObjectByName('held-weapon-L-mount');
+  if (mountL) {
+    mountL.quaternion.copy(_twoHandRWorldQ).invert().multiply(desiredWeaponQuatWorld);
+    handL.updateMatrixWorld(true);
   }
-  _twoGripLeftWorld.set(0, gripLeftY, 0).applyMatrix4(weapon.matrixWorld);
-  solveArmTwoBoneIK(
-    rig,
-    modelRoot,
-    'L',
-    _twoGripLeftWorld,
-    _twoShaftWorld,
-    poleLeftChest,
-    baseShoulderLQuat,
-    true
-  );
-
-  modelRoot.updateMatrixWorld(true);
 }
 
 /**

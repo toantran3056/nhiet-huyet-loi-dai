@@ -480,7 +480,7 @@ export function createPerimeterWalls(textures: ArenaTextureSet): WallsHandle {
     });
     const plinthInst = new THREE.InstancedMesh(plinthGeo, plinthMat, plinthMatrices.length);
     plinthInst.name = 'walls-column-plinths';
-    plinthInst.castShadow = true;
+    plinthInst.castShadow = false; // 09z perf: tiny wall decoration, shadow already comes from the wall it sits on
     plinthInst.receiveShadow = true;
     plinthMatrices.forEach((m, i) => plinthInst.setMatrixAt(i, m));
     plinthInst.instanceMatrix.needsUpdate = true;
@@ -499,7 +499,7 @@ export function createPerimeterWalls(textures: ArenaTextureSet): WallsHandle {
     });
     const eaveInst = new THREE.InstancedMesh(eaveGeo, eaveMat, eaveMatrices.length);
     eaveInst.name = 'walls-eave-medallions';
-    eaveInst.castShadow = true;
+    eaveInst.castShadow = false; // 09z perf: decoration, shadowed by the wall behind it
     eaveInst.receiveShadow = true;
     eaveMatrices.forEach((m, i) => eaveInst.setMatrixAt(i, m));
     eaveInst.instanceMatrix.needsUpdate = true;

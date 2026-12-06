@@ -10,5 +10,7 @@ docs/models-src/kiemkhach.glb
 docs/models-src/ninja.glb
 docs/models-src/quyensu.glb
 docs/models-src/vkkiem.glb
+# Raw AI meshes (60-70MB): any new docs/models-src/*.glb stays local; the 3 small tracked sources are unaffected
+docs/models-src/*.glb
 docs/models-src/opt/
 docs/anims/newchar/

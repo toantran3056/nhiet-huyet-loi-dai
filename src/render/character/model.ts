@@ -1,6 +1,7 @@
 import { applyTeamColor } from './teamColors';
 import { assetUrl } from '../../assetUrl';
 import * as THREE from 'three';
+import { getMeshLods, PROP_LOD_RATIOS, type MeshLodSet } from './lod';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinnedScene } from 'three/examples/jsm/utils/SkeletonUtils.js';
@@ -79,6 +80,10 @@ export interface CharacterModelHandle {
     Record<PhongLoiSourceClipName, ParsedRetargetedClipBundle>
   >;
   readonly stats: CharacterModelStats;
+  /** Switches the body mesh's triangle level (0 = full). Optional so test doubles need not implement it. */
+  setBodyLod?(level: number): void;
+  /** Number of available body LOD levels (1 when simplification is unavailable). */
+  readonly bodyLodLevels?: number;
   dispose(): void;
 }
 
@@ -518,6 +523,28 @@ export async function createCharacterModel(
     disposeWeapons = () => held.dispose();
   }
 
+  // Index-only LOD levels (shared per source geometry); the presenter switches them by camera distance.
+  const bodyLods = await getMeshLods(skinnedBody.geometry).catch(() => null);
+  skinnedBody.userData.lodSet = bodyLods;
+  let bodyLodLevel = 0;
+  // Heavy weapon meshes (heads, held blades) follow the same distance levels; back-fan heads are tiny so they sit one level lower.
+  const propLods: { mesh: THREE.Mesh; set: MeshLodSet; original: THREE.BufferGeometry; bias: number }[] = [];
+  if (bodyLods) {
+    const found: THREE.Mesh[] = [];
+    group.traverse((obj) => {
+      const m = obj as THREE.Mesh;
+      if (m.isMesh && m !== skinnedBody && m.geometry.index && m.geometry.index.count >= 7500 && m.layers.mask === 1) found.push(m);
+    });
+    for (const m of found) {
+      const set = await getMeshLods(m.geometry, PROP_LOD_RATIOS).catch(() => null);
+      if (set) {
+        const bias = m.name === 'back-weapon-heads' ? 1 : 0;
+        propLods.push({ mesh: m, set, original: m.geometry, bias });
+        m.geometry = set.geometries[Math.min(set.geometries.length - 1, bias)]!;
+      }
+    }
+  }
+
   const bodyTris = countGeoTris(skinnedBody.geometry);
   const solidTriangles = bodyTris + weapon.solidTriangles + backWeapons.solidTriangles;
   const outlineTriangles = weapon.outlineTriangles + backWeapons.outlineTriangles;
@@ -552,7 +579,17 @@ export async function createCharacterModel(
     defaultOverrideClips,
     defaultPhongLoiSourceClips,
     stats,
+    bodyLodLevels: bodyLods ? bodyLods.geometries.length : 1,
+    setBodyLod(level: number): void {
+      if (!bodyLods) return;
+      const l = Math.max(0, Math.min(bodyLods.geometries.length - 1, level | 0));
+      if (l === bodyLodLevel) return;
+      bodyLodLevel = l;
+      skinnedBody.geometry = bodyLods.geometries[l]!;
+      for (const p of propLods) p.mesh.geometry = p.set.geometries[Math.min(p.set.geometries.length - 1, l + p.bias)]!;
+    },
     dispose(): void {
+      for (const p of propLods) p.mesh.geometry = p.original;
       bodyMat.dispose();
       disposeWeapons();
       textures.dispose();

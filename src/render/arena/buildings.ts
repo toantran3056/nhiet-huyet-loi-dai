@@ -902,7 +902,7 @@ export function createArenaBuildings(textures: ArenaTextureSet): BuildingsHandle
     });
     const plinthInst = new THREE.InstancedMesh(plinthGeo, plinthMat, plinthMatrices.length);
     plinthInst.name = 'buildings-column-plinths';
-    plinthInst.castShadow = true;
+    plinthInst.castShadow = false; // 09z perf: tiny wall decoration, shadow already comes from the wall it sits on
     plinthInst.receiveShadow = true;
     plinthMatrices.forEach((m, i) => plinthInst.setMatrixAt(i, m));
     plinthInst.instanceMatrix.needsUpdate = true;
@@ -919,7 +919,7 @@ export function createArenaBuildings(textures: ArenaTextureSet): BuildingsHandle
     });
     const dougongInst = new THREE.InstancedMesh(dougongGeo, dougongMat, dougongMatrices.length);
     dougongInst.name = 'buildings-dougong-brackets';
-    dougongInst.castShadow = true;
+    dougongInst.castShadow = false; // 09z perf: decoration, shadowed by the wall behind it
     dougongInst.receiveShadow = true;
     dougongMatrices.forEach((m, i) => dougongInst.setMatrixAt(i, m));
     dougongInst.instanceMatrix.needsUpdate = true;
@@ -936,7 +936,7 @@ export function createArenaBuildings(textures: ArenaTextureSet): BuildingsHandle
     });
     const eaveInst = new THREE.InstancedMesh(eaveGeo, eaveMat, eaveMatrices.length);
     eaveInst.name = 'buildings-eave-medallions';
-    eaveInst.castShadow = true;
+    eaveInst.castShadow = false; // 09z perf: decoration, shadowed by the wall behind it
     eaveInst.receiveShadow = true;
     eaveMatrices.forEach((m, i) => eaveInst.setMatrixAt(i, m));
     eaveInst.instanceMatrix.needsUpdate = true;
@@ -954,7 +954,7 @@ export function createArenaBuildings(textures: ArenaTextureSet): BuildingsHandle
     });
     const trimInst = new THREE.InstancedMesh(trimGeo, trimMat, stepTrimMatrices.length);
     trimInst.name = 'buildings-step-nosing-trim';
-    trimInst.castShadow = true;
+    trimInst.castShadow = false; // 09z perf: decoration, shadowed by the wall behind it
     trimInst.receiveShadow = true;
     stepTrimMatrices.forEach((m, i) => trimInst.setMatrixAt(i, m));
     trimInst.instanceMatrix.needsUpdate = true;

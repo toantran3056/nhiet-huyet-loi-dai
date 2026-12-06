@@ -50,6 +50,7 @@ export {
   solveArmTwoBoneIK,
   solveTwoHandWeaponIK,
   attachWeaponToMocapRightHandAndSolveLeftIK,
+  attachLeftWeaponToMocapLeftHand,
   measureHandGripMetrics,
   createCharacterRig,
   buildCharacterRigFromSkeleton,

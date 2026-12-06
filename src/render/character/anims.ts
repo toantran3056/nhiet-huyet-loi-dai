@@ -5,6 +5,7 @@ import type { CharacterModelHandle } from './model';
 import {
   GRIP_LEFT_LOCAL_Y,
   GRIP_RIGHT_LOCAL_Y,
+  attachLeftWeaponToMocapLeftHand,
   attachWeaponToMocapRightHandAndSolveLeftIK,
   measureHandGripMetrics,
   solveArmTwoBoneIK,
@@ -73,10 +74,10 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   nhatKichC: 42,
   nhatKichD: 42,
   baoDoc: 60,
-  quyenLienA: 66,
-  quyenLienB: 66,
+  quyenLienA: 55,
+  quyenLienB: 55,
   luotNinja: 6,
-  chuong: 120,
+  chuong: 100,
 };
 
 /**
@@ -3334,6 +3335,7 @@ class SecondarySpringRig {
 }
 
 const _ikDesiredGripR = new THREE.Vector3();
+const _ikDesiredGripL = new THREE.Vector3();
 const _ikDesiredWeaponPos = new THREE.Vector3();
 const _ikDesiredWeaponQuat = new THREE.Quaternion();
 const _ikHandRQuat = new THREE.Quaternion();
@@ -3370,6 +3372,10 @@ const SWORD_CARRY_IDLE = new THREE.Vector3(-0.15, 0.5, 0.853).normalize();
 // 09t: run holds the sword forward/up and slightly outward like idle (never trailing behind); the forearm mocap adds the arm swing.
 const SWORD_CARRY_RUN = new THREE.Vector3(-0.3, 0.42, 0.86).normalize();
 const SWORD_CARRY_RUN_WEIGHT = 0.72;
+const NINJA_CARRY_IDLE_R = new THREE.Vector3(-0.22, 0.36, 0.90).normalize();
+const NINJA_CARRY_IDLE_L = new THREE.Vector3(0.22, 0.36, 0.90).normalize();
+/** Aligns bow local +Y along hand_L grip tunnel (+Z_hand) and bow front (+Z_bow) forward (-Y_hand). */
+const BOW_MOUNT_QUAT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 const CARRY_BLEND_TICKS = 8;
 /** Blade keep-out above the floor (m): tip/pommel centre lines stay this high so the blade width never reaches y=0. */
 const BLADE_FLOOR_MARGIN = 0.17;
@@ -3745,7 +3751,7 @@ export function createCharacterAnimController(
       const ud = getClipUserData(clip);
       if (clipKeepsArms(name, clip)) {
         armsKept.add(name);
-        edgeHints.set(name, model.gripMode === 'oneHand' || name === 'normal' ? buildNormalEdgeHintTable(model, clip) : []);
+        edgeHints.set(name, model.gripMode === 'oneHand' || model.gripMode === 'dualHand' || name === 'normal' ? buildNormalEdgeHintTable(model, clip) : []);
       }
       if (ud.keepArms) ownClips.add(name);
       else ownClips.delete(name);
@@ -3860,11 +3866,17 @@ export function createCharacterAnimController(
   let carryAtExit = 1;
   let bladeLenCache = -1;
   let pommelLenCache = 0;
-  const isCarryAnim = (a: CharacterAnimName): boolean => a === 'idle' || a === 'run';
+  const isCarryAnim = (a: CharacterAnimName): boolean =>
+    a === 'idle' || (model.gripMode !== 'dualHand' && a === 'run');
   const resolveCarryWeight = (): number => {
     if (isCarryAnim(currentAnim)) {
       carryAtExit = carryW;
       return carryW;
+    }
+    if (model.gripMode === 'dualHand' && currentAnim === 'run') {
+      carryW = 0;
+      carryAtExit = 0;
+      return 0;
     }
     const t = Math.min(1, Math.max(0, currentTick / CARRY_BLEND_TICKS));
     carryW = carryAtExit * (1 - t * t * (3 - 2 * t));
@@ -3968,18 +3980,24 @@ export function createCharacterAnimController(
       _ikShaftDir.normalize();
 
       model.group.matrixWorld.decompose(_ikScrP, _ikModelQuat, _ikScrS);
-      const ownOneHand = model.gripMode === 'oneHand' && ownClips.has(currentAnim);
-      if (ownOneHand) {
-        // One-hand sword in its own mocap: attacks keep the mocap forearm line; idle / run blend (8 ticks) into an
-        // explicit carry direction in character space (guard stance / trailing blade) instead of the hanging forearm.
+      const ownRightSword = (model.gripMode === 'oneHand' || model.gripMode === 'dualHand') && ownClips.has(currentAnim);
+      if (ownRightSword) {
+        // Held sword(s) in character's own mocap: attacks keep the mocap forearm line; idle (and Kiếm Khách run) blend
+        // into explicit carry directions in character space instead of hanging straight down.
         _ikTipWorld.setFromMatrixPosition(rig.boneMap.forearm_R.matrixWorld);
         _ikShaftDir.subVectors(_ikDesiredGripR, _ikTipWorld).normalize();
         _ikOutwardFallback.set(0, 0, 1).applyQuaternion(_ikModelQuat);
         _ikShaftDir.addScaledVector(_ikOutwardFallback, 0.08).normalize();
         const w = resolveCarryWeight();
-        if (w > 0) {
-          _ikCarryDir.copy(currentAnim === 'run' ? SWORD_CARRY_RUN : SWORD_CARRY_IDLE).applyQuaternion(_ikModelQuat);
-          const wc = currentAnim === 'run' ? w * SWORD_CARRY_RUN_WEIGHT : w;
+        if (w > 0 && (model.gripMode === 'oneHand' || currentAnim === 'idle')) {
+          const carryRef =
+            model.gripMode === 'dualHand'
+              ? NINJA_CARRY_IDLE_R
+              : currentAnim === 'run'
+                ? SWORD_CARRY_RUN
+                : SWORD_CARRY_IDLE;
+          _ikCarryDir.copy(carryRef).applyQuaternion(_ikModelQuat);
+          const wc = model.gripMode === 'oneHand' && currentAnim === 'run' ? w * SWORD_CARRY_RUN_WEIGHT : w;
           _ikShaftDir.multiplyScalar(1 - wc).addScaledVector(_ikCarryDir, wc).normalize();
         }
         _ikEdgeDir.set(0, 1, 0);
@@ -4000,7 +4018,7 @@ export function createCharacterAnimController(
         _ikEdgeDir.copy(_ikOutwardFallback);
       }
 
-      if (model.gripMode === 'oneHand') keepBladeAboveFloor(_ikDesiredGripR.y, _ikShaftDir);
+      if (model.gripMode === 'oneHand' || model.gripMode === 'dualHand') keepBladeAboveFloor(_ikDesiredGripR.y, _ikShaftDir);
       computeWeaponWorldQuatFromShaftAndEdge(_ikShaftDir, _ikEdgeDir, _ikDesiredWeaponQuat);
       _ikPoleLeftHeroic.copy(_ikPoleLeftBase).add(new THREE.Vector3(HEROIC_POSTURE.elbowFlare, 0, 0));
       attachWeaponToMocapRightHandAndSolveLeftIK(
@@ -4184,12 +4202,54 @@ export function createCharacterAnimController(
    */
   const applyTwoHandGripIK = (): void => {
     const mode = model.gripMode ?? 'twoHand';
-    if (mode !== 'none') applyTwoHandGripIKInner();
+    const mountL = model.rig.boneMap.hand_L.getObjectByName('held-weapon-L-mount');
+    if (mode !== 'none' && mode !== 'oneHandL') applyTwoHandGripIKInner();
     if (mode === 'twoHand') return;
-    if (hasOverride.has(currentAnim) && armsKept.has(currentAnim)) return;
+    if (hasOverride.has(currentAnim) && armsKept.has(currentAnim)) {
+      if (mode === 'oneHandL' && mountL) {
+        mountL.quaternion.copy(BOW_MOUNT_QUAT);
+        mountL.updateMatrixWorld(true);
+      } else if (mode === 'dualHand' && mountL) {
+        const rig = model.rig;
+        model.group.matrixWorld.decompose(_ikScrP, _ikModelQuat, _ikScrS);
+        _ikDesiredGripL.copy(rig.handAnchors.L.gripCenterLocal).applyMatrix4(rig.boneMap.hand_L.matrixWorld);
+        _ikTipWorld.setFromMatrixPosition(rig.boneMap.forearm_L.matrixWorld);
+        _ikShaftDir.subVectors(_ikDesiredGripL, _ikTipWorld).normalize();
+        _ikOutwardFallback.set(0, 0, 1).applyQuaternion(_ikModelQuat);
+        _ikShaftDir.addScaledVector(_ikOutwardFallback, 0.08).normalize();
+        const w = resolveCarryWeight();
+        if (w > 0) {
+          _ikCarryDir.copy(NINJA_CARRY_IDLE_L).applyQuaternion(_ikModelQuat);
+          _ikShaftDir.multiplyScalar(1 - w).addScaledVector(_ikCarryDir, w).normalize();
+        }
+        keepBladeAboveFloor(_ikDesiredGripL.y, _ikShaftDir);
+        _ikEdgeDir.set(0, 1, 0);
+        computeWeaponWorldQuatFromShaftAndEdge(_ikShaftDir, _ikEdgeDir, _ikDesiredWeaponQuat);
+        attachLeftWeaponToMocapLeftHand(rig, model.group, _ikDesiredWeaponQuat, true);
+      }
+      return;
+    }
     model.group.updateMatrixWorld(true);
-    solveGuardArm(model.rig, model.group, 'L', mode === 'none' ? GUARD_FIST_L : GUARD_OFFHAND_L);
-    if (mode === 'none') solveGuardArm(model.rig, model.group, 'R', GUARD_FIST_R);
+    solveGuardArm(
+      model.rig,
+      model.group,
+      'L',
+      mode === 'none' || mode === 'oneHandL' || mode === 'dualHand' ? GUARD_FIST_L : GUARD_OFFHAND_L
+    );
+    if (mode === 'none' || mode === 'oneHandL') solveGuardArm(model.rig, model.group, 'R', GUARD_FIST_R);
+    if (mountL) {
+      if (mode === 'oneHandL') {
+        mountL.quaternion.copy(BOW_MOUNT_QUAT);
+      } else if (mode === 'dualHand') {
+        model.rig.boneMap.chest.getWorldQuaternion(_guardQuat);
+        _guardAxis.set(0, 1, 0).applyQuaternion(_guardQuat);
+        _ikEdgeDir.set(0.35, 0, 0.94).applyQuaternion(_guardQuat);
+        computeWeaponWorldQuatFromShaftAndEdge(_guardAxis, _ikEdgeDir, _ikDesiredWeaponQuat);
+        model.rig.boneMap.hand_L.updateMatrixWorld(true);
+        model.rig.boneMap.hand_L.getWorldQuaternion(_ikHandRQuat);
+        mountL.quaternion.copy(_ikHandRQuat).invert().multiply(_ikDesiredWeaponQuat);
+      }
+    }
     model.group.updateMatrixWorld(true);
   };
 
@@ -4226,6 +4286,7 @@ export function createCharacterAnimController(
 
     currentTick = clamped;
     if (isCarryAnim(anim)) carryW = 1;
+    else if (anim === 'run') carryW = 0;
     lastExactAnim = anim;
     lastExactTick = clamped;
 

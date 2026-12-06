@@ -72,11 +72,11 @@ export const CHAR_CLIP_SPECS = {
       { file: 'idle.fbx', ...IDLE },
       { file: 'run.fbx', ...RUN },
       { file: 'punching1.fbx', name: 'normal', warp: { totalTicks: 60, knots: [[0, 0], [24, 0.57], [60, 1.2667]] } },
-      // F2 (1.1s = 66 ticks, hits at 20 / 30): random punch.fbx (A) or punch2.fbx (B)
-      { file: 'punch.fbx', name: 'quyenLienA', warp: { totalTicks: 66, knots: [[0, 0], [20, 0.53], [30, 0.73], [66, 1.2]] } },
-      { file: 'punch2.fbx', name: 'quyenLienB', warp: { totalTicks: 66, knots: [[0, 0], [20, 0.3], [30, 0.43], [66, 1.2667]] } },
-      // F3 Chuong: thrust at tick 40 (sim commit 0.67s)
-      { file: 'F3skill.fbx', name: 'chuong', warp: { totalTicks: 120, knots: [[0, 0], [40, 0.75], [120, 1.9667]] } },
+      // F2 (10x: 55 ticks, hits at 17 / 25 — 20% faster than 66/20/30): random punch.fbx (A) or punch2.fbx (B)
+      { file: 'punch.fbx', name: 'quyenLienA', warp: { totalTicks: 55, knots: [[0, 0], [17, 0.53], [25, 0.73], [55, 1.2]] } },
+      { file: 'punch2.fbx', name: 'quyenLienB', warp: { totalTicks: 55, knots: [[0, 0], [17, 0.3], [25, 0.43], [55, 1.2667]] } },
+      // F3 Chuong (10x: 20% faster): thrust at tick 33 of 100
+      { file: 'F3skill.fbx', name: 'chuong', warp: { totalTicks: 100, knots: [[0, 0], [33, 0.75], [100, 1.9667]] } },
       { file: 'gethit.fbx', name: 'hit', warp: { totalTicks: 12, knots: [[0, 0], [12, 0.5]] } },
     ],
   },

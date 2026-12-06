@@ -23,8 +23,9 @@ export type RenderQuality = 'high' | 'medium' | 'low';
 /** Max device-pixel-ratio / render scale per quality preset (`high` keeps the original cap of 2). */
 export function getQualityPixelRatio(quality: RenderQuality, devicePixelRatio: number): number {
   const dpr = Math.max(1, devicePixelRatio || 1);
-  if (quality === 'high') return Math.min(dpr, 2);
-  if (quality === 'medium') return Math.min(dpr, 1.5);
+  // 09z perf: hi-DPI caps lowered (2 -> 1.5, 1.5 -> 1.25); beyond that the extra pixels are not visible on a moving fight.
+  if (quality === 'high') return Math.min(dpr, 1.5);
+  if (quality === 'medium') return Math.min(dpr, 1.25);
   return 0.75;
 }
 
@@ -32,7 +33,8 @@ class SolidNormalPass extends NormalPass {
   private readonly targetCamera: THREE.Camera;
 
   constructor(scene: THREE.Scene, camera: THREE.Camera) {
-    super(scene, camera, { resolutionScale: 1.0 });
+    // Half-res normals: SSAO is a soft low-frequency term and depth-aware upsampling keeps edges clean.
+    super(scene, camera, { resolutionScale: 0.5 });
     this.targetCamera = camera;
   }
 
@@ -83,9 +85,9 @@ void mainImage(const in vec4 inputColor, const in vec2 uv, out vec4 outputColor)
 }
 
 /**
- * Sets up crisp winter daytime lighting (Hemisphere + 4096/2048 PCFSoft Directional shadow + cool fill),
- * far atmospheric fog (>= 70m), and full-resolution `postprocessing` pipeline:
- * NormalPass + full-res SSAO (toggleable via quality), selective HDR Bloom, Neutral tone mapping,
+ * Sets up crisp winter daytime lighting (Hemisphere + 3072/1536 PCFSoft Directional shadow + cool fill),
+ * far atmospheric fog (>= 70m), and `postprocessing` pipeline:
+ * NormalPass + half-res SSAO (toggleable via quality), selective HDR Bloom, Neutral tone mapping,
  * contrast/saturation, subtle vignette, and SMAA High.
  */
 export function setupLightingAndPost(
@@ -111,7 +113,7 @@ export function setupLightingAndPost(
   scene.add(hemiLight);
 
   let currentQuality: RenderQuality = initialQuality;
-  const shadowSizeFor = (q: RenderQuality): number => (q === 'high' ? 4096 : q === 'medium' ? 2048 : 1024);
+  const shadowSizeFor = (q: RenderQuality): number => (q === 'high' ? 3072 : q === 'medium' ? 1536 : 1024);
   const initialShadowSize = shadowSizeFor(initialQuality);
 
   const sunPos = new THREE.Vector3(16, 26, 18);
@@ -188,7 +190,7 @@ export function setupLightingAndPost(
         worldProximityThreshold: 0.45,
         worldProximityFalloff: 0.25,
         depthAwareUpsampling: true,
-        resolutionScale: 1.0,
+        resolutionScale: 0.5,
         color: new THREE.Color(0x4b5568),
       });
       return new EffectPass(
@@ -240,6 +242,15 @@ export function setupLightingAndPost(
   composer.addPass(gradePass);
   composer.addPass(smaaPass);
 
+  // The composer flags only the LAST pass for screen output, even when that pass is disabled (SMAA is off on
+  // `low`), which rendered a black frame. Always hand screen output to the last ENABLED pass.
+  const syncScreenPass = (): void => {
+    const enabled = composer.passes.filter((p) => p.enabled);
+    const last = enabled[enabled.length - 1];
+    for (const p of composer.passes) p.renderToScreen = p === last;
+  };
+  syncScreenPass();
+
   const initialSize = renderer.getSize(new THREE.Vector2());
   composer.setSize(initialSize.x, initialSize.y);
 
@@ -279,6 +290,7 @@ export function setupLightingAndPost(
       gradePass.dispose();
       gradePass = createGradePass(isHigh, shadowsOn);
       composer.addPass(gradePass, 2);
+      syncScreenPass();
 
       const curSize = renderer.getSize(new THREE.Vector2());
       composer.setSize(curSize.x, curSize.y);

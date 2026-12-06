@@ -8,6 +8,7 @@ import {
 } from './materials';
 import { setSpringWarmupTicks } from './character/anims';
 import { setArmIkPasses } from './character/rig';
+import { setBodyLodThresholds } from './character/lod';
 import { createSnowCitadelArena } from './arena';
 import { mergeNormalized, transformGeometry } from './arena/geometryUtils';
 import { getQualityPixelRatio, setupLightingAndPost, type RenderQuality } from './post';
@@ -155,6 +156,7 @@ export function createArenaScene(
   const applyCharacterQuality = (q: RenderQuality): void => {
     setArmIkPasses(q === 'low' ? 4 : 8);
     setSpringWarmupTicks(q === 'low' ? 6 : 24);
+    setBodyLodThresholds(q === 'low' ? { d1: 4, d2: 9.5 } : q === 'medium' ? { d1: 5.5, d2: 13 } : { d1: 6.5, d2: 16 });
   };
   applyCharacterQuality(options.quality ?? 'high');
   const arena = createSnowCitadelArena(post.sunDirection);
@@ -177,6 +179,60 @@ export function createArenaScene(
   };
   syncDiagDataset();
 
+  // 09z adaptive resolution: if the frame rate stays under ~40 fps for 2 s the render scale drops in 0.1 steps (floor 0.7x of the
+  // preset); it climbs back in 0.05 steps after 5 s above ~55 fps. A level that bounced back down quickly becomes a temporary ceiling
+  // so it cannot oscillate. Disabled under automation (headless perf/shot scripts), with explicit pixel ratios and offscreen tiles.
+  let adaptScale = 1;
+  let adaptCeiling = 1;
+  let adaptEma = 1 / 60;
+  let adaptSlow = 0;
+  let adaptFast = 0;
+  let adaptCooldown = 0;
+  let adaptSinceRaise = 99;
+  let adaptCeilingTimer = 0;
+  const adaptiveAllowed =
+    !options.disableAutoResize && options.pixelRatio === undefined && !(typeof navigator !== 'undefined' && navigator.webdriver);
+  const resetAdaptive = (): void => {
+    adaptScale = 1;
+    adaptCeiling = 1;
+    adaptSlow = 0;
+    adaptFast = 0;
+    adaptCooldown = 0;
+    adaptSinceRaise = 99;
+    adaptCeilingTimer = 0;
+  };
+  const stepAdaptive = (dt: number): void => {
+    if (!adaptiveAllowed || dt <= 0 || dt > 0.25) return;
+    adaptEma += (dt - adaptEma) * 0.08;
+    adaptCooldown = Math.max(0, adaptCooldown - dt);
+    adaptSinceRaise += dt;
+    if (adaptCeiling < 1) {
+      adaptCeilingTimer -= dt;
+      if (adaptCeilingTimer <= 0) adaptCeiling = 1;
+    }
+    adaptSlow = adaptEma > 0.025 ? adaptSlow + dt : 0;
+    adaptFast = adaptEma < 0.0182 ? adaptFast + dt : 0;
+    if (adaptCooldown > 0) return;
+    let next = adaptScale;
+    if (adaptSlow >= 2 && adaptScale > 0.7001) {
+      next = Math.max(0.7, adaptScale - 0.1);
+      if (adaptSinceRaise < 10) {
+        adaptCeiling = next;
+        adaptCeilingTimer = 60;
+      }
+    } else if (adaptFast >= 5 && adaptScale < Math.min(1, adaptCeiling) - 0.001) {
+      next = Math.min(1, adaptCeiling, adaptScale + 0.05);
+      adaptSinceRaise = 0;
+    }
+    if (next === adaptScale) return;
+    adaptScale = next;
+    adaptSlow = 0;
+    adaptFast = 0;
+    adaptCooldown = 3;
+    adaptEma = 1 / 45;
+    setSize(window.innerWidth || 1, window.innerHeight || 1);
+  };
+
   let elapsedSeconds = 0;
   const defaultFocus = new THREE.Vector3(0, 0, 0);
 
@@ -186,7 +242,9 @@ export function createArenaScene(
     camera.aspect = nextWidth / nextHeight;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(
-      pixelRatioOverride ?? options.pixelRatio ?? getQualityPixelRatio(post.getQuality(), window.devicePixelRatio || 1)
+      pixelRatioOverride ??
+        options.pixelRatio ??
+        getQualityPixelRatio(post.getQuality(), window.devicePixelRatio || 1) * adaptScale
     );
     renderer.setSize(nextWidth, nextHeight);
     post.setSize(nextWidth, nextHeight);
@@ -210,6 +268,7 @@ export function createArenaScene(
       if (quality === post.getQuality()) return;
       post.setQuality(quality);
       applyCharacterQuality(quality);
+      resetAdaptive();
       if (!options.disableAutoResize) setSize(window.innerWidth || 1, window.innerHeight || 1);
       syncDiagDataset();
     },
@@ -229,6 +288,7 @@ export function createArenaScene(
       elapsedSeconds += deltaSeconds;
       arena.update(elapsedSeconds, cameraFocus ?? defaultFocus);
       post.render(deltaSeconds);
+      stepAdaptive(deltaSeconds);
     },
     getDrawCalls(): number {
       return renderer.info.render.calls;

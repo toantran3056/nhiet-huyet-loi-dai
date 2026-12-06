@@ -123,7 +123,7 @@ export const vi: Record<string, string> = {
   'select.skillStats': '6 hit · Hồi 0.8s',
   'select.kepGuideTitle': 'Cơ chế Kẹp Chiêu',
   'select.kepGuideBody':
-    'Nhấn di chuyển trong cửa sổ 0.2s trước hit đầu để tích số lần kẹp vào kho (giữ tối đa 8s). Chiêu đánh trúng mục tiêu tiếp theo sẽ xả ×(N+1) sát thương cho từng hit!',
+    'Nhấn di chuyển trong cửa sổ khoảng 0.45s trước hit đầu để tích số lần kẹp vào kho (giữ tối đa 8s). Chiêu đánh trúng mục tiêu tiếp theo sẽ xả ×(N+1) sát thương cho từng hit!',
   'select.procGuideTitle': 'Nội tại Phong Lôi',
   'select.procGuideBody':
     'Mỗi lần xuất chiêu có thể kích hoạt: Ngũ Tinh Thương (35%, thêm tối đa 4 địch quanh 6m), Nhất Điểm Ngũ Thành (25%, +200% sát thương lên mục tiêu), Bạo Kích (35%, +80%). Bình Máu vô hạn và tự động uống khi mất máu (tối đa 3 lần/giây).',
@@ -172,11 +172,11 @@ export const vi: Record<string, string> = {
   'charinfo.kiemKhach.desc': 'Kiếm sĩ thân pháp nhẹ như gió, vừa lướt vừa chém, né đòn bằng bản năng.',
   'charinfo.kiemKhach.f1': 'F1 Kiếm Pháp: bay nhảy tiến lùi, chém 3 nhát liên tiếp (60/60/80).',
   'charinfo.kiemKhach.pass': 'Nội tại: né 45% từng đòn trúng; né xong, chiêu kế +30% sát thương. Bạo Kiếm: 40% chém thêm 250%.',
-  'charinfo.cungThu.weapon': 'Tay không (cung sắp ra mắt)',
+  'charinfo.cungThu.weapon': 'Trường cung',
   'charinfo.cungThu.desc': 'Xạ thủ tầm xa 8m, lộn ngược lùi 2m rồi lướt tới bắn liên hoàn.',
   'charinfo.cungThu.f1': 'F1 Liên Tiễn: lộn ngược lùi 2m, lướt về bắn 3 mũi tên tự dẫn (100/100/150).',
   'charinfo.cungThu.pass': 'Mỗi mũi tên có thể kích hoạt: Xạ Tiễn 50% (+35%), Bạo Tiễn 25% (+90%), Hỏa Tiễn 35% (+65%).',
-  'charinfo.ninja.weapon': 'Tay không (đoản kiếm sắp ra mắt)',
+  'charinfo.ninja.weapon': 'Song đoản kiếm',
   'charinfo.ninja.desc': 'Sát thủ bóng đêm, ra đòn chớp nhoáng, né cả chiêu địch rồi trả đòn gấp bội.',
   'charinfo.ninja.f1': 'F1 Nhất Kích (0,7s): ngẫu nhiên 1 nhát 160 hoặc 2 nhát 80+80.',
   'charinfo.ninja.f2': 'F2 Bạo Độc: phóng độc, giảm 250 máu tối đa của địch trong 10s (hồi 10s).',

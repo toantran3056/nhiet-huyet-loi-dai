@@ -35,7 +35,6 @@ const T = (sec: number): number => Math.round(sec * 60);
 /** Kiếm khách F1. */
 export const KIEM_PHAP_SKILL: SkillDef = {
   id: 'kiemPhap', duration: T(1.8), commitTick: T(0.5), range: 2.5, mpCost: 0, cooldown: 0, canKep: true,
-  kepWindowTicks: 15,
   hits: [{ tick: T(0.5), damage: 60 }, { tick: T(0.65), damage: 60 }, { tick: T(0.85), damage: 80 }],
 };
 
@@ -78,19 +77,19 @@ export const LUOT_NINJA_SKILL: SkillDef = { ...LUOT_SKILL, id: 'luotNinja', rang
 
 /** Quyền sư F2: two hits, +1 combo. */
 export const QUYEN_LIEN_SKILL: SkillDef = {
-  id: 'quyenLien', duration: 66, commitTick: 20, range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
-  combo: 'build', hits: [{ tick: 20, damage: 75 }, { tick: 30, damage: 75 }],
+  id: 'quyenLien', duration: 55, commitTick: 17, range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
+  combo: 'build', hits: [{ tick: 17, damage: 75 }, { tick: 25, damage: 75 }],
   // Two random punch clips (punch.fbx / punch2.fbx), same timing and damage; picked with the sim RNG.
   variants: [
-    { animId: 'quyenLienA', commitTick: 20, hits: [{ tick: 20, damage: 75 }, { tick: 30, damage: 75 }] },
-    { animId: 'quyenLienB', commitTick: 20, hits: [{ tick: 20, damage: 75 }, { tick: 30, damage: 75 }] },
+    { animId: 'quyenLienA', commitTick: 17, hits: [{ tick: 17, damage: 75 }, { tick: 25, damage: 75 }] },
+    { animId: 'quyenLienB', commitTick: 17, hits: [{ tick: 17, damage: 75 }, { tick: 25, damage: 75 }] },
   ],
 };
 
 /** Quyền sư F3 Chưởng: ranged beam, bonus by combo, consumes combo. */
 export const CHUONG_SKILL: SkillDef = {
-  id: 'chuong', duration: T(2.0), commitTick: T(0.67), range: 5, mpCost: 0, cooldown: 0, canKep: false,
-  visual: 'beam', combo: 'spend', hits: [{ tick: T(0.67), damage: 250 }],
+  id: 'chuong', duration: 100, commitTick: 33, range: 5, mpCost: 0, cooldown: 0, canKep: false,
+  visual: 'beam', combo: 'spend', hits: [{ tick: 33, damage: 250 }],
 };
 
 /** Combo -> F3 bonus fraction of the 250 base. */

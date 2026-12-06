@@ -5,6 +5,7 @@ import { getSkill, getSkillFor, kepWindowOf } from '../sim/skills';
 import { createVisualActionClock } from './visualActionClock';
 import { getSecondaryFxEnabled } from './fxSettings';
 import { pAdd, pNow } from './perfProbe';
+import { getBodyLodThresholds, pickLodLevel } from '../render/character/lod';
 import type { FighterState, SimEvent, World } from '../sim/types';
 import {
   ANIM_TICK_LENGTHS,
@@ -51,6 +52,7 @@ interface MaterialEmissiveSnapshot {
 }
 
 interface FighterVisualState {
+  bodyLod: number;
   readonly idx: number;
   readonly id: number;
   readonly model: CharacterModelHandle;
@@ -431,6 +433,7 @@ export function createMatchPresenter(
       prevFootLDy: 0,
       footLCd: 0,
       hasPrevFootR: false,
+      bodyLod: 0,
       prevFootRY: 0,
       prevFootRDy: 0,
       footRCd: 0,
@@ -998,6 +1001,15 @@ export function createMatchPresenter(
         const f = world.fighters[i];
         const prev = prevPoses[i];
         const curr = currPoses[i];
+        if (camera && v.model.setBodyLod) {
+          const cp = camera.position;
+          const ddx = cp.x - v.renderX;
+          const ddy = cp.y - 1;
+          const ddz = cp.z - v.renderZ;
+          const dist = Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+          v.bodyLod = pickLodLevel(dist, v.bodyLod, getBodyLodThresholds(), v.model.bodyLodLevels ?? 1);
+          v.model.setBodyLod(v.bodyLod);
+        }
         if (!f || !prev || !curr) continue;
 
         if (v.hurtVoiceCd > 0) {
