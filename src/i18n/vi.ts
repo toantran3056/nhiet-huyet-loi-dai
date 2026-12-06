@@ -159,7 +159,7 @@ export const vi: Record<string, string> = {
   'charinfo.kiemKhach.weapon': 'Trường kiếm',
   'charinfo.kiemKhach.desc': 'Kiếm sĩ thân pháp nhẹ như gió, vừa lướt vừa chém, né đòn bằng bản năng.',
   'charinfo.kiemKhach.f1': 'F1 Kiếm Pháp: bay nhảy tiến lùi, chém 3 nhát liên tiếp (60/60/80).',
-  'charinfo.kiemKhach.pass': 'Nội tại: né 25% từng đòn trúng; né xong, chiêu kế +30% sát thương. Bạo Kiếm: 20% chém thêm 150%.',
+  'charinfo.kiemKhach.pass': 'Nội tại: né 45% từng đòn trúng; né xong, chiêu kế +30% sát thương. Bạo Kiếm: 40% chém thêm 250%.',
   'charinfo.cungThu.weapon': 'Tay không (cung sắp ra mắt)',
   'charinfo.cungThu.desc': 'Xạ thủ tầm xa 8m, lộn ngược lùi 2m rồi lướt tới bắn liên hoàn.',
   'charinfo.cungThu.f1': 'F1 Liên Tiễn: lộn ngược lùi 2m, lướt về bắn 3 mũi tên tự dẫn (100/100/150).',

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createFireballFx } from './fireballs';
 
 /**
  * Simple placeholder VFX for the 9k characters: homing arrows, beam, dash streak and persistent
@@ -7,7 +8,11 @@ import * as THREE from 'three';
 export interface SkillFxHandle {
   readonly group: THREE.Group;
   /** A homing arrow leaves `from` after `delaySec` and reaches the target's chest after `flightSec`. */
-  spawnArrow(from: THREE.Vector3, targetId: number, delaySec: number, flightSec: number): void;
+  /** Cung thủ F1 projectile: now a homing fireball (`scale` > 1 for the Hỏa Tiễn proc). */
+  spawnArrow(from: THREE.Vector3, targetId: number, delaySec: number, flightSec: number, scale?: number): void;
+  /** Called when a fireball lands (spark burst etc.). */
+  setImpactHandler(fn: ((at: THREE.Vector3, scale: number) => void) | null): void;
+  clearFx(): void;
   spawnBeam(from: THREE.Vector3, to: THREE.Vector3, durationSec: number): void;
   spawnDashStreak(fromX: number, fromZ: number, toX: number, toZ: number): void;
   /** Persistent per-fighter status rings (call every frame). */
@@ -34,9 +39,9 @@ interface Timed {
 export function createSkillFx(): SkillFxHandle {
   const group = new THREE.Group();
   group.name = 'skill-fx';
-  const arrowGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.7, 6);
-  arrowGeo.rotateX(Math.PI / 2); // along +Z
-  const arrowMat = new THREE.MeshBasicMaterial({ color: 0xffe9a8 });
+  const fireballs = createFireballFx();
+  group.add(fireballs.group);
+  let impactHandler: ((at: THREE.Vector3, scale: number) => void) | null = null;
   const ringGeo = new THREE.RingGeometry(0.75, 0.95, 32);
   ringGeo.rotateX(-Math.PI / 2);
   const arrows: Arrow[] = [];
@@ -54,11 +59,14 @@ export function createSkillFx(): SkillFxHandle {
 
   return {
     group,
-    spawnArrow(from, targetId, delaySec, flightSec): void {
-      const mesh = new THREE.Mesh(arrowGeo, arrowMat);
-      mesh.visible = false;
-      group.add(mesh);
-      arrows.push({ mesh, from: from.clone(), targetId, delay: delaySec, flight: Math.max(0.02, flightSec), t: 0 });
+    spawnArrow(from, targetId, delaySec, flightSec, scale = 1): void {
+      fireballs.spawn(from, targetId, delaySec, flightSec, scale);
+    },
+    setImpactHandler(fn): void {
+      impactHandler = fn;
+    },
+    clearFx(): void {
+      fireballs.clear();
     },
     spawnBeam(from, to, durationSec): void {
       const len = from.distanceTo(to);
@@ -100,28 +108,7 @@ export function createSkillFx(): SkillFxHandle {
     },
     update(dt, getTargetChest): void {
       clock += dt;
-      for (let i = arrows.length - 1; i >= 0; i -= 1) {
-        const a = arrows[i]!;
-        if (a.delay > 0) {
-          a.delay -= dt;
-          if (a.delay > 0) continue;
-          a.t += -a.delay;
-          a.delay = 0;
-        } else {
-          a.t += dt;
-        }
-        const tgt = getTargetChest(a.targetId);
-        const k = Math.min(1, a.t / a.flight);
-        if (!tgt || k >= 1) {
-          group.remove(a.mesh);
-          arrows.splice(i, 1);
-          continue;
-        }
-        a.mesh.visible = true;
-        a.mesh.position.copy(a.from).lerp(tgt, k);
-        _dir.copy(tgt).sub(a.mesh.position);
-        if (_dir.lengthSq() > 1e-6) a.mesh.lookAt(tgt);
-      }
+      fireballs.update(dt, undefined, getTargetChest, (at, sc) => impactHandler?.(at, sc));
       for (let i = timed.length - 1; i >= 0; i -= 1) {
         const tm = timed[i]!;
         tm.age += dt;
@@ -137,8 +124,7 @@ export function createSkillFx(): SkillFxHandle {
     },
     dispose(): void {
       group.removeFromParent();
-      arrowGeo.dispose();
-      arrowMat.dispose();
+      fireballs.dispose();
       ringGeo.dispose();
       rootMat.dispose();
       poisonMat.dispose();
@@ -147,7 +133,6 @@ export function createSkillFx(): SkillFxHandle {
         tm.mat.dispose();
       }
       timed.length = 0;
-      arrows.length = 0;
     },
   };
 }

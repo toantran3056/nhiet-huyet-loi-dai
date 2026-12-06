@@ -17,6 +17,8 @@ export interface HeldWeaponConfig {
 export interface CharacterModelConfig {
   readonly id: string;
   readonly bodyUrl: string;
+  /** Visual-only uniform body scale about the feet (render only; sim hitbox unchanged). Default 1. */
+  readonly bodyScale?: number;
   /** Thiết Thương only: Long Nguyệt Kích (head + pommel + procedural shaft) and the 4-halberd back fan. */
   readonly spear: boolean;
   /** 0, 1 or 2 hand-held weapons (spear characters use the dedicated spear builder instead). */
@@ -34,7 +36,7 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
     id: 'kiemKhach',
     bodyUrl: assetUrl('/models/kiem-khach.glb'),
     spear: false,
-    weapons: [{ url: assetUrl('/models/sword-kiem-khach.glb'), hand: 'R', gripRadius: 0.02, scale: [1.3, 1.82, 1.4] }],
+    weapons: [{ url: assetUrl('/models/sword-kiem-khach.glb'), hand: 'R', gripRadius: 0.02, scale: [1, 1, 1] }],
     anims: [
       ['idle', clip('kiemKhach', 'idle')],
       ['run', clip('kiemKhach', 'run')],
@@ -46,6 +48,8 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
   // Bow not ready yet: fights bare-handed.
   cungThu: {
     id: 'cungThu',
+    // Hair-top (excluding the tall feather ornament) is ~0.1m below the other bodies after the 1.8m normalisation incl. ornaments.
+    bodyScale: 1.06,
     bodyUrl: assetUrl('/models/cung-thu.glb'),
     spear: false,
     weapons: [],

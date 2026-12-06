@@ -541,7 +541,7 @@ function mountCharacterLineup(searchParams: URLSearchParams): () => void {
   const models: CharacterModelHandle[] = [];
   const ctrls: CharacterAnimController[] = [];
   const bases: THREE.Vector3[] = [];
-  const target = new THREE.Vector3(0, 0.9, 0);
+  const target = new THREE.Vector3(parseNumberParam(searchParams, 'tx', 0), parseNumberParam(searchParams, 'ty', 0.9), parseNumberParam(searchParams, 'tz', 0));
   let disposed = false;
   // `scrub=1`: window.__scrub(tick) re-poses every character (incl. the visual-only root offset) for strip captures.
   (window as unknown as { __scrub?: (tick: number) => void }).__scrub = (t: number): void => {
@@ -551,6 +551,8 @@ function mountCharacterLineup(searchParams: URLSearchParams): () => void {
       models[i]!.group.position.set(bases[i]!.x + o.x, 0, bases[i]!.z + o.z);
     });
   };
+  // Debug/check hook (.agbridge/check_09r_grip.mjs): live models + controllers + THREE.
+  (window as unknown as { __lineup?: unknown }).__lineup = { models, ctrls, THREE };
   let rafId = 0;
   sceneHandle.domElement.dataset.ready = 'false';
 

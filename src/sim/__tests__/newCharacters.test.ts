@@ -110,7 +110,7 @@ describe('9k characters: procs & passives', () => {
 
   it('proc rates and flat math (forced)', () => {
     setForcedProcs(['baoKiem']);
-    expect(hits(run(mk(1, 'kiemKhach'), 120, skill('kiemPhap'))).reduce((a, e) => a + e.dmg, 0)).toBe(500);
+    expect(hits(run(mk(1, 'kiemKhach'), 120, skill('kiemPhap'))).reduce((a, e) => a + e.dmg, 0)).toBe(700);
     setForcedProcs(['xaTien', 'baoTien', 'hoaTien']);
     expect(hits(run(mk(1, 'cungThu', 'thietThuong', 6), 140, skill('lienTien'))).reduce((a, e) => a + e.dmg, 0)).toBe(1015);
     setForcedProcs(['xaTien']);
@@ -133,7 +133,7 @@ describe('9k characters: procs & passives', () => {
       }
       return n / 8000;
     };
-    expect(rate('kiemKhach', 'kiemPhap', 'baoKiem')).toBeCloseTo(0.2, 1);
+    expect(rate('kiemKhach', 'kiemPhap', 'baoKiem')).toBeCloseTo(0.4, 1);
     expect(rate('cungThu', 'lienTien', 'xaTien')).toBeCloseTo(0.3, 1);
     expect(rate('cungThu', 'lienTien', 'baoTien')).toBeCloseTo(0.6, 1);
     expect(rate('cungThu', 'lienTien', 'hoaTien')).toBeCloseTo(0.45, 1);
@@ -149,7 +149,7 @@ describe('9k characters: procs & passives', () => {
     const w = mk(1, 'kiemKhach');
     w.fighters[0].kepBank = { targetId: 1, count: 2, lastKepTick: 0 };
     const h = hits(run(w, 120, skill('kiemPhap')));
-    expect(h.reduce((a, e) => a + e.dmg, 0)).toBe(200 * 3 + 300);
+    expect(h.reduce((a, e) => a + e.dmg, 0)).toBe(200 * 3 + 500);
     setForcedProcs([]);
   });
 
@@ -165,8 +165,8 @@ describe('9k characters: procs & passives', () => {
       dodged += d;
       if (d > 0 && d < h.length) mixed += 1;
     }
-    expect(dodged / hitsN).toBeGreaterThan(0.2);
-    expect(dodged / hitsN).toBeLessThan(0.3);
+    expect(dodged / hitsN).toBeGreaterThan(0.4);
+    expect(dodged / hitsN).toBeLessThan(0.5);
     expect(mixed).toBeGreaterThan(20);
     const w = mk(1, 'kiemKhach');
     w.fighters[0].dodgeBuff = 0.3;
@@ -200,9 +200,9 @@ describe('9k characters: procs & passives', () => {
         expect(w.fighters[0].kepBank?.count).toBe(3);
       }
     }
-    expect(dodges / 200).toBeGreaterThan(0.15);
-    expect(dodges / 200).toBeLessThan(0.35);
-    expect(counted).toBeGreaterThan(100);
+    expect(dodges / 200).toBeGreaterThan(0.35);
+    expect(dodges / 200).toBeLessThan(0.55);
+    expect(counted).toBeGreaterThan(90);
   });
 
   it('Ninja dodges whole casts (35%), stores base damage for 5s, no stacking, works on any hit', () => {

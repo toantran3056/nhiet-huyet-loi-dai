@@ -3,6 +3,7 @@ import { SIM_TICK_RATE } from '../../sim/config';
 import type { CharacterModelHandle } from '../character/model';
 import { PALETTE } from '../palette';
 import { createSpearVfx, type SpearTarget } from './spears';
+import { createSwordVfx } from './swordFx';
 import {
   AFTERIMAGE_DURATION,
   AFTERIMAGE_POOL_SIZE,
@@ -117,10 +118,27 @@ export interface VfxSystemHandle {
     converge: boolean
   ): void;
   getActiveSpears(): number;
+  /** Kiếm khách F1: blade glow (call every frame while casting), crescent hit arcs, kẹp sparks, Bạo Kiếm flash. */
+  setSwordGlow(actorIdx: number, level: number, base: THREE.Vector3, tip: THREE.Vector3, gold: boolean): void;
+  triggerSwordSlash(
+    x: number,
+    y: number,
+    z: number,
+    dirX: number,
+    dirZ: number,
+    swingRad: number,
+    scale: number,
+    gold: boolean,
+    bright: number,
+    ground: boolean
+  ): void;
+  triggerSwordSparks(at: THREE.Vector3, count: number, gold: boolean): void;
+  triggerGlint(at: THREE.Vector3, size: number, gold: boolean): void;
+  triggerSwordFlash(intensity: number, gold: boolean): void;
   triggerHitFire(x: number, y: number, z: number, dirX: number, dirZ: number): void;
   triggerWhirlwind(x: number, z: number, trackObject?: THREE.Object3D): void;
   triggerLightning(x: number, z: number, includeScreenFlash?: boolean): void;
-  triggerGroundCracks(x: number, z: number): void;
+  triggerGroundCracks(x: number, z: number, scale?: number): void;
   triggerKepRelease(x: number, z: number): void;
   triggerReleaseLastHitFlash(x: number, z: number): void;
   triggerSlam66(x: number, z: number): void;
@@ -365,6 +383,8 @@ export function createVfxSystem(): VfxSystemHandle {
   group.add(afterimages.group);
   const spears = createSpearVfx();
   group.add(spears.group);
+  const sword = createSwordVfx();
+  group.add(sword.group);
 
   // =========================================================================
   // 2. Blade Trails & Dash Ribbons (per fighter, up to 10)
@@ -1436,14 +1456,14 @@ export function createVfxSystem(): VfxSystemHandle {
         screenFlashActive = true;
       }
     },
-    triggerGroundCracks(x: number, z: number): void {
+    triggerGroundCracks(x: number, z: number, scale = 1): void {
       const crack = allocGroundCrack();
       crack.active = true;
       crack.age = 0;
       crack.duration = 1.0;
       crack.x = x;
       crack.z = z;
-      crack.scale = 2.65;
+      crack.scale = 2.65 * scale;
       crack.yaw = rand() * Math.PI * 2;
       crack.seed = rand() * Math.PI * 2;
       crack.intensity = 1.15;
@@ -1795,11 +1815,27 @@ export function createVfxSystem(): VfxSystemHandle {
     triggerSpearLaunch(owner, x, z, facingRad, count, colorHex, accentHex, landSeconds, targets, converge): void {
       spears.launch(owner, x, z, facingRad, count, colorHex, accentHex, landSeconds, targets, converge);
     },
+    setSwordGlow(actorIdx, level, base, tip, gold): void {
+      sword.setGlow(actorIdx, level, base, tip, gold);
+    },
+    triggerSwordSlash(x, y, z, dirX, dirZ, swingRad, scale, gold, bright, ground): void {
+      sword.slash(x, y, z, dirX, dirZ, swingRad, scale, gold, bright, ground);
+    },
+    triggerSwordSparks(at, count, gold): void {
+      sword.sparks(at, count, gold);
+    },
+    triggerGlint(at, size, gold): void {
+      sword.glint(at, size, gold);
+    },
+    triggerSwordFlash(intensity, gold): void {
+      sword.flash(intensity, gold);
+    },
     getActiveSpears(): number {
       return spears.activeCount();
     },
     resetRound(): void {
       spears.clear();
+      sword.clear();
       afterimages.clear();
       for (let i = 0; i < bladeTrails.length; i += 1) {
         bladeTrails[i]!.clear();
@@ -1844,6 +1880,7 @@ export function createVfxSystem(): VfxSystemHandle {
 
       afterimages.update(dt);
       spears.update(dt);
+      sword.update(dt, camera);
       for (let i = 0; i < bladeTrails.length; i += 1) {
         bladeTrails[i]!.update(dt);
         dashRibbons[i]!.update(dt);
@@ -2207,6 +2244,7 @@ export function createVfxSystem(): VfxSystemHandle {
     },
     dispose(): void {
       spears.dispose();
+      sword.dispose();
       afterimages.dispose();
       for (let i = 0; i < bladeTrails.length; i += 1) {
         bladeTrails[i]!.dispose();

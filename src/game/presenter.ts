@@ -334,6 +334,10 @@ export function createMatchPresenter(
   const vfx = options.vfx ?? createVfxSystem();
   const audio = options.audio ?? getSharedAudioEngine();
   const skillFx = createSkillFx();
+  skillFx.setImpactHandler((at, sc) => {
+    vfx.triggerSwordSparks(at, Math.round(14 * sc), true);
+    vfx.triggerGlint(at, 0.9 * sc, true);
+  });
   const _fxChest = new THREE.Vector3();
   const _fxFrom = new THREE.Vector3();
   const localPlayerId = options.localPlayerId ?? 0;
@@ -441,6 +445,15 @@ export function createMatchPresenter(
   const _bladeBaseLocal = new THREE.Vector3();
   const _weaponHeadLocal = new THREE.Vector3();
   const _bladeBaseWorld = new THREE.Vector3();
+  // Kiếm khách F1 VFX state per visual slot: smoothed blade-tip velocity (swing direction), blade mid point, Bạo Kiếm proc flag.
+  const swordVel = Array.from({ length: 10 }, () => new THREE.Vector3());
+  const swordMid = Array.from({ length: 10 }, () => new THREE.Vector3());
+  const swordProc: boolean[] = new Array<boolean>(10).fill(false);
+  const _swordRaw = new THREE.Vector3();
+  const fireProc: boolean[] = new Array<boolean>(10).fill(false);
+  const ghostCd: number[] = new Array<number>(10).fill(0);
+  const _glintPos = new THREE.Vector3();
+  const SWORD_DEFAULT_SWING = [-0.6, 0.35, -1.4];
   const _tipWorld = new THREE.Vector3();
   const _hipsWorld = new THREE.Vector3();
   const _chestWorld = new THREE.Vector3();
@@ -568,6 +581,7 @@ export function createMatchPresenter(
         switch (ev.type) {
           case 'roundStart': {
             vfx.resetRound();
+            skillFx.clearFx();
             lastKoSfxTick = -1;
             lastFireSfxTick = -10;
             for (let i = 0; i < visuals.length; i += 1) {
@@ -617,6 +631,11 @@ export function createMatchPresenter(
           case 'castStart': {
             const v = findVisual(ev.actor);
             if (v) {
+              if (v.idx < swordProc.length) {
+                swordProc[v.idx] = false;
+                fireProc[v.idx] = false;
+                swordVel[v.idx]!.set(0, 0, 0);
+              }
               v.inVictory = false;
               resetSkillVfxTracking(v);
               const caster = world.fighters.find((item) => item.id === ev.actor);
@@ -640,6 +659,9 @@ export function createMatchPresenter(
               v.isCut = true;
               vfx.clearActorAttackVfx(v.idx);
               vfx.triggerKepSparkles(f ? f.x : v.renderX, f ? f.z : v.renderZ);
+              if (f?.characterId === 'kiemKhach' && v.idx < swordMid.length) {
+                vfx.triggerSwordSparks(swordMid[v.idx]!, 16, false);
+              }
               const nextAnim: 'idle' | 'run' =
                 f && (f.state === 'move' || f.state === 'chase') ? 'run' : 'idle';
               v.controller.cut(nextAnim);
@@ -754,6 +776,46 @@ export function createMatchPresenter(
             if (isReleaseLastHit) {
               vfx.triggerReleaseLastHitFlash(tx, tz);
             }
+            if (ev.skillId === 'nhatKich') {
+              // Glint on both fists (will sit on the short swords once they exist) + a few sparks.
+              const nv = findVisual(ev.actor);
+              if (nv) {
+                nv.model.group.updateMatrixWorld(true);
+                const rg = nv.model.rig;
+                for (const side of ['R', 'L'] as const) {
+                  const hand = side === 'R' ? rg.boneMap.hand_R : rg.boneMap.hand_L;
+                  _glintPos.copy(rg.handAnchors[side].gripCenterLocal).applyMatrix4(hand.matrixWorld);
+                  vfx.triggerGlint(_glintPos, 0.75, false);
+                  vfx.triggerSwordSparks(_glintPos, 6, false);
+                }
+              }
+            }
+            if (ev.skillId === 'quyenLien') {
+              vfx.triggerGroundCracks(tx, tz, 0.45 + 0.55 * Math.min(1, Math.max(0, (ev.dmg - 75) / 125)));
+            } else if (ev.skillId === 'chuong') {
+              vfx.triggerGroundCracks(tx, tz, 1.0 + 0.75 * Math.min(1.6, Math.max(0, ev.dmg / 250 - 1)));
+            }
+            if (ev.skillId === 'kiemPhap') {
+              const cv = findVisual(ev.actor);
+              const si = cv ? cv.idx : -1;
+              const gold = si >= 0 && swordProc[si] === true;
+              const last = ev.hitIndex >= 2;
+              // Kẹp release (multiplier = bank + 1) makes every arc bigger and brighter; Bạo Kiếm turns them gold-red and larger.
+              const bank = Math.min(4, Math.max(0, ev.multiplier - 1));
+              const scale = (last ? 1.5 : 1.05) * (1 + 0.22 * bank) * (gold ? 1.3 : 1);
+              const bright = (1 + 0.18 * bank) * (gold ? 1.15 : 1);
+              let swing = SWORD_DEFAULT_SWING[Math.min(2, ev.hitIndex)]!;
+              if (si >= 0) {
+                const vel = swordVel[si]!;
+                const vr = vel.x * -dirZ + vel.z * dirX;
+                if (Math.hypot(vr, vel.y) > 2.5) swing = Math.atan2(vel.y, vr);
+              }
+              vfx.triggerSwordSlash(tx - dirX * 0.15, 1.15, tz - dirZ * 0.15, dirX, dirZ, swing, scale, gold, bright, last);
+              if (gold) {
+                const involvesLocal = ev.actor === localPlayerId || ev.targetId === localPlayerId;
+                vfx.triggerSwordFlash(involvesLocal ? (last ? 0.2 : 0.13) : 0.05, true);
+              }
+            }
             audio.playSfx(ev.proc || (ev.hitIndex === 5 && ev.multiplier > 1) ? 'hit_crit' : 'hit');
             if (
               targetVis &&
@@ -768,6 +830,14 @@ export function createMatchPresenter(
             break;
           }
           case 'proc': {
+            if (ev.procId === 'hoaTien') {
+              const pv = findVisual(ev.actor);
+              if (pv && pv.idx < fireProc.length) fireProc[pv.idx] = true;
+            }
+            if (ev.procId === 'baoKiem') {
+              const pv = findVisual(ev.actor);
+              if (pv && pv.idx < swordProc.length) swordProc[pv.idx] = true;
+            }
             // Spears for Nhất Điểm Ngũ Thành / Ngũ Tinh Thương: launch now, land at the final hit (tick 66 - commit 30).
             if (ev.procId === 'nguTinh' || ev.procId === 'nhatDiem') {
               const casterVis = findVisual(ev.actor);
@@ -1104,7 +1174,7 @@ export function createMatchPresenter(
             bm.hand_L.getWorldPosition(_fxFrom);
             bm.hand_R.getWorldPosition(_fxChest);
             _fxFrom.lerp(_fxChest, 0.5);
-            skillFx.spawnArrow(_fxFrom, f.cast.targetId, 0, 0.1);
+            skillFx.spawnArrow(_fxFrom, f.cast.targetId, 0, 0.1, fireProc[v.idx] === true ? 2.0 : 1.35);
             audio.playSfx('whoosh_light');
             v.arrowsFired += 1;
           }
@@ -1131,6 +1201,30 @@ export function createMatchPresenter(
             if (tipSpeed > BLADE_TRAIL_SPEED_THRESHOLD) {
               vfx.pushBladeTrailSample(v.idx, _bladeBaseWorld, _tipWorld);
             }
+          }
+          if (
+            v.idx < ghostCd.length &&
+            ((f.characterId === 'ninja' && f.cast!.skillId === 'nhatKich') ||
+              (f.characterId === 'quyenSu' && (f.cast!.skillId === 'quyenLien' || f.cast!.skillId === 'chuong')))
+          ) {
+            ghostCd[v.idx] = ghostCd[v.idx]! - dt;
+            if (ghostCd[v.idx]! <= 0) {
+              ghostCd[v.idx] = 0.05;
+              vfx.spawnAfterimage(v.idx, v.model, 0.3);
+            }
+          }
+          if (f.cast!.skillId === 'kiemPhap' && v.idx < swordProc.length) {
+            const si = v.idx;
+            if (v.hasPrevTip && dt > 1e-5) {
+              _swordRaw.subVectors(_tipWorld, v.prevTipPos).multiplyScalar(1 / dt);
+              swordVel[si]!.lerp(_swordRaw, 0.45);
+            }
+            swordMid[si]!.lerpVectors(_bladeBaseWorld, _tipWorld, 0.55);
+            // Glow ramps up over the wind-up (hit 1 at tick 30), holds through hit 3 (tick 51) and fades out.
+            const rise = Math.min(1, activeSkillTick / 26);
+            const fall = Math.min(1, Math.max(0, (activeSkillTick - 54) / 16));
+            const level = rise * rise * (3 - 2 * rise) * (1 - fall * fall * (3 - 2 * fall));
+            vfx.setSwordGlow(si, level, _bladeBaseWorld, _tipWorld, swordProc[si] === true);
           }
           v.prevTipPos.copy(_tipWorld);
           v.hasPrevTip = true;
@@ -1406,7 +1500,7 @@ export function createMatchPresenter(
       const v = findVisual(fighterId);
       if (!v) return 1.80;
       v.model.rig.boneMap.head.getWorldPosition(_headPos);
-      return Math.max(1.80, _headPos.y + 0.41);
+      return Math.max(1.80, _headPos.y + 0.41 * v.model.group.scale.y);
     },
 
     getCurrentAnim(fighterId: number): CharacterAnimName {

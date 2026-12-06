@@ -3344,6 +3344,13 @@ const _ikModelQuat = new THREE.Quaternion();
 const _ikModelInvQuat = new THREE.Quaternion();
 const _ikMocapGripL = new THREE.Vector3();
 const _ikOutwardFallback = new THREE.Vector3();
+const _ikCarryDir = new THREE.Vector3();
+/** One-hand sword carry directions in character space (+Z forward, -X = right side): guard ~30deg above horizontal / blade trailing. */
+const SWORD_CARRY_IDLE = new THREE.Vector3(-0.15, 0.5, 0.853).normalize();
+const SWORD_CARRY_RUN = new THREE.Vector3(-0.3, 0.12, -0.95).normalize();
+const CARRY_BLEND_TICKS = 8;
+/** Blade keep-out above the floor (m): tip/pommel centre lines stay this high so the blade width never reaches y=0. */
+const BLADE_FLOOR_MARGIN = 0.17;
 const _ikTipWorld = new THREE.Vector3();
 const _ikToChest = new THREE.Vector3();
 const _ikPostureEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -3825,6 +3832,38 @@ export function createCharacterAnimController(
   let lastExactAnim: CharacterAnimName | null = null;
   let lastExactTick = -1;
 
+  // One-hand sword carry blend: 1 = explicit carry direction (idle/run), 0 = mocap forearm line (attacks).
+  let carryW = 1;
+  let carryAtExit = 1;
+  let bladeLenCache = -1;
+  let pommelLenCache = 0;
+  const isCarryAnim = (a: CharacterAnimName): boolean => a === 'idle' || a === 'run';
+  const resolveCarryWeight = (): number => {
+    if (isCarryAnim(currentAnim)) {
+      carryAtExit = carryW;
+      return carryW;
+    }
+    const t = Math.min(1, Math.max(0, currentTick / CARRY_BLEND_TICKS));
+    carryW = carryAtExit * (1 - t * t * (3 - 2 * t));
+    return carryW;
+  };
+  const keepBladeAboveFloor = (gripY: number, dir: THREE.Vector3): void => {
+    if (bladeLenCache < 0) {
+      const mesh = model.weapon.meshes[0] as unknown as THREE.Mesh | undefined;
+      const bb = mesh?.geometry.boundingBox;
+      bladeLenCache = (bb?.max.y ?? 0.8) * (mesh?.scale.y ?? 1);
+      pommelLenCache = -(bb?.min.y ?? -0.1) * (mesh?.scale.y ?? 1);
+    }
+    const minY = (BLADE_FLOOR_MARGIN - gripY) / bladeLenCache;
+    const maxY = (gripY - BLADE_FLOOR_MARGIN) / Math.max(0.05, pommelLenCache);
+    const y = Math.min(Math.max(dir.y, minY), Math.max(minY, maxY));
+    if (y === dir.y) return;
+    const hl = Math.hypot(dir.x, dir.z);
+    const h = Math.sqrt(Math.max(0, 1 - y * y));
+    if (hl < 1e-5) dir.set(0, y, h);
+    else dir.set((dir.x / hl) * h, y, (dir.z / hl) * h);
+  };
+
   const cutRecoveryDurationSec = CUT_OFFSET_RECOVERY_TICKS / SIM_TICK_RATE;
   const cutOffset = new THREE.Vector3();
   let cutRemainingSec = 0;
@@ -3908,19 +3947,17 @@ export function createCharacterAnimController(
       model.group.matrixWorld.decompose(_ikScrP, _ikModelQuat, _ikScrS);
       const ownOneHand = model.gripMode === 'oneHand' && ownClips.has(currentAnim);
       if (ownOneHand) {
-        // One-hand sword in its own mocap: blade continues the forearm, tilted toward the character's front.
+        // One-hand sword in its own mocap: attacks keep the mocap forearm line; idle / run blend (8 ticks) into an
+        // explicit carry direction in character space (guard stance / trailing blade) instead of the hanging forearm.
         _ikTipWorld.setFromMatrixPosition(rig.boneMap.forearm_R.matrixWorld);
         _ikShaftDir.subVectors(_ikDesiredGripR, _ikTipWorld).normalize();
         _ikOutwardFallback.set(0, 0, 1).applyQuaternion(_ikModelQuat);
-        // Idle / run: hold the blade angled forward and away from the leg so it stays visible; attacks keep the mocap line.
-        const carry = currentAnim === 'idle' || currentAnim === 'run';
-        _ikShaftDir.addScaledVector(_ikOutwardFallback, carry ? 0.62 : 0.08);
-        if (carry) {
-          _ikToChest.subVectors(_ikDesiredGripR, _ikChestPos);
-          _ikToChest.y = 0;
-          if (_ikToChest.lengthSq() > 1e-6) _ikShaftDir.addScaledVector(_ikToChest.normalize(), 0.38);
+        _ikShaftDir.addScaledVector(_ikOutwardFallback, 0.08).normalize();
+        const w = resolveCarryWeight();
+        if (w > 0) {
+          _ikCarryDir.copy(currentAnim === 'run' ? SWORD_CARRY_RUN : SWORD_CARRY_IDLE).applyQuaternion(_ikModelQuat);
+          _ikShaftDir.multiplyScalar(1 - w).addScaledVector(_ikCarryDir, w).normalize();
         }
-        _ikShaftDir.normalize();
         _ikEdgeDir.set(0, 1, 0);
       } else if (normalEdgeHints.length > 0) {
         const maxIdx = normalEdgeHints.length - 1;
@@ -3939,6 +3976,7 @@ export function createCharacterAnimController(
         _ikEdgeDir.copy(_ikOutwardFallback);
       }
 
+      if (model.gripMode === 'oneHand') keepBladeAboveFloor(_ikDesiredGripR.y, _ikShaftDir);
       computeWeaponWorldQuatFromShaftAndEdge(_ikShaftDir, _ikEdgeDir, _ikDesiredWeaponQuat);
       _ikPoleLeftHeroic.copy(_ikPoleLeftBase).add(new THREE.Vector3(HEROIC_POSTURE.elbowFlare, 0, 0));
       attachWeaponToMocapRightHandAndSolveLeftIK(
@@ -4163,6 +4201,7 @@ export function createCharacterAnimController(
       tickDelta <= SMALL_FORWARD_STEP_TICKS;
 
     currentTick = clamped;
+    if (isCarryAnim(anim)) carryW = 1;
     lastExactAnim = anim;
     lastExactTick = clamped;
 
@@ -4347,6 +4386,7 @@ export function createCharacterAnimController(
         }
         const rawTick = actions[currentAnim].time * SIM_TICK_RATE;
         currentTick = clampTick(currentAnim, rawTick);
+        if (isCarryAnim(currentAnim)) carryW = Math.min(1, carryW + (dt * SIM_TICK_RATE) / CARRY_BLEND_TICKS);
         applyPostureAndCutOffset();
         applyTwoHandGripIK();
         springs.step(dt, getSpringAmpScale());

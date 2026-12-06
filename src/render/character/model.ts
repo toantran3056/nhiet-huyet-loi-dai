@@ -421,6 +421,7 @@ export async function createCharacterModel(
 
   const group = new THREE.Group();
   group.name = `${cfg.id}-${variant}`;
+  if (cfg.bodyScale && cfg.bodyScale !== 1) group.scale.setScalar(cfg.bodyScale);
 
   const shouldLoadMixamo = !options.skipMixamoAnims && !options.glbBuffer;
   const [gltf, headGltf, pommelGltf, heldGltfs, mixamoLoaded, charClips] = await Promise.all([

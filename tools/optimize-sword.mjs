@@ -12,11 +12,14 @@ import sharp from 'sharp';
 
 const INPUT = process.argv[2] || 'docs/models-src/vkkiem.glb';
 const OUTPUT = process.argv[3] || 'public/models/sword-kiem-khach.glb';
-const TOTAL_LENGTH = Number(process.argv[4] || 0.99); // ~0.55 x 1.80 m character
+const TOTAL_LENGTH = Number(process.argv[4] || 1.46); // ~0.8 x 1.80 m character, used with a UNIFORM runtime scale of 1
 const TARGET_TRIS = Number(process.argv[5] || 12000);
 const TEX = 1024;
 // Raw-mesh fraction of the total length (from the pommel) where the hand grip is centred.
-const GRIP_FRACTION = 0.16;
+// Handle centre (not the pommel end) sits at the origin: raw handle spans fractions ~0.06..0.33.
+const GRIP_FRACTION = 0.195;
+// Radial thinning of the handle (fraction < 0.30 of the length, blended out by 0.34) so it fits inside the closed fist.
+const HANDLE_THIN = 0.8;
 
 await MeshoptSimplifier.ready;
 await MeshoptEncoder.ready;
@@ -41,10 +44,12 @@ for (let i = 0; i < pos.length; i += 3) {
 }
 const cx = sx / n, cz = sz / n;
 const gripY = minY + GRIP_FRACTION * (maxY - minY);
+const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 for (let i = 0; i < pos.length; i += 3) {
-  pos[i] = (pos[i] - cx) * scale;
+  const thin = HANDLE_THIN + (1 - HANDLE_THIN) * sstep(0.30, 0.34, (pos[i + 1] - minY) / (maxY - minY));
+  pos[i] = (pos[i] - cx) * scale * thin;
   pos[i + 1] = (pos[i + 1] - gripY) * scale;
-  pos[i + 2] = (pos[i + 2] - cz) * scale;
+  pos[i + 2] = (pos[i + 2] - cz) * scale * thin;
 }
 posAcc.setArray(pos);
 

@@ -27,8 +27,8 @@ const px = (id: string, skillId: string, chance: number, bonusPct: number): Proc
 export const KIEM_KHACH: CharacterDef = {
   id: 'kiemKhach', nameKey: 'char.kiemKhach', maxHp: 900, attackRange: 1.3,
   skills: ['kiemPhap', null, null, null, null], passives: ['ne'],
-  procs: [px('baoKiem', 'kiemPhap', 0.2, 1.5)],
-  dodge: { mode: 'hit', chance: 0.25 }, available: true,
+  procs: [px('baoKiem', 'kiemPhap', 0.4, 2.5)],
+  dodge: { mode: 'hit', chance: 0.45 }, available: true,
 };
 
 export const CUNG_THU: CharacterDef = {
