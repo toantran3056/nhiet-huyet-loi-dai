@@ -450,6 +450,11 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     };
   };
 
+  const isLocalDead = (world: World = getWorld()): boolean => {
+    const me = world.fighters.find((f) => f.id === playerId);
+    return !me || me.state === 'dead' || me.hp <= 0;
+  };
+
   const pickOpponentAt = (clientX: number, clientY: number): FighterState | null => {
     const rayInfo = updateRayFromClient(clientX, clientY);
     if (!rayInfo) return null;
@@ -457,8 +462,8 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
 
     const world = getWorld();
     const localPlayer = world.fighters.find((f) => f.id === playerId);
-    if (localPlayer && localPlayer.state === 'dead') return null;
-    const localTeamId = localPlayer?.teamId ?? 0;
+    if (!localPlayer || localPlayer.state === 'dead' || localPlayer.hp <= 0) return null;
+    const localTeamId = localPlayer.teamId;
     const nametagRects = getOpponentNametagRects ? getOpponentNametagRects() : [];
     const candidates: PickCandidateMetrics[] = [];
 
@@ -558,12 +563,18 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
 
     if (e.button !== 0) return;
 
+    const world = getWorld();
+    if (isLocalDead(world)) {
+      isLeftDragging = false;
+      return;
+    }
+
     const hitOpponent = pickOpponentAt(e.clientX, e.clientY);
     if (hitOpponent) {
       setHoveredTarget(hitOpponent.id);
       // First click only selects; clicking the already-selected target chases + attacks.
       let selectedId: number | null =
-        getWorld().fighters.find((f) => f.id === playerId)?.targetId ?? null;
+        world.fighters.find((f) => f.id === playerId)?.targetId ?? null;
       for (const c of pendingCommands) {
         if (c.type === 'target' && c.actor === playerId) selectedId = c.targetId;
       }
@@ -574,12 +585,6 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         autoAttack: selectedId === hitOpponent.id,
       });
       isLeftDragging = false;
-      return;
-    }
-
-    const world = getWorld();
-    const localPlayer = world.fighters.find((f) => f.id === playerId);
-    if (localPlayer && localPlayer.state === 'dead') {
       return;
     }
 
@@ -681,8 +686,15 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     }
     if (disabled || e.repeat) return;
 
+    const world = getWorld();
+    const me = world.fighters.find((f) => f.id === playerId);
+    if (!me || me.state === 'dead' || me.hp <= 0) {
+      repeat = null;
+      return;
+    }
+
     if (e.key === 'Tab') {
-      const nextTarget = selectNextEnemyTarget(getWorld(), playerId);
+      const nextTarget = selectNextEnemyTarget(world, playerId);
       if (nextTarget) {
         pendingCommands.push({
           actor: playerId,
@@ -694,14 +706,13 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     } else {
       const slot = slotForKey(e);
       if (!slot) return;
-      const me = getWorld().fighters.find((f) => f.id === playerId);
-      const action = actionForSlot(getHotbarStore().get(me?.characterId), slot);
+      const action = actionForSlot(getHotbarStore().get(me.characterId), slot);
       if (action === HP_POTION_ACTION) {
         pendingCommands.push({ actor: playerId, type: 'potion', kind: 'hp' });
       } else if (action) {
         pendingCommands.push({ actor: playerId, type: 'skill', skillId: action });
-        const ch = me ? getCharacter(me.characterId) : null;
-        repeat = ch?.autoRepeatF1 && action === ch.skills[0] ? { skillId: action, phase: 'pending', since: latestTickSeen } : null;
+        const ch = getCharacter(me.characterId);
+        repeat = ch.autoRepeatF1 && action === ch.skills[0] ? { skillId: action, phase: 'pending', since: latestTickSeen } : null;
       }
     }
   };
@@ -717,6 +728,12 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   return {
     pollTickCommands(currentTick: number): Command[] {
       latestTickSeen = currentTick;
+      if (isLocalDead()) {
+        repeat = null;
+        isLeftDragging = false;
+        pendingCommands.length = 0;
+        return [];
+      }
       const out = pendingCommands.splice(0, pendingCommands.length);
       // Auto-repeat: any move / target / other skill stops the loop. Potions (manual or auto) do not.
       if (repeat) {

@@ -85,6 +85,9 @@ export const ARENA_OBSTACLES: readonly ArenaObstacle[] = [
   ...ARENA_PROP_POSITIONS.lions.map((l) => ({ x: l.x, z: l.z, r: l.r })),
 ];
 
+/** Inter-round break length at 60Hz base tick rate: 3 seconds. */
+export const ROUND_END_WAIT_TICKS = 180;
+
 /** Default simulation configuration values. */
 export const DEFAULT_CONFIG: SimConfig = {
   tickRate: SIM_TICK_RATE,
@@ -104,7 +107,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   kepBankExpireTicks: 480,
   countdownTicks: 180,
   warmupTicks: 0,
-  roundEndWaitTicks: 120,
+  roundEndWaitTicks: ROUND_END_WAIT_TICKS,
   rounds: 3,
   unlimitedMp: true,
 };

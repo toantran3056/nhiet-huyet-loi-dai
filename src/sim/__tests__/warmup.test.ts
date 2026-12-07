@@ -80,14 +80,17 @@ describe('warm-up phase', () => {
     expect(a.fighters[0].targetId).toBe(2);
   });
 
-  it('re-enters warm-up at the next round start', () => {
+  it('re-enters warm-up at the next round start after 180 roundEnd ticks', () => {
     const w = mk(1);
     for (let i = 0; i < 300; i += 1) step(w, []);
     w.fighters[1].hp = 0;
     w.fighters[1].state = 'dead';
     step(w, []);
     expect(w.phase).toBe('roundEnd');
-    for (let i = 0; i < 120; i += 1) step(w, []);
+    expect(w.phaseTicksLeft).toBe(180);
+    for (let i = 0; i < 179; i += 1) step(w, []);
+    expect(w.phase).toBe('roundEnd');
+    step(w, []);
     expect(w.phase).toBe('warmup');
     expect(w.phaseTicksLeft).toBe(300);
     expect(Math.abs(w.fighters[0].x)).toBeGreaterThan(MEDALLION_RADIUS);

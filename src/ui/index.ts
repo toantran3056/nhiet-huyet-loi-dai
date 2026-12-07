@@ -22,6 +22,11 @@ export {
   type ScoreboardScreenHandle,
   type ScoreboardScreenOptions,
 } from './ScoreboardScreen';
+export {
+  createRoundSummaryScreen,
+  type RoundSummaryScreenHandle,
+  type RoundSummaryScreenOptions,
+} from './RoundSummaryScreen';
 export { createResultScreen, type ResultScreenHandle, type ResultScreenOptions } from './ResultScreen';
 export { createSelectScreen, type SelectScreenHandle, type SelectScreenOptions } from './SelectScreen';
 export {

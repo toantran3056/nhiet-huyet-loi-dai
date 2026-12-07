@@ -46,10 +46,10 @@ describe('9k characters: registry & timings', () => {
     const w2 = mk(1, 'kiemKhach');
     expect(hits(run(w2, 200, skill('phongLoi'))).length).toBe(0);
   });
-  it('Cung thủ F1: arrows land 100/100/150, range 11 (normal too), kẹp window 18..29', () => {
+  it('Cung thủ F1: arrows land 90/90/120, range 11 (normal too), kẹp window 18..29', () => {
     const w = mk(1, 'cungThu', 'thietThuong', 8);
     const h = hits(run(w, 140, skill('lienTien')));
-    expect(h.map((e) => e.dmg)).toEqual([100, 100, 150]);
+    expect(h.map((e) => e.dmg)).toEqual([90, 90, 120]);
     expect([h[1]!.tick - h[0]!.tick, h[2]!.tick - h[0]!.tick]).toEqual([12, 24]);
     const far = mk(1, 'cungThu', 'thietThuong', 11);
     expect(hits(run(far, 140, skill('lienTien'))).length).toBe(3);
@@ -112,9 +112,9 @@ describe('9k characters: procs & passives', () => {
     setForcedProcs(['baoKiem']);
     expect(hits(run(mk(1, 'kiemKhach'), 120, skill('kiemPhap'))).reduce((a, e) => a + e.dmg, 0)).toBe(700);
     setForcedProcs(['xaTien', 'baoTien', 'hoaTien']);
-    expect(hits(run(mk(1, 'cungThu', 'thietThuong', 6), 140, skill('lienTien'))).reduce((a, e) => a + e.dmg, 0)).toBe(1015);
+    expect(hits(run(mk(1, 'cungThu', 'thietThuong', 6), 140, skill('lienTien'))).reduce((a, e) => a + e.dmg, 0)).toBe(870);
     setForcedProcs(['xaTien']);
-    expect(hits(run(mk(1, 'cungThu', 'thietThuong', 6), 140, skill('lienTien'))).reduce((a, e) => a + e.dmg, 0)).toBe(350 + 123);
+    expect(hits(run(mk(1, 'cungThu', 'thietThuong', 6), 140, skill('lienTien'))).reduce((a, e) => a + e.dmg, 0)).toBe(300 + 105);
     setForcedProcs(['ninjaBaoKich']);
     expect(hits(run(mk(1, 'ninja'), 80, skill('nhatKich'))).reduce((a, e) => a + e.dmg, 0)).toBe(480);
     setForcedProcs(['noKich']);

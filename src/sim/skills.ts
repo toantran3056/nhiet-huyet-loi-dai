@@ -42,7 +42,7 @@ export const KIEM_PHAP_SKILL: SkillDef = {
 export const LIEN_TIEN_SKILL: SkillDef = {
   id: 'lienTien', duration: T(2.0), commitTick: T(0.5), range: 11, mpCost: 0, cooldown: 0, canKep: true,
   visual: 'arrow',
-  hits: [{ tick: T(0.6), damage: 100 }, { tick: T(0.8), damage: 100 }, { tick: T(1.0), damage: 150 }],
+  hits: [{ tick: T(0.6), damage: 90 }, { tick: T(0.8), damage: 90 }, { tick: T(1.0), damage: 120 }],
 };
 
 /**

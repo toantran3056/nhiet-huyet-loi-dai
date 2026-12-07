@@ -299,6 +299,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let blueRosterRowsWrap: HTMLDivElement | null = null;
   let redRosterRowsWrap: HTMLDivElement | null = null;
   let spectatingEl: HTMLDivElement | null = null;
+  let freeCamHintEl: HTMLDivElement | null = null;
 
   interface RosterRowEls {
     readonly root: HTMLDivElement;
@@ -691,6 +692,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       setData(spectatingEl, 'testid', 'hud-spectating');
       setStyle(spectatingEl, 'display', 'none');
 
+      freeCamHintEl = document.createElement('div');
+      setClass(freeCamHintEl, styles.freeCamHintPill ?? '');
+      setData(freeCamHintEl, 'testid', 'hud-freecam-hint');
+      setText(freeCamHintEl, t('hud.freeCamHint'));
+      setStyle(freeCamHintEl, 'display', 'none');
+
       // Quyền sư combo indicator (stack count + expiry timer), shown right above the skill bar.
       comboEl = document.createElement('div');
       setData(comboEl, 'testid', 'hud-combo');
@@ -719,7 +726,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       nhietDanEl.append(nhietDanTextEl, nhietDanTrack);
       bottomArea.appendChild(nhietDanEl);
       bottomArea.appendChild(skillBarWrap);
-      root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, bottomArea);
+      root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, freeCamHintEl, bottomArea);
       container.appendChild(root);
     },
     setFighterPortraits(map: ReadonlyMap<number, string | null>): void {
@@ -783,6 +790,11 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         } else if (spectatingEl.style.display !== 'none') {
           setStyle(spectatingEl, 'display', 'none');
         }
+      }
+      if (freeCamHintEl) {
+        const showFreeCamHint =
+          (p0.state === 'dead' || p0.hp <= 0) && !spectatingName && world.phase !== 'matchEnd';
+        setStyle(freeCamHintEl, 'display', showFreeCamHint ? 'block' : 'none');
       }
 
       const majority = Math.floor(world.config.rounds / 2) + 1;
@@ -908,6 +920,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       blueRosterRowsWrap = null;
       redRosterRowsWrap = null;
       spectatingEl = null;
+      freeCamHintEl = null;
       rosterRows.clear();
       rosterBuiltCount = -1;
       renderedMajority = 0;

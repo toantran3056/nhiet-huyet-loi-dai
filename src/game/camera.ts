@@ -11,6 +11,8 @@ export const CAMERA_LIMITS = {
   minGroundY: 0.4,
   lowTargetY: 0.85,
   chestTargetY: 1.22,
+  freeMoveSpeed: 14,
+  freeBounds: 20,
 } as const;
 
 export interface CameraBoxCollider {
@@ -136,12 +138,17 @@ export interface OrbitCameraOptions {
   dragThresholdPx?: number;
   shouldStartDrag?: (target: EventTarget | null) => boolean;
   colliders?: readonly CameraCollider[];
+  freeMoveSpeed?: number;
+  freeBounds?: number;
 }
 
 export interface OrbitCameraHandle {
-  setTarget(x: number, y: number, z: number): void;
+  setTarget(x: number, y: number, z: number, snap?: boolean): void;
   setPose(yaw: number, pitchDeg: number, distance: number): void;
   setDesiredPose(yaw: number, pitchDeg: number, distance: number): void;
+  setFreeMode(enabled: boolean): void;
+  isFreeMode(): boolean;
+  clearFreeKeys(): void;
   triggerShake(durationSeconds?: number, amplitude?: number): void;
   getTarget(): THREE.Vector3;
   getPose(): OrbitCameraPose;
@@ -330,10 +337,60 @@ export function raycastCameraColliders(
   return nearest;
 }
 
+type FreeMoveDir = 'forward' | 'back' | 'left' | 'right';
+
+function mapFreeMoveKey(e: KeyboardEvent): FreeMoveDir | null {
+  switch (e.code) {
+    case 'KeyW':
+    case 'ArrowUp':
+      return 'forward';
+    case 'KeyS':
+    case 'ArrowDown':
+      return 'back';
+    case 'KeyA':
+    case 'ArrowLeft':
+      return 'left';
+    case 'KeyD':
+    case 'ArrowRight':
+      return 'right';
+  }
+  const key = typeof e.key === 'string' ? e.key.toLowerCase() : '';
+  switch (key) {
+    case 'w':
+    case 'arrowup':
+      return 'forward';
+    case 's':
+    case 'arrowdown':
+      return 'back';
+    case 'a':
+    case 'arrowleft':
+      return 'left';
+    case 'd':
+    case 'arrowright':
+      return 'right';
+    default:
+      return null;
+  }
+}
+
+function getFreeKeyToken(e: KeyboardEvent): string {
+  if (typeof e.code === 'string' && e.code.length > 0) return e.code;
+  return typeof e.key === 'string' ? e.key.toLowerCase() : '';
+}
+
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as { tagName?: string; isContentEditable?: boolean };
+  if (el.isContentEditable) return true;
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+}
+
 /**
  * MMO-style orbit camera:
  * - Right-drag (or optional left-drag): 360 deg horizontal yaw + clamped pitch [5 deg, 70 deg]
  * - Mouse wheel: smooth distance-proportional zoom [2.5m, 22m]
+ * - Free-camera mode: WASD / Arrow keys pan horizontally along view direction inside arena bounds
  * - Auto-elevated target Y: lowers toward feet when far/high, raises smoothly to chest (~1.2m) when near & low
  * - Ground clearance >= 0.4m and smooth collider pullback against arena walls/buildings/pine
  */
@@ -357,6 +414,8 @@ export function createOrbitCamera(
   const dragThresholdPx = options.dragThresholdPx ?? 0;
   const shouldStartDrag = options.shouldStartDrag;
   const colliders = options.colliders ?? ARENA_CAMERA_COLLIDERS;
+  const freeMoveSpeed = options.freeMoveSpeed ?? CAMERA_LIMITS.freeMoveSpeed;
+  const freeBounds = options.freeBounds ?? CAMERA_LIMITS.freeBounds;
 
   let targetYaw = options.yaw ?? 0;
   let targetPitchDeg = clamp(
@@ -394,6 +453,8 @@ export function createOrbitCamera(
   let shakeTimer = 0;
   let shakeDuration = 0;
   let shakeAmplitude = 0;
+  let freeMode = false;
+  const heldFreeKeys = new Map<string, FreeMoveDir>();
 
   const computeCollisionLimit = (dist: number): number => {
     if (colliders.length === 0) return dist;
@@ -522,16 +583,76 @@ export function createOrbitCamera(
     targetDistance = clamp(scaled, minDistance, maxDistance);
   };
 
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (!freeMode || isEditableKeyboardTarget(e.target)) return;
+    const dir = mapFreeMoveKey(e);
+    if (!dir) return;
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+    }
+    const token = getFreeKeyToken(e);
+    if (token) heldFreeKeys.set(token, dir);
+  };
+
+  const onKeyUp = (e: KeyboardEvent): void => {
+    if (heldFreeKeys.size === 0) return;
+    const token = getFreeKeyToken(e);
+    if (token && heldFreeKeys.delete(token)) return;
+    const dir = mapFreeMoveKey(e);
+    if (!dir) return;
+    for (const [k, v] of heldFreeKeys.entries()) {
+      if (v === dir) heldFreeKeys.delete(k);
+    }
+  };
+
+  const onWindowBlur = (): void => {
+    heldFreeKeys.clear();
+  };
+
   domElement.addEventListener('contextmenu', onContextMenu);
   domElement.addEventListener('pointerdown', onPointerDown);
   domElement.addEventListener('wheel', onWheel, { passive: false });
   window.addEventListener('pointermove', onPointerMove);
   window.addEventListener('pointerup', onPointerUp);
   window.addEventListener('pointercancel', onPointerUp);
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+  window.addEventListener('blur', onWindowBlur);
 
   return {
-    setTarget(x: number, y: number, z: number): void {
+    setTarget(x: number, y: number, z: number, snap: boolean = false): void {
       desiredBaseTarget.set(x, y, z);
+      if (snap) {
+        currentBaseTarget.copy(desiredBaseTarget);
+        currentFocusY = liftTarget
+          ? computeAutoElevatedTargetY(
+              currentBaseTarget.y,
+              currentDistance,
+              currentPitchDeg,
+              chestTargetY
+            )
+          : currentBaseTarget.y;
+        effectiveDistance = computeCollisionLimit(currentDistance);
+        applyCameraTransform();
+      }
+    },
+    setFreeMode(enabled: boolean): void {
+      if (freeMode === enabled) return;
+      freeMode = enabled;
+      heldFreeKeys.clear();
+      if (enabled) {
+        // Anchor desired target to current target so entering free cam causes zero jump/snap.
+        desiredBaseTarget.copy(currentBaseTarget);
+        desiredBaseTarget.x = clamp(desiredBaseTarget.x, -freeBounds, freeBounds);
+        desiredBaseTarget.z = clamp(desiredBaseTarget.z, -freeBounds, freeBounds);
+        currentBaseTarget.copy(desiredBaseTarget);
+      }
+    },
+    isFreeMode(): boolean {
+      return freeMode;
+    },
+    clearFreeKeys(): void {
+      heldFreeKeys.clear();
     },
     setPose(yaw: number, pitchDeg: number, distance: number): void {
       targetYaw = yaw;
@@ -579,11 +700,40 @@ export function createOrbitCamera(
     },
     update(deltaSeconds: number): void {
       const dt = Math.max(0, deltaSeconds);
+      if (freeMode && dt > 0 && heldFreeKeys.size > 0) {
+        let fwd = 0;
+        let right = 0;
+        for (const dir of heldFreeKeys.values()) {
+          if (dir === 'forward') fwd += 1;
+          else if (dir === 'back') fwd -= 1;
+          else if (dir === 'right') right += 1;
+          else if (dir === 'left') right -= 1;
+        }
+        if (fwd !== 0 || right !== 0) {
+          const fx = -Math.sin(currentYaw);
+          const fz = -Math.cos(currentYaw);
+          const rx = Math.cos(currentYaw);
+          const rz = -Math.sin(currentYaw);
+          const vx = fx * fwd + rx * right;
+          const vz = fz * fwd + rz * right;
+          const len = Math.hypot(vx, vz);
+          if (len > 1e-6) {
+            const step = (freeMoveSpeed * dt) / len;
+            desiredBaseTarget.x = clamp(desiredBaseTarget.x + vx * step, -freeBounds, freeBounds);
+            desiredBaseTarget.z = clamp(desiredBaseTarget.z + vz * step, -freeBounds, freeBounds);
+          }
+        }
+      }
+
       const alpha = dt === 0 ? 1 : 1 - Math.exp(-damping * dt);
       currentYaw += (targetYaw - currentYaw) * alpha;
       currentPitchDeg += (targetPitchDeg - currentPitchDeg) * alpha;
       currentDistance += (targetDistance - currentDistance) * alpha;
       currentBaseTarget.lerp(desiredBaseTarget, alpha);
+      if (freeMode) {
+        currentBaseTarget.x = clamp(currentBaseTarget.x, -freeBounds, freeBounds);
+        currentBaseTarget.z = clamp(currentBaseTarget.z, -freeBounds, freeBounds);
+      }
 
       const desiredFocusY = liftTarget
         ? computeAutoElevatedTargetY(
@@ -612,12 +762,16 @@ export function createOrbitCamera(
       applyCameraTransform();
     },
     dispose(): void {
+      heldFreeKeys.clear();
       domElement.removeEventListener('contextmenu', onContextMenu);
       domElement.removeEventListener('pointerdown', onPointerDown);
       domElement.removeEventListener('wheel', onWheel);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
       window.removeEventListener('pointercancel', onPointerUp);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     },
   };
 }

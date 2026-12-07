@@ -188,7 +188,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
       const cases = [
         { char: 'thietThuong', skillId: 'phongLoi', hits: [40, 40, 40, 40, 40, 80], baseTotal: 280 },
         { char: 'kiemKhach', skillId: 'kiemPhap', hits: [60, 60, 80], baseTotal: 200 },
-        { char: 'cungThu', skillId: 'lienTien', hits: [100, 100, 150], baseTotal: 350 },
+        { char: 'cungThu', skillId: 'lienTien', hits: [90, 90, 120], baseTotal: 300 },
         { char: 'daoKhach', skillId: 'daoPhap', hits: [70, 80, 100], baseTotal: 250 },
       ] as const;
 
@@ -273,7 +273,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
       const cases = [
         { char: 'thietThuong', skillId: 'phongLoi', baseTotal: 280, count: 3 },
         { char: 'kiemKhach', skillId: 'kiemPhap', baseTotal: 200, count: 2 },
-        { char: 'cungThu', skillId: 'lienTien', baseTotal: 350, count: 2 },
+        { char: 'cungThu', skillId: 'lienTien', baseTotal: 300, count: 2 },
         { char: 'daoKhach', skillId: 'daoPhap', baseTotal: 250, count: 2 },
       ] as const;
 

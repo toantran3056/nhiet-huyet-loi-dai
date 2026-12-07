@@ -2041,3 +2041,52 @@
   color: var(--gold-bright);
   margin-bottom: 2px;
 }
+
+.freeCamHintPill {
+  position: fixed;
+  top: 4.1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.28rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(20, 26, 36, 0.84);
+  border: 1px solid rgba(248, 218, 124, 0.55);
+  color: #f4ead6;
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
+  pointer-events: none;
+  z-index: 33;
+}
+
+.roundSummaryBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(18, 12, 8, 0.56);
+  pointer-events: none;
+}
+
+.roundSummaryCard {
+  gap: 0.55rem;
+  padding: 1.25rem 1.65rem;
+}
+
+.roundSummaryBanner {
+  font-size: 1.85rem;
+  text-align: center;
+}
+
+.roundSummaryDraw {
+  color: #4a3931;
+}
+
+.roundSummaryTimer {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}

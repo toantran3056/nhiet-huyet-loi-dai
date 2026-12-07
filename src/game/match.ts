@@ -36,9 +36,11 @@ import type { Command, FighterInit, MatchPhase, SimConfig, SimEvent, TeamId, Wor
 import {
   createCountdownOverlay,
   createMatchHud,
+  createRoundSummaryScreen,
   createUiAudioController,
   type CountdownOverlayHandle,
   type MatchHudHandle,
+  type RoundSummaryScreenHandle,
   type UiAudioController,
 } from '../ui';
 import {
@@ -47,9 +49,16 @@ import {
   type AiController,
   type OpponentPolicyMode,
 } from './ai';
-import { ARENA_CAMERA_COLLIDERS, CAMERA_LIMITS, createOrbitCamera, type OrbitCameraPose } from './camera';
+import {
+  ARENA_CAMERA_COLLIDERS,
+  CAMERA_LIMITS,
+  createOrbitCamera,
+  type OrbitCameraHandle,
+  type OrbitCameraPose,
+} from './camera';
 import { createMatchDebugHud, type MatchDebugHudHandle } from './debugHud';
 import { createStatsOverlay } from './statsOverlay';
+import { createRoundStatsTracker, type RoundStatsSnapshot } from './roundStats';
 import {
   DEFAULT_MATCH_CONFIG,
   getOpponentVariant,
@@ -398,10 +407,49 @@ export function buildMatchParticipants(
   return list;
 }
 
+export interface MatchCameraResetPose {
+  readonly yaw: number;
+  readonly pitchDeg: number;
+  readonly distance: number;
+}
+
+/**
+ * Synchronizes the match camera with local fighter survival state:
+ * - Dead local fighter: switches to free camera at the exact current pose (never jumps to another player).
+ * - Alive local fighter: exits free camera (snapping to the respawned character) and tracks the local fighter.
+ */
+export function syncMatchCamera(
+  orbitCamera: OrbitCameraHandle,
+  world: World,
+  localPlayerId: number,
+  getPos: (id: number) => { readonly x: number; readonly z: number },
+  roundResetPose?: MatchCameraResetPose
+): boolean {
+  const localPlayer = world.fighters.find((f) => f.id === localPlayerId) ?? world.fighters[0];
+  const localDead = localPlayer.state === 'dead' || localPlayer.hp <= 0;
+  if (localDead) {
+    if (!orbitCamera.isFreeMode()) {
+      orbitCamera.setFreeMode(true);
+    }
+    return true;
+  }
+
+  const wasFree = orbitCamera.isFreeMode();
+  if (wasFree) {
+    orbitCamera.setFreeMode(false);
+  }
+  const pos = getPos(localPlayer.id);
+  orbitCamera.setTarget(pos.x, CAMERA_LIMITS.lowTargetY, pos.z, wasFree);
+  if (wasFree && roundResetPose) {
+    orbitCamera.setPose(roundResetPose.yaw, roundResetPose.pitchDeg, roundResetPose.distance);
+  }
+  return false;
+}
+
 /**
  * Encapsulates a single playable arena match lifecycle on a shared `ArenaSceneHandle`,
  * including async model load + shader/VFX warmup, countdown glide-in, fixed-step sim,
- * pause/resume without fast-forward, HUD/debug HUD, spectator camera, and leak-free disposal across rematches.
+ * pause/resume without fast-forward, HUD/debug HUD, free death camera, inter-round summary, and leak-free disposal across rematches.
  */
 export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandle {
   // Offline game speed (time dilation): ?speed=0.5..1 overrides DEFAULT_GAME_SPEED; online the server's MATCH_START value is used.
@@ -522,6 +570,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   let debugHud: MatchDebugHudHandle | null = null;
   let matchHud: MatchHudHandle | null = null;
   let countdownOverlay: CountdownOverlayHandle | null = null;
+  let roundSummaryScreen: RoundSummaryScreenHandle | null = null;
   let hudMounted = false;
 
   const initialYaw = opts.initialYaw ?? 0;
@@ -546,6 +595,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   const counters = createInitialCounters();
   const counterSnaps = new Map<number, SimEventCounters>();
   const statsTracker = createMatchStatsTracker(fighterTeams);
+  const roundStatsTracker = createRoundStatsTracker();
+  roundStatsTracker.initFromWorld(initWorld);
+  const roundStatsSnaps = new Map<number, RoundStatsSnapshot>();
   const recentEvents: SimEvent[] = [];
   const seenCueKeys = new Set<string>();
 
@@ -571,8 +623,19 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   let fightBannerTimer = 0;
   let lastCountdownKey = '';
   let prevPhase: MatchPhase = initWorld.phase;
-  let spectatedFighterId: number | null = null;
+  let lastCamRound = initWorld.round;
+  let lastCamPhase: MatchPhase = initWorld.phase;
   let lastReconcileRound = initWorld.round;
+
+  const getRoundResetPose = (w: World): MatchCameraResetPose => {
+    if (w.config.warmupTicks > 0) {
+      return { yaw: warmupYaw, pitchDeg: WARMUP_PITCH_DEG, distance: WARMUP_DISTANCE };
+    }
+    if (w.config.countdownTicks > 0) {
+      return { yaw: initialYaw, pitchDeg: 46, distance: 20.5 };
+    }
+    return { yaw: initialYaw, pitchDeg: initialPitchDeg, distance: initialDistance };
+  };
 
   const getFighterPos = (id: number): { x: number; z: number; topY: number } => {
     if (presenter) {
@@ -780,6 +843,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
       countdownOverlay = createCountdownOverlay();
       countdownOverlay.mount(container);
+
+      roundSummaryScreen = createRoundSummaryScreen({ localPlayerId });
+      roundSummaryScreen.mount(container);
     }
   };
 
@@ -787,7 +853,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     if (isDebug || !countdownOverlay) return;
     const w = getWorld();
 
-    if (w.phase === 'warmup') {
+    if (w.phase === 'roundEnd' || w.phase === 'matchEnd') {
+      fightBannerTimer = 0;
+      countdownOverlay.setState(false, w.round, '', false);
+    } else if (w.phase === 'warmup') {
       const sec = Math.max(1, Math.min(5, Math.ceil(w.phaseTicksLeft / SIM_TICK_RATE)));
       const key = `${w.round}:w${sec}`;
       if (lastCountdownKey !== key) {
@@ -839,13 +908,20 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     if (filtered.length === 0) return hadRoundStart;
 
     if (hadRoundStart) {
-      spectatedFighterId = null;
+      const wasFree = orbitCamera.isFreeMode();
+      orbitCamera.setFreeMode(false);
+      const localF = w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0];
       if (w.config.warmupTicks > 0) {
+        orbitCamera.setTarget(localF.x, CAMERA_LIMITS.lowTargetY, localF.z, true);
         orbitCamera.setPose(warmupYaw, WARMUP_PITCH_DEG, WARMUP_DISTANCE);
         lastCountdownKey = '';
       } else if (w.config.countdownTicks > 0) {
+        orbitCamera.setTarget(localF.x, CAMERA_LIMITS.lowTargetY, localF.z, true);
         orbitCamera.setPose(initialYaw, 46, 20.5);
         lastCountdownKey = '';
+      } else if (wasFree) {
+        orbitCamera.setTarget(localF.x, CAMERA_LIMITS.lowTargetY, localF.z, true);
+        orbitCamera.setPose(initialYaw, initialPitchDeg, initialDistance);
       }
     }
 
@@ -921,14 +997,23 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           if (snap) {
             copyCounters(counters, snap);
           }
+          const roundSnap = roundStatsSnaps.get(toTick);
+          if (roundSnap) {
+            roundStatsTracker.restoreState(roundSnap);
+          }
         },
         onConfirmedStep(tick, events, confWorld, isReplay) {
           counterSnaps.set(tick, cloneCounters(counters));
+          roundStatsSnaps.set(tick, roundStatsTracker.cloneState());
           const cutoff = tick - 400;
           if (cutoff > 0 && counterSnaps.has(cutoff)) {
             counterSnaps.delete(cutoff);
           }
+          if (cutoff > 0 && roundStatsSnaps.has(cutoff)) {
+            roundStatsSnaps.delete(cutoff);
+          }
           recordEvents(counters, recentEvents, events, fighterTeams);
+          roundStatsTracker.record(events, confWorld);
           if (!isReplay) {
             statsTracker.record(events);
           }
@@ -938,6 +1023,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         },
         onSnapshotApplied(confWorld) {
           counterSnaps.clear();
+          roundStatsSnaps.clear();
+          roundStatsTracker.syncAfterSnapshot(confWorld);
           lastReconcileRound = confWorld.round;
           for (let i = 0; i < confWorld.fighters.length; i += 1) {
             const f = confWorld.fighters[i]!;
@@ -1006,6 +1093,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       ctrl.observeEvents?.(events);
     }
     recordEvents(counters, recentEvents, events, fighterTeams);
+    roundStatsTracker.record(events, world);
     statsTracker.record(events);
 
     const hadRoundStart = dispatchVisualCues(events, world, false);
@@ -1185,6 +1273,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       paused = nextPaused;
       if (paused) {
         input.setDisabled(true);
+        orbitCamera.clearFreeKeys();
       } else {
         accumulator.reset();
         input.setDisabled(scriptRunner !== null || getWorld().phase !== 'fighting');
@@ -1283,45 +1372,28 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         }
       }
 
-      // Camera target: follow player 0 when alive, or an alive teammate when player 0 is dead
+      // Camera target: follow local fighter when alive; enter free camera at death pose when dead.
       const localPlayer = world.fighters.find((f) => f.id === localPlayerId) ?? world.fighters[0];
-      let cameraFocusFighter = localPlayer;
-      let spectatingName: string | null = null;
-      if (localPlayer.state === 'dead') {
-        let spec =
-          spectatedFighterId !== null
-            ? world.fighters.find(
-                (f) =>
-                  f.id === spectatedFighterId &&
-                  f.teamId === localPlayer.teamId &&
-                  f.state !== 'dead' &&
-                  f.hp > 0
-              )
-            : undefined;
-        if (!spec) {
-          spec = world.fighters.find(
-            (f) => f.teamId === localPlayer.teamId && f.state !== 'dead' && f.hp > 0
-          );
-        }
-        if (spec) {
-          spectatedFighterId = spec.id;
-          cameraFocusFighter = spec;
-          spectatingName = spec.name;
-        } else {
-          spectatedFighterId = null;
-        }
-      } else {
-        spectatedFighterId = null;
-      }
-
-      const focusPos = presenter
-        ? presenter.getRenderPos(cameraFocusFighter.id)
-        : { x: cameraFocusFighter.x, z: cameraFocusFighter.z };
-      orbitCamera.setTarget(focusPos.x, CAMERA_LIMITS.lowTargetY, focusPos.z);
+      const roundChangedForCam =
+        world.round !== lastCamRound ||
+        (lastCamPhase === 'roundEnd' && world.phase !== 'roundEnd' && world.phase !== 'matchEnd');
+      const isFreeCam = syncMatchCamera(
+        orbitCamera,
+        world,
+        localPlayerId,
+        (id) => {
+          if (presenter) return presenter.getRenderPos(id);
+          const f = world.fighters.find((item) => item.id === id);
+          return f ? { x: f.x, z: f.z } : { x: 0, z: 0 };
+        },
+        roundChangedForCam ? getRoundResetPose(world) : undefined
+      );
+      lastCamRound = world.round;
+      lastCamPhase = world.phase;
       orbitCamera.update(paused ? 0 : renderDt);
 
       const activeTargetId =
-        cameraFocusFighter.targetId !== null ? cameraFocusFighter.targetId : null;
+        !isFreeCam && localPlayer.targetId !== null ? localPlayer.targetId : null;
       const targetFighter =
         activeTargetId !== null ? world.fighters.find((f) => f.id === activeTargetId) : undefined;
       if (targetFighter && targetFighter.state !== 'dead') {
@@ -1380,8 +1452,22 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         hudFrame += 1;
         hudPendingDt += paused ? 0 : gameDt;
         if (sceneHandle.getQuality() === 'high' || (hudFrame & 1) === 0) {
-          matchHud.update(world, hudPendingDt, firstMatchElapsedSec, spectatingName, spectatedFighterId);
+          matchHud.update(world, hudPendingDt, firstMatchElapsedSec, null, null);
           hudPendingDt = 0;
+        }
+      }
+
+      if (roundSummaryScreen) {
+        if (world.phase === 'roundEnd') {
+          const confWorld = online ? getConfirmedWorld() : world;
+          const confirmedSummary =
+            confWorld.phase === 'roundEnd' ? roundStatsTracker.getLastRoundSummary() : null;
+          roundSummaryScreen.update(
+            confirmedSummary ?? roundStatsTracker.buildProvisionalSummary(world),
+            world.phaseTicksLeft
+          );
+        } else {
+          roundSummaryScreen.update(null);
         }
       }
     },
@@ -1396,6 +1482,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       debugHud?.dispose();
       matchHud?.unmount();
       countdownOverlay?.unmount();
+      roundSummaryScreen?.unmount();
+      roundSummaryScreen = null;
       presenter?.dispose();
       vfx?.dispose();
       vfx = null;

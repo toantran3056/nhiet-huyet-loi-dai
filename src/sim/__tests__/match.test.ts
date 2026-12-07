@@ -29,7 +29,7 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
     expect(fightTickEvents.some((e) => e.type === 'castStart' && e.tick === 180)).toBe(true);
   });
 
-  it('waits 120 ticks after roundEnd then resets HP, MP, potions, and 10m spawn positions', () => {
+  it('waits 180 ticks after roundEnd then resets HP, MP, potions, and 10m spawn positions', () => {
     const world = createWorld({
       seed: 1,
       config: { countdownTicks: 0, rounds: 3 },
@@ -53,15 +53,16 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
 
     expect(roundEndEvent).toMatchObject({ type: 'roundEnd', round: 1, winner: 0 });
     expect(world.phase).toBe('roundEnd');
+    expect(world.phaseTicksLeft).toBe(180);
 
-    // Step 119 ticks: still waiting in roundEnd
-    for (let i = 0; i < 119; i += 1) {
+    // Step 179 ticks: still waiting in roundEnd
+    for (let i = 0; i < 179; i += 1) {
       step(world, [{ actor: 0, type: 'move', x: 15, z: 15 }]);
     }
     expect(world.phase).toBe('roundEnd');
     expect(world.fighters[1].hp).toBe(0);
 
-    // 120th tick triggers reset & roundStart for round 2
+    // 180th tick triggers reset & roundStart for round 2
     const resetEvents = step(world, []);
     expect(resetEvents.some((e) => e.type === 'roundStart' && e.round === 2)).toBe(true);
     expect(world.phase).toBe('fighting');
