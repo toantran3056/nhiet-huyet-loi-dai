@@ -1,7 +1,7 @@
 import { formatOpponentDisplayName, t } from '../i18n';
 import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../game/flow';
 import type { CharacterVariant } from '../render/character';
-import { RAGE_DURATION_TICKS, RAGE_HIT_THRESHOLD, SIM_TICK_RATE } from '../sim/config';
+import { RAGE_DURATION_TICKS, RAGE_HIT_THRESHOLD, SIM_TICK_RATE, TLC_TIER_POINTS } from '../sim/config';
 import { getCharacter } from '../sim/characters';
 import { getSkill, NHIET_DAN_MAX } from '../sim/skills';
 import {
@@ -12,7 +12,7 @@ import {
   slotLabel,
   swapSlots,
 } from '../game/hotbar';
-import type { FighterState, World } from '../sim/types';
+import type { FighterState, SimEvent, World } from '../sim/types';
 import styles from './styles/ui.module.css';
 import {
   createHpPotionSvg,
@@ -71,6 +71,7 @@ export interface MatchHudHandle {
   setPortraits(playerUrl: string | null, opponentUrl: string | null): void;
   /** Face portrait per fighter id; the target card shows the selected target's own portrait. */
   setFighterPortraits(map: ReadonlyMap<number, string | null>): void;
+  onTickEvents(events: readonly SimEvent[], world: World): void;
   update(
     world: World,
     deltaSeconds: number,
@@ -261,6 +262,21 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let p2GemsWrap: HTMLDivElement | null = null;
   let p1GemEls: HTMLDivElement[] = [];
   let p2GemEls: HTMLDivElement[] = [];
+  let roundCenterEl: HTMLDivElement | null = null;
+  let tlcCenterEl: HTMLDivElement | null = null;
+  let tlcBlueScoreEl: HTMLDivElement | null = null;
+  let tlcRedScoreEl: HTMLDivElement | null = null;
+  let tlcTimerEl: HTMLDivElement | null = null;
+  let tlcWaitEl: HTMLDivElement | null = null;
+  let tlcRespawnEl: HTMLDivElement | null = null;
+  let tlcKillFeedEl: HTMLDivElement | null = null;
+  interface KillFeedEntry {
+    readonly text: string;
+    readonly killerTeamId: 0 | 1;
+    age: number;
+  }
+  const killFeedEntries: KillFeedEntry[] = [];
+  let killFeedDirty = false;
 
   interface HotSlot {
     id: string;
@@ -373,7 +389,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     spectatedFighterId: number | null
   ): void => {
     if (!blueRosterBox || !redRosterBox || !blueRosterRowsWrap || !redRosterRowsWrap) return;
-    const showTeamRosters = opts.mode === 'team' || world.fighters.length > 2;
+    const showTeamRosters =
+      world.config.mode !== 'theLucChien' &&
+      opts.mode !== 'theLucChien' &&
+      (opts.mode === 'team' || world.fighters.length > 2);
     if (!showTeamRosters) {
       setStyle(blueRosterBox, 'display', 'none');
       setStyle(redRosterBox, 'display', 'none');
@@ -615,6 +634,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       applyPortraitToBox(p2Hud.portraitBox, cachedPortraitUrls[1]);
 
       const roundCenter = document.createElement('div');
+      roundCenterEl = roundCenter;
       setClass(roundCenter, styles.roundCenterPill ?? '');
       setData(roundCenter, 'testid', 'hud-round-pill');
       p1GemsWrap = document.createElement('div');
@@ -629,7 +649,35 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       setData(p2GemsWrap, 'testid', 'hud-p2-gems');
       roundCenter.append(p1GemsWrap, roundLabelEl, p2GemsWrap);
 
-      topRow.append(p1Hud.root, roundCenter, p2Hud.root);
+      tlcCenterEl = document.createElement('div');
+      setClass(tlcCenterEl, styles.tlcScorePill ?? '');
+      setData(tlcCenterEl, 'testid', 'hud-tlc-pill');
+      setStyle(tlcCenterEl, 'display', opts.mode === 'theLucChien' ? 'flex' : 'none');
+      if (opts.mode === 'theLucChien') {
+        setStyle(roundCenter, 'display', 'none');
+      }
+      tlcBlueScoreEl = document.createElement('div');
+      setClass(tlcBlueScoreEl, styles.tlcScoreValBlue ?? '');
+      setData(tlcBlueScoreEl, 'testid', 'hud-tlc-score-blue');
+      setText(tlcBlueScoreEl, '0');
+      const tlcMidCol = document.createElement('div');
+      setClass(tlcMidCol, styles.tlcCenterCol ?? '');
+      tlcTimerEl = document.createElement('div');
+      setClass(tlcTimerEl, styles.tlcTimerText ?? '');
+      setData(tlcTimerEl, 'testid', 'hud-tlc-timer');
+      setText(tlcTimerEl, '09:00');
+      tlcWaitEl = document.createElement('div');
+      setClass(tlcWaitEl, styles.tlcWaitText ?? '');
+      setData(tlcWaitEl, 'testid', 'hud-tlc-wait');
+      setStyle(tlcWaitEl, 'display', 'none');
+      tlcMidCol.append(tlcTimerEl, tlcWaitEl);
+      tlcRedScoreEl = document.createElement('div');
+      setClass(tlcRedScoreEl, styles.tlcScoreValRed ?? '');
+      setData(tlcRedScoreEl, 'testid', 'hud-tlc-score-red');
+      setText(tlcRedScoreEl, '0');
+      tlcCenterEl.append(tlcBlueScoreEl, tlcMidCol, tlcRedScoreEl);
+
+      topRow.append(p1Hud.root, roundCenter, tlcCenterEl, p2Hud.root);
 
       // Bottom Center Area: Controls hint + Skill Bar
       const bottomArea = document.createElement('div');
@@ -749,6 +797,16 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       setText(freeCamHintEl, t('hud.freeCamHint'));
       setStyle(freeCamHintEl, 'display', 'none');
 
+      tlcRespawnEl = document.createElement('div');
+      setClass(tlcRespawnEl, styles.tlcRespawnBanner ?? '');
+      setData(tlcRespawnEl, 'testid', 'hud-tlc-respawn');
+      setStyle(tlcRespawnEl, 'display', 'none');
+
+      tlcKillFeedEl = document.createElement('div');
+      setClass(tlcKillFeedEl, styles.tlcKillFeed ?? '');
+      setData(tlcKillFeedEl, 'testid', 'hud-tlc-kill-feed');
+      setStyle(tlcKillFeedEl, 'display', 'none');
+
       // Quyền sư combo indicator (stack count + expiry timer), shown right above the skill bar.
       comboEl = document.createElement('div');
       setData(comboEl, 'testid', 'hud-combo');
@@ -777,8 +835,27 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       nhietDanEl.append(nhietDanTextEl, nhietDanTrack);
       bottomArea.appendChild(nhietDanEl);
       bottomArea.appendChild(skillBarWrap);
-      root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, freeCamHintEl, bottomArea);
+      root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, freeCamHintEl, tlcRespawnEl, tlcKillFeedEl, bottomArea);
       container.appendChild(root);
+    },
+    onTickEvents(events: readonly SimEvent[], world: World): void {
+      if (world.config.mode !== 'theLucChien') return;
+      for (const ev of events) {
+        if (ev.type !== 'death' || ev.killerId === null) continue;
+        const killer = world.fighters.find((f) => f.id === ev.killerId);
+        const victim = world.fighters.find((f) => f.id === ev.actor);
+        if (!killer || !victim) continue;
+        const pts = TLC_TIER_POINTS[victim.tier] ?? 5;
+        killFeedEntries.unshift({
+          text: t('tlc.killFeed', { killer: killer.name, victim: victim.name, pts }),
+          killerTeamId: killer.teamId,
+          age: 0,
+        });
+        if (killFeedEntries.length > 5) {
+          killFeedEntries.length = 5;
+        }
+        killFeedDirty = true;
+      }
     },
     setFighterPortraits(map: ReadonlyMap<number, string | null>): void {
       fighterPortraits = map;
@@ -801,11 +878,16 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       const localId = opts.localPlayerId ?? 0;
       const p0 = world.fighters.find((f) => f.id === localId) ?? world.fighters[0];
       const isTeam = opts.mode === 'team' || world.fighters.length > 2;
+      const isTlc = world.config.mode === 'theLucChien' || opts.mode === 'theLucChien';
       const selectedTarget =
         p0.targetId !== null ? world.fighters.find((f) => f.id === p0.targetId) : undefined;
       // Target card: only while an alive enemy is selected; shows that fighter's real name / character / team / HP.
       const targetCardFighter =
-        selectedTarget && selectedTarget.teamId !== p0.teamId && selectedTarget.state !== 'dead' && selectedTarget.hp > 0
+        selectedTarget &&
+        selectedTarget.teamId !== p0.teamId &&
+        selectedTarget.state !== 'dead' &&
+        selectedTarget.state !== 'respawnHidden' &&
+        selectedTarget.hp > 0
           ? selectedTarget
           : undefined;
 
@@ -844,8 +926,83 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       }
       if (freeCamHintEl) {
         const showFreeCamHint =
-          (p0.state === 'dead' || p0.hp <= 0) && !spectatingName && world.phase !== 'matchEnd';
+          (p0.state === 'dead' || (p0.hp <= 0 && p0.state !== 'respawnHidden')) &&
+          !spectatingName &&
+          world.phase !== 'matchEnd';
         setStyle(freeCamHintEl, 'display', showFreeCamHint ? 'block' : 'none');
+      }
+
+      if (tlcRespawnEl) {
+        const showTlcRespawn =
+          isTlc &&
+          (p0.state === 'dead' || p0.state === 'respawnHidden') &&
+          p0.respawnTicks > 0 &&
+          world.phase !== 'matchEnd';
+        if (showTlcRespawn) {
+          const sec = Math.max(1, Math.ceil(p0.respawnTicks / Math.max(1, world.config.tickRate)));
+          setText(tlcRespawnEl, t('tlc.respawnCountdown', { sec }));
+          setStyle(tlcRespawnEl, 'display', 'block');
+        } else {
+          setStyle(tlcRespawnEl, 'display', 'none');
+        }
+      }
+
+      if (tlcKillFeedEl) {
+        for (let i = killFeedEntries.length - 1; i >= 0; i -= 1) {
+          killFeedEntries[i]!.age += dt;
+          if (killFeedEntries[i]!.age >= 4.5) {
+            killFeedEntries.splice(i, 1);
+            killFeedDirty = true;
+          }
+        }
+        if (killFeedDirty) {
+          killFeedDirty = false;
+          if (killFeedEntries.length === 0) {
+            setStyle(tlcKillFeedEl, 'display', 'none');
+            tlcKillFeedEl.replaceChildren();
+          } else {
+            const nodes = killFeedEntries.map((entry, idx) => {
+              const item = document.createElement('div');
+              item.dataset.testid = `tlc-kill-feed-item-${idx}`;
+              item.className = `${styles.tlcKillFeedItem ?? ''} ${entry.killerTeamId === 1 ? (styles.tlcKillFeedItemRed ?? '') : ''}`;
+              item.textContent = entry.text;
+              return item;
+            });
+            tlcKillFeedEl.replaceChildren(...nodes);
+            setStyle(tlcKillFeedEl, 'display', 'flex');
+          }
+        }
+      }
+
+      if (roundCenterEl && tlcCenterEl && tlcBlueScoreEl && tlcRedScoreEl && tlcTimerEl && tlcWaitEl) {
+        if (isTlc) {
+          setStyle(roundCenterEl, 'display', 'none');
+          setStyle(tlcCenterEl, 'display', 'flex');
+          setText(tlcBlueScoreEl, String(world.scores[0]));
+          setText(tlcRedScoreEl, String(world.scores[1]));
+          const tickRate = Math.max(1, world.config.tickRate);
+          if (world.phase === 'tlcWait') {
+            const waitSec = Math.max(1, Math.ceil(world.phaseTicksLeft / tickRate));
+            const totalFightSec = Math.floor(world.config.tlcMatchTicks / tickRate);
+            const mm = String(Math.floor(totalFightSec / 60)).padStart(2, '0');
+            const ss = String(totalFightSec % 60).padStart(2, '0');
+            setText(tlcTimerEl, `${mm}:${ss}`);
+            setText(tlcWaitEl, t('tlc.waitCountdown', { sec: waitSec }));
+            setStyle(tlcWaitEl, 'display', 'block');
+          } else {
+            const remSec =
+              world.phase === 'fighting'
+                ? Math.max(0, Math.ceil(world.phaseTicksLeft / tickRate))
+                : 0;
+            const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+            const ss = String(remSec % 60).padStart(2, '0');
+            setText(tlcTimerEl, `${mm}:${ss}`);
+            setStyle(tlcWaitEl, 'display', 'none');
+          }
+        } else {
+          setStyle(roundCenterEl, 'display', 'flex');
+          setStyle(tlcCenterEl, 'display', 'none');
+        }
       }
 
       const majority = Math.floor(world.config.rounds / 2) + 1;
@@ -943,6 +1100,16 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       root = null;
       p1Hud = null;
       p2Hud = null;
+      roundCenterEl = null;
+      tlcCenterEl = null;
+      tlcBlueScoreEl = null;
+      tlcRedScoreEl = null;
+      tlcTimerEl = null;
+      tlcWaitEl = null;
+      tlcRespawnEl = null;
+      tlcKillFeedEl = null;
+      killFeedEntries.length = 0;
+      killFeedDirty = false;
       roundLabelEl = null;
       p1GemsWrap = null;
       p2GemsWrap = null;

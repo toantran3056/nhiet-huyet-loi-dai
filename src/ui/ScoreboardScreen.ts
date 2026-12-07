@@ -1,5 +1,6 @@
 import type { MatchResultSummary, ParticipantStat } from '../game/flow';
 import { t } from '../i18n';
+import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
@@ -14,6 +15,99 @@ export function sortParticipants(
     mine: list.filter((p) => p.teamId === localTeam).sort(cmp),
     enemy: list.filter((p) => p.teamId !== localTeam).sort(cmp),
   };
+}
+
+/** Order Thế Lực Chiến participants globally by contribution descending (tie-break: kills, damage, id). */
+export function sortTlcParticipants(list: readonly ParticipantStat[]): ParticipantStat[] {
+  return [...list].sort(
+    (a, b) =>
+      (b.contribution ?? 0) - (a.contribution ?? 0) ||
+      b.kills - a.kills ||
+      b.damage - a.damage ||
+      a.id - b.id
+  );
+}
+
+/**
+ * Full Thế Lực Chiến leaderboard (7 columns: Tên, Nhân vật, Độ khó/Người, Hạ, Bị hạ, Sát thương, Cống hiến),
+ * sorted globally by contribution descending and highlighting the local player's row.
+ */
+export function buildTheLucChienLeaderboard(summary: MatchResultSummary): HTMLDivElement {
+  const wrap = document.createElement('div');
+  wrap.className = styles.tlcLeaderboardWrap ?? '';
+
+  const list = sortTlcParticipants(summary.participants ?? []);
+  const localId = summary.localFighterId ?? 0;
+
+  const table = document.createElement('table');
+  table.className = `${styles.statsTable ?? ''} ${styles.scoreTable ?? ''}`;
+  table.dataset.testid = 'tlc-leaderboard-table';
+
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  const colKeys = [
+    'tlc.colName',
+    'tlc.colChar',
+    'tlc.colTier',
+    'tlc.colKills',
+    'tlc.colDeaths',
+    'tlc.colDamage',
+    'tlc.colContribution',
+  ] as const;
+  for (const key of colKeys) {
+    const th = document.createElement('th');
+    th.textContent = t(key);
+    if (key === 'tlc.colName' || key === 'tlc.colChar' || key === 'tlc.colTier') {
+      th.style.textAlign = 'left';
+    }
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  for (const p of list) {
+    const tr = document.createElement('tr');
+    tr.dataset.testid = `score-row-${p.id}`;
+    tr.dataset.team = String(p.teamId);
+    tr.dataset.contribution = String(p.contribution ?? 0);
+    const me = p.id === localId;
+    if (me) {
+      tr.className = styles.scoreMe ?? '';
+      tr.dataset.me = '1';
+    }
+
+    const ch = getCharacter(p.characterId ?? DEFAULT_CHARACTER_ID);
+    const tierKey = p.tier ? `tlc.tier.${p.tier}` : 'tlc.tier.human';
+    const teamTag = p.teamId === 0 ? t('tlc.teamBlue') : t('tlc.teamRed');
+    const displayName = me ? `${p.name} (${t('score.you')})` : p.name;
+
+    const cells: Array<{ text: string; left?: boolean; teamDot?: 0 | 1 }> = [
+      { text: `${displayName} · ${teamTag}`, left: true, teamDot: p.teamId },
+      { text: t(ch.nameKey), left: true },
+      { text: t(tierKey), left: true },
+      { text: String(p.kills) },
+      { text: String(p.deaths) },
+      { text: String(p.damage) },
+      { text: String(p.contribution ?? 0) },
+    ];
+    for (const c of cells) {
+      const td = document.createElement('td');
+      td.textContent = c.text;
+      if (c.left) {
+        td.className = styles.scoreName ?? '';
+      }
+      if (c.teamDot !== undefined) {
+        td.style.color = c.teamDot === 0 ? '#1d4ed8' : '#b91c1c';
+        td.style.fontWeight = '700';
+      }
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+  return wrap;
 }
 
 /** Scoreboard table of ALL participants (bots included), grouped by team, my team first. */

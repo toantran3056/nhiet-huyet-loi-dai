@@ -29,10 +29,20 @@ import {
 } from '../net';
 import { DEFAULT_GAME_SPEED, SIM_TICK_RATE, WARMUP_TICKS, getGameSpeed, setGameSpeed } from '../sim/config';
 import { pAdd, pNow, perf } from './perfProbe';
-import { createWorld, hashWorld, snapshot, step } from '../sim';
+import { buildTheLucChienRoster, createTheLucChienWorld, createWorld, hashWorld, snapshot, step } from '../sim';
 import { setForcedProcs } from '../sim/procs';
 import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable } from '../sim/characters';
-import type { Command, FighterInit, MatchPhase, SimConfig, SimEvent, TeamId, World } from '../sim/types';
+import type {
+  Command,
+  FighterInit,
+  FighterTier,
+  MatchPhase,
+  SimConfig,
+  SimEvent,
+  TeamId,
+  TlcRosterSlot,
+  World,
+} from '../sim/types';
 import {
   createCountdownOverlay,
   createMatchHud,
@@ -52,6 +62,7 @@ import {
 import {
   ARENA_CAMERA_COLLIDERS,
   CAMERA_LIMITS,
+  TLC_CAMERA_COLLIDERS,
   createOrbitCamera,
   type OrbitCameraHandle,
   type OrbitCameraPose,
@@ -348,6 +359,13 @@ export interface MatchParticipantSpec {
   readonly aiDifficulty: AiDifficulty | null;
 }
 
+export function tlcTierToAiDifficulty(tier: FighterTier): AiDifficulty | null {
+  if (tier === 'human') return null;
+  if (tier === 'superHard' || tier === 'hard') return 'hard';
+  if (tier === 'easy') return 'easy';
+  return 'normal';
+}
+
 export function buildMatchParticipants(
   config: MatchConfig,
   playerDisplayName: string,
@@ -360,6 +378,26 @@ export function buildMatchParticipants(
   const player = pick(config.playerCharacter);
   const botChar = (team: 0 | 1, slot: number): string =>
     pick(team === 0 ? config.blueBotCharacters[slot] : config.redBotCharacters[slot]);
+  if (config.mode === 'theLucChien') {
+    const roster = buildTheLucChienRoster(
+      [{ id: 0, teamId: config.playerTeam, characterId: player, name: playerDisplayName }],
+      config.seed
+    );
+    return roster.map((slot) => ({
+      init: {
+        id: slot.id,
+        teamId: slot.teamId,
+        name: slot.name,
+        characterId: slot.characterId,
+        tier: slot.tier,
+        x: slot.spawn.x,
+        z: slot.spawn.z,
+        facing: slot.spawn.facing,
+      },
+      variant: slot.teamId === 0 ? 'azure' : 'crimson',
+      aiDifficulty: tlcTierToAiDifficulty(slot.tier),
+    }));
+  }
   if (config.mode !== 'team') {
     return [
       {
@@ -426,7 +464,8 @@ export function syncMatchCamera(
   roundResetPose?: MatchCameraResetPose
 ): boolean {
   const localPlayer = world.fighters.find((f) => f.id === localPlayerId) ?? world.fighters[0];
-  const localDead = localPlayer.state === 'dead' || localPlayer.hp <= 0;
+  const localDead =
+    localPlayer.state === 'dead' || (localPlayer.hp <= 0 && localPlayer.state !== 'respawnHidden');
   if (localDead) {
     if (!orbitCamera.isFreeMode()) {
       orbitCamera.setFreeMode(true);
@@ -470,20 +509,32 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   } = opts;
 
   const localPlayerId = online ? online.localFighterId : 0;
-  const isTeamMode = online ? online.fighters.length > 2 : config.mode === 'team';
+  const isTlcMode = !online && config.mode === 'theLucChien';
+  const isTeamMode = online ? online.fighters.length > 2 : config.mode === 'team' || isTlcMode;
   const localMeta = online?.fighters.find((f) => f.id === localPlayerId);
-  const localTeamId: TeamId = localMeta?.teamId ?? 0;
+  const localTeamId: TeamId = localMeta?.teamId ?? (isTlcMode ? config.playerTeam : 0);
 
-  const playerVariant: CharacterVariant = online
-    ? (localTeamId === 0 ? 'azure' : 'crimson')
-    : isTeamMode
-      ? 'azure'
-      : config.playerVariant;
-  const opponentVariant: CharacterVariant = online
-    ? (localTeamId === 0 ? 'crimson' : 'azure')
-    : isTeamMode
-      ? 'crimson'
-      : getOpponentVariant(playerVariant);
+  sceneHandle.setArenaMode(isTlcMode ? 'theLucChien' : 'loiDai');
+  if (isTlcMode) {
+    sceneHandle.setTlcGatesOpen(false, true);
+  }
+
+  const playerVariant: CharacterVariant =
+    online || isTlcMode
+      ? localTeamId === 0
+        ? 'azure'
+        : 'crimson'
+      : isTeamMode
+        ? 'azure'
+        : config.playerVariant;
+  const opponentVariant: CharacterVariant =
+    online || isTlcMode
+      ? localTeamId === 0
+        ? 'crimson'
+        : 'azure'
+      : isTeamMode
+        ? 'crimson'
+        : getOpponentVariant(playerVariant);
   const opponentKind: OpponentKind = isTeamMode ? 'ai' : config.opponentKind;
   const dummyMode: OpponentPolicyMode = config.opponentPotions ? 'dummy-pot' : 'dummy';
 
@@ -513,12 +564,46 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       );
 
   // Dev-only: `?forceProc=nguTinh,baoKich` forces procs on every Phong Lôi cast; ignored online.
-  const forceProcParam = online ? null : new URLSearchParams(globalThis.location?.search ?? '').get('forceProc');
+  const searchParams = new URLSearchParams(globalThis.location?.search ?? '');
+  const forceProcParam = online ? null : searchParams.get('forceProc');
   setForcedProcs(forceProcParam ? forceProcParam.split(',').filter(Boolean) : null);
 
-  const offlineWorld: World | null = online
-    ? null
-    : createWorld({
+  let offlineWorld: World | null = null;
+  if (!online) {
+    if (isTlcMode) {
+      const waitTicksParam = Number(searchParams.get('tlcWaitTicks'));
+      const matchTicksParam = Number(searchParams.get('tlcMatchTicks'));
+      const tlcRoster: TlcRosterSlot[] = participants.map((p, idx) => ({
+        id: p.init.id ?? idx,
+        teamId: p.init.teamId ?? 0,
+        name: p.init.name ?? playerDisplayName,
+        characterId: p.init.characterId ?? DEFAULT_CHARACTER_ID,
+        tier: p.init.tier ?? 'normal',
+        isHuman: p.aiDifficulty === null,
+        spawn: {
+          x: p.init.x ?? 0,
+          z: p.init.z ?? 0,
+          facing: p.init.facing ?? 0,
+        },
+      }));
+      offlineWorld = createTheLucChienWorld({
+        seed: config.seed,
+        roster: tlcRoster,
+        ...(Number.isFinite(waitTicksParam) || Number.isFinite(matchTicksParam)
+          ? {
+              config: {
+                ...(Number.isFinite(waitTicksParam) && waitTicksParam >= 0
+                  ? { tlcWaitTicks: Math.round(waitTicksParam) }
+                  : {}),
+                ...(Number.isFinite(matchTicksParam) && matchTicksParam > 0
+                  ? { tlcMatchTicks: Math.round(matchTicksParam) }
+                  : {}),
+              },
+            }
+          : {}),
+      });
+    } else {
+      offlineWorld = createWorld({
         seed: config.seed,
         config: {
           rounds: config.rounds,
@@ -528,6 +613,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         },
         fighters: participants.map((p) => p.init) as [FighterInit, FighterInit, ...FighterInit[]],
       });
+    }
+  }
 
   const onlineFallbackWorld: World | null = online
     ? (online.client.predictedWorld ??
@@ -552,19 +639,23 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     fighterTeams.set(f.id, f.teamId);
   }
 
-  const aiControllers: AiController[] = [];
+  const aiControllers: Array<{ id: number; ctrl: AiController }> = [];
   if (!online) {
     for (const p of participants) {
       if (p.aiDifficulty !== null && p.init.id !== undefined) {
-        aiControllers.push(
-          createAiController(p.aiDifficulty, config.seed + p.init.id * 977, p.init.id)
-        );
+        aiControllers.push({
+          id: p.init.id,
+          ctrl: createAiController(p.aiDifficulty, config.seed + p.init.id * 977, p.init.id),
+        });
       }
     }
   }
 
   const markers = createArenaMarkers(sceneHandle.scene);
-  const combatOverlay = createCombatOverlay(container, localPlayerId);
+  const combatOverlay = createCombatOverlay(container, localPlayerId, {
+    nametagPoolSize: Math.max(10, initWorld.fighters.length),
+    popupPoolSize: initWorld.fighters.length > 10 ? 72 : 40,
+  });
   const statsOverlay = createStatsOverlay(container);
 
   let debugHud: MatchDebugHudHandle | null = null;
@@ -573,10 +664,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   let roundSummaryScreen: RoundSummaryScreenHandle | null = null;
   let hudMounted = false;
 
-  const initialYaw = opts.initialYaw ?? 0;
-  const initialPitchDeg = opts.initialPitchDeg ?? CAMERA_LIMITS.defaultPitchDeg;
+  const initialYaw = opts.initialYaw ?? (isTlcMode ? (localTeamId === 0 ? -Math.PI / 2 : Math.PI / 2) : 0);
+  const initialPitchDeg = opts.initialPitchDeg ?? (isTlcMode ? 34 : CAMERA_LIMITS.defaultPitchDeg);
   const initialDistance =
-    opts.initialDistance ?? (isTeamMode && participants.length >= 6 ? 17.5 : 14.5);
+    opts.initialDistance ?? (isTlcMode ? 12.5 : isTeamMode && participants.length >= 6 ? 17.5 : 14.5);
 
   // Warm-up: camera starts behind the local fighter, looking toward the enemy side.
   const WARMUP_PITCH_DEG = 32;
@@ -587,8 +678,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     pitchDeg: initWorld.config.warmupTicks > 0 ? WARMUP_PITCH_DEG : initWorld.config.countdownTicks > 0 ? 46 : initialPitchDeg,
     distance: initWorld.config.warmupTicks > 0 ? WARMUP_DISTANCE : initWorld.config.countdownTicks > 0 ? 20.5 : initialDistance,
     target: { x: initLocalFighter.x, y: CAMERA_LIMITS.lowTargetY, z: initLocalFighter.z },
+    maxDistance: isTlcMode ? 52 : CAMERA_LIMITS.maxDistance,
     dragThresholdPx: RIGHT_CLICK_MAX_MOVE_PX,
-    colliders: ARENA_CAMERA_COLLIDERS,
+    colliders: isTlcMode ? TLC_CAMERA_COLLIDERS : ARENA_CAMERA_COLLIDERS,
+    freeBounds: isTlcMode
+      ? { minX: -48, maxX: 48, minZ: -23, maxZ: 23 }
+      : CAMERA_LIMITS.freeBounds,
   });
 
   const scriptRunner = scriptMode ? createScriptRunner(scriptMode) : null;
@@ -682,7 +777,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     onGroundMoveMarker: (x, z) => {
       markers.triggerClickMarker(x, z);
     },
-    disabled: scriptRunner !== null || initWorld.phase !== 'fighting',
+    disabled: scriptRunner !== null || (initWorld.phase !== 'fighting' && initWorld.phase !== 'tlcWait'),
   });
 
   const accumulator = createFixedStepAccumulator(FIXED_DT, MAX_STEPS_PER_FRAME);
@@ -833,7 +928,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         opponentKind,
         aiDifficulty: config.aiDifficulty,
         opponentName: opponentDisplayName,
-        mode: isTeamMode ? 'team' : config.mode,
+        mode: isTlcMode ? 'theLucChien' : isTeamMode ? 'team' : config.mode,
         teamSize: config.teamSize,
         showControlsHint: opts.showControlsHint,
       });
@@ -856,6 +951,18 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     if (w.phase === 'roundEnd' || w.phase === 'matchEnd') {
       fightBannerTimer = 0;
       countdownOverlay.setState(false, w.round, '', false);
+    } else if (w.phase === 'tlcWait') {
+      const sec = Math.max(1, Math.ceil(w.phaseTicksLeft / Math.max(1, w.config.tickRate)));
+      if (sec <= 3) {
+        const key = `tlc:${sec}`;
+        if (lastCountdownKey !== key) {
+          lastCountdownKey = key;
+          uiAudio?.playCountdownStep(false);
+        }
+        countdownOverlay.setState(true, 0, String(sec), false);
+      } else {
+        countdownOverlay.setState(false, 0, '', false);
+      }
     } else if (w.phase === 'warmup') {
       const sec = Math.max(1, Math.min(5, Math.ceil(w.phaseTicksLeft / SIM_TICK_RATE)));
       const key = `${w.round}:w${sec}`;
@@ -873,7 +980,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       }
       countdownOverlay.setState(true, w.round, String(sec), false);
     } else if (fightBannerTimer > 0) {
-      countdownOverlay.setState(true, w.round, t(w.config.warmupTicks > 0 ? 'countdown.warmupGo' : 'countdown.fight'), true);
+      countdownOverlay.setState(
+        true,
+        isTlcMode ? 0 : w.round,
+        t(isTlcMode ? 'tlc.gateOpenBanner' : w.config.warmupTicks > 0 ? 'countdown.warmupGo' : 'countdown.fight'),
+        true
+      );
     } else {
       countdownOverlay.setState(false, w.round, '', false);
     }
@@ -926,6 +1038,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     }
 
     presenter?.onTickEvents(filtered, w);
+    matchHud?.onTickEvents(filtered, w);
     const showDmg = settingsStore ? settingsStore.get().showDamageNumbers : true;
     const overlayEvents = showDmg
       ? filtered
@@ -933,7 +1046,11 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     combatOverlay.onTickEvents(overlayEvents, w, getFighterPos);
 
     for (const ev of filtered) {
-      if (ev.type === 'kep' && ev.actor === localPlayerId) {
+      if (ev.type === 'gateOpen') {
+        sceneHandle.setTlcGatesOpen(true);
+        fightBannerTimer = 0.85;
+        uiAudio?.playCountdownStep(true);
+      } else if (ev.type === 'kep' && ev.actor === localPlayerId) {
         const kepPos = getFighterPos(ev.actor);
         markers.triggerCancelRing(kepPos.x, kepPos.z);
       } else if (ev.type === 'kepRelease') {
@@ -944,16 +1061,19 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   };
 
   const syncPhaseAndInput = (w: World): void => {
-    if (prevPhase === 'warmup' && w.phase === 'fighting') {
-      fightBannerTimer = 0.65;
+    if ((prevPhase === 'warmup' || prevPhase === 'tlcWait') && w.phase === 'fighting') {
+      if (prevPhase === 'tlcWait') {
+        sceneHandle.setTlcGatesOpen(true);
+      }
+      fightBannerTimer = prevPhase === 'tlcWait' ? 0.85 : 0.65;
       uiAudio?.playCountdownStep(true);
-      input.setDisabled(scriptRunner !== null);
+      input.setDisabled(scriptRunner !== null || paused);
     } else if (prevPhase === 'countdown' && w.phase === 'fighting') {
       fightBannerTimer = 0.65;
       uiAudio?.playCountdownStep(true);
       orbitCamera.setDesiredPose(initialYaw, initialPitchDeg, initialDistance);
-      input.setDisabled(scriptRunner !== null);
-    } else if (w.phase === 'warmup') {
+      input.setDisabled(scriptRunner !== null || paused);
+    } else if (w.phase === 'warmup' || w.phase === 'tlcWait') {
       input.setDisabled(scriptRunner !== null || paused);
     } else if (w.phase !== 'fighting') {
       input.setDisabled(true);
@@ -1081,16 +1201,22 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       cmds.push(...input.pollTickCommands(world.tick));
     }
     if (aiControllers.length > 0) {
-      for (const ctrl of aiControllers) {
-        cmds.push(...ctrl.nextCommands(world));
+      if (!isTlcMode || world.phase === 'fighting') {
+        for (const entry of aiControllers) {
+          const bf = world.fighters.find((item) => item.id === entry.id);
+          if (bf && (bf.state === 'dead' || bf.state === 'respawnHidden')) {
+            continue;
+          }
+          cmds.push(...entry.ctrl.nextCommands(world));
+        }
       }
     } else if (!isTeamMode) {
       cmds.push(...computeOpponentCommands(world, 1, dummyMode));
     }
 
     const events = step(world, cmds);
-    for (const ctrl of aiControllers) {
-      ctrl.observeEvents?.(events);
+    for (const entry of aiControllers) {
+      entry.ctrl.observeEvents?.(events);
     }
     recordEvents(counters, recentEvents, events, fighterTeams);
     roundStatsTracker.record(events, world);
@@ -1163,7 +1289,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       if (disposed) return;
 
       controllers = models.map((m) => createCharacterAnimController(m));
-      vfx = createVfxSystem();
+      vfx = createVfxSystem({ maxActors: Math.max(10, models.length) });
 
       // Render portraits once per variant before mounting in main scene
       const portraitByKey = new Map<string, string | null>();
@@ -1235,9 +1361,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       vfx.triggerHit(0, 1, 0, 1, 0, true);
       vfx.triggerHitFire(0, 1, 0, 1, 0);
       vfx.spawnDashStreak(0, 1, 0, 1, 0, 0);
-      for (let i = 0; i < models.length; i += 1) vfx.spawnAfterimage(i, models[i]!, 0.3);
+      for (let i = 0; i < Math.min(models.length, 6); i += 1) vfx.spawnAfterimage(i, models[i]!, 0.3);
 
-      orbitCamera.setTarget(world.fighters[0].x, CAMERA_LIMITS.lowTargetY, world.fighters[0].z);
+      orbitCamera.setTarget(initLocalFighter.x, CAMERA_LIMITS.lowTargetY, initLocalFighter.z, true);
       orbitCamera.update(0);
       sceneHandle.compile(sceneHandle.camera);
       sceneHandle.update(FIXED_DT, orbitCamera.getTarget());
@@ -1276,7 +1402,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         orbitCamera.clearFreeKeys();
       } else {
         accumulator.reset();
-        input.setDisabled(scriptRunner !== null || getWorld().phase !== 'fighting');
+        const ph = getWorld().phase;
+        input.setDisabled(scriptRunner !== null || (ph !== 'fighting' && ph !== 'warmup' && ph !== 'tlcWait'));
       }
     },
     isPaused(): boolean {
@@ -1364,6 +1491,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
                 deaths: f.stats.deaths,
                 damage: f.stats.damage,
                 bestKep: f.stats.bestKep,
+                characterId: f.characterId,
+                tier: f.tier,
+                contribution: f.stats.contribution,
               })),
               localFighterId: localPlayerId,
               winnerTeam: sc[0] === sc[1] ? null : sc[0] > sc[1] ? 0 : 1,
@@ -1396,7 +1526,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         !isFreeCam && localPlayer.targetId !== null ? localPlayer.targetId : null;
       const targetFighter =
         activeTargetId !== null ? world.fighters.find((f) => f.id === activeTargetId) : undefined;
-      if (targetFighter && targetFighter.state !== 'dead') {
+      if (targetFighter && targetFighter.state !== 'dead' && targetFighter.state !== 'respawnHidden') {
         const tPos = presenter
           ? presenter.getRenderPos(targetFighter.id)
           : { x: targetFighter.x, z: targetFighter.z };
@@ -1409,14 +1539,14 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       const hoveredId = input.getHoveredTargetId();
       const hoveredFighter =
         hoveredId !== null ? world.fighters.find((f) => f.id === hoveredId) : undefined;
-      if (hoveredFighter && hoveredFighter.state !== 'dead') {
+      if (hoveredFighter && hoveredFighter.state !== 'dead' && hoveredFighter.state !== 'respawnHidden') {
         const hBounds = getFighterPickBounds(hoveredFighter.id);
         markers.setHoverIndicator(true, hBounds.x, hBounds.z);
       } else {
         markers.setHoverIndicator(false, 0, 0);
       }
       markers.setWarmupZones(
-        world.phase === 'warmup'
+        !isTlcMode && world.phase === 'warmup'
           ? Math.min(1, world.phaseTicksLeft / 30) * Math.min(1, (world.config.warmupTicks - world.phaseTicksLeft + 1) / 20)
           : 0,
       );
@@ -1520,6 +1650,10 @@ function mountArenaMatchLocal(searchParams: URLSearchParams, online?: OnlineMatc
   const opponentCharacter = oppParam && isCharacterSelectable(oppParam) ? oppParam : undefined;
 
   const settingsStore = createSettingsStore();
+  const qParam = searchParams.get('quality');
+  if (qParam === 'low' || qParam === 'medium' || qParam === 'high') {
+    settingsStore.update({ quality: qParam });
+  }
   const audioEngine = getSharedAudioEngine();
   const uiAudio = createUiAudioController(audioEngine, settingsStore);
   void audioEngine.playMusic('bgm_battle', 0.4);
@@ -1528,6 +1662,11 @@ function mountArenaMatchLocal(searchParams: URLSearchParams, online?: OnlineMatc
     quality: settingsStore.get().quality,
   });
 
+  const modeParam = searchParams.get('mode');
+  const debugMode =
+    modeParam === 'theLucChien' ? 'theLucChien' : modeParam === 'team' ? 'team' : 'solo';
+  const playerTeam: 0 | 1 = searchParams.get('team') === '1' ? 1 : 0;
+
   const session = createMatchSession({
     sceneHandle,
     container: document.body,
@@ -1535,13 +1674,14 @@ function mountArenaMatchLocal(searchParams: URLSearchParams, online?: OnlineMatc
       characterId: 'thuong',
       playerCharacter,
       opponentCharacter,
-      playerVariant: 'azure',
+      playerVariant: playerTeam === 1 ? 'crimson' : 'azure',
       rounds: 3,
       opponentKind,
       aiDifficulty,
       opponentPotions,
       seed,
-      mode: 'solo',
+      mode: debugMode,
+      playerTeam,
       teamSize: DEFAULT_MATCH_CONFIG.teamSize,
       blueAiDifficulties: DEFAULT_MATCH_CONFIG.blueAiDifficulties,
       redAiDifficulties: DEFAULT_MATCH_CONFIG.redAiDifficulties,

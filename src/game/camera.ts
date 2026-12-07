@@ -111,6 +111,35 @@ export const ARENA_CAMERA_COLLIDERS: readonly CameraCollider[] = [
   ),
 ];
 
+/**
+ * Simplified camera colliders matching Thế Lực Chiến outer perimeter walls (5.5m high)
+ * and gatehouse wing walls + roofs (interior 75x45 + two 10x15 wait zones stay completely open).
+ */
+export const TLC_CAMERA_COLLIDERS: readonly CameraCollider[] = [
+  { kind: 'box', minX: -39.0, maxX: 39.0, minY: 0, maxY: 6.8, minZ: -24.0, maxZ: -22.2 },
+  { kind: 'box', minX: -39.0, maxX: 39.0, minY: 0, maxY: 6.8, minZ: 22.2, maxZ: 24.0 },
+  { kind: 'box', minX: -49.0, maxX: -47.2, minY: 0, maxY: 6.8, minZ: -9.0, maxZ: 9.0 },
+  { kind: 'box', minX: 47.2, maxX: 49.0, minY: 0, maxY: 6.8, minZ: -9.0, maxZ: 9.0 },
+  { kind: 'box', minX: -48.6, maxX: -37.2, minY: 0, maxY: 6.8, minZ: -9.0, maxZ: -7.2 },
+  { kind: 'box', minX: -48.6, maxX: -37.2, minY: 0, maxY: 6.8, minZ: 7.2, maxZ: 9.0 },
+  { kind: 'box', minX: 37.2, maxX: 48.6, minY: 0, maxY: 6.8, minZ: -9.0, maxZ: -7.2 },
+  { kind: 'box', minX: 37.2, maxX: 48.6, minY: 0, maxY: 6.8, minZ: 7.2, maxZ: 9.0 },
+  // Divider wing walls & gatehouses at x = +-37.5
+  { kind: 'box', minX: -38.4, maxX: -36.6, minY: 0, maxY: 6.8, minZ: -23.0, maxZ: -3.6 },
+  { kind: 'box', minX: -38.4, maxX: -36.6, minY: 0, maxY: 6.8, minZ: 3.6, maxZ: 23.0 },
+  { kind: 'box', minX: 36.6, maxX: 38.4, minY: 0, maxY: 6.8, minZ: -23.0, maxZ: -3.6 },
+  { kind: 'box', minX: 36.6, maxX: 38.4, minY: 0, maxY: 6.8, minZ: 3.6, maxZ: 23.0 },
+  { kind: 'box', minX: -39.2, maxX: -35.8, minY: 5.0, maxY: 8.8, minZ: -5.4, maxZ: 5.4 },
+  { kind: 'box', minX: 35.8, maxX: 39.2, minY: 5.0, maxY: 8.8, minZ: -5.4, maxZ: 5.4 },
+];
+
+export interface FreeBoundsRect {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
 export interface OrbitCameraPose {
   readonly yaw: number;
   readonly pitchDeg: number;
@@ -139,7 +168,7 @@ export interface OrbitCameraOptions {
   shouldStartDrag?: (target: EventTarget | null) => boolean;
   colliders?: readonly CameraCollider[];
   freeMoveSpeed?: number;
-  freeBounds?: number;
+  freeBounds?: number | FreeBoundsRect;
 }
 
 export interface OrbitCameraHandle {
@@ -415,7 +444,11 @@ export function createOrbitCamera(
   const shouldStartDrag = options.shouldStartDrag;
   const colliders = options.colliders ?? ARENA_CAMERA_COLLIDERS;
   const freeMoveSpeed = options.freeMoveSpeed ?? CAMERA_LIMITS.freeMoveSpeed;
-  const freeBounds = options.freeBounds ?? CAMERA_LIMITS.freeBounds;
+  const fb = options.freeBounds ?? CAMERA_LIMITS.freeBounds;
+  const freeMinX = typeof fb === 'number' ? -fb : fb.minX;
+  const freeMaxX = typeof fb === 'number' ? fb : fb.maxX;
+  const freeMinZ = typeof fb === 'number' ? -fb : fb.minZ;
+  const freeMaxZ = typeof fb === 'number' ? fb : fb.maxZ;
 
   let targetYaw = options.yaw ?? 0;
   let targetPitchDeg = clamp(
@@ -643,8 +676,8 @@ export function createOrbitCamera(
       if (enabled) {
         // Anchor desired target to current target so entering free cam causes zero jump/snap.
         desiredBaseTarget.copy(currentBaseTarget);
-        desiredBaseTarget.x = clamp(desiredBaseTarget.x, -freeBounds, freeBounds);
-        desiredBaseTarget.z = clamp(desiredBaseTarget.z, -freeBounds, freeBounds);
+        desiredBaseTarget.x = clamp(desiredBaseTarget.x, freeMinX, freeMaxX);
+        desiredBaseTarget.z = clamp(desiredBaseTarget.z, freeMinZ, freeMaxZ);
         currentBaseTarget.copy(desiredBaseTarget);
       }
     },
@@ -719,8 +752,8 @@ export function createOrbitCamera(
           const len = Math.hypot(vx, vz);
           if (len > 1e-6) {
             const step = (freeMoveSpeed * dt) / len;
-            desiredBaseTarget.x = clamp(desiredBaseTarget.x + vx * step, -freeBounds, freeBounds);
-            desiredBaseTarget.z = clamp(desiredBaseTarget.z + vz * step, -freeBounds, freeBounds);
+            desiredBaseTarget.x = clamp(desiredBaseTarget.x + vx * step, freeMinX, freeMaxX);
+            desiredBaseTarget.z = clamp(desiredBaseTarget.z + vz * step, freeMinZ, freeMaxZ);
           }
         }
       }
@@ -731,8 +764,8 @@ export function createOrbitCamera(
       currentDistance += (targetDistance - currentDistance) * alpha;
       currentBaseTarget.lerp(desiredBaseTarget, alpha);
       if (freeMode) {
-        currentBaseTarget.x = clamp(currentBaseTarget.x, -freeBounds, freeBounds);
-        currentBaseTarget.z = clamp(currentBaseTarget.z, -freeBounds, freeBounds);
+        currentBaseTarget.x = clamp(currentBaseTarget.x, freeMinX, freeMaxX);
+        currentBaseTarget.z = clamp(currentBaseTarget.z, freeMinZ, freeMaxZ);
       }
 
       const desiredFocusY = liftTarget

@@ -333,7 +333,12 @@ export function selectNextEnemyTarget(world: World, playerId: number): FighterSt
   if (!player || player.state === 'dead') return null;
 
   const enemies = world.fighters.filter(
-    (f) => f.id !== playerId && f.teamId !== player.teamId && f.state !== 'dead' && f.hp > 0
+    (f) =>
+      f.id !== playerId &&
+      f.teamId !== player.teamId &&
+      f.state !== 'dead' &&
+      f.state !== 'respawnHidden' &&
+      f.hp > 0
   );
   if (enemies.length === 0) return null;
 
@@ -452,7 +457,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
 
   const isLocalDead = (world: World = getWorld()): boolean => {
     const me = world.fighters.find((f) => f.id === playerId);
-    return !me || me.state === 'dead' || me.hp <= 0;
+    return !me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0;
   };
 
   const pickOpponentAt = (clientX: number, clientY: number): FighterState | null => {
@@ -462,14 +467,50 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
 
     const world = getWorld();
     const localPlayer = world.fighters.find((f) => f.id === playerId);
-    if (!localPlayer || localPlayer.state === 'dead' || localPlayer.hp <= 0) return null;
+    if (
+      !localPlayer ||
+      localPlayer.state === 'dead' ||
+      localPlayer.state === 'respawnHidden' ||
+      localPlayer.hp <= 0
+    ) {
+      return null;
+    }
+    if (world.phase === 'tlcWait') return null;
     const localTeamId = localPlayer.teamId;
     const nametagRects = getOpponentNametagRects ? getOpponentNametagRects() : [];
     const candidates: PickCandidateMetrics[] = [];
+    const useCoarseReject = world.fighters.length > 10;
 
     for (const f of world.fighters) {
-      if (f.id === playerId || f.teamId === localTeamId || f.state === 'dead' || f.hp <= 0) {
+      if (
+        f.id === playerId ||
+        f.teamId === localTeamId ||
+        f.state === 'dead' ||
+        f.state === 'respawnHidden' ||
+        f.hp <= 0
+      ) {
         continue;
+      }
+
+      let nametagHit = false;
+      for (const nr of nametagRects) {
+        if (nr.fighterId === f.id && isPointInScreenRect(clientX, clientY, nr)) {
+          nametagHit = true;
+          break;
+        }
+      }
+
+      if (useCoarseReject && !nametagHit) {
+        const fx = f.x - ray.origin.x;
+        const fy = 1.0 - ray.origin.y;
+        const fz = f.z - ray.origin.z;
+        const proj = Math.max(0, fx * ray.direction.x + fy * ray.direction.y + fz * ray.direction.z);
+        const cx = ray.origin.x + ray.direction.x * proj - f.x;
+        const cy = ray.origin.y + ray.direction.y * proj - 1.0;
+        const cz = ray.origin.z + ray.direction.z * proj - f.z;
+        if (cx * cx + cy * cy + cz * cz > 12.25) {
+          continue;
+        }
       }
 
       const bounds = resolvePickBounds(f.id);
@@ -490,16 +531,6 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         const screenRect = projectBoundsToScreenRect(bounds, viewport, camera, PICK_SCREEN_MARGIN_PX);
         if (screenRect && isPointInScreenRect(clientX, clientY, screenRect)) {
           screenHit = true;
-        }
-      }
-
-      let nametagHit = false;
-      if (!capsuleHit && !screenHit) {
-        for (const nr of nametagRects) {
-          if (nr.fighterId === f.id && isPointInScreenRect(clientX, clientY, nr)) {
-            nametagHit = true;
-            break;
-          }
         }
       }
 
@@ -688,7 +719,11 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
 
     const world = getWorld();
     const me = world.fighters.find((f) => f.id === playerId);
-    if (!me || me.state === 'dead' || me.hp <= 0) {
+    if (!me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0) {
+      repeat = null;
+      return;
+    }
+    if (world.phase === 'tlcWait') {
       repeat = null;
       return;
     }

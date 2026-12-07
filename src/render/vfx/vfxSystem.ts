@@ -395,7 +395,13 @@ function createCrossedStreakGeometry(): THREE.BufferGeometry {
  * All geometries and typed arrays are pre-allocated up to fixed pool limits.
  * Uses a dedicated visual PRNG so match simulation RNG is never touched.
  */
-export function createVfxSystem(): VfxSystemHandle {
+export interface VfxSystemOptions {
+  readonly maxActors?: number;
+}
+
+export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle {
+  const maxActors = Math.max(VFX_MAX_ACTORS, options.maxActors ?? VFX_MAX_ACTORS);
+  const ragePoolSize = maxActors * VFX_RAGE_SPRITES_PER_ACTOR;
   const initialVfxIntensity = syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
   group.name = 'vfx-system';
@@ -422,8 +428,8 @@ export function createVfxSystem(): VfxSystemHandle {
   const _spikeTiltQuat = new THREE.Quaternion();
   const _dashRibBase = new THREE.Vector3();
   const _dashRibTip = new THREE.Vector3();
-  const _lastDashCenter = Array.from({ length: VFX_MAX_ACTORS }, () => new THREE.Vector3());
-  const _hasLastDashCenter = Array.from({ length: VFX_MAX_ACTORS }, () => false);
+  const _lastDashCenter = Array.from({ length: maxActors }, () => new THREE.Vector3());
+  const _hasLastDashCenter = Array.from({ length: maxActors }, () => false);
   const _weaponHeadLocal = new THREE.Vector3(0, 1.38, 0);
   const _tmpColor = new THREE.Color();
 
@@ -434,7 +440,7 @@ export function createVfxSystem(): VfxSystemHandle {
   group.add(afterimages.group);
   const spears = createSpearVfx();
   group.add(spears.group);
-  const sword = createSwordVfx();
+  const sword = createSwordVfx(maxActors);
   group.add(sword.group);
   // "Secondary effects" toggle (09t): afterimages, sword-qi glow/arcs/screen flash are skipped while off (live).
   let secondaryFx = getSecondaryFxEnabled();
@@ -448,7 +454,7 @@ export function createVfxSystem(): VfxSystemHandle {
   // =========================================================================
   const bladeTrails: RibbonTrailHandle[] = [];
   const dashRibbons: RibbonTrailHandle[] = [];
-  for (let i = 0; i < VFX_MAX_ACTORS; i += 1) {
+  for (let i = 0; i < maxActors; i += 1) {
     const bt = createRibbonTrail({
       maxSamples: 28,
       defaultMaxAge: BLADE_TRAIL_MAX_AGE_SECONDS,
@@ -1204,12 +1210,12 @@ export function createVfxSystem(): VfxSystemHandle {
     seed: number;
   }
   const rageSlots: RageActorSlot[] = [];
-  for (let i = 0; i < VFX_MAX_ACTORS; i += 1) {
+  for (let i = 0; i < maxActors; i += 1) {
     rageSlots.push({ active: false, fighterId: -1, x: 0, z: 0, clock: 0, seed: 0 });
   }
   const rageGeo = new THREE.PlaneGeometry(2, 2);
-  const rageParamsArr = new Float32Array(VFX_RAGE_AURA_POOL_SIZE * 4);
-  const rageColArr = new Float32Array(VFX_RAGE_AURA_POOL_SIZE * 3);
+  const rageParamsArr = new Float32Array(ragePoolSize * 4);
+  const rageColArr = new Float32Array(ragePoolSize * 3);
   const rageParamsAttr = new THREE.InstancedBufferAttribute(rageParamsArr, 4);
   rageParamsAttr.setUsage(THREE.DynamicDrawUsage);
   const rageColAttr = new THREE.InstancedBufferAttribute(rageColArr, 3);
@@ -1217,7 +1223,7 @@ export function createVfxSystem(): VfxSystemHandle {
   rageGeo.setAttribute('aParams', rageParamsAttr);
   rageGeo.setAttribute('aColor', rageColAttr);
   const rageMat = createRageAuraMaterial();
-  const rageInst = new THREE.InstancedMesh(rageGeo, rageMat, VFX_RAGE_AURA_POOL_SIZE);
+  const rageInst = new THREE.InstancedMesh(rageGeo, rageMat, ragePoolSize);
   rageInst.name = 'vfx-rage-aura';
   rageInst.frustumCulled = false;
   rageInst.layers.set(2);
@@ -1316,9 +1322,9 @@ export function createVfxSystem(): VfxSystemHandle {
       lightningBolts: VFX_LIGHTNING_POOL_SIZE,
       groundCracks: VFX_GROUND_CRACK_POOL_SIZE,
       poisonMists: VFX_POISON_MIST_POOL_SIZE,
-      rageAuras: VFX_RAGE_AURA_POOL_SIZE,
-      bladeTrails: VFX_MAX_ACTORS,
-      dashRibbons: VFX_MAX_ACTORS,
+      rageAuras: ragePoolSize,
+      bladeTrails: maxActors,
+      dashRibbons: maxActors,
     },
     warmup(models: readonly CharacterModelHandle[]): void {
       afterimages.warmup(models);
@@ -1437,7 +1443,7 @@ export function createVfxSystem(): VfxSystemHandle {
       slot.width = 0.62;
     },
     pushDashRibbonSample(actorIdx: number, centerPos: THREE.Vector3, sideHalfWidth = 0.28): void {
-      if (actorIdx < 0 || actorIdx >= VFX_MAX_ACTORS) return;
+      if (actorIdx < 0 || actorIdx >= maxActors) return;
       const prev = _lastDashCenter[actorIdx]!;
       let perpX = 0;
       let perpZ = 1;
@@ -1470,11 +1476,11 @@ export function createVfxSystem(): VfxSystemHandle {
       basePos: THREE.Vector3,
       tipPos: THREE.Vector3
     ): void {
-      if (actorIdx < 0 || actorIdx >= VFX_MAX_ACTORS) return;
+      if (actorIdx < 0 || actorIdx >= maxActors) return;
       bladeTrails[actorIdx]!.addSample(basePos, tipPos, BLADE_TRAIL_MAX_AGE_SECONDS);
     },
     clearActorAttackVfx(actorIdx: number): void {
-      if (actorIdx < 0 || actorIdx >= VFX_MAX_ACTORS) return;
+      if (actorIdx < 0 || actorIdx >= maxActors) return;
       bladeTrails[actorIdx]!.cutSmoothly(VFX_CUT_FADE_SECONDS);
       dashRibbons[actorIdx]!.cutSmoothly(VFX_CUT_FADE_SECONDS);
       _hasLastDashCenter[actorIdx] = false;

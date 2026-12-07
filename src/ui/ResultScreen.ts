@@ -1,7 +1,7 @@
 import type { MatchResultSummary } from '../game/flow';
 import { t } from '../i18n';
 import styles from './styles/ui.module.css';
-import { buildScoreboardTable } from './ScoreboardScreen';
+import { buildScoreboardTable, buildTheLucChienLeaderboard } from './ScoreboardScreen';
 import { attachCloudCorners } from './svgIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
 
@@ -29,35 +29,47 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
     mount(container: HTMLElement): void {
       if (root) return;
       const { summary } = opts;
+      const isTlcMode = summary.mode === 'theLucChien';
 
       root = document.createElement('div');
       root.className = `${styles.modalBackdrop ?? ''} ${styles.overlayInteractive ?? ''}`;
       root.dataset.testid = 'result-screen';
 
       const card = document.createElement('div');
-      card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''}`;
+      card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''} ${isTlcMode ? (styles.tlcSummaryCard ?? '') : ''}`;
       attachCloudCorners(card);
 
-      const isWin = summary.winner === 0;
-      const isLose = summary.winner === 1;
+      const isWin = isTlcMode ? summary.winnerTeam === 0 : summary.winner === 0;
+      const isLose = isTlcMode ? summary.winnerTeam === 1 : summary.winner === 1;
       const outcomeEl = document.createElement('h1');
-      outcomeEl.className = `${styles.resultOutcome ?? ''} ${isWin ? (styles.resultWin ?? '') : (styles.resultLose ?? '')}`;
-      outcomeEl.dataset.testid = 'result-outcome';
-      outcomeEl.textContent = isWin ? t('result.win') : isLose ? t('result.lose') : t('result.draw');
+      if (isTlcMode) {
+        const wt = summary.winnerTeam ?? null;
+        outcomeEl.className = `${styles.resultOutcome ?? ''} ${wt === 0 ? (styles.scoreBannerBlue ?? '') : wt === 1 ? (styles.scoreBannerRed ?? '') : (styles.roundSummaryDraw ?? '')}`;
+        outcomeEl.dataset.testid = 'result-outcome';
+        outcomeEl.textContent = wt === 0 ? t('tlc.winBlue') : wt === 1 ? t('tlc.winRed') : t('tlc.draw');
+      } else {
+        outcomeEl.className = `${styles.resultOutcome ?? ''} ${isWin ? (styles.resultWin ?? '') : (styles.resultLose ?? '')}`;
+        outcomeEl.dataset.testid = 'result-outcome';
+        outcomeEl.textContent = isWin ? t('result.win') : isLose ? t('result.lose') : t('result.draw');
+      }
 
       const scoreEl = document.createElement('div');
       scoreEl.className = styles.resultScore ?? '';
       scoreEl.dataset.testid = 'result-score';
-      scoreEl.textContent = t('result.score', {
-        p1: summary.scores[0],
-        p2: summary.scores[1],
-      });
+      scoreEl.textContent = isTlcMode
+        ? `${t('tlc.teamBlue')} ${summary.scores[0]} – ${summary.scores[1]} ${t('tlc.teamRed')}`
+        : t('result.score', {
+            p1: summary.scores[0],
+            p2: summary.scores[1],
+          });
 
       const modeEl = document.createElement('div');
       modeEl.className = styles.resultDifficulty ?? '';
       modeEl.dataset.testid = 'result-difficulty';
       const isTeamMode = summary.mode === 'team';
-      if (isTeamMode) {
+      if (isTlcMode) {
+        modeEl.textContent = `${t('select.modeTheLucChien')} · 18v18`;
+      } else if (isTeamMode) {
         modeEl.textContent = t('result.teamMode', { n: summary.teamSize ?? 5 });
       } else {
         const oppKind = summary.opponentKind ?? 'ai';
@@ -137,9 +149,9 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
 
       const exitBtn = document.createElement('button');
       exitBtn.type = 'button';
-      exitBtn.className = styles.btnSecondary ?? '';
+      exitBtn.className = isTlcMode ? (styles.btnPrimary ?? '') : (styles.btnSecondary ?? '');
       exitBtn.dataset.testid = 'btn-result-select';
-      exitBtn.textContent = t('result.backToSelect');
+      exitBtn.textContent = isTlcMode ? t('tlc.backLobby') : t('result.backToSelect');
       const onExit = () => {
         opts.uiAudio.playClick();
         opts.onExitToSelect();
@@ -155,9 +167,14 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
         }
       );
 
-      actions.append(rematchBtn, exitBtn);
-      const useScoreboard = isTeamMode && (summary.participants?.length ?? 0) > 0;
-      card.append(outcomeEl, scoreEl, modeEl, useScoreboard ? buildScoreboardTable(summary) : table, actions);
+      if (isTlcMode) {
+        actions.append(exitBtn, rematchBtn);
+        card.append(outcomeEl, scoreEl, modeEl, buildTheLucChienLeaderboard(summary), actions);
+      } else {
+        actions.append(rematchBtn, exitBtn);
+        const useScoreboard = isTeamMode && (summary.participants?.length ?? 0) > 0;
+        card.append(outcomeEl, scoreEl, modeEl, useScoreboard ? buildScoreboardTable(summary) : table, actions);
+      }
       root.appendChild(card);
       container.appendChild(root);
     },

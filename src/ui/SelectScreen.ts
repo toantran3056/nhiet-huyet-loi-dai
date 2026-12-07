@@ -91,14 +91,19 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       const soloBtn = document.createElement('button');
       soloBtn.type = 'button';
       soloBtn.dataset.testid = 'mode-solo';
-      soloBtn.textContent = t('select.modeSolo');
+      soloBtn.textContent = `${t('select.modeArenaGroup')} · ${t('select.modeSolo')}`;
 
       const teamBtn = document.createElement('button');
       teamBtn.type = 'button';
       teamBtn.dataset.testid = 'mode-team';
-      teamBtn.textContent = t('select.modeTeam');
+      teamBtn.textContent = `${t('select.modeArenaGroup')} · ${t('select.modeTeam')}`;
 
-      modeWrap.append(soloBtn, teamBtn);
+      const tlcBtn = document.createElement('button');
+      tlcBtn.type = 'button';
+      tlcBtn.dataset.testid = 'mode-the-luc-chien';
+      tlcBtn.textContent = t('select.modeTheLucChien');
+
+      modeWrap.append(soloBtn, teamBtn, tlcBtn);
       header.append(headingBox, modeWrap);
 
       // Left Panel: Character Roster
@@ -494,18 +499,72 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         }
       };
 
+      const tlcGroup = document.createElement('div');
+      tlcGroup.className = styles.optionGroup ?? '';
+      tlcGroup.dataset.testid = 'tlc-options-group';
+      const tlcTeamHdr = document.createElement('div');
+      tlcTeamHdr.className = styles.optionLabelRow ?? '';
+      tlcTeamHdr.textContent = t('select.tlcTeamLabel');
+      const tlcTeamRow = document.createElement('div');
+      tlcTeamRow.className = styles.segmentedRow ?? '';
+      const tlcBlueBtn = document.createElement('button');
+      tlcBlueBtn.type = 'button';
+      tlcBlueBtn.dataset.testid = 'tlc-team-blue';
+      tlcBlueBtn.textContent = t('select.tlcTeamBlue');
+      const tlcRedBtn = document.createElement('button');
+      tlcRedBtn.type = 'button';
+      tlcRedBtn.dataset.testid = 'tlc-team-red';
+      tlcRedBtn.textContent = t('select.tlcTeamRed');
+      const tlcInfo = document.createElement('div');
+      tlcInfo.className = styles.tlcInfoBox ?? '';
+      tlcInfo.textContent = t('select.tlcDesc');
+
+      const syncTlcTeamUi = (team: 0 | 1) => {
+        tlcBlueBtn.className = `${styles.segBtn ?? ''} ${team === 0 ? (styles.segBtnActive ?? '') : ''}`;
+        tlcRedBtn.className = `${styles.segBtn ?? ''} ${team === 1 ? (styles.segBtnActive ?? '') : ''}`;
+      };
+      syncTlcTeamUi(currentConfig.playerTeam);
+      const onPickTlcTeam = (team: 0 | 1) => {
+        opts.uiAudio.playClick();
+        const variant: CharacterVariant = team === 0 ? 'azure' : 'crimson';
+        updateCfg({ playerTeam: team, playerVariant: variant });
+        opts.onVariantChange?.(variant);
+        syncTlcTeamUi(team);
+      };
+      const onTlcBlue = () => onPickTlcTeam(0);
+      const onTlcRed = () => onPickTlcTeam(1);
+      tlcBlueBtn.addEventListener('click', onTlcBlue);
+      tlcRedBtn.addEventListener('click', onTlcRed);
+      cleanups.push(
+        bindUiHoverAudio(tlcBlueBtn, opts.uiAudio),
+        bindUiHoverAudio(tlcRedBtn, opts.uiAudio),
+        () => {
+          tlcBlueBtn.removeEventListener('click', onTlcBlue);
+          tlcRedBtn.removeEventListener('click', onTlcRed);
+        }
+      );
+      tlcTeamRow.append(tlcBlueBtn, tlcRedBtn);
+      tlcGroup.append(tlcTeamHdr, tlcTeamRow, tlcInfo);
+
       const syncModeUi = (mode: MatchMode) => {
         soloBtn.className = `${styles.modeBtn ?? ''} ${mode === 'solo' ? (styles.modeBtnActive ?? '') : ''}`;
         teamBtn.className = `${styles.modeBtn ?? ''} ${mode === 'team' ? (styles.modeBtnActive ?? '') : ''}`;
+        tlcBtn.className = `${styles.modeBtn ?? ''} ${mode === 'theLucChien' ? (styles.modeBtnActive ?? '') : ''}`;
         const isTeam = mode === 'team';
+        const isTlc = mode === 'theLucChien';
         if (teamLobby) {
           teamLobby.root.style.display = isTeam ? 'flex' : 'none';
         }
         stageBar.style.display = isTeam ? 'none' : 'flex';
         centerStage.style.justifyContent = isTeam ? 'center' : 'flex-end';
         centerStage.style.cursor = isTeam ? 'default' : 'grab';
-        oppCharGroup.style.display = isTeam ? 'none' : 'flex';
-        oppGroup.style.display = isTeam ? 'none' : 'flex';
+        roundsGroup.style.display = isTlc ? 'none' : 'flex';
+        oppCharGroup.style.display = isTeam || isTlc ? 'none' : 'flex';
+        oppGroup.style.display = isTeam || isTlc ? 'none' : 'flex';
+        tlcGroup.style.display = isTlc ? 'flex' : 'none';
+        if (isTlc) {
+          syncTlcTeamUi(currentConfig.playerTeam);
+        }
         syncOpponentUi(currentConfig.opponentKind);
       };
 
@@ -523,14 +582,26 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
           syncModeUi('team');
         }
       };
+      const onTlcMode = () => {
+        opts.uiAudio.playClick();
+        if (currentConfig.mode !== 'theLucChien') {
+          const variant: CharacterVariant = currentConfig.playerTeam === 0 ? 'azure' : 'crimson';
+          updateCfg({ mode: 'theLucChien', playerVariant: variant });
+          opts.onVariantChange?.(variant);
+          syncModeUi('theLucChien');
+        }
+      };
       soloBtn.addEventListener('click', onSoloMode);
       teamBtn.addEventListener('click', onTeamMode);
+      tlcBtn.addEventListener('click', onTlcMode);
       cleanups.push(
         bindUiHoverAudio(soloBtn, opts.uiAudio),
         bindUiHoverAudio(teamBtn, opts.uiAudio),
+        bindUiHoverAudio(tlcBtn, opts.uiAudio),
         () => {
           soloBtn.removeEventListener('click', onSoloMode);
           teamBtn.removeEventListener('click', onTeamMode);
+          tlcBtn.removeEventListener('click', onTlcMode);
         }
       );
 
@@ -566,6 +637,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         charDesc,
         skillBox,
         optionsTitle,
+        tlcGroup,
         roundsGroup,
         oppGroup,
         oppCharGroup,

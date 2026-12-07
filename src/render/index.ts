@@ -1,6 +1,8 @@
 import * as THREE from 'three';
+import type { SimMatchMode } from '../sim/types';
 import { PALETTE } from './palette';
 import {
+  createArenaTextures,
   createOutlineMesh,
   createSurfaceMaterial,
   type SurfaceMaterialKind,
@@ -37,6 +39,8 @@ export interface ArenaSceneOptions {
   disableAutoResize?: boolean;
   /** Graphics preset: `high` SSAO + 4096 shadow, `medium` 2048 shadow + DPR 1.5, `low` no shadow/SSAO/bloom + 0.75 render scale. */
   quality?: RenderQuality;
+  /** Arena geometry layout (`'loiDai'` default or `'theLucChien'`). */
+  arenaMode?: SimMatchMode;
 }
 
 export interface ArenaSceneHandle {
@@ -46,6 +50,9 @@ export interface ArenaSceneHandle {
   readonly domElement: HTMLCanvasElement;
   setSize(width: number, height: number, pixelRatio?: number): void;
   setQuality(quality: RenderQuality): void;
+  setArenaMode(mode: SimMatchMode): void;
+  getArenaMode(): SimMatchMode;
+  setTlcGatesOpen(open: boolean, instant?: boolean): void;
   getQuality(): RenderQuality;
   getShadowMapSize(): number;
   isSsaoEnabled(): boolean;
@@ -159,7 +166,10 @@ export function createArenaScene(
     setBodyLodThresholds(q === 'low' ? { d1: 4, d2: 9.5 } : q === 'medium' ? { d1: 5.5, d2: 13 } : { d1: 6.5, d2: 16 });
   };
   applyCharacterQuality(options.quality ?? 'high');
-  const arena = createSnowCitadelArena(post.sunDirection);
+  const sharedArenaTextures = createArenaTextures();
+  let currentArenaMode: SimMatchMode = options.arenaMode ?? 'loiDai';
+  post.setArenaMode(currentArenaMode);
+  let arena = createSnowCitadelArena(post.sunDirection, currentArenaMode, sharedArenaTextures);
   scene.add(arena.group);
   // The root scene is never transformed; skipping its per-frame matrix flag stops the whole static arena from being recomputed.
   scene.matrixAutoUpdate = false;
@@ -272,6 +282,21 @@ export function createArenaScene(
       if (!options.disableAutoResize) setSize(window.innerWidth || 1, window.innerHeight || 1);
       syncDiagDataset();
     },
+    setArenaMode(mode: SimMatchMode): void {
+      if (mode === currentArenaMode) return;
+      currentArenaMode = mode;
+      scene.remove(arena.group);
+      arena.dispose(false);
+      post.setArenaMode(mode);
+      arena = createSnowCitadelArena(post.sunDirection, mode, sharedArenaTextures);
+      scene.add(arena.group);
+    },
+    getArenaMode(): SimMatchMode {
+      return currentArenaMode;
+    },
+    setTlcGatesOpen(open: boolean, instant = false): void {
+      arena.setGatesOpen(open, instant);
+    },
     getQuality(): RenderQuality {
       return post.getQuality();
     },
@@ -286,7 +311,7 @@ export function createArenaScene(
     },
     update(deltaSeconds: number, cameraFocus?: THREE.Vector3): void {
       elapsedSeconds += deltaSeconds;
-      arena.update(elapsedSeconds, cameraFocus ?? defaultFocus);
+      arena.update(elapsedSeconds, cameraFocus ?? defaultFocus, deltaSeconds);
       post.render(deltaSeconds);
       stepAdaptive(deltaSeconds);
     },
@@ -298,7 +323,8 @@ export function createArenaScene(
     },
     dispose(): void {
       window.removeEventListener('resize', handleResize);
-      arena.dispose();
+      arena.dispose(false);
+      sharedArenaTextures.dispose();
       post.dispose();
       renderer.dispose();
       renderer.domElement.remove();

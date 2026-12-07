@@ -406,13 +406,14 @@ export function syncNametagPoolState(
   const localPlayer = world.fighters.find((f) => f.id === playerId);
   const localTeamId = localPlayer?.teamId ?? 0;
   const isLocalAlive =
-    localPlayer !== undefined && localPlayer.state !== 'dead' && localPlayer.hp > 0;
+    localPlayer !== undefined && localPlayer.state !== 'dead' && localPlayer.state !== 'respawnHidden' && localPlayer.hp > 0;
   const selectedTargetId = isLocalAlive ? (localPlayer.targetId ?? null) : null;
 
   for (let i = 0; i < state.nametags.length; i += 1) {
     const slot = state.nametags[i]!;
     const f = world.fighters[i];
-    if (!f || f.state === 'dead' || f.hp <= 0) {
+    const hiddenToViewer = f?.state === 'respawnHidden' && f.teamId !== localTeamId;
+    if (!f || f.state === 'dead' || (f.hp <= 0 && f.state !== 'respawnHidden') || hiddenToViewer) {
       slot.active = false;
       slot.isSelected = false;
       slot.isHovered = false;
@@ -447,7 +448,7 @@ export function syncNametagPoolState(
 export function feedCombatOverlayEvents(
   state: CombatOverlayState,
   events: readonly SimEvent[],
-  world: Pick<World, 'fighters'>,
+  world: Pick<World, 'fighters'> & { readonly config?: Pick<World['config'], 'mode'> },
   getFighterPos: FighterPosResolver
 ): void {
   const localId = state.localPlayerId;
@@ -848,7 +849,7 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'death': {
-        if (!state.banner.visible) {
+        if (world.config?.mode !== 'theLucChien' && !state.banner.visible) {
           const aliveT0 = world.fighters.some((f) => f.teamId === 0 && f.state !== 'dead' && f.hp > 0);
           const aliveT1 = world.fighters.some((f) => f.teamId === 1 && f.state !== 'dead' && f.hp > 0);
           if (!aliveT0 || !aliveT1) {
@@ -856,6 +857,10 @@ export function feedCombatOverlayEvents(
             setRoundBanner(state, winTeam, localTeamId);
           }
         }
+        break;
+      }
+      case 'tlcEnd': {
+        setRoundBanner(state, ev.winnerTeam, localTeamId);
         break;
       }
       case 'roundEnd': {
@@ -952,20 +957,28 @@ function applyNametagSelectionStyle(dom: NametagSlotDom, selected: boolean): voi
   }
 }
 
+export interface CombatOverlayOptions {
+  readonly nametagPoolSize?: number;
+  readonly popupPoolSize?: number;
+}
+
 /**
- * Mounts a zero-churn pooled DOM overlay for overhead character nametags (10 slots, 5v5-ready),
- * floating damage numbers (40 slots, non-overlapping stack), "Kẹp!" / "Xịt" cues, and KO banners.
+ * Mounts a zero-churn pooled DOM overlay for overhead character nametags (10 slots default, 36 for TLC),
+ * floating damage numbers (40 slots default), "Kẹp!" / "Xịt" cues, and KO banners.
  */
 export function createCombatOverlay(
   parent: HTMLElement,
-  localPlayerId: number = 0
+  localPlayerId: number = 0,
+  options: CombatOverlayOptions = {}
 ): CombatOverlayHandle {
-  const state = createCombatOverlayState(COMBAT_POPUP_POOL_SIZE, NAMETAG_POOL_SIZE, localPlayerId);
+  const popupPoolSize = Math.max(COMBAT_POPUP_POOL_SIZE, options.popupPoolSize ?? COMBAT_POPUP_POOL_SIZE);
+  const nametagPoolSize = Math.max(NAMETAG_POOL_SIZE, options.nametagPoolSize ?? NAMETAG_POOL_SIZE);
+  const state = createCombatOverlayState(popupPoolSize, nametagPoolSize, localPlayerId);
 
   const root = document.createElement('div');
   root.dataset.testid = 'combat-overlay';
-  root.dataset.poolSize = String(COMBAT_POPUP_POOL_SIZE);
-  root.dataset.nametagPoolSize = String(NAMETAG_POOL_SIZE);
+  root.dataset.poolSize = String(popupPoolSize);
+  root.dataset.nametagPoolSize = String(nametagPoolSize);
   root.style.position = 'fixed';
   root.style.inset = '0';
   root.style.overflow = 'hidden';
@@ -983,7 +996,7 @@ export function createCombatOverlay(
   root.appendChild(nametagPoolEl);
 
   const nametagNodes: NametagSlotDom[] = [];
-  for (let i = 0; i < NAMETAG_POOL_SIZE; i += 1) {
+  for (let i = 0; i < nametagPoolSize; i += 1) {
     const el = document.createElement('div');
     el.dataset.testid = `nametag-slot-${i}`;
     el.dataset.selected = 'false';
@@ -1054,7 +1067,7 @@ export function createCombatOverlay(
   root.appendChild(popupPoolEl);
 
   const popupNodes: PopupSlotDom[] = [];
-  for (let i = 0; i < COMBAT_POPUP_POOL_SIZE; i += 1) {
+  for (let i = 0; i < popupPoolSize; i += 1) {
     const el = document.createElement('div');
     el.style.position = 'absolute';
     el.style.left = '0';
@@ -1208,7 +1221,11 @@ export function createCombatOverlay(
         const dist = camera.position.distanceTo(worldVec);
         projVec.copy(worldVec).project(camera);
 
-        if (projVec.z < -1 || projVec.z > 1) {
+        if (
+          projVec.z < -1 ||
+          projVec.z > 1 ||
+          (state.nametags.length > NAMETAG_POOL_SIZE && (Math.abs(projVec.x) > 1.18 || Math.abs(projVec.y) > 1.18))
+        ) {
           tag.visibleOnScreen = false;
           if (dom.root.style.display !== 'none') {
             dom.root.style.display = 'none';
@@ -1313,7 +1330,11 @@ export function createCombatOverlay(
         const { riseY, scale, opacity } = evalSlotVisual(slot);
         projVec.set(slot.worldX, riseY, slot.worldZ).project(camera);
 
-        if (projVec.z < -1 || projVec.z > 1) {
+        if (
+          projVec.z < -1 ||
+          projVec.z > 1 ||
+          (state.nametags.length > NAMETAG_POOL_SIZE && (Math.abs(projVec.x) > 1.18 || Math.abs(projVec.y) > 1.18))
+        ) {
           dom.root.style.display = 'none';
           continue;
         }

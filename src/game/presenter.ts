@@ -76,6 +76,7 @@ interface FighterVisualState {
   flashTimer: number;
   deadSeconds: number;
   deadAlpha: number;
+  shadowEnabled: boolean;
   flashDuration: number;
   flashColorHex: number;
   flashIntensity: number;
@@ -378,7 +379,7 @@ export function createMatchPresenter(
   options: MatchPresenterOptions = {}
 ): MatchPresenterHandle {
   const ownsVfx = !options.vfx;
-  const vfx = options.vfx ?? createVfxSystem();
+  const vfx = options.vfx ?? createVfxSystem({ maxActors: Math.max(10, models.length) });
   const audio = options.audio ?? getSharedAudioEngine();
   const skillFx = createSkillFx();
   skillFx.setImpactHandler((at, sc) => {
@@ -443,6 +444,7 @@ export function createMatchPresenter(
       flashTimer: 0,
       deadSeconds: 0,
       deadAlpha: 1,
+      shadowEnabled: true,
       flashDuration: HIT_FLASH_SECONDS,
       flashColorHex: HIT_FLASH_COLOR,
       flashIntensity: HIT_FLASH_INTENSITY,
@@ -495,16 +497,17 @@ export function createMatchPresenter(
   const _bladeBaseLocal = new THREE.Vector3();
   const _weaponHeadLocal = new THREE.Vector3();
   const _bladeBaseWorld = new THREE.Vector3();
+  const slotCap = Math.max(10, count);
   // Kiếm khách F1 VFX state per visual slot: smoothed blade-tip velocity (swing direction), blade mid point, Bạo Kiếm proc flag.
-  const swordVel = Array.from({ length: 10 }, () => new THREE.Vector3());
-  const swordMid = Array.from({ length: 10 }, () => new THREE.Vector3());
-  const swordProc: boolean[] = new Array<boolean>(10).fill(false);
+  const swordVel = Array.from({ length: slotCap }, () => new THREE.Vector3());
+  const swordMid = Array.from({ length: slotCap }, () => new THREE.Vector3());
+  const swordProc: boolean[] = new Array<boolean>(slotCap).fill(false);
   const _swordRaw = new THREE.Vector3();
-  const fireProc: boolean[] = new Array<boolean>(10).fill(false);
-  const daoProc: boolean[] = new Array<boolean>(10).fill(false);
-  const ninjaShadowProc: boolean[] = new Array<boolean>(10).fill(false);
-  const thienMaCastStacks: number[] = new Array<number>(10).fill(0);
-  const ghostCd: number[] = new Array<number>(10).fill(0);
+  const fireProc: boolean[] = new Array<boolean>(slotCap).fill(false);
+  const daoProc: boolean[] = new Array<boolean>(slotCap).fill(false);
+  const ninjaShadowProc: boolean[] = new Array<boolean>(slotCap).fill(false);
+  const thienMaCastStacks: number[] = new Array<number>(slotCap).fill(0);
+  const ghostCd: number[] = new Array<number>(slotCap).fill(0);
   const _glintPos = new THREE.Vector3();
   const SWORD_DEFAULT_SWING = [-0.6, 0.35, -1.4];
   const _tipWorld = new THREE.Vector3();
@@ -1029,10 +1032,30 @@ export function createMatchPresenter(
               vfx.triggerDeathDissolve(f ? f.x : v.renderX, f ? f.z : v.renderZ);
               v.controller.play('death', 0);
             }
-            audio.playSfx('death_voice');
-            if (lastKoSfxTick !== ev.tick) {
-              lastKoSfxTick = ev.tick;
-              audio.playSfx('ko');
+            if (world.config.mode !== 'theLucChien') {
+              audio.playSfx('death_voice');
+              if (lastKoSfxTick !== ev.tick) {
+                lastKoSfxTick = ev.tick;
+                audio.playSfx('ko');
+              }
+            } else if (ev.actor === localPlayerId || ev.killerId === localPlayerId) {
+              audio.playSfx('death_voice');
+            }
+            break;
+          }
+          case 'tlcEnd': {
+            const winTeam = ev.winnerTeam;
+            if (winTeam !== null) {
+              audio.playSfx(winTeam === localTeam ? 'round_win' : 'round_lose');
+              for (const f of world.fighters) {
+                if (f.teamId === winTeam && f.state !== 'dead' && f.state !== 'respawnHidden') {
+                  const winnerVis = findVisual(f.id);
+                  if (winnerVis && !winnerVis.inVictory) {
+                    winnerVis.inVictory = true;
+                    winnerVis.controller.play('victory', 0);
+                  }
+                }
+              }
             }
             break;
           }
@@ -1111,6 +1134,9 @@ export function createMatchPresenter(
       ensureSceneAttachment();
       frameSerial += 1;
       const lodOn = animLodActive();
+      const isTlcMode = world.config.mode === 'theLucChien';
+      const localFighter = world.fighters.find((item) => item.id === localPlayerId);
+      const localTeamId = localFighter?.teamId ?? 0;
 
       const dt = Math.max(0, deltaSeconds);
       const turnAlpha = 1 - Math.exp(-FACING_DAMPING * dt);
@@ -1120,13 +1146,15 @@ export function createMatchPresenter(
         const f = world.fighters[i];
         const prev = prevPoses[i];
         const curr = currPoses[i];
+        const camDist = camera
+          ? Math.hypot(
+              camera.position.x - v.renderX,
+              camera.position.y - 1,
+              camera.position.z - v.renderZ
+            )
+          : 0;
         if (camera && v.model.setBodyLod) {
-          const cp = camera.position;
-          const ddx = cp.x - v.renderX;
-          const ddy = cp.y - 1;
-          const ddz = cp.z - v.renderZ;
-          const dist = Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
-          v.bodyLod = pickLodLevel(dist, v.bodyLod, getBodyLodThresholds(), v.model.bodyLodLevels ?? 1);
+          v.bodyLod = pickLodLevel(camDist, v.bodyLod, getBodyLodThresholds(), v.model.bodyLodLevels ?? 1);
           v.model.setBodyLod(v.bodyLod);
         }
         if (!f || !prev || !curr) continue;
@@ -1176,23 +1204,46 @@ export function createMatchPresenter(
         v.model.group.position.set(smoothedX + kbOffsetX, 0, smoothedZ + kbOffsetZ);
         v.model.group.rotation.y = v.renderFacing;
 
-        // Defeated fighters fade out 3s after death (render-only); back to normal on respawn.
+        // Defeated fighters fade out 3s after death (render-only); during TLC respawnHidden,
+        // allies see translucent (~0.35) ghost at rally X while opponents see nothing.
+        const isRespawnHidden = f.state === 'respawnHidden';
+        const isAllyToLocal = f.teamId === localTeamId;
         {
-          v.deadSeconds = f.state === 'dead' ? v.deadSeconds + dt : 0;
-          const a = deadFadeAlpha(v.deadSeconds);
+          let a: number;
+          if (isRespawnHidden) {
+            v.deadSeconds = 0;
+            a = isAllyToLocal ? 0.35 : 0;
+          } else {
+            v.deadSeconds = f.state === 'dead' ? v.deadSeconds + dt : 0;
+            a = deadFadeAlpha(v.deadSeconds);
+          }
           if (a !== v.deadAlpha) {
             v.deadAlpha = a;
             for (const snap of v.materials) {
               snap.material.transparent = a < 1;
               snap.material.opacity = a;
             }
+            v.weaponHeadSnap.material.transparent = a < 1;
+            v.weaponHeadSnap.material.opacity = a;
             v.model.group.visible = a > 0;
+          }
+          const wantShadow =
+            !isRespawnHidden &&
+            a > 0.5 &&
+            (!isTlcMode || f.id === localPlayerId || camDist <= 16);
+          if (wantShadow !== v.shadowEnabled) {
+            v.shadowEnabled = wantShadow;
+            v.model.group.traverse((obj) => {
+              if ((obj as THREE.Mesh).isMesh) {
+                (obj as THREE.Mesh).castShadow = wantShadow;
+              }
+            });
           }
         }
 
         // Temporary hit / release flash decay, or subtle hover highlight on aimed opponent
         let flash01 = 0;
-        const isHovered = hoveredTargetId === f.id && f.state !== 'dead';
+        const isHovered = hoveredTargetId === f.id && f.state !== 'dead' && !isRespawnHidden;
         if (v.flashTimer > 0) {
           v.flashTimer = Math.max(0, v.flashTimer - dt);
           flash01 = v.flashDuration > 0 ? v.flashTimer / v.flashDuration : 0;
@@ -1231,9 +1282,24 @@ export function createMatchPresenter(
         // Animation state synchronization
         let activeSkillTick = -1;
         if (f.cast === null) visualClock.update(f.id, null, 0, 0, true);
-        // Thấp: remote fighters drop the back-weapon fan (4 draw calls each).
-        v.model.backWeapons.backGroup.visible = !lodOn || f.id === localPlayerId;
-        const lodSkip = lodOn && f.id !== localPlayerId && f.state !== 'dead' && ((frameSerial + i) & 1) === 1;
+        // Thấp / TLC distant LOD: remote fighters drop the back-weapon fan (4 draw calls each).
+        v.model.backWeapons.backGroup.visible =
+          f.id === localPlayerId || (!lodOn && (!isTlcMode || camDist <= 16));
+        const tlcFarSkip =
+          isTlcMode &&
+          f.id !== localPlayerId &&
+          f.state !== 'dead' &&
+          (!v.model.group.visible ||
+            isRespawnHidden ||
+            (camDist > 40
+              ? (frameSerial + i) % 6 !== 0
+              : camDist > 26
+                ? ((frameSerial + i) & 3) !== 0
+                : camDist > 14
+                  ? ((frameSerial + i) & 1) === 1
+                  : false));
+        const lodSkip =
+          tlcFarSkip || (lodOn && f.id !== localPlayerId && f.state !== 'dead' && ((frameSerial + i) & 1) === 1);
         const animDt = dt + (lodPendingDt[i] ?? 0);
         const _pa = pNow();
         if (lodSkip) {
@@ -1340,7 +1406,9 @@ export function createMatchPresenter(
         // ===================================================================
         // Per-frame animation-driven VFX & Audio
         // ===================================================================
-        const isActuallyAttacking = f.cast !== null && f.state !== 'dead' && !v.isCut;
+        const skipFarFx = isTlcMode && f.id !== localPlayerId && camDist > 22;
+        const isActuallyAttacking =
+          f.cast !== null && f.state !== 'dead' && !isRespawnHidden && !v.isCut && !skipFarFx;
         if (isActuallyAttacking && activeSkillTick >= 0) {
           v.model.group.updateMatrixWorld(true);
           const weaponBone = v.model.rig.boneMap.weapon;
@@ -1531,7 +1599,7 @@ export function createMatchPresenter(
         if (v.footLCd > 0) v.footLCd = Math.max(0, v.footLCd - dt);
         if (v.footRCd > 0) v.footRCd = Math.max(0, v.footRCd - dt);
 
-        if (v.controller.currentAnim === 'run' && f.state !== 'dead') {
+        if (v.controller.currentAnim === 'run' && f.state !== 'dead' && !isRespawnHidden && !skipFarFx) {
           v.model.rig.boneMap.foot_L.getWorldPosition(_footPos);
           if (v.hasPrevFootL) {
             const dyL = _footPos.y - v.prevFootLY;
@@ -1576,8 +1644,9 @@ export function createMatchPresenter(
       for (const f of world.fighters) {
         const v = findVisual(f.id);
         if (v) {
-          skillFx.setStatus(f.id, v.renderX, v.renderZ, f.rootTicks > 0 && f.state !== 'dead', f.poisonTicks > 0 && f.state !== 'dead');
-          vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && f.state !== 'dead' && f.hp > 0);
+          const aliveVis = f.state !== 'dead' && f.state !== 'respawnHidden';
+          skillFx.setStatus(f.id, v.renderX, v.renderZ, f.rootTicks > 0 && aliveVis, f.poisonTicks > 0 && aliveVis);
+          vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && aliveVis && f.hp > 0);
         }
       }
       const _ps = pNow();

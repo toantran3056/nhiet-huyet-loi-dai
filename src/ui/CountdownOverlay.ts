@@ -44,7 +44,12 @@ export function createCountdownOverlay(): CountdownOverlayHandle {
         lastLabel = '';
         return;
       }
-      roundEl.textContent = t('countdown.round', { round });
+      if (round > 0) {
+        roundEl.style.display = '';
+        roundEl.textContent = t('countdown.round', { round });
+      } else {
+        roundEl.style.display = 'none';
+      }
       if (lastLabel !== label) {
         lastLabel = label;
         valueEl.textContent = label;

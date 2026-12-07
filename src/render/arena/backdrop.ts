@@ -22,10 +22,13 @@ function makeSeededRng(seed: number): () => number {
   };
 }
 
-function outerHillHeight(x: number, z: number): number {
-  const boxDist = Math.max(Math.abs(x), Math.abs(z));
-  if (boxDist <= 22.5) return -0.06;
-  const t = Math.min(1, (boxDist - 22.5) / 55);
+function outerHillHeight(x: number, z: number, mode: 'loiDai' | 'theLucChien' = 'loiDai'): number {
+  const boxDist =
+    mode === 'theLucChien'
+      ? Math.max(Math.max(0, Math.abs(x) - 50.5), Math.max(0, Math.abs(z) - 25.5))
+      : Math.max(0, Math.max(Math.abs(x), Math.abs(z)) - 22.5);
+  if (boxDist <= 0) return -0.06;
+  const t = Math.min(1, boxDist / 55);
   const wave =
     Math.sin(x * 0.045) * Math.cos(z * 0.045) * 2.2 +
     Math.sin(x * 0.09 + z * 0.07) * 1.1;
@@ -36,13 +39,17 @@ function outerHillHeight(x: number, z: number): number {
  * Builds the pale blue daytime sky gradient dome, undulating snowy outer terrain,
  * and distant misty trees & pavilion rooftops outside the courtyard walls.
  */
-export function createArenaBackdrop(sunDirection: THREE.Vector3): BackdropHandle {
+export function createArenaBackdrop(
+  sunDirection: THREE.Vector3,
+  mode: 'loiDai' | 'theLucChien' = 'loiDai'
+): BackdropHandle {
+  const isTlc = mode === 'theLucChien';
   const group = new THREE.Group();
   group.name = 'arena-backdrop';
   const resources: Array<{ dispose(): void }> = [];
 
   // 1. Daytime Sky Gradient Dome
-  const skyGeo = new THREE.SphereGeometry(145, 24, 16);
+  const skyGeo = new THREE.SphereGeometry(isTlc ? 195 : 145, 24, 16);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -88,13 +95,14 @@ void main() {
   resources.push(skyGeo, skyMat);
 
   // 2. Outer Undulating Snowy Ground Skirt
-  const outerGroundGeo = new THREE.PlaneGeometry(240, 240, 48, 48);
+  const outerSize = isTlc ? 340 : 240;
+  const outerGroundGeo = new THREE.PlaneGeometry(outerSize, outerSize, 48, 48);
   outerGroundGeo.rotateX(-Math.PI / 2);
   const ogPos = outerGroundGeo.getAttribute('position');
   for (let i = 0; i < ogPos.count; i++) {
     const x = ogPos.getX(i);
     const z = ogPos.getZ(i);
-    ogPos.setY(i, outerHillHeight(x, z));
+    ogPos.setY(i, outerHillHeight(x, z, mode));
   }
   outerGroundGeo.computeVertexNormals();
 
@@ -114,17 +122,21 @@ void main() {
   const rng = makeSeededRng(202612);
   const treePositions: Array<{ x: number; y: number; z: number; s: number; ry: number }> = [];
 
-  for (let i = 0; i < 120 && treePositions.length < 88; i++) {
+  for (let i = 0; i < (isTlc ? 200 : 120) && treePositions.length < 88; i++) {
     const angle = rng() * Math.PI * 2;
-    const radius = 26.5 + rng() * 52;
+    const radius = isTlc ? 34 + rng() * 82 : 26.5 + rng() * 52;
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
 
-    // Keep North Hall & South Gate approaches visually clear
-    if (Math.abs(x) < 13.5 && z < -18 && z > -37) continue;
-    if (Math.abs(x) < 6.5 && z > 19 && z < 34) continue;
+    if (isTlc) {
+      if (Math.abs(x) < 53.5 && Math.abs(z) < 28.5) continue;
+    } else {
+      // Keep North Hall & South Gate approaches visually clear
+      if (Math.abs(x) < 13.5 && z < -18 && z > -37) continue;
+      if (Math.abs(x) < 6.5 && z > 19 && z < 34) continue;
+    }
 
-    const y = outerHillHeight(x, z) - 0.15;
+    const y = outerHillHeight(x, z, mode) - 0.15;
     treePositions.push({
       x,
       y,
@@ -188,22 +200,39 @@ void main() {
   resources.push(dTrunkGeo, dTrunkMat, dFolGeo, dFolMat, dSnowGeo, dSnowMat);
 
   // 4. Distant Misty Town Pavilion Silhouettes (InstancedMesh)
-  const pavCoords: Array<{ x: number; z: number; ry: number; s: number }> = [
-    { x: -34, z: -26, ry: 0.25, s: 1.05 },
-    { x: -38, z: -8, ry: Math.PI / 2, s: 0.95 },
-    { x: -35, z: 16, ry: -0.2, s: 1.05 },
-    { x: 34, z: -25, ry: -0.22, s: 1.05 },
-    { x: 38, z: 4, ry: -Math.PI / 2, s: 1.0 },
-    { x: 35, z: 22, ry: 0.3, s: 1.05 },
-    { x: -24, z: -42, ry: 0.1, s: 1.2 },
-    { x: 24, z: -43, ry: -0.1, s: 1.18 },
-    { x: -48, z: -38, ry: 0.4, s: 1.25 },
-    { x: 48, z: -36, ry: -0.4, s: 1.25 },
-    { x: -50, z: 32, ry: 0.5, s: 1.15 },
-    { x: 50, z: 34, ry: -0.5, s: 1.15 },
-    { x: -26, z: 40, ry: -0.15, s: 1.1 },
-    { x: 26, z: 42, ry: 0.15, s: 1.1 },
-  ];
+  const pavCoords: Array<{ x: number; z: number; ry: number; s: number }> = isTlc
+    ? [
+        { x: -64, z: -26, ry: 0.25, s: 1.2 },
+        { x: -68, z: 0, ry: Math.PI / 2, s: 1.15 },
+        { x: -64, z: 24, ry: -0.2, s: 1.2 },
+        { x: 64, z: -26, ry: -0.22, s: 1.2 },
+        { x: 68, z: 4, ry: -Math.PI / 2, s: 1.15 },
+        { x: 64, z: 26, ry: 0.3, s: 1.2 },
+        { x: -28, z: -42, ry: 0.1, s: 1.25 },
+        { x: 28, z: -43, ry: -0.1, s: 1.25 },
+        { x: -56, z: -40, ry: 0.4, s: 1.3 },
+        { x: 56, z: -38, ry: -0.4, s: 1.3 },
+        { x: -58, z: 36, ry: 0.5, s: 1.25 },
+        { x: 58, z: 38, ry: -0.5, s: 1.25 },
+        { x: -28, z: 40, ry: -0.15, s: 1.2 },
+        { x: 28, z: 42, ry: 0.15, s: 1.2 },
+      ]
+    : [
+        { x: -34, z: -26, ry: 0.25, s: 1.05 },
+        { x: -38, z: -8, ry: Math.PI / 2, s: 0.95 },
+        { x: -35, z: 16, ry: -0.2, s: 1.05 },
+        { x: 34, z: -25, ry: -0.22, s: 1.05 },
+        { x: 38, z: 4, ry: -Math.PI / 2, s: 1.0 },
+        { x: 35, z: 22, ry: 0.3, s: 1.05 },
+        { x: -24, z: -42, ry: 0.1, s: 1.2 },
+        { x: 24, z: -43, ry: -0.1, s: 1.18 },
+        { x: -48, z: -38, ry: 0.4, s: 1.25 },
+        { x: 48, z: -36, ry: -0.4, s: 1.25 },
+        { x: -50, z: 32, ry: 0.5, s: 1.15 },
+        { x: 50, z: 34, ry: -0.5, s: 1.15 },
+        { x: -26, z: 40, ry: -0.15, s: 1.1 },
+        { x: 26, z: 42, ry: 0.15, s: 1.1 },
+      ];
 
   const pavMainBox = createBeveledBoxGeometry(6.4, 3.1, 4.5, 0.05, 1);
   applyBoxSideUVs(pavMainBox, 3.0, true);
@@ -265,7 +294,7 @@ void main() {
   pavRidgeInst.name = 'outer-pavilions-ridges';
 
   pavCoords.forEach((pc, i) => {
-    const y = outerHillHeight(pc.x, pc.z) - 0.25;
+    const y = outerHillHeight(pc.x, pc.z, mode) - 0.25;
     dummy.position.set(pc.x, y, pc.z);
     dummy.rotation.set(0, pc.ry, 0);
     dummy.scale.setScalar(pc.s);

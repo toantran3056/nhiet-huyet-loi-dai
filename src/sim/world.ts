@@ -25,6 +25,9 @@ import {
   resetFighterForRound,
 } from './entity';
 import { initRngState, nextRandom } from './rng';
+
+/** Vietnamese bot tier labels for Thế Lực Chiến bot names (display only). */
+const TLC_TIER_LABEL_VI: Record<string, string> = { superHard: 'Siêu khó', hard: 'Khó', normal: 'Thường', easy: 'Dễ' };
 import type {
   ActiveCast,
   ArenaBounds,
@@ -240,7 +243,7 @@ export function buildTheLucChienRoster(
       slots.push({
         id: allocId(),
         teamId,
-        name: `${teamLabel} ${tier} ${i + 1}`,
+        name: `${teamLabel} ${TLC_TIER_LABEL_VI[tier] ?? tier} ${i + 1}`,
         characterId: botChars[i]!,
         tier,
         isHuman: false,

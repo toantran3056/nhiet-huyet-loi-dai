@@ -1,34 +1,73 @@
 import * as THREE from 'three';
-import { createArenaTextures } from '../materials';
+import type { SimMatchMode } from '../../sim/types';
+import { createArenaTextures, type ArenaTextureSet } from '../materials';
 import { createCourtyard } from './courtyard';
 import { createPerimeterWalls } from './walls';
 import { createArenaBuildings } from './buildings';
 import { createArenaProps } from './props';
 import { createArenaBackdrop } from './backdrop';
 import { createFallingSnow } from './snow';
+import { createTheLucChienArena } from './theLucChienArena';
 
 export interface SnowCitadelArenaHandle {
   group: THREE.Group;
-  update(elapsedSeconds: number, cameraFocus: THREE.Vector3): void;
-  dispose(): void;
+  readonly mode: SimMatchMode;
+  setGatesOpen(open: boolean, instant?: boolean): void;
+  update(elapsedSeconds: number, cameraFocus: THREE.Vector3, deltaSeconds?: number): void;
+  dispose(disposeTextures?: boolean): void;
 }
 
 /**
- * Builds the entire procedural "Quảng Trường Tuyết Thành" (Snow Citadel Square) arena.
+ * Builds the procedural "Quảng Trường Tuyết Thành" (Snow Citadel Square) arena
+ * in either `'loiDai'` or `'theLucChien'` mode.
  */
 export function createSnowCitadelArena(
-  sunDirection: THREE.Vector3
+  sunDirection: THREE.Vector3,
+  mode: SimMatchMode = 'loiDai',
+  sharedTextures?: ArenaTextureSet
 ): SnowCitadelArenaHandle {
   const group = new THREE.Group();
-  group.name = 'snow-citadel-arena';
+  const ownsTextures = !sharedTextures;
+  const textures = sharedTextures ?? createArenaTextures();
+  const backdrop = createArenaBackdrop(sunDirection, mode);
+  const snow = createFallingSnow();
 
-  const textures = createArenaTextures();
+  if (mode === 'theLucChien') {
+    group.name = 'snow-citadel-arena-tlc';
+    const tlc = createTheLucChienArena(textures, sunDirection);
+    group.add(backdrop.group, tlc.group, snow.points);
+
+    backdrop.group.traverse((o) => {
+      o.updateMatrix();
+      o.matrixAutoUpdate = false;
+    });
+
+    return {
+      group,
+      mode,
+      setGatesOpen(open: boolean, instant = false): void {
+        tlc.setGatesOpen(open, instant);
+      },
+      update(elapsedSeconds: number, cameraFocus: THREE.Vector3, deltaSeconds = 0): void {
+        tlc.update(elapsedSeconds, deltaSeconds);
+        snow.update(elapsedSeconds, cameraFocus);
+      },
+      dispose(disposeTextures = ownsTextures): void {
+        snow.dispose();
+        backdrop.dispose();
+        tlc.dispose();
+        if (disposeTextures) {
+          textures.dispose();
+        }
+      },
+    };
+  }
+
+  group.name = 'snow-citadel-arena';
   const courtyard = createCourtyard(textures);
   const walls = createPerimeterWalls(textures);
   const buildings = createArenaBuildings(textures);
   const props = createArenaProps(textures);
-  const backdrop = createArenaBackdrop(sunDirection);
-  const snow = createFallingSnow();
 
   group.add(
     backdrop.group,
@@ -49,18 +88,24 @@ export function createSnowCitadelArena(
 
   return {
     group,
+    mode,
+    setGatesOpen(): void {
+      // No-op in Lôi Đài
+    },
     update(elapsedSeconds: number, cameraFocus: THREE.Vector3): void {
       props.update(elapsedSeconds);
       snow.update(elapsedSeconds, cameraFocus);
     },
-    dispose(): void {
+    dispose(disposeTextures = ownsTextures): void {
       snow.dispose();
       backdrop.dispose();
       props.dispose();
       buildings.dispose();
       walls.dispose();
       courtyard.dispose();
-      textures.dispose();
+      if (disposeTextures) {
+        textures.dispose();
+      }
     },
   };
 }

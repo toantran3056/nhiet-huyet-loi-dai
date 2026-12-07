@@ -207,7 +207,8 @@ const _axis = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _col = new THREE.Color();
 
-export function createSwordVfx(): SwordVfx {
+export function createSwordVfx(maxOwners: number = MAX_OWNERS): SwordVfx {
+  const ownerCount = Math.max(MAX_OWNERS, maxOwners);
   const initialIntensity = syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
   group.name = 'vfx-sword';
@@ -244,7 +245,7 @@ export function createSwordVfx(): SwordVfx {
   const glowGeo = new THREE.CylinderGeometry(0.075, 0.05, 1, 6, 1, true);
   glowGeo.translate(0, 0.5, 0);
   const glows: GlowSlot[] = [];
-  for (let i = 0; i < MAX_OWNERS; i += 1) {
+  for (let i = 0; i < ownerCount; i += 1) {
     const mat = createGlowMaterial();
     const mesh = new THREE.Mesh(glowGeo, mat);
     mesh.visible = false;

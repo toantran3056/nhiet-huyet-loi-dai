@@ -1,5 +1,6 @@
 import type { CharacterVariant } from '../render/character';
 import { DEFAULT_CHARACTER_ID, isCharacterSelectable } from '../sim/characters';
+import type { FighterTier } from '../sim/types';
 
 export type ScreenState = 'title' | 'select' | 'loading' | 'match' | 'paused' | 'result';
 
@@ -7,7 +8,7 @@ export type CharacterId = 'thuong';
 export type OpponentKind = 'ai' | 'dummy';
 export type AiDifficulty = 'easy' | 'normal' | 'hard';
 export type MatchRoundOption = 1 | 3 | 5;
-export type MatchMode = 'solo' | 'team';
+export type MatchMode = 'solo' | 'team' | 'theLucChien';
 export type TeamSizeOption = 1 | 2 | 3 | 4 | 5;
 
 export interface MatchConfig {
@@ -23,6 +24,7 @@ export interface MatchConfig {
   readonly opponentPotions: boolean;
   readonly seed: number;
   readonly mode: MatchMode;
+  readonly playerTeam: 0 | 1;
   readonly teamSize: TeamSizeOption;
   readonly blueAiDifficulties: readonly AiDifficulty[];
   readonly redAiDifficulties: readonly AiDifficulty[];
@@ -48,6 +50,9 @@ export interface ParticipantStat {
   readonly deaths: number;
   readonly damage: number;
   readonly bestKep: number;
+  readonly characterId?: string;
+  readonly tier?: FighterTier;
+  readonly contribution?: number;
 }
 
 export interface MatchResultSummary {
@@ -91,6 +96,7 @@ export const DEFAULT_MATCH_CONFIG: MatchConfig = {
   opponentPotions: false,
   seed: 7,
   mode: 'solo',
+  playerTeam: 0,
   teamSize: 5,
   blueAiDifficulties: ['normal', 'normal', 'normal', 'normal'],
   redAiDifficulties: ['normal', 'normal', 'normal', 'normal', 'normal'],
@@ -168,7 +174,15 @@ function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): Ma
     sizeRaw === 1 || sizeRaw === 2 || sizeRaw === 3 || sizeRaw === 4 || sizeRaw === 5
       ? sizeRaw
       : 5;
-  const mode: MatchMode = partial.mode === 'team' ? 'team' : partial.mode === 'solo' ? 'solo' : base.mode;
+  const mode: MatchMode =
+    partial.mode === 'theLucChien'
+      ? 'theLucChien'
+      : partial.mode === 'team'
+        ? 'team'
+        : partial.mode === 'solo'
+          ? 'solo'
+          : base.mode;
+  const playerTeam: 0 | 1 = partial.playerTeam === 1 ? 1 : partial.playerTeam === 0 ? 0 : base.playerTeam;
   return {
     characterId: partial.characterId ?? base.characterId,
     playerCharacter: pickCharacter(partial.playerCharacter ?? base.playerCharacter),
@@ -180,6 +194,7 @@ function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): Ma
     opponentPotions: partial.opponentPotions ?? base.opponentPotions,
     seed: partial.seed ?? base.seed,
     mode,
+    playerTeam,
     teamSize,
     blueAiDifficulties: normalizeDifficultyList(partial.blueAiDifficulties, base.blueAiDifficulties, 4),
     redAiDifficulties: normalizeDifficultyList(partial.redAiDifficulties, base.redAiDifficulties, 5),

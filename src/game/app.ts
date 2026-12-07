@@ -89,6 +89,10 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
   const seed = Math.round(parseNumberParam(searchParams, 'seed', DEFAULT_MATCH_CONFIG.seed));
 
   const settingsStore = createSettingsStore();
+  const qParam = searchParams.get('quality');
+  if (qParam === 'low' || qParam === 'medium' || qParam === 'high') {
+    settingsStore.update({ quality: qParam });
+  }
   const audioEngine = getSharedAudioEngine();
   const uiAudio = createUiAudioController(audioEngine, settingsStore);
 
@@ -289,7 +293,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
       sceneHandle,
       container: document.body,
       config: cfg,
-      countdownTicks: 180,
+      countdownTicks: cfg.mode === 'theLucChien' ? 0 : 180,
       isDebug: false,
       scriptMode: null,
       settingsStore,
@@ -354,6 +358,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     if (disposed) return;
 
     if (state === 'title') {
+      sceneHandle.setArenaMode('loiDai');
       disposeSelectPreview();
       disposeMatchSession();
       unmountAllOverlays();
@@ -372,6 +377,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     }
 
     if (state === 'select') {
+      sceneHandle.setArenaMode('loiDai');
       disposeMatchSession();
       unmountAllOverlays();
       audioPill.setPlacement('top-right');
@@ -508,9 +514,17 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
       pauseMenu = null;
       const summary = flow.lastResult;
       if (summary) {
-        if (summary.winner === 0) {
+        const localWin =
+          summary.mode === 'theLucChien'
+            ? summary.winnerTeam === flow.config.playerTeam
+            : summary.winner === 0;
+        const localLose =
+          summary.mode === 'theLucChien'
+            ? summary.winnerTeam !== null && summary.winnerTeam !== flow.config.playerTeam
+            : summary.winner === 1;
+        if (localWin) {
           void audioEngine.playMusic('victory', 1.0);
-        } else if (summary.winner === 1) {
+        } else if (localLose) {
           void audioEngine.playMusic('defeat', 1.0);
         } else {
           audioEngine.stopMusic(1.0);
@@ -678,7 +692,13 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
               mode: 'team' as const,
               teamSize: Math.max(1, Math.min(5, Math.round(parseNumberParam(searchParams, 'size', 5)))) as 1 | 2 | 3 | 4 | 5,
             }
-          : {}),
+          : searchParams.get('mode') === 'theLucChien'
+            ? {
+                mode: 'theLucChien' as const,
+                playerTeam: (searchParams.get('team') === '1' ? 1 : 0) as 0 | 1,
+                playerVariant: (searchParams.get('team') === '1' ? 'crimson' : 'azure') as 'azure' | 'crimson',
+              }
+            : {}),
       },
     });
   } else {

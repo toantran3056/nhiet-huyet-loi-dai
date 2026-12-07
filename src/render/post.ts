@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SimMatchMode } from '../sim/types';
 import {
   BlendFunction,
   BloomEffect,
@@ -58,6 +59,7 @@ class SolidNormalPass extends NormalPass {
 export interface LightingAndPostHandle {
   sunDirection: THREE.Vector3;
   setQuality(quality: RenderQuality): void;
+  setArenaMode(mode: SimMatchMode): void;
   getQuality(): RenderQuality;
   getShadowMapSize(): number;
   isSsaoEnabled(): boolean;
@@ -229,6 +231,7 @@ export function setupLightingAndPost(
   };
 
   let shadowFrame = 0;
+  let currentArenaMode: SimMatchMode = 'loiDai';
   let gradePass = createGradePass(initialQuality === 'high', initialQuality !== 'low');
 
   const smaaEffect = new SMAAEffect({
@@ -298,6 +301,34 @@ export function setupLightingAndPost(
     getQuality(): RenderQuality {
       return currentQuality;
     },
+    setArenaMode(mode: SimMatchMode): void {
+      currentArenaMode = mode;
+      if (mode === 'theLucChien') {
+        sunLight.position.set(24, 38, 26);
+        sunLight.shadow.camera.left = -52;
+        sunLight.shadow.camera.right = 52;
+        sunLight.shadow.camera.top = 34;
+        sunLight.shadow.camera.bottom = -34;
+        sunLight.shadow.camera.far = 120;
+        if (scene.fog instanceof THREE.Fog) {
+          scene.fog.near = 105;
+          scene.fog.far = 215;
+        }
+      } else {
+        sunLight.position.copy(sunPos);
+        sunLight.shadow.camera.left = -26;
+        sunLight.shadow.camera.right = 26;
+        sunLight.shadow.camera.top = 30;
+        sunLight.shadow.camera.bottom = -26;
+        sunLight.shadow.camera.far = 76;
+        if (scene.fog instanceof THREE.Fog) {
+          scene.fog.near = 75;
+          scene.fog.far = 165;
+        }
+      }
+      sunLight.shadow.camera.updateProjectionMatrix();
+      sunLight.shadow.needsUpdate = true;
+    },
     getShadowMapSize(): number {
       return sunLight.shadow.mapSize.x;
     },
@@ -310,8 +341,16 @@ export function setupLightingAndPost(
       // invisible at 60 Hz but halves the shadow-pass cost. Slow frames (<24 fps) refresh every frame so shadows never go visibly stale.
       shadowFrame += 1;
       sunLight.shadow.autoUpdate = false;
-      const slow = deltaSeconds !== undefined && deltaSeconds > 1 / 24;
-      if (slow || (shadowFrame & 1) === 0 || !sunLight.shadow.map) sunLight.shadow.needsUpdate = true;
+      if (currentArenaMode === 'theLucChien') {
+        // In 36-fighter TLC, refresh shadow map every 2nd frame (or 3rd when slow) to avoid slow-frame cascade.
+        const cadence = deltaSeconds !== undefined && deltaSeconds > 1 / 24 ? 3 : 2;
+        if (shadowFrame % cadence === 0 || !sunLight.shadow.map) {
+          sunLight.shadow.needsUpdate = true;
+        }
+      } else {
+        const slow = deltaSeconds !== undefined && deltaSeconds > 1 / 24;
+        if (slow || (shadowFrame & 1) === 0 || !sunLight.shadow.map) sunLight.shadow.needsUpdate = true;
+      }
       composer.render(deltaSeconds);
     },
     setSize(width: number, height: number): void {

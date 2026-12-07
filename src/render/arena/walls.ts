@@ -34,7 +34,7 @@ interface WallSegmentSpec {
  * Builds a single concave gable roof segment (for straight perimeter walls)
  * running along local X of length `len`, width `span` along Z.
  */
-function createWallGableRoofParts(
+export function createWallGableRoofParts(
   len: number,
   span: number,
   height: number
