@@ -868,3 +868,70 @@ void main() {
 }`,
   });
 }
+
+/**
+ * Pooled soft translucent green mist/dust shader for Ninja Bạo Độc 3.5m AoE.
+ * aParams = vec4(progress 0..1, kind 0=ground/1=puff, maxOpacity, seed).
+ */
+export function createPoisonMistMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    side: THREE.DoubleSide,
+    uniforms: {},
+    vertexShader: /* glsl */ `
+attribute vec4 aParams;
+attribute vec3 aColor;
+varying vec2 vUv;
+varying vec4 vParams;
+varying vec3 vColor;
+
+void main() {
+  vUv = uv;
+  vParams = aParams;
+  vColor = aColor;
+  vec4 mvPos = vec4(position, 1.0);
+  #ifdef USE_INSTANCING
+    mvPos = instanceMatrix * mvPos;
+  #endif
+  mvPos = modelViewMatrix * mvPos;
+  gl_Position = projectionMatrix * mvPos;
+}`,
+    fragmentShader: /* glsl */ `
+varying vec2 vUv;
+varying vec4 vParams;
+varying vec3 vColor;
+
+void main() {
+  float prog = vParams.x;
+  float kind = vParams.y;
+  float maxOpacity = vParams.z;
+  float seed = vParams.w;
+  if (maxOpacity <= 0.002) discard;
+
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+
+  float env = smoothstep(0.0, 0.15, prog) * (1.0 - smoothstep(0.32, 1.0, prog));
+  float mask = 0.0;
+  if (kind < 0.5) {
+    float ang = atan(p.y, p.x) + seed;
+    float swirl = 0.88 + 0.12 * sin(ang * 3.0 + r * 5.0 - prog * 3.5) * cos(ang * 5.0 - r * 3.0 + prog * 2.5);
+    float radial = smoothstep(1.0, 0.22, r / swirl);
+    float wisp = 0.68 + 0.32 * sin(p.x * 4.2 + seed + prog * 2.6) * cos(p.y * 4.2 - seed - prog * 2.2);
+    mask = radial * wisp;
+  } else {
+    float radial = smoothstep(1.0, 0.08, r);
+    radial *= radial;
+    float wisp = 0.78 + 0.22 * sin(p.x * 3.4 + seed) * cos(p.y * 3.4 - seed + prog * 2.0);
+    mask = radial * wisp;
+  }
+
+  float a = clamp(mask * env * maxOpacity, 0.0, 1.0);
+  if (a <= 0.004) discard;
+  gl_FragColor = vec4(vColor, a);
+}`,
+  });
+}

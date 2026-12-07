@@ -13,6 +13,7 @@ import {
   NGU_TINH_MAX_TARGETS,
   NGU_TINH_RADIUS,
   NHAT_DIEM_BONUS,
+  SPEAR_FLIGHT_TICKS,
   rollProcs,
 } from './procs';
 import { nextRandom } from './rng';
@@ -114,7 +115,7 @@ function applyPoisonEffect(
   victim.poisonTicks = effect.durationTicks;
 }
 
-/** Bạo Độc AoE: poisons every alive enemy within `effect.radius` of `caster` at commit, rolling Phản đòn per victim. */
+/** Bạo Độc AoE: poisons every alive enemy within `effect.radius` of `caster` at cast start, rolling Phản đòn per victim. */
 function resolveBaoDoc(
   world: World,
   caster: FighterState,
@@ -269,9 +270,8 @@ export function triggerCommit(
     thienMaBase = Math.round(THIEN_MA_BASE_DAMAGE * (1 + THIEN_MA_NHIET_DAN_BONUS_PCT * spent));
   }
 
-  // Bạo Độc (AoE 2m around Ninja at commit): applies independently of whether the selected target moved or died.
+  // Bạo Độc AoE is evaluated and applied at cast start (startCast), not at commit.
   if (skill.effect?.type === 'poison') {
-    resolveBaoDoc(world, fighter, skill.effect, events);
     return;
   }
 
@@ -418,7 +418,6 @@ export function triggerCommit(
       fighter.comboTicks = 0;
     }
     flatTotal =
-      (procs.includes('nhatDiem') ? NHAT_DIEM_BONUS : 0) +
       (procs.includes('baoKich') ? BAO_KICH_BONUS : 0) +
       Math.round(baseTotal * pct + 1e-9);
     if (hasHits && fighter.storedBonus > 0) {
@@ -466,16 +465,52 @@ export function triggerCommit(
       baseDamage: hitBase * castDamageScale,
       multiplier: effectiveMultiplier,
       bonus: hitBonus * castDamageScale,
-      // Ngũ Tinh mirrors every hit of the cast onto the side targets; other procs ride the final hit only.
+      // Ngũ Tinh splash hits are scheduled separately at spear touch tick (SPEAR_FLIGHT_TICKS).
       procs: castDodged
         ? []
         : hitIndex === hitCount - 1
-          ? [...procs]
-          : procs.includes('nguTinh')
-            ? ['nguTinh']
-            : [],
+          ? procs.filter((p) => p !== 'nguTinh')
+          : [],
       ...(castDodged ? { noDodge: true } : {}),
       ...(grantGroupId !== undefined ? { grantGroupId } : {}),
+      ...(chuongDodgeChance !== undefined ? { dodgeChance: chuongDodgeChance } : {}),
+      ...(hutMauGroupId !== undefined ? { hutMauGroupId } : {}),
+    });
+    world.nextHitId += 1;
+
+    if (!castDodged && procs.includes('nguTinh')) {
+      world.pendingHits.push({
+        id: world.nextHitId,
+        attackerId: fighter.id,
+        targetId,
+        skillId: skill.id,
+        hitIndex,
+        triggerTick: world.tick + SPEAR_FLIGHT_TICKS,
+        baseDamage: hitBase * castDamageScale,
+        multiplier: effectiveMultiplier,
+        bonus: hitBonus * castDamageScale,
+        procs: ['nguTinh'],
+        nguTinhOnly: true,
+        ...(chuongDodgeChance !== undefined ? { dodgeChance: chuongDodgeChance } : {}),
+      });
+      world.nextHitId += 1;
+    }
+  }
+
+  // Nhất Điểm Ngũ Thành spears launch at commit and deal +560 at the exact spear touch tick (SPEAR_FLIGHT_TICKS).
+  if (!castDodged && procs.includes('nhatDiem') && hitCount > 0) {
+    world.pendingHits.push({
+      id: world.nextHitId,
+      attackerId: fighter.id,
+      targetId,
+      skillId: skill.id,
+      hitIndex: hitCount,
+      triggerTick: world.tick + SPEAR_FLIGHT_TICKS,
+      baseDamage: 0,
+      multiplier: 1,
+      bonus: NHAT_DIEM_BONUS * castDamageScale,
+      procs: [],
+      proc: 'nhatDiem',
       ...(chuongDodgeChance !== undefined ? { dodgeChance: chuongDodgeChance } : {}),
       ...(hutMauGroupId !== undefined ? { hutMauGroupId } : {}),
     });
@@ -525,6 +560,10 @@ export function startCast(
     targetId: target.id,
     skillId: skill.id,
   });
+
+  if (skill.effect?.type === 'poison') {
+    resolveBaoDoc(world, fighter, skill.effect, events);
+  }
 
   if (commitTick === 0) {
     triggerCommit(world, fighter, skill, events);
@@ -1269,7 +1308,13 @@ function markNguTinhCastOutcome(
   dodged: boolean,
 ): void {
   for (const p of world.pendingHits) {
-    if (p.triggerTick > world.tick && p.attackerId === hit.attackerId && p.skillId === hit.skillId) {
+    if (
+      p !== hit &&
+      p.id > hit.id &&
+      p.triggerTick >= world.tick &&
+      p.attackerId === hit.attackerId &&
+      p.skillId === hit.skillId
+    ) {
       if (dodged) {
         p.nguTinhDodgedIds = p.nguTinhDodgedIds ? [...p.nguTinhDodgedIds, targetId] : [targetId];
       } else {
@@ -1357,7 +1402,13 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
     );
     if (landed && sideNeedsHutMau) {
       for (const p of world.pendingHits) {
-        if (p.triggerTick > world.tick && p.attackerId === hit.attackerId && p.skillId === hit.skillId) {
+        if (
+          p !== hit &&
+          p.id > hit.id &&
+          p.triggerTick >= world.tick &&
+          p.attackerId === hit.attackerId &&
+          p.skillId === hit.skillId
+        ) {
           p.hutMauSideExcluded = p.hutMauSideExcluded ? [...p.hutMauSideExcluded, f.id] : [f.id];
         }
       }
@@ -1374,13 +1425,16 @@ export function resolvePendingHits(world: World, events: SimEvent[]): void {
       futureHits.push(hit);
       continue;
     }
-    dealHit(world, hit, events);
+    if (!hit.nguTinhOnly) {
+      dealHit(world, hit, events, hit.proc);
+    }
     if (hit.procs.includes('nguTinh')) {
       resolveNguTinh(world, hit, events);
     }
   }
 
   world.pendingHits = futureHits.filter((hit) => {
+    if (hit.nguTinhOnly) return true;
     const target = findFighter(world, hit.targetId);
     return target !== undefined && target.state !== 'dead' && target.hp > 0;
   });

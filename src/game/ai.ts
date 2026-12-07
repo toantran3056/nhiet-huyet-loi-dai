@@ -16,6 +16,7 @@ import {
   kepWindowOf,
   skillBaseTotal,
 } from '../sim/skills';
+const BAO_DOC_AI_RADIUS = (BAO_DOC_SKILL.effect as { readonly radius: number }).radius;
 import type {
   ArenaObstacle,
   Command,
@@ -1096,17 +1097,8 @@ export function createAiController(
     return pickDirectionalPoint(obs, r, a);
   };
 
-  const findNearbyBaoDocThreat = (obs: AiObservation, radius = 2.45): AiOpponentView | null => {
-    for (const e of obs.enemies) {
-      if (e.state === 'dead' || e.hp <= 0) continue;
-      if (e.cast && e.cast.skillId === BAO_DOC_SKILL.id && !e.cast.committed) {
-        if (Math.hypot(e.x - obs.self.x, e.z - obs.self.z) <= radius) {
-          return e;
-        }
-      }
-    }
-    return null;
-  };
+  // 13a: Bạo Độc picks its victims at cast start, so fleeing/holding before commit is pointless.
+  const findNearbyBaoDocThreat = (_obs: AiObservation, _radius = 0): AiOpponentView | null => null;
 
   const hardNextCommandsFromObs = (rawObs: AiObservation): Command[] => {
     const anyEnemyAlive = rawObs.enemies.some((e) => e.state !== 'dead' && e.hp > 0);
@@ -1544,12 +1536,12 @@ export function createAiController(
       const luotCd = getSelfCooldown(obs, LUOT_NINJA_SKILL.id);
       const storedBonus = self.storedBonus ?? 0;
 
-      // 1) Team/cluster Bạo Độc priority (>=2 enemies in 2m)
+      // 1) Team/cluster Bạo Độc priority (>=2 enemies in Bạo Độc radius)
       if (useBaoDocClusterTarget && baoDocSpot) {
         let coveredAtSelf = 0;
         for (const e of obs.enemies) {
           if (e.state === 'dead' || e.hp <= 0) continue;
-          if (Math.hypot(e.x - self.x, e.z - self.z) <= 1.99) {
+          if (Math.hypot(e.x - self.x, e.z - self.z) <= BAO_DOC_AI_RADIUS - 0.01) {
             coveredAtSelf += 1;
           }
         }

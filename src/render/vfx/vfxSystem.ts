@@ -22,6 +22,7 @@ import {
   createLightningBoltMaterial,
   createParticleMaterial,
   createPillarMaterial,
+  createPoisonMistMaterial,
   createRingEffectMaterial,
   createScreenFlashMaterial,
   createWhirlwindMaterial,
@@ -38,6 +39,7 @@ export const VFX_WHIRLWIND_POOL_SIZE = 4;
 export const VFX_LIGHTNING_POOL_SIZE = 8;
 export const VFX_GROUND_CRACK_POOL_SIZE = 4;
 export const VFX_SPIKE_POOL_SIZE = 24;
+export const VFX_POISON_MIST_POOL_SIZE = 36;
 export const VFX_AFTERIMAGE_POOL_SIZE = AFTERIMAGE_POOL_SIZE;
 
 export const BLADE_TRAIL_MAX_AGE_SECONDS = 8 / SIM_TICK_RATE;
@@ -56,6 +58,7 @@ export interface VfxStatsSnapshot {
   readonly whirlwinds: number;
   readonly lightningBolts: number;
   readonly groundCracks: number;
+  readonly poisonMists: number;
   readonly bladeTrails: number;
   readonly dashRibbons: number;
 }
@@ -71,6 +74,7 @@ export interface VfxPoolCaps {
   readonly whirlwinds: number;
   readonly lightningBolts: number;
   readonly groundCracks: number;
+  readonly poisonMists: number;
   readonly bladeTrails: number;
   readonly dashRibbons: number;
 }
@@ -155,6 +159,8 @@ export interface VfxSystemHandle {
   triggerKepSparkles(x: number, z: number): void;
   triggerKepWindowRing(x: number, y: number, z: number, trackWeaponBone?: THREE.Object3D): void;
   triggerHealAura(x: number, z: number): void;
+  /** Soft translucent green poison mist AoE spawned at Bạo Độc cast start. */
+  triggerBaoDocMist(x: number, z: number, radius: number, durationSeconds: number): void;
   triggerDeathDissolve(x: number, z: number): void;
   triggerFootstep(x: number, z: number, facingRad: number): void;
   resetRound(): void;
@@ -290,6 +296,26 @@ interface GroundCrackSlot {
   yaw: number;
   seed: number;
   intensity: number;
+}
+
+interface PoisonMistSlot {
+  active: boolean;
+  age: number;
+  duration: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  scaleStart: number;
+  scaleEnd: number;
+  kind: number;
+  opacity: number;
+  r: number;
+  g: number;
+  b: number;
+  seed: number;
 }
 
 const LIGHTNING_SEGMENTS = 14;
@@ -1093,6 +1119,63 @@ export function createVfxSystem(): VfxSystemHandle {
     return slot;
   };
 
+  // =========================================================================
+  // 13. Pooled Translucent Poison Mist Sprites for Bạo Độc (1 DC, cap 36)
+  // =========================================================================
+  const mistSlots: PoisonMistSlot[] = [];
+  for (let i = 0; i < VFX_POISON_MIST_POOL_SIZE; i += 1) {
+    mistSlots.push({
+      active: false,
+      age: 0,
+      duration: 1.0,
+      x: 0,
+      y: 0.04,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      scaleStart: 1,
+      scaleEnd: 1,
+      kind: 0,
+      opacity: 0.4,
+      r: 0.3,
+      g: 0.82,
+      b: 0.32,
+      seed: 0,
+    });
+  }
+  const mistGeo = new THREE.PlaneGeometry(2, 2);
+  const mistParamsArr = new Float32Array(VFX_POISON_MIST_POOL_SIZE * 4);
+  const mistColArr = new Float32Array(VFX_POISON_MIST_POOL_SIZE * 3);
+  const mistParamsAttr = new THREE.InstancedBufferAttribute(mistParamsArr, 4);
+  mistParamsAttr.setUsage(THREE.DynamicDrawUsage);
+  const mistColAttr = new THREE.InstancedBufferAttribute(mistColArr, 3);
+  mistColAttr.setUsage(THREE.DynamicDrawUsage);
+  mistGeo.setAttribute('aParams', mistParamsAttr);
+  mistGeo.setAttribute('aColor', mistColAttr);
+  const mistMat = createPoisonMistMaterial();
+  const mistInst = new THREE.InstancedMesh(mistGeo, mistMat, VFX_POISON_MIST_POOL_SIZE);
+  mistInst.name = 'vfx-poison-mist';
+  mistInst.frustumCulled = false;
+  mistInst.layers.set(2);
+  mistInst.count = 0;
+  mistInst.renderOrder = 5;
+  group.add(mistInst);
+  const allocMist = (): PoisonMistSlot => {
+    let oldestIdx = 0;
+    let oldestProg = -1;
+    for (let i = 0; i < mistSlots.length; i += 1) {
+      const s = mistSlots[i]!;
+      if (!s.active) return s;
+      const p = s.duration > 0 ? s.age / s.duration : 1;
+      if (p > oldestProg) {
+        oldestProg = p;
+        oldestIdx = i;
+      }
+    }
+    return mistSlots[oldestIdx]!;
+  };
+
   let lastActiveParticles = 0;
   let lastActiveEffects = 0;
 
@@ -1117,6 +1200,8 @@ export function createVfxSystem(): VfxSystemHandle {
     for (const s of crackSlots) if (s.active) crackCount += 1;
     let spikeCount = 0;
     for (const s of spikeSlots) if (s.active) spikeCount += 1;
+    let mistCount = 0;
+    for (const s of mistSlots) if (s.active) mistCount += 1;
     const aftCount = afterimages.getActiveCount();
     let btCount = 0;
     let drCount = 0;
@@ -1135,6 +1220,7 @@ export function createVfxSystem(): VfxSystemHandle {
       lCount +
       crackCount +
       spikeCount +
+      mistCount +
       btCount +
       drCount +
       (pCount > 0 ? 1 : 0);
@@ -1156,6 +1242,7 @@ export function createVfxSystem(): VfxSystemHandle {
       whirlwinds: wwCount,
       lightningBolts: lCount,
       groundCracks: crackCount,
+      poisonMists: mistCount,
       bladeTrails: btCount,
       dashRibbons: drCount,
     };
@@ -1174,6 +1261,7 @@ export function createVfxSystem(): VfxSystemHandle {
       whirlwinds: VFX_WHIRLWIND_POOL_SIZE,
       lightningBolts: VFX_LIGHTNING_POOL_SIZE,
       groundCracks: VFX_GROUND_CRACK_POOL_SIZE,
+      poisonMists: VFX_POISON_MIST_POOL_SIZE,
       bladeTrails: VFX_MAX_ACTORS,
       dashRibbons: VFX_MAX_ACTORS,
     },
@@ -1231,6 +1319,12 @@ export function createVfxSystem(): VfxSystemHandle {
       spikeInst.setColorAt(0, _tmpColor);
       if (spikeInst.instanceColor) spikeInst.instanceColor.needsUpdate = true;
       spikeInst.count = 1;
+
+      mistInst.setMatrixAt(0, hiddenMat);
+      mistInst.instanceMatrix.needsUpdate = true;
+      mistParamsArr[2] = 0;
+      mistParamsAttr.needsUpdate = true;
+      mistInst.count = 1;
 
       (lMat.uniforms.uSlotAlpha!.value as number[])[0] = 0;
       lMesh.visible = true;
@@ -1865,6 +1959,80 @@ export function createVfxSystem(): VfxSystemHandle {
         });
       }
     },
+    triggerBaoDocMist(x: number, z: number, radius: number, durationSeconds: number): void {
+      const dur = Math.max(0.05, durationSeconds);
+      // Base 3.5m soft ground mist layer (kept even when secondaryFx is off so the AoE stays readable).
+      const ground = allocMist();
+      ground.active = true;
+      ground.age = 0;
+      ground.duration = dur;
+      ground.x = x;
+      ground.y = 0.04;
+      ground.z = z;
+      ground.vx = 0;
+      ground.vy = 0;
+      ground.vz = 0;
+      ground.scaleStart = radius * 0.72;
+      ground.scaleEnd = radius;
+      ground.kind = 0;
+      ground.opacity = secondaryFx ? 0.38 : 0.32;
+      ground.r = 0.32;
+      ground.g = 0.80;
+      ground.b = 0.30;
+      ground.seed = rand() * Math.PI * 2;
+
+      if (!secondaryFx) return;
+
+      // Soft translucent green cloud puffs filling the 3.5m radius
+      const puffCount = 10;
+      for (let i = 0; i < puffCount; i += 1) {
+        const ang = (i / puffCount) * Math.PI * 2 + (rand() - 0.5) * 0.45;
+        const radialFrac = 0.18 + rand() * 0.64;
+        const dist = radius * radialFrac;
+        const puff = allocMist();
+        puff.active = true;
+        puff.age = 0;
+        puff.duration = dur;
+        puff.x = x + Math.cos(ang) * dist;
+        puff.y = 0.35 + rand() * 0.45;
+        puff.z = z + Math.sin(ang) * dist;
+        puff.vx = Math.cos(ang) * (0.18 + rand() * 0.25);
+        puff.vy = 0.15 + rand() * 0.25;
+        puff.vz = Math.sin(ang) * (0.18 + rand() * 0.25);
+        puff.scaleStart = 0.95 + rand() * 0.45;
+        puff.scaleEnd = 1.45 + rand() * 0.55;
+        puff.kind = 1;
+        puff.opacity = 0.26 + rand() * 0.10;
+        puff.r = 0.38 + rand() * 0.12;
+        puff.g = 0.84 + rand() * 0.10;
+        puff.b = 0.26 + rand() * 0.12;
+        puff.seed = rand() * Math.PI * 2;
+      }
+
+      // Soft green dust motes rising inside the cloud, finishing before or at `dur`
+      for (let i = 0; i < 14; i += 1) {
+        const ang = rand() * Math.PI * 2;
+        const dist = radius * Math.sqrt(rand()) * 0.88;
+        spawnParticle({
+          x: x + Math.cos(ang) * dist,
+          y: 0.12 + rand() * 0.65,
+          z: z + Math.sin(ang) * dist,
+          vx: Math.cos(ang) * (0.2 + rand() * 0.35),
+          vy: 0.25 + rand() * 0.45,
+          vz: Math.sin(ang) * (0.2 + rand() * 0.35),
+          gravity: -0.05,
+          drag: 1.5,
+          duration: dur * (0.68 + rand() * 0.32),
+          sizeStart: 0.42 + rand() * 0.24,
+          sizeEnd: 0.68 + rand() * 0.28,
+          r: 0.44,
+          g: 0.86,
+          b: 0.30,
+          alphaMax: 0.45,
+          kind: 0,
+        });
+      }
+    },
     triggerDeathDissolve(x: number, z: number): void {
       // Gentle non-blood light motes dispersing into the air
       for (let i = 0; i < 22; i += 1) {
@@ -2140,6 +2308,7 @@ export function createVfxSystem(): VfxSystemHandle {
       for (const s of lSlots) s.active = false;
       for (const s of crackSlots) s.active = false;
       for (const s of spikeSlots) s.active = false;
+      for (const s of mistSlots) s.active = false;
       screenFlashActive = false;
       screenFlashAge = 0;
       pGeo.setDrawRange(0, 0);
@@ -2151,6 +2320,7 @@ export function createVfxSystem(): VfxSystemHandle {
       wwInst.count = 0;
       crackInst.count = 0;
       spikeInst.count = 0;
+      mistInst.count = 0;
       lMesh.visible = false;
       flashMesh.visible = false;
       flashMat.uniforms.uAlpha!.value = 0;
@@ -2561,6 +2731,44 @@ export function createVfxSystem(): VfxSystemHandle {
         spikeInst.count = 0;
       }
 
+      // Update Bạo Độc Poison Mist Pool
+      let mistOut = 0;
+      for (let i = 0; i < mistSlots.length; i += 1) {
+        const s = mistSlots[i]!;
+        if (!s.active) continue;
+        s.age += dt;
+        if (s.age >= s.duration) {
+          s.active = false;
+          continue;
+        }
+        const prog = s.age / s.duration;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.z += s.vz * dt;
+        const ease = 1 - (1 - prog) * (1 - prog);
+        const sc = s.scaleStart + (s.scaleEnd - s.scaleStart) * ease;
+        _pos.set(s.x, s.y, s.z);
+        _scale.set(sc, sc, sc);
+        _mat4.compose(_pos, s.kind < 0.5 ? _horizRot : camQuat, _scale);
+        mistInst.setMatrixAt(mistOut, _mat4);
+        mistParamsArr[mistOut * 4] = prog;
+        mistParamsArr[mistOut * 4 + 1] = s.kind;
+        mistParamsArr[mistOut * 4 + 2] = s.opacity;
+        mistParamsArr[mistOut * 4 + 3] = s.seed;
+        mistColArr[mistOut * 3] = s.r;
+        mistColArr[mistOut * 3 + 1] = s.g;
+        mistColArr[mistOut * 3 + 2] = s.b;
+        mistOut += 1;
+      }
+      if (mistOut > 0) {
+        mistInst.count = mistOut;
+        mistInst.instanceMatrix.needsUpdate = true;
+        mistParamsAttr.needsUpdate = true;
+        mistColAttr.needsUpdate = true;
+      } else if (warmupFrames === 0) {
+        mistInst.count = 0;
+      }
+
       computeCounts();
     },
     getStats(): VfxStatsSnapshot {
@@ -2598,6 +2806,8 @@ export function createVfxSystem(): VfxSystemHandle {
       crackMat.dispose();
       spikeGeo.dispose();
       spikeMat.dispose();
+      mistGeo.dispose();
+      mistMat.dispose();
       group.removeFromParent();
       if (lastActiveEffects !== 0 || lastActiveParticles !== 0) {
         setVfxDebugTelemetry(0, 0);

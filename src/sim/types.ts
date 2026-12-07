@@ -340,6 +340,10 @@ export interface PendingHit {
   nguTinhDodgedIds?: number[];
   /** Side Ninja ids that already rolled and failed to dodge this Ngũ Tinh cast. */
   nguTinhPassedIds?: number[];
+  /** Optional proc label emitted on the resulting 'hit' SimEvent (e.g. 'nhatDiem'). */
+  proc?: string;
+  /** True when this pending hit only triggers resolveNguTinh at spear touch (never damages hit.targetId). */
+  nguTinhOnly?: boolean;
 }
 
 export type MatchPhase = 'countdown' | 'warmup' | 'fighting' | 'roundEnd' | 'matchEnd';

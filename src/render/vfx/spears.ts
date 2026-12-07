@@ -13,7 +13,9 @@ const SPARKS_PER_IMPACT = 10;
 const TRAIL_POINTS = 16;
 const STUCK_SECONDS = 0.55;
 const FADE_SECONDS = 0.3;
-const SPEAR_SCALE = 1.7;
+export const SPEAR_MODEL_SCALE = 0.85; // 1/2 of original 1.7
+export const SPEAR_APEX_HEIGHT_MULT = 3; // 3x original apex height
+const SPEAR_SCALE = SPEAR_MODEL_SCALE;
 const GRAVITY = 9;
 
 type SpearState = 'idle' | 'flight' | 'stuck' | 'fade';
@@ -438,7 +440,7 @@ export function createSpearVfx(): SpearVfx {
       const fz = Math.cos(facingRad);
       const sx = fz;
       const sz = -fx;
-      const land = Math.max(0.3, landSeconds);
+      const land = Math.max(0.1, landSeconds);
       let placed = 0;
       for (const s of slots) {
         if (placed >= count) break;
@@ -459,7 +461,7 @@ export function createSpearVfx(): SpearVfx {
         s.tTurn = remain * 0.2;
         s.tDive = remain * 0.46;
         s.from.set(x - fx * 0.42 + sx * t * 0.7, 2.1, z - fz * 0.42 + sz * t * 0.7);
-        const hgt = 3.8 - Math.abs(t) * 0.8 + (k % 2) * 0.3;
+        const hgt = (3.8 - Math.abs(t) * 0.8 + (k % 2) * 0.3) * SPEAR_APEX_HEIGHT_MULT;
         s.apex.set(x - fx * 0.2 + sx * t * 3.2, hgt, z - fz * 0.2 + sz * t * 3.2);
         const target = converge ? targets[0] : targets[k];
         s.hasTarget = target !== undefined;
@@ -561,7 +563,7 @@ export function createSpearVfx(): SpearVfx {
         }
         pushTrail(s, s.obj.position);
         const live = s.state === 'flight' ? 1 : s.state === 'stuck' ? Math.max(0, 1 - s.age / 0.2) : 0;
-        writeTrail(s, 0.13, live * s.alpha * 1.6);
+        writeTrail(s, 0.08, live * s.alpha * 1.6);
       }
     },
     activeCount(): number {

@@ -54,3 +54,5 @@ export const BAO_KICH_BONUS = 224; // 80% of 280
 export const NGU_TINH_RADIUS = 6;
 export const NGU_TINH_MAX_TARGETS = 4;
 export const NGU_TINH_HIT_DAMAGE = 280;
+/** Shared ticks from Phong Lôi commit (spear launch) until flying spears touch target(s) in both sim & VFX. */
+export const SPEAR_FLIGHT_TICKS = 36;

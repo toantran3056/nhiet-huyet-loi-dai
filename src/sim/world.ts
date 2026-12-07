@@ -434,6 +434,8 @@ function clonePendingHit(h: PendingHit): PendingHit {
     ...(h.nguTinhPassedIds !== undefined && h.nguTinhPassedIds.length > 0
       ? { nguTinhPassedIds: [...h.nguTinhPassedIds] }
       : {}),
+    ...(h.proc !== undefined ? { proc: h.proc } : {}),
+    ...(h.nguTinhOnly ? { nguTinhOnly: true } : {}),
   };
 }
 
@@ -695,6 +697,8 @@ export function hashWorld(world: World): number {
     if (ngPassed) {
       for (const id of ngPassed) h = fnvMixF64(h, id);
     }
+    h = fnvMixNullableStr(h, hit.proc ?? null);
+    h = fnvMixBool(h, hit.nguTinhOnly === true);
   }
 
   return h >>> 0;

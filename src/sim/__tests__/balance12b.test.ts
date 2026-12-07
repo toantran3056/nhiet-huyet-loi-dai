@@ -429,13 +429,13 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
     });
   });
 
-  describe('3. Bạo Độc (Ninja) thành vùng 2m', () => {
-    it('poisons 2 enemies within 2m (including boundary 2.0m), skips 2.5m enemy, skips allies and dead enemies', () => {
+  describe('3. Bạo Độc (Ninja) thành vùng 3.5m tại đầu chiêu', () => {
+    it('poisons enemies within 3.5m (including 2.5m), skips 3.6m enemy, skips allies and dead enemies', () => {
       const w = mk(1, [
         { id: 0, teamId: 0, x: 0, z: 0, characterId: 'ninja' },
         { id: 1, teamId: 1, x: 1.2, z: 0, characterId: 'thietThuong' }, // selected target (1.2m)
-        { id: 2, teamId: 1, x: 0, z: 2.0, characterId: 'cungThu' }, // non-selected enemy at exact 2.0m
-        { id: 3, teamId: 1, x: 2.5, z: 0, characterId: 'thietThuong' }, // enemy at 2.5m (outside)
+        { id: 2, teamId: 1, x: 0, z: 2.5, characterId: 'cungThu' }, // non-selected enemy at 2.5m (inside 3.5m)
+        { id: 3, teamId: 1, x: 3.6, z: 0, characterId: 'thietThuong' }, // enemy at 3.6m (outside 3.5m)
         { id: 4, teamId: 0, x: -1.0, z: 0, characterId: 'kiemKhach' }, // ally inside 1.0m
         { id: 5, teamId: 1, x: 0, z: -0.8, characterId: 'cungThu', hp: 0 }, // dead enemy inside 0.8m
       ]);
@@ -468,22 +468,23 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
       expect(w.fighters[2]!.maxHp).toBe(850);
     });
 
-    it('evaluates 2m radius at commit time (not cast start) even if selected target moved away or died', () => {
+    it('evaluates 3.5m radius at cast start (not commit time)', () => {
       const w = mk(2, [
         { id: 0, teamId: 0, x: 0, z: 0, characterId: 'ninja' },
         { id: 1, teamId: 1, x: 1.2, z: 0, characterId: 'thietThuong' },
-        { id: 2, teamId: 1, x: 0, z: 1.5, characterId: 'cungThu' },
+        { id: 2, teamId: 1, x: 0, z: 3.8, characterId: 'cungThu' },
       ]);
       const ev = run(w, 40, (t) => {
         if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'baoDoc' }];
-        // Target 1 moves out to 2.5m before tick 30 commit
-        if (t === 5) return [{ actor: 1, type: 'move', x: 3.0, z: 0 }];
+        // Target 1 moves out past 3.5m, enemy 2 moves inside 2.0m after cast start
+        if (t === 1) return [{ actor: 1, type: 'move', x: 5.0, z: 0 }, { actor: 2, type: 'move', x: 0, z: 1.0 }];
         return [];
       });
-      expect(w.fighters[1]!.x).toBeGreaterThan(2.0);
-      expect(w.fighters[1]!.poisonTicks).toBe(0);
-      expect(w.fighters[2]!.poisonTicks).toBeGreaterThan(500);
-      expect(ev.some((e) => e.type === 'status' && e.targetId === 2 && e.status === 'poison')).toBe(true);
+      expect(w.fighters[1]!.x).toBeGreaterThan(3.5);
+      expect(w.fighters[1]!.poisonTicks).toBeGreaterThan(500);
+      expect(w.fighters[2]!.poisonTicks).toBe(0);
+      expect(ev.some((e) => e.type === 'status' && e.targetId === 1 && e.status === 'poison')).toBe(true);
+      expect(ev.some((e) => e.type === 'status' && e.targetId === 2 && e.status === 'poison')).toBe(false);
     });
 
     it('Phản đòn on AoE Bạo Độc is rolled independently per Đao khách in 2m', () => {
@@ -543,13 +544,18 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
       expect(popups.map((p) => p.targetId)).toEqual([1, 2]);
 
       const { createSkillFx } = await import('../../render/vfx/skillFx');
+      const { createVfxSystem } = await import('../../render/vfx/vfxSystem');
       const sfx = createSkillFx();
-      sfx.spawnPoisonZone(0, 0, 2);
+      const vfx = createVfxSystem();
+      vfx.triggerBaoDocMist(0, 0, 3.5, 1.0);
+      vfx.update(0.1);
+      expect(vfx.getStats().poisonMists).toBeGreaterThanOrEqual(1);
       sfx.setStatus(1, 1.2, 0, false, true);
       sfx.setStatus(2, 0, 1.5, false, true);
       sfx.update(0.1, () => null);
-      // Poison rings exist for both targets (plus fireballs group + timed poison zone)
-      expect(sfx.group.children.length).toBeGreaterThanOrEqual(4);
+      // Poison status rings exist for both targets (plus fireballs group)
+      expect(sfx.group.children.length).toBeGreaterThanOrEqual(3);
+      vfx.dispose();
       sfx.clearFx();
       sfx.dispose();
     });
@@ -557,8 +563,8 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
 
   describe('4 & 5. Vietnamese descriptions & PendingHit snapshot/hash/wire', () => {
     it('updates skilldesc/charinfo for Ngũ Tinh and Bạo Độc', () => {
-      expect(t('skilldesc.baoDoc')).toContain('2m');
-      expect(t('charinfo.ninja.f2')).toContain('2m');
+      expect(t('skilldesc.baoDoc')).toContain('3.5m');
+      expect(t('charinfo.ninja.f2')).toContain('3.5m');
       expect(t('skilldesc.phongLoi')).toContain('Ngũ Tinh');
       expect(t('select.procGuideBody')).toContain('né');
     });
@@ -570,12 +576,13 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         { id: 1, teamId: 1, x: 2, z: 0, characterId: 'thietThuong', maxHp: 5000, hp: 5000 },
         { id: 2, teamId: 1, x: 2, z: 1.5, characterId: 'ninja', maxHp: 5000, hp: 5000 },
       ]);
-      // Run past hit 0 (tick 30) so remaining hits 1..5 carry nguTinhDodgedIds / nguTinhPassedIds
+      // Run past hit 0 (tick 30): 5 remaining main hits + 6 nguTinhOnly hits scheduled at spear touch (tick 66)
       run(w, 32, castSkill('phongLoi'));
-      expect(w.pendingHits.length).toBe(5);
+      expect(w.pendingHits.length).toBe(11);
       w.pendingHits[0]!.noDodge = true;
-      w.pendingHits[1]!.nguTinhDodgedIds = [2, 3];
-      w.pendingHits[1]!.nguTinhPassedIds = [4];
+      const ngHit = w.pendingHits.find((h) => h.nguTinhOnly)!;
+      ngHit.nguTinhDodgedIds = [2, 3];
+      ngHit.nguTinhPassedIds = [4];
 
       const snap = snapshotWorld(w);
       const wire = JSON.parse(JSON.stringify(compressSnapshot(snap)));

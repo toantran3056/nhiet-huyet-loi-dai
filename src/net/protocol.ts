@@ -171,6 +171,8 @@ export type WirePendingHit = readonly [
   noDodge?: 0 | 1 | null,
   nguTinhDodgedIds?: readonly number[] | null,
   nguTinhPassedIds?: readonly number[] | null,
+  proc?: string | null,
+  nguTinhOnly?: 0 | 1 | null,
 ];
 
 export interface WireFighterSparse {
@@ -487,6 +489,8 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
       const hasNoDodge = h.noDodge === true;
       const hasNgDodged = h.nguTinhDodgedIds !== undefined && h.nguTinhDodgedIds.length > 0;
       const hasNgPassed = h.nguTinhPassedIds !== undefined && h.nguTinhPassedIds.length > 0;
+      const hasProc = h.proc !== undefined;
+      const hasNguTinhOnly = h.nguTinhOnly === true;
       if (
         h.grantGroupId !== undefined ||
         h.dodgeChance !== undefined ||
@@ -494,7 +498,9 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
         hasSideEx ||
         hasNoDodge ||
         hasNgDodged ||
-        hasNgPassed
+        hasNgPassed ||
+        hasProc ||
+        hasNguTinhOnly
       ) {
         const tail: unknown[] = [...base, h.multiplier, h.bonus, h.procs, h.grantGroupId ?? null];
         if (
@@ -503,24 +509,40 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
           hasSideEx ||
           hasNoDodge ||
           hasNgDodged ||
-          hasNgPassed
+          hasNgPassed ||
+          hasProc ||
+          hasNguTinhOnly
         ) {
           tail.push(h.dodgeChance ?? null);
         }
-        if (h.hutMauGroupId !== undefined || hasSideEx || hasNoDodge || hasNgDodged || hasNgPassed) {
+        if (
+          h.hutMauGroupId !== undefined ||
+          hasSideEx ||
+          hasNoDodge ||
+          hasNgDodged ||
+          hasNgPassed ||
+          hasProc ||
+          hasNguTinhOnly
+        ) {
           tail.push(h.hutMauGroupId ?? null);
         }
-        if (hasSideEx || hasNoDodge || hasNgDodged || hasNgPassed) {
+        if (hasSideEx || hasNoDodge || hasNgDodged || hasNgPassed || hasProc || hasNguTinhOnly) {
           tail.push(hasSideEx ? [...h.hutMauSideExcluded!] : null);
         }
-        if (hasNoDodge || hasNgDodged || hasNgPassed) {
+        if (hasNoDodge || hasNgDodged || hasNgPassed || hasProc || hasNguTinhOnly) {
           tail.push(hasNoDodge ? 1 : 0);
         }
-        if (hasNgDodged || hasNgPassed) {
+        if (hasNgDodged || hasNgPassed || hasProc || hasNguTinhOnly) {
           tail.push(hasNgDodged ? [...h.nguTinhDodgedIds!] : null);
         }
-        if (hasNgPassed) {
-          tail.push([...h.nguTinhPassedIds!]);
+        if (hasNgPassed || hasProc || hasNguTinhOnly) {
+          tail.push(hasNgPassed ? [...h.nguTinhPassedIds!] : null);
+        }
+        if (hasProc || hasNguTinhOnly) {
+          tail.push(h.proc ?? null);
+        }
+        if (hasNguTinhOnly) {
+          tail.push(1);
         }
         return tail as unknown as WirePendingHit;
       }
@@ -642,6 +664,8 @@ export function decompressSnapshot(
     ...(arr[16] !== undefined && arr[16] !== null && arr[16].length > 0
       ? { nguTinhPassedIds: [...arr[16]] }
       : {}),
+    ...(arr[17] !== undefined && arr[17] !== null ? { proc: arr[17] } : {}),
+    ...(arr[18] === 1 ? { nguTinhOnly: true } : {}),
   }));
 
   return {

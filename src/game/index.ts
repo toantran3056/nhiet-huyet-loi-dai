@@ -99,6 +99,8 @@ export {
 } from './match';
 export {
   createMatchPresenter,
+  pickNguTinhVfxTargets,
+  shouldPlayKepSfx,
   type FighterPoseSample,
   type MatchPresenterHandle,
 } from './presenter';

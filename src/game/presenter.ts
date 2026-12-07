@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { getSharedAudioEngine, type AudioEngineHandle } from '../audio';
+import { getSharedAudioEngine, type AudioEngineHandle, type SfxKind } from '../audio';
 import { SIM_TICK_RATE } from '../sim/config';
+import { NGU_TINH_MAX_TARGETS, NGU_TINH_RADIUS, SPEAR_FLIGHT_TICKS } from '../sim/procs';
 import { getSkill, getSkillFor, kepWindowOf } from '../sim/skills';
 import { createVisualActionClock } from './visualActionClock';
 import { getSecondaryFxEnabled } from './fxSettings';
@@ -320,12 +321,49 @@ function findDashWindow(tick: number): { readonly id: number; readonly startTick
   return null;
 }
 
-function computeKepWindowActive(f: FighterState, world: World): boolean {
+export function computeKepWindowActive(f: FighterState, world: World): boolean {
   if (f.cast === null || f.state === 'dead') return false;
   const castSkill = getSkillFor(f, f.cast.skillId);
   if (!castSkill || !castSkill.canKep || f.cast.committed) return false;
   const windowStart = Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, world.config));
   return f.cast.tick >= windowStart && f.cast.tick < castSkill.commitTick;
+}
+
+/**
+ * Kẹp audio feedback (kẹp success, whiff, lost, window cue) only plays for the local player;
+ * AI and other online players stay silent while all other combat/world SFX play normally.
+ */
+export function shouldPlayKepSfx(kind: SfxKind, actorId: number, localPlayerId: number): boolean {
+  if (kind === 'kep' || kind === 'whiff' || kind === 'kep_lost' || kind === 'kep_window') {
+    return actorId === localPlayerId;
+  }
+  return true;
+}
+
+/**
+ * Pick up to `NGU_TINH_MAX_TARGETS` alive enemies within `NGU_TINH_RADIUS` of the caster,
+ * strictly excluding the caster and the primary target (so Ngũ Tinh never shoots the main target).
+ */
+export function pickNguTinhVfxTargets(
+  world: World,
+  actorId: number,
+  mainTargetId: number,
+  resolvePos?: (id: number) => { x: number; z: number } | null
+): { x: number; z: number }[] {
+  const caster = world.fighters.find((f) => f.id === actorId);
+  if (!caster) return [];
+  const cands: { x: number; z: number; d: number; id: number }[] = [];
+  for (const f of world.fighters) {
+    if (f.id === actorId || f.id === mainTargetId || f.teamId === caster.teamId) continue;
+    if (f.state === 'dead' || f.hp <= 0) continue;
+    const d = Math.hypot(f.x - caster.x, f.z - caster.z);
+    if (d <= NGU_TINH_RADIUS + 1e-9) {
+      const pos = resolvePos?.(f.id);
+      cands.push({ x: pos ? pos.x : f.x, z: pos ? pos.z : f.z, d, id: f.id });
+    }
+  }
+  cands.sort((p, q) => (Math.abs(p.d - q.d) > 1e-9 ? p.d - q.d : p.id - q.id));
+  return cands.slice(0, NGU_TINH_MAX_TARGETS).map(({ x, z }) => ({ x, z }));
 }
 
 /**
@@ -509,7 +547,7 @@ export function createMatchPresenter(
       _weaponHeadWorld.z,
       v.model.rig.boneMap.weapon
     );
-    if (fighter.id === localPlayerId) {
+    if (shouldPlayKepSfx('kep_window', fighter.id, localPlayerId)) {
       audio.playSfx('kep_window');
     }
   };
@@ -630,17 +668,13 @@ export function createMatchPresenter(
           case 'commit': {
             const caster = world.fighters.find((f) => f.id === ev.actor);
             const cv = findVisual(ev.actor);
-            if (caster && cv) {
+            if (caster && cv && ev.skillId === 'chuong') {
               _fxFrom.set(cv.renderX, 1.3, cv.renderZ);
-              if (ev.skillId === 'baoDoc') {
-                skillFx.spawnPoisonZone(cv.renderX, cv.renderZ, 2);
-              } else if (ev.skillId === 'chuong') {
-                const tv = findVisual(ev.targetId);
-                if (tv) {
-                  // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
-                  _fxChest.set(tv.renderX, 1.2, tv.renderZ);
-                  skillFx.spawnBeam(_fxFrom, _fxChest, 0.35);
-                }
+              const tv = findVisual(ev.targetId);
+              if (tv) {
+                // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
+                _fxChest.set(tv.renderX, 1.2, tv.renderZ);
+                skillFx.spawnBeam(_fxFrom, _fxChest, 0.35);
               }
             }
             break;
@@ -673,6 +707,14 @@ export function createMatchPresenter(
                 );
               }
               v.controller.play(skillToAnim(caster, ev.skillId, caster?.cast?.variant ?? 0), 0);
+              if (ev.skillId === 'baoDoc') {
+                const skill = caster ? getSkillFor(caster, ev.skillId) : getSkill(ev.skillId);
+                const radius = skill?.effect?.type === 'poison' ? skill.effect.radius : 3.5;
+                // `vfx.update` receives game-speed-scaled dt (match.ts: gameDt = renderDt * gameSpeed),
+                // so durationTicks / SIM_TICK_RATE matches the exact wall-clock duration of the animation.
+                const durationSec = (skill?.duration ?? ANIM_TICK_LENGTHS.baoDoc) / SIM_TICK_RATE;
+                vfx.triggerBaoDocMist(caster ? caster.x : v.renderX, caster ? caster.z : v.renderZ, radius, durationSec);
+              }
               audio.playSfx(ev.skillId === 'phongLoi' || ev.skillId === 'thienMaQuangHuyet' ? 'attack_voice' : 'whoosh_light');
             }
             break;
@@ -693,7 +735,9 @@ export function createMatchPresenter(
                 f && (f.state === 'move' || f.state === 'chase') ? 'run' : 'idle';
               v.controller.cut(nextAnim);
             }
-            audio.playSfx('kep');
+            if (shouldPlayKepSfx('kep', ev.actor, localPlayerId)) {
+              audio.playSfx('kep');
+            }
             break;
           }
           case 'cancel': {
@@ -722,11 +766,13 @@ export function createMatchPresenter(
                 f && (f.state === 'move' || f.state === 'chase') ? 'run' : 'idle';
               v.controller.cut(nextAnim);
             }
-            audio.playSfx('whiff');
+            if (shouldPlayKepSfx('whiff', ev.actor, localPlayerId)) {
+              audio.playSfx('whiff');
+            }
             break;
           }
           case 'kepLost': {
-            if (ev.actor === localPlayerId) {
+            if (shouldPlayKepSfx('kep_lost', ev.actor, localPlayerId)) {
               audio.playSfx('kep_lost');
             }
             break;
@@ -902,7 +948,7 @@ export function createMatchPresenter(
                 audio.playSfx('hit_crit');
               }
             }
-            // Spears for Nhất Điểm Ngũ Thành / Ngũ Tinh Thương: launch now, land at the final hit (tick 66 - commit 30).
+            // Spears for Nhất Điểm Ngũ Thành / Ngũ Tinh Thương: launch at commit, touch at SPEAR_FLIGHT_TICKS (shared with sim).
             if (ev.procId === 'nguTinh' || ev.procId === 'nhatDiem') {
               const casterVis = findVisual(ev.actor);
               const casterFighter = world.fighters.find((f) => f.id === ev.actor);
@@ -912,20 +958,12 @@ export function createMatchPresenter(
                 return v ? { x: v.renderX, z: v.renderZ } : f ? { x: f.x, z: f.z } : null;
               };
               const mainPos = posOf(ev.targetId);
-              const targets: { x: number; z: number }[] = [];
-              if (ev.procId === 'nguTinh' && casterFighter) {
-                // Mirror the sim's extra-target pick: up to 4 nearest other enemies within 6 m.
-                const cands: { x: number; z: number; d: number }[] = [];
-                for (const f of world.fighters) {
-                  if (f.id === ev.actor || f.id === ev.targetId || f.teamId === casterFighter.teamId) continue;
-                  if (f.state === 'dead' || f.hp <= 0) continue;
-                  const d = Math.hypot(f.x - casterFighter.x, f.z - casterFighter.z);
-                  if (d <= 6 + 0.5) cands.push({ x: f.x, z: f.z, d });
-                }
-                cands.sort((p, q) => p.d - q.d);
-                for (const c of cands.slice(0, 4)) targets.push(c);
-              }
-              if (targets.length === 0 && mainPos) targets.push(mainPos);
+              const targets =
+                ev.procId === 'nguTinh'
+                  ? pickNguTinhVfxTargets(world, ev.actor, ev.targetId, posOf)
+                  : mainPos
+                    ? [mainPos]
+                    : [];
               vfx.triggerSpearLaunch(
                 ev.actor,
                 casterVis ? casterVis.renderX : casterFighter?.x ?? 0,
@@ -934,8 +972,8 @@ export function createMatchPresenter(
                 4,
                 ev.procId === 'nguTinh' ? 0x7dd3fc : 0xc084fc,
                 ev.procId === 'nguTinh' ? 0xffffff : 0xffd36b,
-                (66 - 30) / 60,
-                ev.procId === 'nhatDiem' && mainPos ? [mainPos] : targets,
+                SPEAR_FLIGHT_TICKS / SIM_TICK_RATE,
+                targets,
                 ev.procId === 'nhatDiem'
               );
             }

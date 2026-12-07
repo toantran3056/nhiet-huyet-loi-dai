@@ -61,10 +61,10 @@ export const NHAT_KICH_SKILL: SkillDef = {
   ],
 };
 
-/** Ninja F2 Bạo Độc: no damage, all alive enemies within 2m take maxHp -250 for 10s. */
+/** Ninja F2 Bạo Độc: no damage, all alive enemies within 3.5m at cast start take maxHp -250 for 10s. */
 export const BAO_DOC_SKILL: SkillDef = {
   id: 'baoDoc', duration: T(1.0), commitTick: T(0.5), range: 3, mpCost: 0, cooldown: T(10), canKep: false,
-  hits: [], effect: { type: 'poison', maxHpCut: 250, durationTicks: T(10), radius: 2 },
+  hits: [], effect: { type: 'poison', maxHpCut: 250, durationTicks: T(10), radius: 3.5 },
 };
 
 /** Quyền sư F1 Lướt: instant dash to a target within 8m. */
