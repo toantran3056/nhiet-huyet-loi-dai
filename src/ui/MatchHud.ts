@@ -3,7 +3,7 @@ import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../g
 import type { CharacterVariant } from '../render/character';
 import { SIM_TICK_RATE } from '../sim/config';
 import { getCharacter } from '../sim/characters';
-import { getSkill } from '../sim/skills';
+import { getSkill, NHIET_DAN_MAX } from '../sim/skills';
 import {
   FKEY_SLOTS,
   HP_POTION_ACTION,
@@ -860,7 +860,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         if (p0.nhietDan > 0 || p0.characterId === 'daoKhach') {
           setStyle(nhietDanEl, 'display', 'block');
           setText(nhietDanTextEl, t('combat.nhietDanHud', { count: p0.nhietDan }));
-          setStyle(nhietDanFillEl, 'width', `${Math.min(100, (p0.nhietDan / 10) * 100).toFixed(1)}%`);
+          setStyle(nhietDanFillEl, 'width', `${Math.min(100, (p0.nhietDan / NHIET_DAN_MAX) * 100).toFixed(1)}%`);
         } else {
           setStyle(nhietDanEl, 'display', 'none');
         }

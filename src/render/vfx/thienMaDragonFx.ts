@@ -529,7 +529,7 @@ export class ThienMaDragonFxPool {
     slot.rightX = -slot.dirZ;
     slot.rightZ = slot.dirX;
     slot.scaleBoost = scaleBoost;
-    slot.brightness = 1.0 + Math.min(10, Math.max(0, nhietDan)) * 0.06;
+    slot.brightness = 1.0 + Math.min(6, Math.max(0, nhietDan)) * 0.1;
     slot.secondaryEnabled = secondaryFx;
 
     slot.group.visible = true;

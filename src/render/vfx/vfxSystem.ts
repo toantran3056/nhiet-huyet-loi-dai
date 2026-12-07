@@ -2109,7 +2109,7 @@ export function createVfxSystem(): VfxSystemHandle {
       const dirX = rawDist > 1e-4 ? dx / rawDist : 0;
       const dirZ = rawDist > 1e-4 ? dz / rawDist : 1;
       const yaw = Math.atan2(dirX, dirZ);
-      const scaleBoost = 1 + Math.min(10, Math.max(0, nhietDan)) * 0.035;
+      const scaleBoost = 1 + Math.min(6, Math.max(0, nhietDan)) * 0.058;
       // Energy dragon weaving above the spike chain (11e).
       thienMaDragon.trigger(fromX, fromZ, fromX + dirX * dist, fromZ + dirZ * dist, scaleBoost, nhietDan, secondaryFx);
 

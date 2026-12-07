@@ -107,9 +107,9 @@ export const ROOT_TICKS = 60;
 export const NINJA_STORED_TICKS = 300;
 
 /** Đao khách constants (F1 Đao Pháp + F2 Thiên Mã Quang Huyết + Nhiệt đan + Phản đòn). */
-export const NHIET_DAN_MAX = 10;
+export const NHIET_DAN_MAX = 6;
 export const THIEN_MA_BASE_DAMAGE = 550;
-export const THIEN_MA_NHIET_DAN_BONUS_PCT = 0.1;
+export const THIEN_MA_NHIET_DAN_BONUS_PCT = 0.175;
 export const PHAN_DON_CHANCE = 0.3;
 
 /** Đao khách F1 Đao Pháp: 250 base total over 3 hits synced to f1skill.fbx, 108 ticks (1.8s), kẹp-able. */

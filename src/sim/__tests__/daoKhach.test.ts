@@ -167,7 +167,7 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
     expect(deathW.fighters[0].nhietDan).toBe(4);
   });
 
-  it('F2 thienMaQuangHuyet: range 9, duration 96, commit 36, hit 58, cooldown 360, consumes Nhiệt đan for 550*(1+0.1*N) + additive procs', () => {
+  it('F2 thienMaQuangHuyet: range 9, duration 96, commit 36, hit 58, cooldown 360, consumes Nhiệt đan for 550*(1+0.175*N) + additive procs', () => {
     expect(THIEN_MA_QUANG_HUYET_SKILL.duration).toBe(96);
     expect(THIEN_MA_QUANG_HUYET_SKILL.commitTick).toBe(36);
     expect(THIEN_MA_QUANG_HUYET_SKILL.hits[0]!.tick).toBe(58);
@@ -185,14 +185,14 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
     const h = hits(ev);
     expect(h).toHaveLength(1);
     expect(h[0]!.tick).toBe(58);
-    expect(h[0]!.dmg).toBe(Math.round(THIEN_MA_BASE_DAMAGE * 1.4)); // 770
+    expect(h[0]!.dmg).toBe(Math.round(THIEN_MA_BASE_DAMAGE * (1 + 0.175 * 4))); // 935
 
-    // All 3 procs stack additively (+45% + 30% + 125% = +200% -> 3x new base = 3300 at N=10)
+    // All 3 procs stack additively (+45% + 30% + 125% = +200% -> 3x new base at N=6)
     setForcedProcs(['daoBaoKich', 'daoPhaGiap', 'daoChanVu']);
     const wMax = mk(2, 'daoKhach', 'thietThuong', 7.0, 10000);
-    wMax.fighters[0].nhietDan = 10;
+    wMax.fighters[0].nhietDan = 6;
     const evMax = run(wMax, 80, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'thienMaQuangHuyet' }] : []));
-    expect(hits(evMax)[0]!.dmg).toBe(3300);
+    expect(hits(evMax)[0]!.dmg).toBe(3384); // round(550*2.05)=1128 ×3
 
     // Procs also apply to F1 (250 base * (1 + 0.45 + 0.30 + 1.25) = 750 total across 3 hits)
     const wF1 = mk(3, 'daoKhach', 'thietThuong', 1.2, 10000);
@@ -336,10 +336,10 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
 
   it('nhietDan and mid-cast grantGroupId stay bit-exact across snapshot/restore, hashWorld, and wire protocol', () => {
     const w = mk(7, 'daoKhach', 'thietThuong', 1.2, 5000);
-    w.fighters[0].nhietDan = 6;
-    // Step into middle of F1 (tick 30: hit 0 granted -> nhietDan=7, hits 1 & 2 pending without grantGroupId; also test pre-hit grantGroupId!)
+    w.fighters[0].nhietDan = 4;
+    // Step into middle of F1 (tick 30: hit 0 granted -> nhietDan=5, hits 1 & 2 pending without grantGroupId; also test pre-hit grantGroupId!)
     run(w, 27, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'daoPhap' }] : []));
-    expect(w.fighters[0].nhietDan).toBe(7);
+    expect(w.fighters[0].nhietDan).toBe(5);
 
     // Build another mid-F1 world where hit 0 was evaded so hits 1 & 2 still retain grantGroupId
     const wPending = mk(8, 'daoKhach', 'thietThuong', 1.2, 5000);
