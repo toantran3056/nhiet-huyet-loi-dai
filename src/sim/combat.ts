@@ -19,6 +19,8 @@ import { nextRandom } from './rng';
 import {
   BAO_DOC_SKILL,
   CHUONG_COMBO_BONUS,
+  CHUONG_DODGE_REDUCE_COMBO,
+  CHUONG_REDUCED_DODGE_CHANCE,
   COMBO_EXPIRE_TICKS,
   COMBO_MAX,
   NHIET_DAN_MAX,
@@ -82,13 +84,14 @@ export const POISON_BASE_BONUS = 100;
 
 export const POISON_CUT = (BAO_DOC_SKILL.effect as { maxHpCut: number }).maxHpCut;
 
-/** Roll the target's dodge passive once (any mode). Returns false when it has none. */
-function rollDodge(world: World, target: FighterState): boolean {
+/** Roll the target's dodge passive once (any mode), with optional chance override. Returns false when it has none. */
+function rollDodge(world: World, target: FighterState, chanceOverride?: number): boolean {
   const d = getCharacter(target.characterId).dodge;
   if (!d) return false;
+  const chance = chanceOverride !== undefined ? chanceOverride : d.chance;
   const roll = nextRandom(world.rngState);
   world.rngState = roll.nextState;
-  return roll.value < d.chance;
+  return roll.value < chance;
 }
 
 /** Roll the target's Phản đòn passive once. Returns false when target has no reflect passive. */
@@ -269,9 +272,15 @@ export function triggerCommit(
     fighter.facing = facingToward(fighter.x, fighter.z, target.x, target.z, fighter.facing);
   }
 
+  // Quyền sư F3 (chuong) at combo 3..5 lowers Ninja/Kiếm khách dodge chance to 15% for that cast.
+  const chuongDodgeChance =
+    skill.id === 'chuong' && fighter.combo >= CHUONG_DODGE_REDUCE_COMBO
+      ? CHUONG_REDUCED_DODGE_CHANCE
+      : undefined;
+
   // Ninja-style passive: one dodge roll per incoming cast; a dodged cast does nothing (bank is kept).
   const castDodge = getCharacter(target.characterId).dodge;
-  if (castDodge?.mode === 'cast' && rollDodge(world, target)) {
+  if (castDodge?.mode === 'cast' && rollDodge(world, target, chuongDodgeChance)) {
     applyDodgeReward(target, baseTotal);
     events.push({
       type: 'hit',
@@ -380,10 +389,27 @@ export function triggerCommit(
   const poisonBase = hasHits && target.poisonTicks > 0 ? POISON_BASE_BONUS : 0;
 
   const grantGroupId = skill.id === 'daoPhap' && multiplier === 1 && hitCount > 0 ? world.nextHitId : undefined;
+  const castDamageScale = procs.includes('amAnhSatKich') ? 2 : 1;
+  const hasLifestealInMatch =
+    hitCount > 0 && world.fighters.some((f) => getCharacter(f.characterId).lifesteal !== undefined);
+  const hutMauGroupId = hasLifestealInMatch ? world.nextHitId : undefined;
 
   for (let hitIndex = 0; hitIndex < hitCount; hitIndex += 1) {
     const hitDef = timing.hits[hitIndex];
     if (!hitDef) continue;
+
+    const hitBase =
+      (thienMaBase !== undefined
+        ? thienMaBase
+        : comboBase !== undefined
+          ? Math.floor((comboBase * (hitIndex + 1)) / hitCount) - Math.floor((comboBase * hitIndex) / hitCount)
+          : hitDef.damage) +
+      Math.floor((poisonBase * (hitIndex + 1)) / hitCount) -
+      Math.floor((poisonBase * hitIndex) / hitCount);
+    const hitBonus =
+      Math.floor((flatTotal * (hitIndex + 1)) / hitCount) -
+      Math.floor((flatTotal * hitIndex) / hitCount) +
+      (hitIndex === 0 ? stored : 0);
 
     world.pendingHits.push({
       id: world.nextHitId,
@@ -392,22 +418,14 @@ export function triggerCommit(
       skillId: skill.id,
       hitIndex,
       triggerTick: world.tick + (hitDef.tick - timing.commitTick),
-      baseDamage:
-        (thienMaBase !== undefined
-          ? thienMaBase
-          : comboBase !== undefined
-            ? Math.floor((comboBase * (hitIndex + 1)) / hitCount) - Math.floor((comboBase * hitIndex) / hitCount)
-            : hitDef.damage) +
-        Math.floor((poisonBase * (hitIndex + 1)) / hitCount) -
-        Math.floor((poisonBase * hitIndex) / hitCount),
+      baseDamage: hitBase * castDamageScale,
       multiplier,
-      bonus:
-        Math.floor((flatTotal * (hitIndex + 1)) / hitCount) -
-        Math.floor((flatTotal * hitIndex) / hitCount) +
-        (hitIndex === 0 ? stored : 0),
+      bonus: hitBonus * castDamageScale,
       // Ngũ Tinh mirrors every hit of the cast onto the side targets; other procs ride the final hit only.
       procs: hitIndex === hitCount - 1 ? [...procs] : procs.includes('nguTinh') ? ['nguTinh'] : [],
       ...(grantGroupId !== undefined ? { grantGroupId } : {}),
+      ...(chuongDodgeChance !== undefined ? { dodgeChance: chuongDodgeChance } : {}),
+      ...(hutMauGroupId !== undefined ? { hutMauGroupId } : {}),
     });
     world.nextHitId += 1;
   }
@@ -995,17 +1013,75 @@ function applyDamageAndCheckDeath(
   }
 }
 
-/** Apply one hit (evade roll, Phản đòn reflect roll, damage, stats, death handling). Used for scheduled hits and proc extras. */
+/** Kiếm khách Hút Máu passive: rolls once, heals to maxHp, and deals 2x healed damage directly without dodge/reflect/procs. */
+function tryTriggerHutMau(
+  world: World,
+  kiem: FighterState | undefined,
+  opponent: FighterState | undefined,
+  opponentFallbackId: number,
+  events: SimEvent[],
+): void {
+  if (!kiem || kiem.state === 'dead' || kiem.hp <= 0) return;
+  const ls = getCharacter(kiem.characterId).lifesteal;
+  if (!ls) return;
+  const roll = nextRandom(world.rngState);
+  world.rngState = roll.nextState;
+  if (roll.value >= ls.chance) return;
+
+  const healed = Math.max(0, kiem.maxHp - kiem.hp);
+  kiem.hp = kiem.maxHp;
+  const rawDmg = Math.round(healed * ls.damageMult);
+  const oppAlive = opponent !== undefined && opponent.state !== 'dead' && opponent.hp > 0;
+  const dealtDmg = oppAlive ? rawDmg : 0;
+
+  events.push({
+    type: 'proc',
+    tick: world.tick,
+    actor: kiem.id,
+    procId: 'hutMau',
+    targetId: opponent ? opponent.id : opponentFallbackId,
+    heal: healed,
+    dmg: dealtDmg,
+  });
+
+  if (oppAlive && dealtDmg > 0) {
+    applyDamageAndCheckDeath(world, opponent, kiem.id, dealtDmg, events);
+  }
+}
+
+function resolveHutMauOnHit(
+  world: World,
+  hit: PendingHit,
+  proc: string | undefined,
+  events: SimEvent[],
+): void {
+  const gid = hit.hutMauGroupId;
+  if (gid === undefined) return;
+  hit.hutMauGroupId = undefined;
+  if (proc === undefined) {
+    for (const pending of world.pendingHits) {
+      if (pending.hutMauGroupId === gid) pending.hutMauGroupId = undefined;
+    }
+  }
+  const attacker = findFighter(world, hit.attackerId);
+  const target = findFighter(world, hit.targetId);
+  if (proc === undefined) {
+    tryTriggerHutMau(world, attacker, target, hit.targetId, events);
+  }
+  tryTriggerHutMau(world, target, attacker, hit.attackerId, events);
+}
+
+/** Apply one hit (evade roll, Phản đòn reflect roll, damage, Hút Máu, stats, death handling). Returns true if hit landed non-evaded & non-reflected. */
 function dealHit(
   world: World,
   hit: PendingHit,
   events: SimEvent[],
   proc?: string,
   isReflected = false,
-): void {
+): boolean {
   const target = findFighter(world, hit.targetId);
   if (!target || target.state === 'dead' || target.hp <= 0) {
-    return;
+    return false;
   }
 
   let evaded = false;
@@ -1019,7 +1095,7 @@ function dealHit(
 
     const dodgeDef = getCharacter(target.characterId).dodge;
     if (!evaded && dodgeDef && (dodgeDef.mode === 'hit' || proc !== undefined)) {
-      if (rollDodge(world, target)) {
+      if (rollDodge(world, target, hit.dodgeChance)) {
         evaded = true;
         applyDodgeReward(target, hit.baseDamage);
       }
@@ -1067,7 +1143,7 @@ function dealHit(
       proc,
       true,
     );
-    return;
+    return false;
   }
 
   if (!isReflected) {
@@ -1088,6 +1164,12 @@ function dealHit(
   if (!evaded) {
     applyDamageAndCheckDeath(world, target, hit.attackerId, dmg, events);
   }
+
+  if (!evaded && !isReflected && hit.hutMauGroupId !== undefined) {
+    resolveHutMauOnHit(world, hit, proc, events);
+  }
+
+  return !evaded && !isReflected;
 }
 
 /** Ngũ Tinh Thương: on every hit of the cast, up to 4 other nearby enemies each take exactly the main hit's damage (same base, multiplier and bonus). */
@@ -1103,7 +1185,10 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
   }
   candidates.sort((a, b) => (Math.abs(a.d - b.d) > 1e-9 ? a.d - b.d : a.f.id - b.f.id));
   candidates.slice(0, NGU_TINH_MAX_TARGETS).forEach(({ f }) => {
-    dealHit(
+    const sideNeedsHutMau =
+      getCharacter(f.characterId).lifesteal !== undefined &&
+      !(hit.hutMauSideExcluded?.includes(f.id));
+    const landed = dealHit(
       world,
       {
         id: world.nextHitId++,
@@ -1116,10 +1201,18 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
         multiplier: hit.multiplier,
         bonus: hit.bonus,
         procs: [],
+        ...(sideNeedsHutMau ? { hutMauGroupId: world.nextHitId } : {}),
       },
       events,
       'nguTinh',
     );
+    if (landed && sideNeedsHutMau) {
+      for (const p of world.pendingHits) {
+        if (p.triggerTick > world.tick && p.attackerId === hit.attackerId && p.skillId === hit.skillId) {
+          p.hutMauSideExcluded = p.hutMauSideExcluded ? [...p.hutMauSideExcluded, f.id] : [f.id];
+        }
+      }
+    }
   });
 }
 

@@ -26,9 +26,11 @@ const px = (id: string, skillId: string, chance: number, bonusPct: number): Proc
 
 export const KIEM_KHACH: CharacterDef = {
   id: 'kiemKhach', nameKey: 'char.kiemKhach', maxHp: 900, attackRange: 1.3,
-  skills: ['kiemPhap', null, null, null, null], passives: ['ne'],
+  skills: ['kiemPhap', null, null, null, null], passives: ['ne', 'hutMau'],
   procs: [px('baoKiem', 'kiemPhap', 0.4, 2.5)],
-  dodge: { mode: 'hit', chance: 0.45 }, available: true,
+  dodge: { mode: 'hit', chance: 0.45 },
+  lifesteal: { chance: 0.3, damageMult: 2 },
+  available: true,
 };
 
 export const CUNG_THU: CharacterDef = {
@@ -43,7 +45,11 @@ export const NINJA: CharacterDef = {
   skills: ['nhatKich', 'baoDoc', 'luotNinja', null, null], passives: ['neChieu'],
   normal: { duration: 30, commitTick: 12, hits: [{ tick: 12, damage: 50 }] },
   autoRepeatF1: true,
-  procs: [px('ninjaBaoKich', 'nhatKich', 0.25, 2.0), px('noKich', 'nhatKich', 0.3, 2.0)],
+  procs: [
+    px('ninjaBaoKich', 'nhatKich', 0.25, 2.0),
+    px('noKich', 'nhatKich', 0.3, 2.0),
+    { id: 'amAnhSatKich', skillId: 'nhatKich', chance: 0.3, group: 'independent' },
+  ],
   dodge: { mode: 'cast', chance: 0.35 }, available: true,
 };
 
@@ -54,6 +60,7 @@ export const QUYEN_SU: CharacterDef = {
     { id: 'khoaChan', skillId: 'luot', chance: 0.15, group: 'independent', status: 'root' },
     px('noChuong', 'quyenLien', 0.35, 1.0),
     px('noChuong', 'chuong', 0.35, 1.0),
+    px('quyenChanVu', 'chuong', 0.35, 2.0),
   ],
   available: true,
 };

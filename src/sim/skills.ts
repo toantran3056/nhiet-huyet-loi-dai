@@ -46,17 +46,18 @@ export const LIEN_TIEN_SKILL: SkillDef = {
 };
 
 /**
- * Ninja F1 (0.7s, 160 base): four random variants, one per clip skill-1..4. Odd clips (skill-1, skill-3) are a single 160 hit,
- * skill-2 and skill-4 are two 80 hits. Chosen with the sim RNG at cast start so every client shows the same clip.
+ * Ninja F1 (~0.633s = 38 ticks, 10% faster than 42 ticks, 160 base): four random variants, one per clip skill-1..4.
+ * Odd clips (skill-1, skill-3) are a single 160 hit, skill-2 and skill-4 are two 80 hits.
+ * Chosen with the sim RNG at cast start so every client shows the same clip.
  */
 export const NHAT_KICH_SKILL: SkillDef = {
-  id: 'nhatKich', duration: T(0.7), commitTick: 13, range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
-  hits: [{ tick: 13, damage: 160 }],
+  id: 'nhatKich', duration: 38, commitTick: 12, range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
+  hits: [{ tick: 12, damage: 160 }],
   variants: [
-    { animId: 'nhatKichA', commitTick: 13, hits: [{ tick: 13, damage: 160 }] },
-    { animId: 'nhatKichB', commitTick: 10, hits: [{ tick: 10, damage: 80 }, { tick: 20, damage: 80 }] },
-    { animId: 'nhatKichC', commitTick: 13, hits: [{ tick: 13, damage: 160 }] },
-    { animId: 'nhatKichD', commitTick: 11, hits: [{ tick: 11, damage: 80 }, { tick: 21, damage: 80 }] },
+    { animId: 'nhatKichA', commitTick: 12, hits: [{ tick: 12, damage: 160 }] },
+    { animId: 'nhatKichB', commitTick: 9, hits: [{ tick: 9, damage: 80 }, { tick: 18, damage: 80 }] },
+    { animId: 'nhatKichC', commitTick: 12, hits: [{ tick: 12, damage: 160 }] },
+    { animId: 'nhatKichD', commitTick: 10, hits: [{ tick: 10, damage: 80 }, { tick: 19, damage: 80 }] },
   ],
 };
 
@@ -98,6 +99,8 @@ export const CHUONG_COMBO_BONUS: Readonly<Record<number, number>> = { 2: 0.5, 3:
 export const QUYEN_LIEN_DAMAGE: Readonly<Record<number, number>> = { 1: 150, 2: 200, 3: 250, 4: 300, 5: 400 };
 export const NO_CHUONG_CHANCE_HIGH = 0.65;
 export const NO_CHUONG_HIGH_COMBO = 4;
+export const CHUONG_DODGE_REDUCE_COMBO = 3;
+export const CHUONG_REDUCED_DODGE_CHANCE = 0.15;
 export const COMBO_MAX = 5;
 export const COMBO_EXPIRE_TICKS = 240;
 export const ROOT_TICKS = 60;

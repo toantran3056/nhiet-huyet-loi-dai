@@ -422,6 +422,11 @@ function clonePendingHit(h: PendingHit): PendingHit {
     bonus: h.bonus,
     procs: [...h.procs],
     ...(h.grantGroupId !== undefined ? { grantGroupId: h.grantGroupId } : {}),
+    ...(h.dodgeChance !== undefined ? { dodgeChance: h.dodgeChance } : {}),
+    ...(h.hutMauGroupId !== undefined ? { hutMauGroupId: h.hutMauGroupId } : {}),
+    ...(h.hutMauSideExcluded !== undefined && h.hutMauSideExcluded.length > 0
+      ? { hutMauSideExcluded: [...h.hutMauSideExcluded] }
+      : {}),
   };
 }
 
@@ -665,6 +670,13 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, hit.bonus);
     h = fnvMixStr(h, hit.procs.join(','));
     h = fnvMixNullableF64(h, hit.grantGroupId ?? null);
+    h = fnvMixNullableF64(h, hit.dodgeChance ?? null);
+    h = fnvMixNullableF64(h, hit.hutMauGroupId ?? null);
+    const sideEx = hit.hutMauSideExcluded;
+    h = fnvMixU32(h, sideEx ? sideEx.length : 0);
+    if (sideEx) {
+      for (const id of sideEx) h = fnvMixF64(h, id);
+    }
   }
 
   return h >>> 0;

@@ -38,6 +38,9 @@ export const PROC_COLORS: Readonly<Record<string, string>> = {
   daoBaoKich: '#fde047',
   daoPhaGiap: '#fb923c',
   daoChanVu: '#ef4444',
+  quyenChanVu: '#ef4444',
+  amAnhSatKich: '#c084fc',
+  hutMau: '#4ade80',
 };
 export const KEP_LOST_POPUP_DURATION = 0.8;
 export const ROUND_BANNER_DURATION = 2.0;
@@ -571,6 +574,58 @@ export function feedCombatOverlayEvents(
                 : t('combat.evade');
         if (ev.type === 'proc') state.lastProcText = slot.text;
         stackPopupOnTarget(state, ev.actor, slot);
+
+        if (ev.type === 'proc' && ev.procId === 'hutMau') {
+          if (ev.heal !== undefined && ev.heal > 0) {
+            const healSlot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
+            healSlot.active = true;
+            healSlot.age = 0;
+            healSlot.duration = DAMAGE_POPUP_DURATION;
+            healSlot.kind = 'heal';
+            healSlot.priority = POPUP_PRIORITY_NORMAL;
+            healSlot.targetId = ev.actor;
+            healSlot.multiplier = 1;
+            healSlot.worldX = pos.x;
+            healSlot.worldY = baseY;
+            healSlot.worldZ = pos.z;
+            healSlot.riseMeters = 0.65;
+            healSlot.fontSizePx = BASE_DAMAGE_FONT_PX;
+            healSlot.color = '#4ade80';
+            healSlot.strokeCss = '3px #052e16';
+            healSlot.textShadow = DARK_OUTLINE_SHADOW;
+            healSlot.critPrefix = '';
+            healSlot.badgeText = '';
+            healSlot.text = `+${ev.heal}`;
+            stackPopupOnTarget(state, ev.actor, healSlot);
+          }
+          if (ev.dmg !== undefined && ev.dmg > 0) {
+            const tgtPos = getFighterPos(ev.targetId);
+            const tgtY = Math.max(
+              DAMAGE_START_WORLD_Y,
+              (tgtPos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.5
+            );
+            const dmgSlot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
+            dmgSlot.active = true;
+            dmgSlot.age = 0;
+            dmgSlot.duration = DAMAGE_POPUP_DURATION;
+            dmgSlot.kind = 'damage';
+            dmgSlot.priority = POPUP_PRIORITY_NORMAL;
+            dmgSlot.targetId = ev.targetId;
+            dmgSlot.multiplier = 1;
+            dmgSlot.worldX = tgtPos.x;
+            dmgSlot.worldY = tgtY;
+            dmgSlot.worldZ = tgtPos.z;
+            dmgSlot.riseMeters = 0.55;
+            dmgSlot.fontSizePx = BASE_DAMAGE_FONT_PX;
+            dmgSlot.color = ev.actor === localId ? '#4ade80' : '#f87171';
+            dmgSlot.strokeCss = '3px #140804';
+            dmgSlot.textShadow = DARK_OUTLINE_SHADOW;
+            dmgSlot.critPrefix = '';
+            dmgSlot.badgeText = '';
+            dmgSlot.text = String(ev.dmg);
+            stackPopupOnTarget(state, ev.targetId, dmgSlot);
+          }
+        }
         break;
       }
       case 'reflect': {

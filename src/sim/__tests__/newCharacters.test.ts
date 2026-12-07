@@ -63,7 +63,7 @@ describe('9k characters: registry & timings', () => {
     expect(hits(ev).length).toBe(0);
     expect(w2.fighters[0].kepBank?.count).toBe(1);
   });
-  it('Ninja F1 (0.7s, 160 total): 4 variants (1 x 160 / 2 x 80) all occur; cannot kẹp', () => {
+  it('Ninja F1 (~0.63s, 160 total): 4 variants (1 x 160 / 2 x 80) all occur; cannot kẹp', () => {
     let a = 0;
     let b = 0;
     const seen = new Set<number>();
@@ -72,28 +72,28 @@ describe('9k characters: registry & timings', () => {
       const ev = run(w, 80, skill('nhatKich'));
       const h = hits(ev);
       expect(h.reduce((x, e) => x + e.dmg, 0)).toBe(160);
-      expect(h[h.length - 1]!.tick).toBeLessThan(42);
+      expect(h[h.length - 1]!.tick).toBeLessThan(38);
       if (h.length === 1) {
         expect(h[0]!.dmg).toBe(160);
         a += 1;
       } else {
         expect(h.map((e) => e.dmg)).toEqual([80, 80]);
-        expect(h[1]!.tick - h[0]!.tick).toBe(10);
+        expect(h[1]!.tick - h[0]!.tick).toBe(9);
         b += 1;
       }
       seen.add(w.fighters[0].cast?.variant ?? -1);
     }
     expect(a).toBeGreaterThan(15);
     expect(b).toBeGreaterThan(15);
-    // cast lasts exactly 42 ticks
+    // cast lasts exactly 38 ticks (10% faster than 42)
     const dur = mk(2, 'ninja');
     let castTicks = 0;
     for (let t = 0; t < 60; t += 1) {
       step(dur, t === 0 ? [{ actor: 0, type: 'skill', skillId: 'nhatKich' }] : []);
       if (dur.fighters[0].cast !== null) castTicks += 1;
     }
-    expect(castTicks).toBeGreaterThanOrEqual(41);
-    expect(castTicks).toBeLessThanOrEqual(42);
+    expect(castTicks).toBeGreaterThanOrEqual(37);
+    expect(castTicks).toBeLessThanOrEqual(38);
     const w = mk(3, 'ninja');
     const ev = run(w, 40, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'nhatKich' }] : t === 8 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));
     expect(ev.some((e) => e.type === 'kep')).toBe(false);

@@ -151,10 +151,13 @@ export type SimEvent =
   | {
       readonly type: 'proc';
       readonly tick: number;
-      /** Caster; floating proc text is shown above this fighter. */
+      /** Caster (or passive owner); floating proc text is shown above this fighter. */
       readonly actor: number;
       readonly procId: string;
       readonly targetId: number;
+      /** Optional heal / direct damage carried by special procs (e.g. Kiếm khách Hút Máu). */
+      readonly heal?: number;
+      readonly dmg?: number;
     }
   | {
       /** Quyền sư combo stack gained (count = new stack, 1..5). */
@@ -325,6 +328,12 @@ export interface PendingHit {
   procs: string[];
   /** Non-release daoPhap cast id: awards +1 Nhiệt đan once when any hit lands non-evaded. */
   grantGroupId?: number;
+  /** Optional per-hit character dodge chance override (e.g. Quyền sư F3 combo >= 3 reduces dodge to 15%). */
+  dodgeChance?: number;
+  /** Shared cast group id for Kiếm khách Hút Máu (rolled once on the first landed hit of a cast). */
+  hutMauGroupId?: number;
+  /** Side-target ids that already rolled Hút Máu for this Ngũ Tinh cast. */
+  hutMauSideExcluded?: number[];
 }
 
 export type MatchPhase = 'countdown' | 'warmup' | 'fighting' | 'roundEnd' | 'matchEnd';
@@ -381,6 +390,8 @@ export interface CharacterDef {
   readonly dodge?: { readonly mode: 'hit' | 'cast'; readonly chance: number };
   /** Incoming-hit/status reflect passive chance (Đao khách Phản đòn). */
   readonly reflect?: { readonly chance: number };
+  /** Passive lifesteal/counter-heal on first landed hit of a cast (Kiếm khách Hút Máu). */
+  readonly lifesteal?: { readonly chance: number; readonly damageMult: number };
   /** False = listed but not selectable yet. */
   readonly available: boolean;
 }

@@ -464,6 +464,7 @@ export function createMatchPresenter(
   const _swordRaw = new THREE.Vector3();
   const fireProc: boolean[] = new Array<boolean>(10).fill(false);
   const daoProc: boolean[] = new Array<boolean>(10).fill(false);
+  const ninjaShadowProc: boolean[] = new Array<boolean>(10).fill(false);
   const thienMaCastStacks: number[] = new Array<number>(10).fill(0);
   const ghostCd: number[] = new Array<number>(10).fill(0);
   const _glintPos = new THREE.Vector3();
@@ -652,6 +653,7 @@ export function createMatchPresenter(
                 swordProc[v.idx] = false;
                 fireProc[v.idx] = false;
                 daoProc[v.idx] = false;
+                ninjaShadowProc[v.idx] = false;
                 swordVel[v.idx]!.set(0, 0, 0);
               }
               v.inVictory = false;
@@ -801,14 +803,16 @@ export function createMatchPresenter(
               // Glint on both fists (will sit on the short swords once they exist) + a few sparks.
               const nv = findVisual(ev.actor);
               if (nv) {
+                const isShadowProc = nv.idx < ninjaShadowProc.length && ninjaShadowProc[nv.idx] === true;
                 nv.model.group.updateMatrixWorld(true);
                 const rg = nv.model.rig;
                 for (const side of ['R', 'L'] as const) {
                   const hand = side === 'R' ? rg.boneMap.hand_R : rg.boneMap.hand_L;
                   _glintPos.copy(rg.handAnchors[side].gripCenterLocal).applyMatrix4(hand.matrixWorld);
-                  vfx.triggerGlint(_glintPos, 0.75, false);
-                  vfx.triggerSwordSparks(_glintPos, 6, false);
+                  vfx.triggerGlint(_glintPos, isShadowProc ? 1.05 : 0.75, isShadowProc);
+                  vfx.triggerSwordSparks(_glintPos, isShadowProc ? 10 : 6, isShadowProc);
                 }
+                if (isShadowProc) vfx.spawnAfterimage(nv.idx, nv.model, 0.35);
               }
             }
             if (!getSecondaryFxEnabled()) {
@@ -877,6 +881,22 @@ export function createMatchPresenter(
             if (ev.procId === 'daoBaoKich' || ev.procId === 'daoPhaGiap' || ev.procId === 'daoChanVu') {
               const pv = findVisual(ev.actor);
               if (pv && pv.idx < daoProc.length) daoProc[pv.idx] = true;
+            }
+            if (ev.procId === 'amAnhSatKich') {
+              const pv = findVisual(ev.actor);
+              if (pv && pv.idx < ninjaShadowProc.length) ninjaShadowProc[pv.idx] = true;
+            }
+            if (ev.procId === 'hutMau') {
+              const hv = findVisual(ev.actor);
+              const hf = world.fighters.find((f) => f.id === ev.actor);
+              const hx = hv ? hv.renderX : hf?.x ?? 0;
+              const hz = hv ? hv.renderZ : hf?.z ?? 0;
+              vfx.triggerHealAura(hx, hz);
+              audio.playSfx('potion');
+              if (ev.dmg && ev.dmg > 0) {
+                applyHitReaction(ev.actor, ev.targetId, world, HIT_FLASH_SECONDS, 0x4ade80, HIT_FLASH_INTENSITY, true);
+                audio.playSfx('hit_crit');
+              }
             }
             // Spears for Nhất Điểm Ngũ Thành / Ngũ Tinh Thương: launch now, land at the final hit (tick 66 - commit 30).
             if (ev.procId === 'nguTinh' || ev.procId === 'nhatDiem') {

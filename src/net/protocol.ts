@@ -164,7 +164,10 @@ export type WirePendingHit = readonly [
   multiplier?: number,
   bonus?: number,
   procs?: readonly string[],
-  grantGroupId?: number,
+  grantGroupId?: number | null,
+  dodgeChance?: number | null,
+  hutMauGroupId?: number | null,
+  hutMauSideExcluded?: readonly number[] | null,
 ];
 
 export interface WireFighterSparse {
@@ -477,7 +480,31 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
         h.triggerTick,
         h.baseDamage,
       ] as const;
-      if (h.grantGroupId !== undefined) return [...base, h.multiplier, h.bonus, h.procs, h.grantGroupId] as const;
+      if (
+        h.grantGroupId !== undefined ||
+        h.dodgeChance !== undefined ||
+        h.hutMauGroupId !== undefined ||
+        (h.hutMauSideExcluded !== undefined && h.hutMauSideExcluded.length > 0)
+      ) {
+        const tail: unknown[] = [...base, h.multiplier, h.bonus, h.procs, h.grantGroupId ?? null];
+        if (
+          h.dodgeChance !== undefined ||
+          h.hutMauGroupId !== undefined ||
+          (h.hutMauSideExcluded !== undefined && h.hutMauSideExcluded.length > 0)
+        ) {
+          tail.push(h.dodgeChance ?? null);
+        }
+        if (
+          h.hutMauGroupId !== undefined ||
+          (h.hutMauSideExcluded !== undefined && h.hutMauSideExcluded.length > 0)
+        ) {
+          tail.push(h.hutMauGroupId ?? null);
+        }
+        if (h.hutMauSideExcluded !== undefined && h.hutMauSideExcluded.length > 0) {
+          tail.push([...h.hutMauSideExcluded]);
+        }
+        return tail as unknown as WirePendingHit;
+      }
       if (h.procs.length > 0) return [...base, h.multiplier, h.bonus, h.procs] as const;
       if (h.bonus !== 0) return [...base, h.multiplier, h.bonus] as const;
       if (h.multiplier !== 1) return [...base, h.multiplier] as const;
@@ -583,7 +610,12 @@ export function decompressSnapshot(
     multiplier: arr[7] ?? 1,
     bonus: arr[8] ?? 0,
     procs: arr[9] ? [...arr[9]] : [],
-    ...(arr[10] !== undefined ? { grantGroupId: arr[10] } : {}),
+    ...(arr[10] !== undefined && arr[10] !== null ? { grantGroupId: arr[10] } : {}),
+    ...(arr[11] !== undefined && arr[11] !== null ? { dodgeChance: arr[11] } : {}),
+    ...(arr[12] !== undefined && arr[12] !== null ? { hutMauGroupId: arr[12] } : {}),
+    ...(arr[13] !== undefined && arr[13] !== null && arr[13].length > 0
+      ? { hutMauSideExcluded: [...arr[13]] }
+      : {}),
   }));
 
   return {
