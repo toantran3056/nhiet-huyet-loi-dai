@@ -14,7 +14,7 @@ const TRAIL_POINTS = 16;
 const STUCK_SECONDS = 0.55;
 const FADE_SECONDS = 0.3;
 export const SPEAR_MODEL_SCALE = 0.85; // 1/2 of original 1.7
-export const SPEAR_APEX_HEIGHT_MULT = 3; // 3x original apex height
+export const SPEAR_APEX_HEIGHT_MULT = 1.5; // 13b: half of 13a's 3x apex
 const SPEAR_SCALE = SPEAR_MODEL_SCALE;
 const GRAVITY = 9;
 

@@ -354,14 +354,14 @@ describe('13a balance & feedback', () => {
   describe('3. Thương bay Ngũ Tinh & Nhất Điểm Ngũ Thành', () => {
     it('mô hình thương nhỏ lại 1/2, độ cao đỉnh gấp 3, giữ nguyên tổng thời lượng hiệu ứng', () => {
       expect(SPEAR_MODEL_SCALE).toBeCloseTo(0.85, 6);
-      expect(SPEAR_APEX_HEIGHT_MULT).toBe(3);
+      expect(SPEAR_APEX_HEIGHT_MULT).toBe(1.5);
 
       const spearVfx = createSpearVfx();
       const landSec = SPEAR_FLIGHT_TICKS / SIM_TICK_RATE;
       spearVfx.launch(0, 0, 0, 0, 4, 0x7dd3fc, 0xffffff, landSec, [{ x: 3, z: 0 }], false);
       expect(spearVfx.activeCount()).toBe(4);
 
-      // Sample peak Y during flight -> must reach >= 9.5m (3x old ~3.8m)
+      // Sample peak Y during flight -> ~1.5x old ~3.8m apex
       let maxY = 0;
       const spearGroup = spearVfx.group.children.filter((c) => c instanceof THREE.Group) as THREE.Group[];
       for (let i = 0; i < 40; i += 1) {
@@ -370,7 +370,7 @@ describe('13a balance & feedback', () => {
           if (g.visible) maxY = Math.max(maxY, g.position.y);
         }
       }
-      expect(maxY).toBeGreaterThan(9.5);
+      expect(maxY).toBeGreaterThan(4.8);
       // Verify spear model child scale is 0.85
       expect(spearGroup[0]!.children[0]!.scale.x).toBeCloseTo(0.85, 6);
 

@@ -46,7 +46,6 @@ export const KEP_LOST_POPUP_DURATION = 0.8;
 export const ROUND_BANNER_DURATION = 2.0;
 
 // 3-column staggered cascade (>=142px across columns, >=75px vertical on same column after 3 pushes)
-const STACK_LANES_X: readonly number[] = [-32, 124, -184, -18, 138, -170];
 
 export type CombatPopupKind =
   | 'damage'
@@ -302,7 +301,7 @@ function stackPopupOnTarget(
 
   const seq = state.targetStackSeq[targetId] ?? 0;
   // Proc texts of one cast stack straight up above the caster (no sideways spread), one text height apart.
-  newSlot.offsetPxX = newSlot.kind === 'proc' ? 0 : STACK_LANES_X[seq % STACK_LANES_X.length]!;
+  newSlot.offsetPxX = 0; // 13b: every popup stays centered straight above the fighter
   state.targetStackSeq[targetId] = seq + 1;
   newSlot.stackPushPxY = 0;
 
@@ -774,7 +773,7 @@ export function feedCombatOverlayEvents(
           slot.worldY = ev.reason === 'switch' ? DAMAGE_START_WORLD_Y - 0.06 : DAMAGE_START_WORLD_Y;
           slot.worldZ = pos.z;
           slot.riseMeters = 0.38;
-          slot.offsetPxX = ev.reason === 'switch' ? -46 : 0;
+          slot.offsetPxX = 0;
           slot.stackPushPxY = 0;
           slot.fontSizePx = 17;
           slot.color = '#94a3b8';
@@ -870,12 +869,8 @@ function evalSlotVisual(slot: CombatPopupSlotState): { riseY: number; scale: num
     scale = peakScale - (peakScale - 1.0) * ((tNorm - 0.14) / 0.14);
   }
 
-  const fadeStart =
-    slot.kind === 'release'
-      ? 0.72
-      : slot.kind === 'kep' || slot.kind === 'whiff' || slot.kind === 'kepLost'
-        ? 0.58
-        : 0.68;
+  // 13b: rise and fade together from early on.
+  const fadeStart = 0.25;
   const opacity =
     tNorm < fadeStart ? 1 : Math.max(0, Math.min(1, 1 - (tNorm - fadeStart) / (1 - fadeStart)));
 

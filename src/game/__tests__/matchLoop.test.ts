@@ -332,8 +332,8 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
     // Every older slot was pushed strictly higher than newer ones (distinct stackPushPxY values)
     const stackYs = new Set(releaseSlots.map((s) => s.stackPushPxY));
     expect(stackYs.size).toBe(6);
-    const stackXs = new Set(releaseSlots.map((s) => s.offsetPxX));
-    expect(stackXs.size).toBeGreaterThanOrEqual(4);
+    // 13b: popups stay in one centered column above the fighter
+    expect(releaseSlots.every((s) => s.offsetPxX === 0)).toBe(true);
 
     // 5. kepLost, heal, and KO banner
     feedCombatOverlayEvents(
