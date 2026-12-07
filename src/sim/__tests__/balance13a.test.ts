@@ -110,14 +110,14 @@ describe('13a balance & feedback', () => {
     setSecondaryFxEnabled(true);
   });
 
-  describe('1. Bạo Độc (Ninja) 3.5m tại tick bắt đầu chiêu', () => {
-    it('dính địch ở 3.4m, không dính địch ở 3.6m, bỏ qua đồng đội và địch đã chết', () => {
+  describe('1. Bạo Độc (Ninja) 2.8m tại tick bắt đầu chiêu', () => {
+    it('dính địch ở 2.7m, không dính địch ở 2.9m, bỏ qua đồng đội và địch đã chết', () => {
       const w = mk(1, [
         { id: 0, teamId: 0, x: 0, z: 0, characterId: 'ninja' },
         { id: 1, teamId: 1, x: 1.2, z: 0, characterId: 'thietThuong' }, // selected target 1.2m
-        { id: 2, teamId: 1, x: 0, z: 3.4, characterId: 'cungThu' }, // 3.4m <= 3.5m
-        { id: 3, teamId: 1, x: 3.6, z: 0, characterId: 'thietThuong' }, // 3.6m > 3.5m
-        { id: 4, teamId: 0, x: -2.0, z: 0, characterId: 'kiemKhach' }, // ally inside 3.5m
+        { id: 2, teamId: 1, x: 0, z: 2.7, characterId: 'cungThu' }, // 2.7m <= 2.8m
+        { id: 3, teamId: 1, x: 2.9, z: 0, characterId: 'thietThuong' }, // 2.9m > 2.8m
+        { id: 4, teamId: 0, x: -2.0, z: 0, characterId: 'kiemKhach' }, // ally inside 2.8m
         { id: 5, teamId: 1, x: 0, z: -2.0, characterId: 'cungThu', hp: 0 }, // dead enemy
       ]);
 
@@ -143,9 +143,9 @@ describe('13a balance & feedback', () => {
     it('địch trong vùng lúc bắt đầu rồi chạy ra vẫn dính; địch vào vùng sau tick bắt đầu thì không dính', () => {
       const w = mk(2, [
         { id: 0, teamId: 0, x: 0, z: 0, characterId: 'ninja' },
-        { id: 1, teamId: 1, x: 1.2, z: 0, characterId: 'thietThuong' }, // in 3.5m at tick 0 -> runs out
-        { id: 2, teamId: 1, x: 0, z: 3.3, characterId: 'cungThu' }, // in 3.5m at tick 0 -> runs out past 6m
-        { id: 3, teamId: 1, x: 0, z: 3.7, characterId: 'thietThuong' }, // outside 3.5m at tick 0 -> runs into 1.0m
+        { id: 1, teamId: 1, x: 1.2, z: 0, characterId: 'thietThuong' }, // in 2.8m at tick 0 -> runs out
+        { id: 2, teamId: 1, x: 0, z: 2.6, characterId: 'cungThu' }, // in 2.8m at tick 0 -> runs out past 6m
+        { id: 3, teamId: 1, x: 0, z: 3.0, characterId: 'thietThuong' }, // outside 2.8m at tick 0 -> runs into 1.0m
       ]);
 
       const ev = run(w, 45, (t) => {
@@ -174,14 +174,14 @@ describe('13a balance & feedback', () => {
       expect(poisonEvents.every((e) => e.tick === 0)).toBe(true);
     });
 
-    it('giữ Phản đòn riêng từng Đao khách trong 3.5m và không cộng dồn trừ maxHp', () => {
+    it('giữ Phản đòn riêng từng Đao khách trong 2.8m và không cộng dồn trừ maxHp', () => {
       let sawSplit = false;
       for (let seed = 1; seed <= 80; seed += 1) {
         const w = mk(seed * 37, [
           { id: 0, teamId: 0, x: 0, z: 0, characterId: 'ninja' },
           { id: 1, teamId: 1, x: 1.2, z: 0, characterId: 'thietThuong' },
-          { id: 2, teamId: 1, x: 0, z: 3.3, characterId: 'daoKhach' },
-          { id: 3, teamId: 1, x: 0, z: -3.3, characterId: 'daoKhach' },
+          { id: 2, teamId: 1, x: 0, z: 2.6, characterId: 'daoKhach' },
+          { id: 3, teamId: 1, x: 0, z: -2.6, characterId: 'daoKhach' },
         ]);
         run(w, 2, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'baoDoc' }] : []));
         if ((w.fighters[2]!.poisonTicks > 0) !== (w.fighters[3]!.poisonTicks > 0)) {
@@ -205,17 +205,17 @@ describe('13a balance & feedback', () => {
       expect(wr.fighters[1]!.maxHp).toBe(750);
     });
 
-    it('cập nhật mô tả vi.ts (3.5m, bắt đầu chiêu) và VFX bụi xanh 3.5m dùng pool + khớp thời lượng + tôn trọng secondaryFx', () => {
-      expect(t('skilldesc.baoDoc')).toContain('3.5m');
+    it('cập nhật mô tả vi.ts (2.8m, bắt đầu chiêu) và VFX bụi xanh 2.8m dùng pool + khớp thời lượng + tôn trọng secondaryFx', () => {
+      expect(t('skilldesc.baoDoc')).toContain('2.8m');
       expect(t('skilldesc.baoDoc')).toContain('bắt đầu chiêu');
-      expect(t('charinfo.ninja.f2')).toContain('3.5m');
+      expect(t('charinfo.ninja.f2')).toContain('2.8m');
       expect(t('charinfo.ninja.f2')).toContain('bắt đầu chiêu');
 
       setSecondaryFxEnabled(true);
       const vfx = createVfxSystem();
       const durSec = BAO_DOC_SKILL.duration / SIM_TICK_RATE;
       for (let i = 0; i < 100; i += 1) {
-        vfx.triggerBaoDocMist(0, 0, 3.5, durSec);
+        vfx.triggerBaoDocMist(0, 0, 2.8, durSec);
       }
       const statsBurst = vfx.getStats();
       expect(statsBurst.poisonMists).toBeLessThanOrEqual(VFX_POISON_MIST_POOL_SIZE);
@@ -230,7 +230,7 @@ describe('13a balance & feedback', () => {
 
       // Low-quality flag (secondaryFx = false): only 1 lightweight ground mist sprite, 0 extra particles
       setSecondaryFxEnabled(false);
-      vfx.triggerBaoDocMist(1, 2, 3.5, durSec);
+      vfx.triggerBaoDocMist(1, 2, 2.8, durSec);
       const lowStats = vfx.getStats();
       expect(lowStats.poisonMists).toBe(1);
       expect(lowStats.particles).toBe(0);
@@ -501,11 +501,11 @@ describe('13a balance & feedback', () => {
       expect(launches[1]!.converge).toBe(true);
       expect(launches[1]!.targets).toEqual([{ x: 2, z: 0 }]);
 
-      // Bạo Độc VFX triggers on castStart (NOT commit) with 3.5m radius & skill animation duration
+      // Bạo Độc VFX triggers on castStart (NOT commit) with 2.8m radius & skill animation duration
       presenter.onTickEvents([{ type: 'castStart', tick: 0, actor: 0, targetId: 1, skillId: 'baoDoc' }], w);
       presenter.onTickEvents([{ type: 'commit', tick: 30, actor: 0, targetId: 1, skillId: 'baoDoc' }], w);
       expect(baoDocCalls).toHaveLength(1);
-      expect(baoDocCalls[0]!.radius).toBe(3.5);
+      expect(baoDocCalls[0]!.radius).toBe(2.8);
       expect(baoDocCalls[0]!.dur).toBeCloseTo(BAO_DOC_SKILL.duration / SIM_TICK_RATE, 9);
 
       presenter.dispose();

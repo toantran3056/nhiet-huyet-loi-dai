@@ -563,8 +563,8 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
 
   describe('4 & 5. Vietnamese descriptions & PendingHit snapshot/hash/wire', () => {
     it('updates skilldesc/charinfo for Ngũ Tinh and Bạo Độc', () => {
-      expect(t('skilldesc.baoDoc')).toContain('3.5m');
-      expect(t('charinfo.ninja.f2')).toContain('3.5m');
+      expect(t('skilldesc.baoDoc')).toContain('2.8m');
+      expect(t('charinfo.ninja.f2')).toContain('2.8m');
       expect(t('skilldesc.phongLoi')).toContain('Ngũ Tinh');
       expect(t('select.procGuideBody')).toContain('né');
     });

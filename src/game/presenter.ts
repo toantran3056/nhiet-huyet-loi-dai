@@ -709,7 +709,7 @@ export function createMatchPresenter(
               v.controller.play(skillToAnim(caster, ev.skillId, caster?.cast?.variant ?? 0), 0);
               if (ev.skillId === 'baoDoc') {
                 const skill = caster ? getSkillFor(caster, ev.skillId) : getSkill(ev.skillId);
-                const radius = skill?.effect?.type === 'poison' ? skill.effect.radius : 3.5;
+                const radius = skill?.effect?.type === 'poison' ? skill.effect.radius : 2.8;
                 // `vfx.update` receives game-speed-scaled dt (match.ts: gameDt = renderDt * gameSpeed),
                 // so durationTicks / SIM_TICK_RATE matches the exact wall-clock duration of the animation.
                 const durationSec = (skill?.duration ?? ANIM_TICK_LENGTHS.baoDoc) / SIM_TICK_RATE;
