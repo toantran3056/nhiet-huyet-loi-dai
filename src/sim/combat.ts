@@ -4,15 +4,24 @@ import {
   RAGE_DAMAGE_TAKEN_MULT,
   RAGE_DURATION_TICKS,
   RAGE_HIT_THRESHOLD,
+  TLC_RESPAWN_DEAD_TICKS,
+  TLC_RESPAWN_HIDDEN_TICKS,
+  TLC_SUPER_HARD_DMG_MULT,
+  TLC_TIER_POINTS,
 } from './config';
 import {
   clampToArena,
+  clampToArenaBounds,
   distanceBetween,
   facingToward,
   findFighter,
   findNearestEnemy,
-  resolvePositionWithObstacles,
+  getArenaBounds,
+  getTlcRespawnPoint,
+  isFighterActive,
+  resolveSegmentInArena,
   stepTowards,
+  stepTowardsInBounds,
 } from './entity';
 import {
   BAO_KICH_BONUS,
@@ -46,6 +55,40 @@ import type { FighterState, PendingHit, SimEvent, SkillDef, World } from './type
 
 const RANGE_EPSILON = 1e-9;
 
+/** True when arena gates are open (always true in loiDai; false during tlcWait). */
+export function isGateOpen(world: World): boolean {
+  if (world.phase === 'tlcWait') return false;
+  if (world.config.arenaBounds) return world.config.arenaBounds.gateOpen;
+  return true;
+}
+
+function stepFighterToward(
+  world: World,
+  fighter: FighterState,
+  targetX: number,
+  targetZ: number,
+  stepDist: number,
+): boolean {
+  if (world.config.mode === 'loiDai' && !world.config.arenaBounds) {
+    return stepTowards(
+      fighter,
+      targetX,
+      targetZ,
+      stepDist,
+      world.config.arenaHalfSize,
+      world.config.obstacles,
+    );
+  }
+  return stepTowardsInBounds(
+    fighter,
+    targetX,
+    targetZ,
+    stepDist,
+    getArenaBounds(world.config, isGateOpen(world)),
+    world.config.obstacles,
+  );
+}
+
 /** 13h: auto-drink is limited only by the shared potion cooldown (8 per second). Kept for compatibility. */
 export const AUTO_POTION_MIN_TICKS = 0;
 
@@ -55,6 +98,49 @@ export const AUTO_POTION_MIN_TICKS = 0;
  */
 function potionCooldown(world: World): number {
   return world.config.potionCooldownTicks + (world.tick & 1);
+}
+
+/** Advance Thế Lực Chiến death -> 240 dead -> 240 hidden at rally X -> full respawn cycle. */
+export function tickTlcRespawn(world: World, fighter: FighterState, events: SimEvent[]): void {
+  if (world.config.mode !== 'theLucChien' || fighter.respawnTicks <= 0) {
+    return;
+  }
+  fighter.respawnTicks -= 1;
+  if (fighter.respawnTicks === TLC_RESPAWN_HIDDEN_TICKS && fighter.state === 'dead') {
+    fighter.state = 'respawnHidden';
+    const pt = getTlcRespawnPoint(fighter.teamId);
+    fighter.x = pt.x;
+    fighter.z = pt.z;
+    fighter.facing = pt.facing;
+    events.push({ type: 'respawnHidden', tick: world.tick, actor: fighter.id });
+  } else if (fighter.respawnTicks === 0 && fighter.state === 'respawnHidden') {
+    if (fighter.poisonTicks > 0) {
+      fighter.maxHp += POISON_CUT;
+      fighter.poisonTicks = 0;
+    }
+    fighter.rootTicks = 0;
+    fighter.storedBonus = 0;
+    fighter.storedBonusTicks = 0;
+    fighter.dodgeBuff = 0;
+    fighter.combo = 0;
+    fighter.comboTicks = 0;
+    fighter.hitReactTicks = 0;
+    fighter.rageHits = 0;
+    fighter.rageTicks = 0;
+    fighter.hp = fighter.maxHp;
+    fighter.mp = fighter.maxMp;
+    fighter.hpPotions = world.config.hpPotionsPerRound;
+    fighter.mpPotions = world.config.mpPotionsPerRound;
+    fighter.hpPotionCd = 0;
+    fighter.mpPotionCd = 0;
+    fighter.autoPotionCd = 0;
+    fighter.state = 'idle';
+    const pt = getTlcRespawnPoint(fighter.teamId);
+    fighter.x = pt.x;
+    fighter.z = pt.z;
+    fighter.facing = pt.facing;
+    events.push({ type: 'respawn', tick: world.tick, actor: fighter.id });
+  }
 }
 
 /** Decrement active cooldowns and visual hit-reaction timers by 1 tick. */
@@ -145,13 +231,13 @@ function resolveBaoDoc(
   effect: { readonly maxHpCut: number; readonly durationTicks: number; readonly radius: number },
   events: SimEvent[],
 ): void {
+  if (world.phase === 'tlcWait') return;
   const victims = world.fighters
     .filter(
       (f) =>
         f.id !== caster.id &&
         f.teamId !== caster.teamId &&
-        f.state !== 'dead' &&
-        f.hp > 0 &&
+        isFighterActive(f) &&
         distanceBetween(caster, f) <= effect.radius + RANGE_EPSILON,
     )
     .sort((a, b) => a.id - b.id);
@@ -235,7 +321,7 @@ export function resolveTarget(world: World, fighter: FighterState): FighterState
       target &&
       target.id !== fighter.id &&
       target.teamId !== fighter.teamId &&
-      target.state !== 'dead'
+      isFighterActive(target)
     ) {
       return target;
     }
@@ -299,7 +385,7 @@ export function triggerCommit(
   }
 
   const target = findFighter(world, targetId);
-  if (!target || target.state === 'dead') {
+  if (!target || !isFighterActive(target)) {
     return;
   }
 
@@ -324,13 +410,13 @@ export function triggerCommit(
     });
     if (d > skill.effect.stopDistance) {
       const k = (d - skill.effect.stopDistance) / d;
-      const pos = resolvePositionWithObstacles(
-        fighter.x + dx * k,
-        fighter.z + dz * k,
-        world.config.arenaHalfSize,
-        world.config.obstacles,
+      const pos = resolveSegmentInArena(
         fighter.x,
         fighter.z,
+        fighter.x + dx * k,
+        fighter.z + dz * k,
+        world.config,
+        isGateOpen(world),
       );
       fighter.x = pos.x;
       fighter.z = pos.z;
@@ -599,7 +685,7 @@ export function advanceCast(
   fighter: FighterState,
   events: SimEvent[],
 ): void {
-  if (!fighter.cast || fighter.state === 'dead') {
+  if (!fighter.cast || !isFighterActive(fighter)) {
     return;
   }
   const skill = getSkillFor(fighter, fighter.cast.skillId);
@@ -648,7 +734,7 @@ export function setAutoPotionEnabled(on: boolean): void {
 
 export function autoDrinkPotion(world: World, fighter: FighterState, events: SimEvent[]): void {
   if (!autoPotionEnabled) return;
-  if (fighter.state === 'dead' || fighter.hp >= fighter.maxHp) return;
+  if (!isFighterActive(fighter) || fighter.hp >= fighter.maxHp) return;
   if (fighter.hpPotions <= 0 || fighter.hpPotionCd > 0 || fighter.autoPotionCd > 0) return;
   drinkHpPotion(world, fighter, events, true);
   fighter.autoPotionCd = AUTO_POTION_MIN_TICKS; // 0: only the shared cooldown gates auto-drink
@@ -661,7 +747,7 @@ export function handlePotionCommand(
   kind: 'hp' | 'mp',
   events: SimEvent[],
 ): void {
-  if (fighter.state === 'dead') {
+  if (!isFighterActive(fighter) || world.phase === 'tlcWait') {
     return;
   }
 
@@ -702,7 +788,7 @@ export function handleMoveCommand(
   z: number,
   events: SimEvent[],
 ): void {
-  if (fighter.state === 'dead') {
+  if (!isFighterActive(fighter)) {
     return;
   }
 
@@ -710,7 +796,10 @@ export function handleMoveCommand(
   fighter.autoAttack = false;
   fighter.chaseSkillId = null;
 
-  const dest = clampToArena(x, z, world.config.arenaHalfSize);
+  const dest =
+    world.config.mode === 'loiDai' && !world.config.arenaBounds
+      ? clampToArena(x, z, world.config.arenaHalfSize)
+      : clampToArenaBounds(x, z, getArenaBounds(world.config, isGateOpen(world)));
 
   if (fighter.cast !== null) {
     const skill = getSkillFor(fighter, fighter.cast.skillId);
@@ -755,7 +844,7 @@ export function handleMoveCommand(
     } else {
       const castTargetId = fighter.cast.targetId;
       const target = findFighter(world, castTargetId);
-      if (target && target.state !== 'dead' && rollDodge(world, target)) {
+      if (target && isFighterActive(target) && rollDodge(world, target)) {
         // Dodged kẹp attempt: does not count, bank neither grows nor is lost.
         applyDodgeReward(target, skillBaseTotal(skill, 0));
         events.push({
@@ -765,7 +854,7 @@ export function handleMoveCommand(
           attackerId: fighter.id,
           skillId: skill.id,
         });
-      } else if (target && target.state !== 'dead') {
+      } else if (target && isFighterActive(target)) {
         if (fighter.kepBank !== null && fighter.kepBank.targetId !== castTargetId) {
           const prevTargetId = fighter.kepBank.targetId;
           fighter.kepBank = null;
@@ -819,11 +908,11 @@ export function handleTargetCommand(
   targetId: number,
   autoAttack: boolean = true,
 ): void {
-  if (fighter.state === 'dead' || targetId === fighter.id) {
+  if (!isFighterActive(fighter) || world.phase === 'tlcWait' || targetId === fighter.id) {
     return;
   }
   const target = findFighter(world, targetId);
-  if (!target || target.state === 'dead' || target.teamId === fighter.teamId) {
+  if (!target || !isFighterActive(target) || target.teamId === fighter.teamId) {
     return;
   }
 
@@ -845,7 +934,7 @@ export function handleSkillCommand(
   skillId: string,
   events: SimEvent[],
 ): void {
-  if (fighter.state === 'dead') {
+  if (!isFighterActive(fighter) || world.phase === 'tlcWait') {
     return;
   }
   const skill = getSkillFor(fighter, skillId);
@@ -949,7 +1038,7 @@ export function updateFighterAction(
   fighter: FighterState,
   events: SimEvent[],
 ): void {
-  if (fighter.state === 'dead' || fighter.cast !== null) {
+  if (!isFighterActive(fighter) || fighter.cast !== null) {
     return;
   }
 
@@ -990,14 +1079,7 @@ export function updateFighterAction(
         const target = resolveTarget(world, fighter);
         if (target && !isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
           fighter.state = 'chase';
-          stepTowards(
-            fighter,
-            target.x,
-            target.z,
-            stepDist,
-            world.config.arenaHalfSize,
-            world.config.obstacles,
-          );
+          stepFighterToward(world, fighter, target.x, target.z, stepDist);
         } else {
           fighter.state = 'idle';
         }
@@ -1013,13 +1095,12 @@ export function updateFighterAction(
   }
 
   if (fighter.state === 'move' && fighter.moveTarget !== null) {
-    const arrived = stepTowards(
+    const arrived = stepFighterToward(
+      world,
       fighter,
       fighter.moveTarget.x,
       fighter.moveTarget.z,
       stepDist,
-      world.config.arenaHalfSize,
-      world.config.obstacles,
     );
     if (arrived) {
       fighter.moveTarget = null;
@@ -1040,14 +1121,7 @@ export function updateFighterAction(
       attemptCastOrStop(world, fighter, target, skill, events);
       return;
     }
-    stepTowards(
-      fighter,
-      target.x,
-      target.z,
-      stepDist,
-      world.config.arenaHalfSize,
-      world.config.obstacles,
-    );
+    stepFighterToward(world, fighter, target.x, target.z, stepDist);
     if (isInRange(fighter, target, effectiveRange(fighter, skill))) {
       attemptCastOrStop(world, fighter, target, skill, events);
     }
@@ -1066,14 +1140,7 @@ export function updateFighterAction(
     }
     fighter.state = 'chase';
     fighter.chaseSkillId = normalSkill.id;
-    stepTowards(
-      fighter,
-      target.x,
-      target.z,
-      stepDist,
-      world.config.arenaHalfSize,
-      world.config.obstacles,
-    );
+    stepFighterToward(world, fighter, target.x, target.z, stepDist);
     if (isInRange(fighter, target, effectiveRange(fighter, normalSkill))) {
       attemptCastOrStop(world, fighter, target, normalSkill, events);
     }
@@ -1100,6 +1167,14 @@ function applyDamageAndCheckDeath(
   if (victim.hp <= 0) {
     victim.stats.deaths += 1;
     if (attacker) attacker.stats.kills += 1;
+    if (world.config.mode === 'theLucChien') {
+      const pts = TLC_TIER_POINTS[victim.tier];
+      if (attacker && attacker.teamId !== victim.teamId) {
+        world.scores[attacker.teamId] += pts;
+        attacker.stats.contribution += pts;
+      }
+      victim.respawnTicks = TLC_RESPAWN_DEAD_TICKS + TLC_RESPAWN_HIDDEN_TICKS;
+    }
     victim.state = 'dead';
     victim.cast = null;
     victim.queuedSkillId = null;
@@ -1147,7 +1222,7 @@ function tryTriggerHutMau(
   opponentFallbackId: number,
   events: SimEvent[],
 ): void {
-  if (!kiem || kiem.state === 'dead' || kiem.hp <= 0) return;
+  if (world.phase === 'tlcWait' || !kiem || !isFighterActive(kiem)) return;
   const ls = getCharacter(kiem.characterId).lifesteal;
   if (!ls) return;
   const chance = rageAdjustedChance(ls.chance, kiem);
@@ -1158,7 +1233,7 @@ function tryTriggerHutMau(
   const healed = Math.max(0, kiem.maxHp - kiem.hp);
   kiem.hp = kiem.maxHp;
   const rawDmg = Math.round(healed * ls.damageMult);
-  const oppAlive = opponent !== undefined && opponent.state !== 'dead' && opponent.hp > 0;
+  const oppAlive = opponent !== undefined && isFighterActive(opponent);
   const dealtDmg = oppAlive ? rawDmg : 0;
 
   events.push({
@@ -1206,8 +1281,9 @@ function dealHit(
   proc?: string,
   isReflected = false,
 ): boolean {
+  if (world.phase === 'tlcWait') return false;
   const target = findFighter(world, hit.targetId);
-  if (!target || target.state === 'dead' || target.hp <= 0) {
+  if (!target || !isFighterActive(target)) {
     return false;
   }
 
@@ -1270,6 +1346,9 @@ function dealHit(
   const attacker = findFighter(world, hit.attackerId);
   let baseDamage = hit.baseDamage;
   if (!isReflected) {
+    if (attacker && attacker.tier === 'superHard') {
+      baseDamage *= TLC_SUPER_HARD_DMG_MULT;
+    }
     if (attacker && attacker.rageTicks > 0) {
       baseDamage *= RAGE_DAMAGE_DEALT_MULT;
     }
@@ -1373,13 +1452,13 @@ function markNguTinhCastOutcome(
 /** Ngũ Tinh Thương: on every hit of the cast, up to 4 other nearby enemies each take exactly the main hit's damage (same base, multiplier and bonus). */
 function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void {
   const attacker = findFighter(world, hit.attackerId);
-  if (!attacker || attacker.state === 'dead') return;
+  if (!attacker || !isFighterActive(attacker)) return;
   const castSkill = getSkillFor(attacker, hit.skillId);
   const castBaseDamage = castSkill ? skillBaseTotal(castSkill, 0) : hit.baseDamage;
   const candidates: { f: FighterState; d: number }[] = [];
   for (const f of world.fighters) {
     if (f.id === attacker.id || f.id === hit.targetId) continue;
-    if (f.teamId === attacker.teamId || f.state === 'dead' || f.hp <= 0) continue;
+    if (f.teamId === attacker.teamId || !isFighterActive(f)) continue;
     const d = distanceBetween(attacker, f);
     if (d <= NGU_TINH_RADIUS + RANGE_EPSILON) candidates.push({ f, d });
   }
@@ -1482,6 +1561,6 @@ export function resolvePendingHits(world: World, events: SimEvent[]): void {
   world.pendingHits = futureHits.filter((hit) => {
     if (hit.nguTinhOnly) return true;
     const target = findFighter(world, hit.targetId);
-    return target !== undefined && target.state !== 'dead' && target.hp > 0;
+    return target !== undefined && isFighterActive(target);
   });
 }

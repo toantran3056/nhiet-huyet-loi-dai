@@ -1,3 +1,4 @@
+import { getCharacter, listAllCharacters } from './characters';
 import {
   advanceCast,
   autoDrinkPotion,
@@ -8,23 +9,38 @@ import {
   resolvePendingHits,
   tickFighterTimers,
   tickKepBanks,
+  tickTlcRespawn,
   updateFighterAction,
 } from './combat';
-import { MAX_FIGHTERS, resolveConfig } from './config';
-import { clampToWarmupZone, createFighter, findFighter, normalizeZero, resetFighterForRound } from './entity';
-import { initRngState } from './rng';
+import { MAX_FIGHTERS, TLC_MAX_FIGHTERS, TLC_TEAM_SIZE, resolveConfig } from './config';
+import {
+  clampToArenaBounds,
+  clampToWarmupZone,
+  computeTlcSpawn,
+  createFighter,
+  findFighter,
+  getArenaBounds,
+  isFighterActive,
+  normalizeZero,
+  resetFighterForRound,
+} from './entity';
+import { initRngState, nextRandom } from './rng';
 import type {
   ActiveCast,
+  ArenaBounds,
   ArenaObstacle,
   Command,
   FighterInit,
   FighterState,
+  FighterTier,
   KepBank,
   MatchPhase,
   PendingHit,
   SimConfig,
   SimEvent,
   TeamId,
+  TlcRosterPlayerInput,
+  TlcRosterSlot,
   World,
 } from './types';
 
@@ -34,21 +50,35 @@ export interface CreateWorldOptions {
   readonly fighters: readonly [FighterInit, FighterInit, ...FighterInit[]];
 }
 
+export interface CreateTheLucChienWorldOptions {
+  readonly seed: number;
+  readonly players?: readonly TlcRosterPlayerInput[];
+  readonly roster?: readonly TlcRosterSlot[];
+  readonly config?: Partial<SimConfig>;
+}
+
 function initialPhase(config: SimConfig): MatchPhase {
+  if (config.mode === 'theLucChien') {
+    return config.tlcWaitTicks > 0 ? 'tlcWait' : 'fighting';
+  }
   if (config.warmupTicks > 0) return 'warmup';
   return config.countdownTicks > 0 ? 'countdown' : 'fighting';
 }
 
 function initialPhaseTicks(config: SimConfig): number {
+  if (config.mode === 'theLucChien') {
+    return config.tlcWaitTicks > 0 ? config.tlcWaitTicks : config.tlcMatchTicks;
+  }
   return config.warmupTicks > 0 ? config.warmupTicks : config.countdownTicks;
 }
 
 /** Create a deterministic simulation world ready for tick-by-tick stepping. */
 export function createWorld(opts: CreateWorldOptions): World {
-  if (opts.fighters.length > MAX_FIGHTERS) {
-    throw new Error(`Too many fighters (${opts.fighters.length}); maximum is ${MAX_FIGHTERS}`);
-  }
   const config = resolveConfig(opts.config);
+  const maxFighters = config.mode === 'theLucChien' ? TLC_MAX_FIGHTERS : MAX_FIGHTERS;
+  if (opts.fighters.length > maxFighters) {
+    throw new Error(`Too many fighters (${opts.fighters.length}); maximum is ${maxFighters}`);
+  }
   const teamIds: TeamId[] = opts.fighters.map((init, idx) => init.teamId ?? (idx === 0 ? 0 : 1));
   const f0 = createFighter(opts.fighters[0], 0, config, teamIds);
   const f1 = createFighter(opts.fighters[1], 1, config, teamIds);
@@ -72,6 +102,177 @@ export function createWorld(opts: CreateWorldOptions): World {
     fighters,
     pendingHits: [],
   };
+}
+
+/**
+ * Pure deterministic Thế Lực Chiến roster builder (18 slots per team = 36 total).
+ * Follows spec Đội hình rules 1..5: default 1/4/8/5 bots, humans replace hard->normal->easy,
+ * >=3 human lead removes superHard from larger team (replaced by hard if <=6, normal if >6, else easy),
+ * and bot characters balance to 3 per character (ties broken by fixed character list order).
+ */
+export function buildTheLucChienRoster(
+  players: readonly TlcRosterPlayerInput[],
+  seed: number,
+): TlcRosterSlot[] {
+  const teamPlayers: [TlcRosterPlayerInput[], TlcRosterPlayerInput[]] = [[], []];
+  for (const p of players) {
+    teamPlayers[p.teamId].push(p);
+  }
+  if (teamPlayers[0].length > TLC_TEAM_SIZE || teamPlayers[1].length > TLC_TEAM_SIZE) {
+    throw new Error(`Thế Lực Chiến allows at most ${TLC_TEAM_SIZE} players per team`);
+  }
+
+  const charOrder = listAllCharacters().map((c) => c.id);
+  let rng = initRngState(seed);
+  const shuffle = <T>(arr: T[]): void => {
+    for (let i = arr.length - 1; i > 0; i -= 1) {
+      const r = nextRandom(rng);
+      rng = r.nextState;
+      const j = Math.floor(r.value * (i + 1));
+      const tmp = arr[i]!;
+      arr[i] = arr[j]!;
+      arr[j] = tmp;
+    }
+  };
+
+  const usedIds = new Set<number>();
+  for (const p of players) {
+    if (p.id !== undefined) usedIds.add(p.id);
+  }
+  let nextAutoId = 0;
+  const allocId = (): number => {
+    while (usedIds.has(nextAutoId)) {
+      nextAutoId += 1;
+    }
+    const id = nextAutoId;
+    usedIds.add(id);
+    nextAutoId += 1;
+    return id;
+  };
+
+  const slots: TlcRosterSlot[] = [];
+  for (const teamId of [0, 1] as const) {
+    const humans = teamPlayers[teamId];
+    const oppHumans = teamPlayers[teamId === 0 ? 1 : 0];
+
+    let superHard = 1;
+    let hard = 4;
+    let normal = 8;
+    let easy = 5;
+    let rem = humans.length;
+    const takeHard = Math.min(hard, rem);
+    hard -= takeHard;
+    rem -= takeHard;
+    const takeNormal = Math.min(normal, rem);
+    normal -= takeNormal;
+    rem -= takeNormal;
+    const takeEasy = Math.min(easy, rem);
+    easy -= takeEasy;
+    rem -= takeEasy;
+    const takeSuper = Math.min(superHard, rem);
+    superHard -= takeSuper;
+    rem -= takeSuper;
+
+    if (humans.length - oppHumans.length >= 3 && superHard > 0) {
+      superHard = 0;
+      if (humans.length <= 6) {
+        hard += 1;
+      } else if (normal > 0) {
+        normal += 1;
+      } else {
+        easy += 1;
+      }
+    }
+
+    const charCounts = new Map<string, number>();
+    for (const cid of charOrder) charCounts.set(cid, 0);
+    const humanEntries = humans.map((p, idx) => {
+      const cid = getCharacter(p.characterId).id;
+      charCounts.set(cid, (charCounts.get(cid) ?? 0) + 1);
+      return {
+        id: p.id !== undefined ? p.id : allocId(),
+        name: p.name ?? `Người chơi ${teamId === 0 ? 'X' : 'Đ'}${idx + 1}`,
+        characterId: cid,
+      };
+    });
+
+    const botCount = TLC_TEAM_SIZE - humans.length;
+    const botChars: string[] = [];
+    for (let b = 0; b < botCount; b += 1) {
+      let bestChar = charOrder[0]!;
+      let bestCount = Infinity;
+      for (const cid of charOrder) {
+        const cnt = charCounts.get(cid) ?? 0;
+        if (cnt < bestCount) {
+          bestCount = cnt;
+          bestChar = cid;
+        }
+      }
+      botChars.push(bestChar);
+      charCounts.set(bestChar, bestCount + 1);
+    }
+    shuffle(botChars);
+
+    const botTiers: FighterTier[] = [];
+    for (let i = 0; i < superHard; i += 1) botTiers.push('superHard');
+    for (let i = 0; i < hard; i += 1) botTiers.push('hard');
+    for (let i = 0; i < normal; i += 1) botTiers.push('normal');
+    for (let i = 0; i < easy; i += 1) botTiers.push('easy');
+
+    const spawnOrder = Array.from({ length: TLC_TEAM_SIZE }, (_, i) => i);
+    shuffle(spawnOrder);
+
+    const teamLabel = teamId === 0 ? 'Xanh' : 'Đỏ';
+    for (let i = 0; i < humanEntries.length; i += 1) {
+      const h = humanEntries[i]!;
+      slots.push({
+        id: h.id,
+        teamId,
+        name: h.name,
+        characterId: h.characterId,
+        tier: 'human',
+        isHuman: true,
+        spawn: computeTlcSpawn(spawnOrder[i]!, teamId),
+      });
+    }
+    for (let i = 0; i < botCount; i += 1) {
+      const tier = botTiers[i]!;
+      slots.push({
+        id: allocId(),
+        teamId,
+        name: `${teamLabel} ${tier} ${i + 1}`,
+        characterId: botChars[i]!,
+        tier,
+        isHuman: false,
+        spawn: computeTlcSpawn(spawnOrder[humanEntries.length + i]!, teamId),
+      });
+    }
+  }
+
+  return slots;
+}
+
+/** Create a Thế Lực Chiến world from a roster or player list, spawning fighters around X. */
+export function createTheLucChienWorld(opts: CreateTheLucChienWorldOptions): World {
+  const roster = opts.roster ?? buildTheLucChienRoster(opts.players ?? [], opts.seed);
+  if (roster.length < 2) {
+    throw new Error(`Thế Lực Chiến roster must contain at least 2 slots (got ${roster.length})`);
+  }
+  const fighters = roster.map((slot) => ({
+    id: slot.id,
+    teamId: slot.teamId,
+    name: slot.name,
+    characterId: slot.characterId,
+    tier: slot.tier,
+    x: slot.spawn.x,
+    z: slot.spawn.z,
+    facing: slot.spawn.facing,
+  })) as [FighterInit, FighterInit, ...FighterInit[]];
+  return createWorld({
+    seed: opts.seed,
+    config: { ...opts.config, mode: 'theLucChien' },
+    fighters,
+  });
 }
 
 /** Warm-up tick: only 'move' commands are honoured, positions clamped to the team rectangle. */
@@ -106,6 +307,32 @@ function stepWarmup(world: World, cmds: readonly Command[], events: SimEvent[]):
   world.tick += 1;
 }
 
+/** Thế Lực Chiến wait tick: gates are closed, movement clamped to waiting zone, no attacks/damage. */
+function stepTlcWait(world: World, cmds: readonly Command[], events: SimEvent[]): void {
+  if (!world.roundStartEmitted) {
+    events.push({ type: 'roundStart', tick: world.tick, round: world.round });
+    world.roundStartEmitted = true;
+  }
+  const closedBounds = getArenaBounds(world.config, false);
+  for (const cmd of cmds) {
+    if (cmd.type !== 'move') continue;
+    const actor = findFighter(world, cmd.actor);
+    if (!actor || !isFighterActive(actor)) continue;
+    actor.moveTarget = clampToArenaBounds(cmd.x, cmd.z, closedBounds);
+    actor.state = 'move';
+  }
+  for (const fighter of world.fighters) {
+    updateFighterAction(world, fighter, events);
+  }
+  world.phaseTicksLeft -= 1;
+  if (world.phaseTicksLeft <= 0) {
+    world.phase = 'fighting';
+    world.phaseTicksLeft = world.config.tlcMatchTicks;
+    events.push({ type: 'gateOpen', tick: world.tick });
+  }
+  world.tick += 1;
+}
+
 /** Advance simulation by exactly 1 tick, mutating world and returning emitted events. */
 export function step(world: World, cmds: readonly Command[]): SimEvent[] {
   if (world.phase === 'matchEnd') {
@@ -130,6 +357,11 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
 
   if (world.phase === 'warmup') {
     stepWarmup(world, cmds, events);
+    return events;
+  }
+
+  if (world.phase === 'tlcWait') {
+    stepTlcWait(world, cmds, events);
     return events;
   }
 
@@ -159,6 +391,12 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
   if (!world.roundStartEmitted) {
     events.push({ type: 'roundStart', tick: world.tick, round: world.round });
     world.roundStartEmitted = true;
+  }
+
+  if (world.config.mode === 'theLucChien') {
+    for (const fighter of world.fighters) {
+      tickTlcRespawn(world, fighter, events);
+    }
   }
 
   for (const fighter of world.fighters) {
@@ -199,6 +437,29 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
   }
 
   resolvePendingHits(world, events);
+
+  if (world.config.mode === 'theLucChien') {
+    world.phaseTicksLeft -= 1;
+    if (world.phaseTicksLeft <= 0) {
+      const winnerTeam: TeamId | null =
+        world.scores[0] > world.scores[1]
+          ? 0
+          : world.scores[1] > world.scores[0]
+            ? 1
+            : null;
+      world.winner = winnerTeam;
+      world.phase = 'matchEnd';
+      world.phaseTicksLeft = 0;
+      events.push({
+        type: 'tlcEnd',
+        tick: world.tick,
+        winnerTeam,
+        scores: [world.scores[0], world.scores[1]],
+      });
+    }
+    world.tick += 1;
+    return events;
+  }
 
   const aliveTeam0 = world.fighters.some((f) => f.teamId === 0 && f.state !== 'dead');
   const aliveTeam1 = world.fighters.some((f) => f.teamId === 1 && f.state !== 'dead');
@@ -347,8 +608,10 @@ function cloneFighter(f: FighterState): FighterState {
     maxMp: f.maxMp,
     moveSpeed: f.moveSpeed,
     characterId: f.characterId,
+    tier: f.tier,
     evadeChance: f.evadeChance,
     state: f.state,
+    respawnTicks: f.respawnTicks,
     targetId: f.targetId,
     autoAttack: f.autoAttack,
     moveTarget: clonePoint(f.moveTarget),
@@ -386,12 +649,35 @@ function cloneObstacle(obs: ArenaObstacle): ArenaObstacle {
   };
 }
 
+function cloneArenaBounds(bounds?: ArenaBounds): ArenaBounds | undefined {
+  if (!bounds) return undefined;
+  return {
+    rects: bounds.rects.map((r) => ({
+      minX: normalizeZero(r.minX),
+      maxX: normalizeZero(r.maxX),
+      minZ: normalizeZero(r.minZ),
+      maxZ: normalizeZero(r.maxZ),
+    })),
+    walls: bounds.walls.map((w) => ({
+      axis: w.axis,
+      pos: normalizeZero(w.pos),
+      min: normalizeZero(w.min),
+      max: normalizeZero(w.max),
+      ...(w.gateMin !== undefined ? { gateMin: normalizeZero(w.gateMin) } : {}),
+      ...(w.gateMax !== undefined ? { gateMax: normalizeZero(w.gateMax) } : {}),
+    })),
+    gateOpen: bounds.gateOpen,
+  };
+}
+
 function cloneConfig(cfg: SimConfig): SimConfig {
   return {
+    mode: cfg.mode,
     tickRate: cfg.tickRate,
     maxMp: cfg.maxMp,
     moveSpeed: cfg.moveSpeed,
     arenaHalfSize: cfg.arenaHalfSize,
+    ...(cfg.arenaBounds !== undefined ? { arenaBounds: cloneArenaBounds(cfg.arenaBounds) } : {}),
     obstacles: cfg.obstacles.map(cloneObstacle),
     spawnDistance: cfg.spawnDistance,
     hpPotionHeal: cfg.hpPotionHeal,
@@ -405,6 +691,8 @@ function cloneConfig(cfg: SimConfig): SimConfig {
     kepBankExpireTicks: cfg.kepBankExpireTicks,
     countdownTicks: cfg.countdownTicks,
     warmupTicks: cfg.warmupTicks,
+    tlcWaitTicks: cfg.tlcWaitTicks,
+    tlcMatchTicks: cfg.tlcMatchTicks,
     roundEndWaitTicks: cfg.roundEndWaitTicks,
     rounds: cfg.rounds,
     unlimitedMp: cfg.unlimitedMp,
@@ -572,10 +860,33 @@ export function hashWorld(world: World): number {
   h = fnvMixU32(h, world.nextHitId);
 
   const cfg = world.config;
+  h = fnvMixStr(h, cfg.mode);
   h = fnvMixF64(h, cfg.tickRate);
   h = fnvMixF64(h, cfg.maxMp);
   h = fnvMixF64(h, cfg.moveSpeed);
   h = fnvMixF64(h, cfg.arenaHalfSize);
+  if (cfg.arenaBounds === undefined) {
+    h = fnvMixByte(h, 0);
+  } else {
+    h = fnvMixByte(h, 1);
+    h = fnvMixBool(h, cfg.arenaBounds.gateOpen);
+    h = fnvMixU32(h, cfg.arenaBounds.rects.length);
+    for (const r of cfg.arenaBounds.rects) {
+      h = fnvMixF64(h, r.minX);
+      h = fnvMixF64(h, r.maxX);
+      h = fnvMixF64(h, r.minZ);
+      h = fnvMixF64(h, r.maxZ);
+    }
+    h = fnvMixU32(h, cfg.arenaBounds.walls.length);
+    for (const w of cfg.arenaBounds.walls) {
+      h = fnvMixStr(h, w.axis);
+      h = fnvMixF64(h, w.pos);
+      h = fnvMixF64(h, w.min);
+      h = fnvMixF64(h, w.max);
+      h = fnvMixNullableF64(h, w.gateMin ?? null);
+      h = fnvMixNullableF64(h, w.gateMax ?? null);
+    }
+  }
   h = fnvMixU32(h, cfg.obstacles.length);
   for (const obs of cfg.obstacles) {
     h = fnvMixF64(h, obs.x);
@@ -594,6 +905,8 @@ export function hashWorld(world: World): number {
   h = fnvMixF64(h, cfg.kepBankExpireTicks);
   h = fnvMixF64(h, cfg.countdownTicks);
   h = fnvMixF64(h, cfg.warmupTicks);
+  h = fnvMixF64(h, cfg.tlcWaitTicks);
+  h = fnvMixF64(h, cfg.tlcMatchTicks);
   h = fnvMixF64(h, cfg.roundEndWaitTicks);
   h = fnvMixF64(h, cfg.rounds);
   h = fnvMixBool(h, cfg.unlimitedMp);
@@ -612,8 +925,10 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.maxMp);
     h = fnvMixF64(h, f.moveSpeed);
     h = fnvMixStr(h, f.characterId);
+    h = fnvMixStr(h, f.tier);
     h = fnvMixNullableF64(h, f.evadeChance);
     h = fnvMixStr(h, f.state);
+    h = fnvMixU32(h, f.respawnTicks);
     h = fnvMixNullableF64(h, f.targetId);
     h = fnvMixBool(h, f.autoAttack);
     h = fnvMixPoint(h, f.moveTarget);
@@ -658,6 +973,7 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.stats.deaths);
     h = fnvMixF64(h, f.stats.damage);
     h = fnvMixF64(h, f.stats.bestKep);
+    h = fnvMixF64(h, f.stats.contribution);
     h = fnvMixF64(h, f.rootTicks);
     h = fnvMixF64(h, f.poisonTicks);
     h = fnvMixF64(h, f.storedBonus);

@@ -4,6 +4,23 @@ export {
   SIM_TICK_RATE,
   SIM_TICK_MS,
   MAX_FIGHTERS,
+  TLC_MAX_FIGHTERS,
+  TLC_TEAM_SIZE,
+  TLC_WAIT_TICKS,
+  TLC_MATCH_TICKS,
+  TLC_RESPAWN_DEAD_TICKS,
+  TLC_RESPAWN_HIDDEN_TICKS,
+  TLC_SUPER_HARD_HP_MULT,
+  TLC_SUPER_HARD_DMG_MULT,
+  TLC_SUPER_HARD_CHANCE_BONUS,
+  TLC_TIER_POINTS,
+  TLC_MAIN_RECT,
+  TLC_LEFT_WAIT_RECT,
+  TLC_RIGHT_WAIT_RECT,
+  TLC_GATE_HALF_WIDTH,
+  TLC_RALLY_X,
+  TLC_RECTS,
+  TLC_WALLS,
   ARENA_PROP_POSITIONS,
   ARENA_OBSTACLES,
   DEFAULT_CONFIG,
@@ -16,17 +33,41 @@ export {
 } from './config';
 export { NORMAL_SKILL, PHONG_LOI_SKILL, SKILLS, getSkill, skillTiming, skillBaseTotal } from './skills';
 export { CHARACTERS, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters, listAllCharacters, isCharacterSelectable, setUnlockAllCharacters } from './characters';
-export { createWorld, step, snapshot, snapshotWorld, restoreWorld, hashWorld } from './world';
-export type { CreateWorldOptions, WorldSnapshot } from './world';
-export { deterministicAtan2 } from './entity';
+export {
+  createWorld,
+  createTheLucChienWorld,
+  buildTheLucChienRoster,
+  step,
+  snapshot,
+  snapshotWorld,
+  restoreWorld,
+  hashWorld,
+} from './world';
+export type { CreateWorldOptions, CreateTheLucChienWorldOptions, WorldSnapshot } from './world';
+export {
+  deterministicAtan2,
+  isFighterActive,
+  getArenaBounds,
+  clampToArenaBounds,
+  traceSegmentInBounds,
+  resolvePositionInBounds,
+  resolveSegmentInArena,
+  computeTlcSpawn,
+  getTlcRespawnPoint,
+} from './entity';
 export type {
   ActiveCast,
+  ArenaBounds,
   ArenaObstacle,
+  ArenaRect,
+  ArenaWall,
   CharacterDef,
   Command,
   FighterInit,
   FighterPhaseState,
   FighterState,
+  FighterStats,
+  FighterTier,
   KepBank,
   KepLostReason,
   MatchPhase,
@@ -34,9 +75,12 @@ export type {
   ProcDef,
   SimConfig,
   SimEvent,
+  SimMatchMode,
   SkillDef,
   SkillHitDef,
   TeamId,
+  TlcRosterPlayerInput,
+  TlcRosterSlot,
   World,
 } from './types';
 

@@ -1,12 +1,17 @@
 import { getCharacter } from './characters';
-import { RAGE_CHANCE_BONUS } from './config';
+import { RAGE_CHANCE_BONUS, TLC_SUPER_HARD_CHANCE_BONUS } from './config';
 import { nextRandom } from './rng';
 import { NO_CHUONG_CHANCE_HIGH, NO_CHUONG_HIGH_COMBO } from './skills';
-import type { FighterState, World } from './types';
+import type { FighterState, FighterTier, World } from './types';
 
-/** Adjust a character ability probability for Nộ (+0.05) and clamp to [0, 1]. */
-export function rageAdjustedChance(baseChance: number, fighter: Pick<FighterState, 'rageTicks'>): number {
-  const raw = fighter.rageTicks > 0 ? baseChance + RAGE_CHANCE_BONUS : baseChance;
+/** Adjust a character ability probability for Nộ (+0.05) and superHard (+0.05), clamped to [0, 1]. */
+export function rageAdjustedChance(
+  baseChance: number,
+  fighter: Pick<FighterState, 'rageTicks'> & { readonly tier?: FighterTier },
+): number {
+  let raw = baseChance;
+  if (fighter.rageTicks > 0) raw += RAGE_CHANCE_BONUS;
+  if (fighter.tier === 'superHard') raw += TLC_SUPER_HARD_CHANCE_BONUS;
   return Math.max(0, Math.min(1, raw));
 }
 

@@ -83,6 +83,14 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.targetId + 1} ${ev.status}`;
     case 'dash':
       return `[t:${ev.tick}] P${ev.actor + 1} dash -> P${ev.targetId + 1}`;
+    case 'gateOpen':
+      return `[t:${ev.tick}] GATE OPEN`;
+    case 'tlcEnd':
+      return `[t:${ev.tick}] TLC END win=${ev.winnerTeam ?? 'draw'} (${ev.scores[0]}-${ev.scores[1]})`;
+    case 'respawnHidden':
+      return `[t:${ev.tick}] P${ev.actor + 1} RESPAWN HIDDEN`;
+    case 'respawn':
+      return `[t:${ev.tick}] P${ev.actor + 1} RESPAWN`;
   }
 }
 

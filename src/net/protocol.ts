@@ -3,14 +3,17 @@ import { DEFAULT_CONFIG, resolveConfig } from '../sim/config';
 import { getSkill } from '../sim/skills';
 import type {
   ActiveCast,
+  ArenaBounds,
   Command,
   FighterInit,
   FighterPhaseState,
   FighterState,
+  FighterTier,
   KepBank,
   MatchPhase,
   PendingHit,
   SimConfig,
+  SimMatchMode,
   TeamId,
 } from '../sim/types';
 import type { WorldSnapshot } from '../sim/world';
@@ -151,6 +154,8 @@ export interface WireFighterInit {
   readonly isBot: boolean;
   /** Omitted = default character (Thiết Thương). */
   readonly characterId?: string;
+  /** Omitted = 'human'. */
+  readonly tier?: FighterTier;
 }
 
 export type WirePendingHit = readonly [
@@ -182,8 +187,10 @@ export interface WireFighterSparse {
   readonly maxMp?: number;
   readonly ms?: number;
   readonly ch?: string;
+  readonly tr?: FighterTier;
   readonly ev?: number | null;
   readonly st?: FighterPhaseState;
+  readonly rt?: number;
   readonly tid?: number | null;
   readonly aa?: 1;
   readonly mt?: readonly [number, number];
@@ -205,8 +212,8 @@ export interface WireFighterSparse {
   readonly apc?: number;
   readonly mpc?: number;
   readonly hr?: number;
-  /** stats [kills, deaths, damage, bestKep] */
-  readonly sk?: readonly [number, number, number, number];
+  /** stats [kills, deaths, damage, bestKep, contribution?] */
+  readonly sk?: readonly [number, number, number, number] | readonly [number, number, number, number, number];
 }
 
 export type WireFighterEntry =
@@ -229,9 +236,15 @@ export interface CompactWorldSnapshot {
 }
 
 export interface CompactConfigOverrides {
+  readonly mode?: SimMatchMode;
   readonly rounds?: number;
   readonly countdownTicks?: number;
   readonly warmupTicks?: number;
+  readonly tlcWaitTicks?: number;
+  readonly tlcMatchTicks?: number;
+  readonly arenaHalfSize?: number;
+  readonly arenaBounds?: ArenaBounds;
+  readonly obstacles?: readonly { readonly x: number; readonly z: number; readonly r: number }[];
   readonly roundEndWaitTicks?: number;
   readonly evadeChance?: number;
   readonly maxMp?: number;
@@ -372,9 +385,21 @@ function decodeInfinity(n: number): number {
 /** Extract only non-default SimConfig overrides for compact MATCH_START payload. */
 export function compressConfigOverrides(cfg: SimConfig): CompactConfigOverrides {
   const out: Record<string, unknown> = {};
+  if (cfg.mode !== DEFAULT_CONFIG.mode) out.mode = cfg.mode;
   if (cfg.rounds !== DEFAULT_CONFIG.rounds) out.rounds = cfg.rounds;
   if (cfg.countdownTicks !== DEFAULT_CONFIG.countdownTicks) out.countdownTicks = cfg.countdownTicks;
   if (cfg.warmupTicks !== DEFAULT_CONFIG.warmupTicks) out.warmupTicks = cfg.warmupTicks;
+  if (cfg.tlcWaitTicks !== DEFAULT_CONFIG.tlcWaitTicks) out.tlcWaitTicks = cfg.tlcWaitTicks;
+  if (cfg.tlcMatchTicks !== DEFAULT_CONFIG.tlcMatchTicks) out.tlcMatchTicks = cfg.tlcMatchTicks;
+  if (cfg.arenaBounds !== undefined) out.arenaBounds = cfg.arenaBounds;
+  if (cfg.mode === 'theLucChien' && cfg.obstacles.length > 0) {
+    out.obstacles = cfg.obstacles;
+  }
+  if (cfg.mode === 'theLucChien' && cfg.arenaHalfSize !== 47.5) {
+    out.arenaHalfSize = cfg.arenaHalfSize;
+  } else if (cfg.mode === 'loiDai' && cfg.arenaHalfSize !== DEFAULT_CONFIG.arenaHalfSize) {
+    out.arenaHalfSize = cfg.arenaHalfSize;
+  }
   if (cfg.roundEndWaitTicks !== DEFAULT_CONFIG.roundEndWaitTicks) {
     out.roundEndWaitTicks = cfg.roundEndWaitTicks;
   }
@@ -394,9 +419,15 @@ export function compressConfigOverrides(cfg: SimConfig): CompactConfigOverrides 
 export function decompressConfigOverrides(overrides?: CompactConfigOverrides): SimConfig {
   if (!overrides) return resolveConfig();
   return resolveConfig({
+    mode: overrides.mode,
     rounds: overrides.rounds,
     countdownTicks: overrides.countdownTicks,
     warmupTicks: overrides.warmupTicks,
+    tlcWaitTicks: overrides.tlcWaitTicks,
+    tlcMatchTicks: overrides.tlcMatchTicks,
+    arenaHalfSize: overrides.arenaHalfSize,
+    arenaBounds: overrides.arenaBounds,
+    obstacles: overrides.obstacles,
     roundEndWaitTicks: overrides.roundEndWaitTicks,
     evadeChance: overrides.evadeChance,
     maxMp: overrides.maxMp,
@@ -427,8 +458,10 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     if (f.maxMp !== cfg.maxMp) sp.maxMp = f.maxMp;
     if (f.moveSpeed !== cfg.moveSpeed) sp.ms = f.moveSpeed;
     if (f.characterId !== DEFAULT_CHARACTER_ID) sp.ch = f.characterId;
+    if (f.tier !== 'human') sp.tr = f.tier;
     if (f.evadeChance !== null) sp.ev = f.evadeChance;
     if (f.state !== 'idle') sp.st = f.state;
+    if (f.respawnTicks !== 0) sp.rt = f.respawnTicks;
     if (f.targetId !== null) sp.tid = f.targetId;
     if (f.autoAttack) sp.aa = 1;
     if (f.moveTarget !== null) sp.mt = [normNum(f.moveTarget.x), normNum(f.moveTarget.z)];
@@ -454,8 +487,10 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     }
     if (f.nhietDan !== 0) sp.nd = f.nhietDan;
     if (f.rageHits !== 0 || f.rageTicks !== 0) sp.rg = [f.rageHits, f.rageTicks];
-    if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep) {
-      sp.sk = [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
+    if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep || f.stats.contribution) {
+      sp.sk = f.stats.contribution
+        ? [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep, f.stats.contribution]
+        : [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
     }
 
     const hasSparse = Object.keys(sp).length > 0;
@@ -577,6 +612,7 @@ export function decompressSnapshot(
     const sp: WireFighterSparse = entry.length > 4 ? entry[4]! : {};
     const meta = rosterById.get(id);
     const characterId = sp.ch ?? meta?.characterId ?? DEFAULT_CHARACTER_ID;
+    const tier: FighterTier = sp.tr ?? meta?.tier ?? 'human';
     const maxHp = sp.maxHp ?? getCharacter(characterId).maxHp;
     const maxMp = sp.maxMp ?? config.maxMp;
 
@@ -612,8 +648,10 @@ export function decompressSnapshot(
       maxMp,
       moveSpeed: sp.ms ?? config.moveSpeed,
       characterId,
+      tier,
       evadeChance: sp.ev ?? null,
       state: sp.st ?? 'idle',
+      respawnTicks: sp.rt ?? 0,
       targetId: sp.tid ?? null,
       autoAttack: sp.aa === 1,
       moveTarget: sp.mt ? { x: normNum(sp.mt[0]), z: normNum(sp.mt[1]) } : null,
@@ -630,8 +668,14 @@ export function decompressSnapshot(
       autoPotionCd: sp.apc ?? 0,
       hitReactTicks: sp.hr ?? 0,
       stats: sp.sk
-        ? { kills: sp.sk[0], deaths: sp.sk[1], damage: sp.sk[2], bestKep: sp.sk[3] }
-        : { kills: 0, deaths: 0, damage: 0, bestKep: 0 },
+        ? {
+            kills: sp.sk[0],
+            deaths: sp.sk[1],
+            damage: sp.sk[2],
+            bestKep: sp.sk[3],
+            contribution: sp.sk[4] ?? 0,
+          }
+        : { kills: 0, deaths: 0, damage: 0, bestKep: 0, contribution: 0 },
       rootTicks: sp.fx?.[0] ?? 0,
       poisonTicks: sp.fx?.[1] ?? 0,
       storedBonus: sp.fx?.[2] ?? 0,

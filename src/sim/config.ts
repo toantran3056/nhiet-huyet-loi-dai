@@ -1,4 +1,4 @@
-import type { ArenaObstacle, SimConfig } from './types';
+import type { ArenaObstacle, ArenaRect, ArenaWall, FighterTier, SimConfig, SimMatchMode } from './types';
 
 /** Fixed simulation tick rate (Hz) defined by PLAN. */
 export const SIM_TICK_RATE = 60;
@@ -30,6 +30,55 @@ export function getTickMs(): number {
   return SIM_TICK_MS / gameSpeed;
 }
 export const MAX_FIGHTERS = 10;
+export const TLC_MAX_FIGHTERS = 36;
+export const TLC_TEAM_SIZE = 18;
+export const TLC_WAIT_TICKS = 600;
+export const TLC_MATCH_TICKS = 32400;
+export const TLC_RESPAWN_DEAD_TICKS = 240;
+export const TLC_RESPAWN_HIDDEN_TICKS = 240;
+
+export const TLC_SUPER_HARD_HP_MULT = 1.2;
+export const TLC_SUPER_HARD_DMG_MULT = 1.15;
+export const TLC_SUPER_HARD_CHANCE_BONUS = 0.05;
+
+export const TLC_TIER_POINTS: Readonly<Record<FighterTier, number>> = {
+  human: 25,
+  superHard: 25,
+  hard: 15,
+  normal: 5,
+  easy: 3,
+};
+
+export const TLC_MAIN_RECT: ArenaRect = { minX: -37.5, maxX: 37.5, minZ: -22.5, maxZ: 22.5 };
+export const TLC_LEFT_WAIT_RECT: ArenaRect = { minX: -47.5, maxX: -37.5, minZ: -7.5, maxZ: 7.5 };
+export const TLC_RIGHT_WAIT_RECT: ArenaRect = { minX: 37.5, maxX: 47.5, minZ: -7.5, maxZ: 7.5 };
+export const TLC_GATE_HALF_WIDTH = 3.5;
+export const TLC_RALLY_X = 42.5;
+
+export const TLC_RECTS: readonly ArenaRect[] = [
+  TLC_LEFT_WAIT_RECT,
+  TLC_MAIN_RECT,
+  TLC_RIGHT_WAIT_RECT,
+];
+
+export const TLC_WALLS: readonly ArenaWall[] = [
+  {
+    axis: 'x',
+    pos: -37.5,
+    min: -22.5,
+    max: 22.5,
+    gateMin: -TLC_GATE_HALF_WIDTH,
+    gateMax: TLC_GATE_HALF_WIDTH,
+  },
+  {
+    axis: 'x',
+    pos: 37.5,
+    min: -22.5,
+    max: 22.5,
+    gateMin: -TLC_GATE_HALF_WIDTH,
+    gateMax: TLC_GATE_HALF_WIDTH,
+  },
+];
 
 /** Radius (m) of the medallion circle painted on the courtyard floor (see render/arena/courtyard). */
 export const MEDALLION_RADIUS = 11.8;
@@ -97,6 +146,7 @@ export const RAGE_CHANCE_BONUS = 0.05; // +5 percentage points to proc & dodge c
 
 /** Default simulation configuration values. */
 export const DEFAULT_CONFIG: SimConfig = {
+  mode: 'loiDai',
   tickRate: SIM_TICK_RATE,
   maxMp: 300,
   moveSpeed: 7,
@@ -114,6 +164,8 @@ export const DEFAULT_CONFIG: SimConfig = {
   kepBankExpireTicks: 480,
   countdownTicks: 180,
   warmupTicks: 0,
+  tlcWaitTicks: TLC_WAIT_TICKS,
+  tlcMatchTicks: TLC_MATCH_TICKS,
   roundEndWaitTicks: ROUND_END_WAIT_TICKS,
   rounds: 3,
   unlimitedMp: true,
@@ -127,12 +179,24 @@ export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
       obstacles: DEFAULT_CONFIG.obstacles.map((o) => ({ ...o })),
     };
   }
+  const mode: SimMatchMode = partial.mode ?? DEFAULT_CONFIG.mode;
+  const isTlc = mode === 'theLucChien';
   return {
+    mode,
     tickRate: partial.tickRate ?? DEFAULT_CONFIG.tickRate,
     maxMp: partial.maxMp ?? DEFAULT_CONFIG.maxMp,
     moveSpeed: partial.moveSpeed ?? DEFAULT_CONFIG.moveSpeed,
-    arenaHalfSize: partial.arenaHalfSize ?? DEFAULT_CONFIG.arenaHalfSize,
-    obstacles: (partial.obstacles ?? DEFAULT_CONFIG.obstacles).map((o) => ({ ...o })),
+    arenaHalfSize: partial.arenaHalfSize ?? (isTlc ? 47.5 : DEFAULT_CONFIG.arenaHalfSize),
+    ...(partial.arenaBounds !== undefined
+      ? {
+          arenaBounds: {
+            rects: partial.arenaBounds.rects.map((r) => ({ ...r })),
+            walls: partial.arenaBounds.walls.map((w) => ({ ...w })),
+            gateOpen: partial.arenaBounds.gateOpen,
+          },
+        }
+      : {}),
+    obstacles: (partial.obstacles ?? (isTlc ? [] : DEFAULT_CONFIG.obstacles)).map((o) => ({ ...o })),
     spawnDistance: partial.spawnDistance ?? DEFAULT_CONFIG.spawnDistance,
     hpPotionHeal: partial.hpPotionHeal ?? DEFAULT_CONFIG.hpPotionHeal,
     mpPotionRestore: partial.mpPotionRestore ?? DEFAULT_CONFIG.mpPotionRestore,
@@ -143,10 +207,12 @@ export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
     hitReactTicks: partial.hitReactTicks ?? DEFAULT_CONFIG.hitReactTicks,
     kepWindowTicks: partial.kepWindowTicks ?? DEFAULT_CONFIG.kepWindowTicks,
     kepBankExpireTicks: partial.kepBankExpireTicks ?? DEFAULT_CONFIG.kepBankExpireTicks,
-    countdownTicks: partial.countdownTicks ?? DEFAULT_CONFIG.countdownTicks,
+    countdownTicks: partial.countdownTicks ?? (isTlc ? 0 : DEFAULT_CONFIG.countdownTicks),
     warmupTicks: partial.warmupTicks ?? DEFAULT_CONFIG.warmupTicks,
+    tlcWaitTicks: partial.tlcWaitTicks ?? DEFAULT_CONFIG.tlcWaitTicks,
+    tlcMatchTicks: partial.tlcMatchTicks ?? DEFAULT_CONFIG.tlcMatchTicks,
     roundEndWaitTicks: partial.roundEndWaitTicks ?? DEFAULT_CONFIG.roundEndWaitTicks,
-    rounds: partial.rounds ?? DEFAULT_CONFIG.rounds,
+    rounds: partial.rounds ?? (isTlc ? 1 : DEFAULT_CONFIG.rounds),
     unlimitedMp: partial.unlimitedMp ?? DEFAULT_CONFIG.unlimitedMp,
   };
 }

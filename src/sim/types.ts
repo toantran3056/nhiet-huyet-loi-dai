@@ -1,14 +1,42 @@
+export type SimMatchMode = 'loiDai' | 'theLucChien';
+
+export type FighterTier = 'human' | 'superHard' | 'hard' | 'normal' | 'easy';
+
 export interface ArenaObstacle {
   readonly x: number;
   readonly z: number;
   readonly r: number;
 }
 
+export interface ArenaRect {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export interface ArenaWall {
+  readonly axis: 'x' | 'z';
+  readonly pos: number;
+  readonly min: number;
+  readonly max: number;
+  readonly gateMin?: number;
+  readonly gateMax?: number;
+}
+
+export interface ArenaBounds {
+  readonly rects: readonly ArenaRect[];
+  readonly walls: readonly ArenaWall[];
+  readonly gateOpen: boolean;
+}
+
 export interface SimConfig {
+  readonly mode: SimMatchMode;
   readonly tickRate: number;
   readonly maxMp: number;
   readonly moveSpeed: number;
   readonly arenaHalfSize: number;
+  readonly arenaBounds?: ArenaBounds;
   readonly obstacles: readonly ArenaObstacle[];
   readonly spawnDistance: number;
   readonly hpPotionHeal: number;
@@ -23,6 +51,8 @@ export interface SimConfig {
   readonly countdownTicks: number;
   /** Online pre-round warm-up (movement only, clamped to team zone). 0 = disabled. */
   readonly warmupTicks: number;
+  readonly tlcWaitTicks: number;
+  readonly tlcMatchTicks: number;
   readonly roundEndWaitTicks: number;
   readonly rounds: number;
   readonly unlimitedMp: boolean;
@@ -36,6 +66,7 @@ export interface FighterInit {
   readonly name?: string;
   readonly x?: number;
   readonly z?: number;
+  readonly facing?: number;
   readonly maxHp?: number;
   readonly maxMp?: number;
   readonly hp?: number;
@@ -44,6 +75,8 @@ export interface FighterInit {
   readonly evadeChance?: number;
   /** Character id (defaults to Thiết Thương). */
   readonly characterId?: string;
+  /** Fighter tier for Thế Lực Chiến scoring & superHard buffs (defaults to 'human'). */
+  readonly tier?: FighterTier;
 }
 
 export interface SkillHitDef {
@@ -235,9 +268,18 @@ export type SimEvent =
   | { readonly type: 'potion'; readonly tick: number; readonly actor: number; readonly kind: 'hp' | 'mp'; readonly amount: number; readonly auto?: boolean }
   | { readonly type: 'rageStart'; readonly tick: number; readonly actor: number }
   | { readonly type: 'rageEnd'; readonly tick: number; readonly actor: number }
-  | { readonly type: 'death'; readonly tick: number; readonly actor: number; readonly killerId: number | null };
+  | { readonly type: 'death'; readonly tick: number; readonly actor: number; readonly killerId: number | null }
+  | { readonly type: 'gateOpen'; readonly tick: number }
+  | {
+      readonly type: 'tlcEnd';
+      readonly tick: number;
+      readonly winnerTeam: TeamId | null;
+      readonly scores: readonly [number, number];
+    }
+  | { readonly type: 'respawnHidden'; readonly tick: number; readonly actor: number }
+  | { readonly type: 'respawn'; readonly tick: number; readonly actor: number };
 
-export type FighterPhaseState = 'idle' | 'move' | 'chase' | 'startup' | 'recovery' | 'dead';
+export type FighterPhaseState = 'idle' | 'move' | 'chase' | 'startup' | 'recovery' | 'dead' | 'respawnHidden';
 
 export interface ActiveCast {
   skillId: string;
@@ -263,8 +305,10 @@ export interface FighterState {
   maxMp: number;
   moveSpeed: number;
   characterId: string;
+  tier: FighterTier;
   evadeChance: number | null;
   state: FighterPhaseState;
+  respawnTicks: number;
   targetId: number | null;
   autoAttack: boolean;
   moveTarget: { x: number; z: number } | null;
@@ -310,6 +354,8 @@ export interface FighterStats {
   damage: number;
   /** Largest kẹp bank count reached (longest successful kẹp chain). */
   bestKep: number;
+  /** Contribution points earned from kills in Thế Lực Chiến. */
+  contribution: number;
 }
 
 export interface PendingHit {
@@ -345,7 +391,24 @@ export interface PendingHit {
   nguTinhOnly?: boolean;
 }
 
-export type MatchPhase = 'countdown' | 'warmup' | 'fighting' | 'roundEnd' | 'matchEnd';
+export type MatchPhase = 'countdown' | 'warmup' | 'tlcWait' | 'fighting' | 'roundEnd' | 'matchEnd';
+
+export interface TlcRosterPlayerInput {
+  readonly id?: number;
+  readonly teamId: TeamId;
+  readonly characterId?: string;
+  readonly name?: string;
+}
+
+export interface TlcRosterSlot {
+  readonly id: number;
+  readonly teamId: TeamId;
+  readonly name: string;
+  readonly characterId: string;
+  readonly tier: FighterTier;
+  readonly isHuman: boolean;
+  readonly spawn: { readonly x: number; readonly z: number; readonly facing: number };
+}
 
 export interface World {
   tick: number;

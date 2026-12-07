@@ -1,6 +1,23 @@
 import { getCharacter } from './characters';
-import { WARMUP_ZONES } from './config';
-import type { ArenaObstacle, FighterInit, FighterState, SimConfig, TeamId, World } from './types';
+import {
+  TLC_RALLY_X,
+  TLC_RECTS,
+  TLC_SUPER_HARD_HP_MULT,
+  TLC_WALLS,
+  WARMUP_ZONES,
+} from './config';
+import type {
+  ArenaBounds,
+  ArenaObstacle,
+  ArenaRect,
+  ArenaWall,
+  FighterInit,
+  FighterState,
+  FighterTier,
+  SimConfig,
+  TeamId,
+  World,
+} from './types';
 
 /** Normalize -0 to 0 so numeric snapshots remain canonical. */
 export function normalizeZero(value: number): number {
@@ -53,6 +70,335 @@ export function deterministicAtan2(y: number, x: number): number {
 
 function dist2d(dx: number, dz: number): number {
   return Math.sqrt(dx * dx + dz * dz);
+}
+
+const WALL_CLEARANCE = 1e-4;
+
+/** True when a fighter is active in combat (alive and not in invisible respawn state). */
+export function isFighterActive(
+  f: Pick<FighterState, 'state' | 'hp'>,
+): boolean {
+  return f.state !== 'dead' && f.state !== 'respawnHidden' && f.hp > 0;
+}
+
+/** Resolve arena bounds for a SimConfig and gate state. */
+export function getArenaBounds(config: SimConfig, gateOpen: boolean): ArenaBounds {
+  if (config.arenaBounds) {
+    return {
+      rects: config.arenaBounds.rects,
+      walls: config.arenaBounds.walls,
+      gateOpen,
+    };
+  }
+  if (config.mode === 'theLucChien') {
+    return {
+      rects: TLC_RECTS,
+      walls: TLC_WALLS,
+      gateOpen,
+    };
+  }
+  const h = config.arenaHalfSize;
+  return {
+    rects: [{ minX: -h, maxX: h, minZ: -h, maxZ: h }],
+    walls: [],
+    gateOpen: true,
+  };
+}
+
+function isPointInRect(x: number, z: number, r: ArenaRect): boolean {
+  return x >= r.minX - 1e-12 && x <= r.maxX + 1e-12 && z >= r.minZ - 1e-12 && z <= r.maxZ + 1e-12;
+}
+
+function isPointInBounds(x: number, z: number, bounds: ArenaBounds): boolean {
+  for (let i = 0; i < bounds.rects.length; i += 1) {
+    if (isPointInRect(x, z, bounds.rects[i]!)) return true;
+  }
+  return false;
+}
+
+function isWallBlockingAt(wall: ArenaWall, coord: number, gateOpen: boolean): boolean {
+  if (coord < wall.min - 1e-12 || coord > wall.max + 1e-12) return false;
+  if (!gateOpen || wall.gateMin === undefined || wall.gateMax === undefined) {
+    return true;
+  }
+  return coord < wall.gateMin - 1e-12 || coord > wall.gateMax + 1e-12;
+}
+
+/** Clamp a world-space coordinate pair to the union of walkable arena rectangles. */
+export function clampToArenaBounds(
+  x: number,
+  z: number,
+  bounds: ArenaBounds,
+): { x: number; z: number } {
+  if (bounds.rects.length === 0) {
+    return { x: normalizeZero(x), z: normalizeZero(z) };
+  }
+  if (isPointInBounds(x, z, bounds)) {
+    return { x: normalizeZero(x), z: normalizeZero(z) };
+  }
+  let bestX = x;
+  let bestZ = z;
+  let bestDistSq = Infinity;
+  for (let i = 0; i < bounds.rects.length; i += 1) {
+    const r = bounds.rects[i]!;
+    const cx = Math.max(r.minX, Math.min(r.maxX, x));
+    const cz = Math.max(r.minZ, Math.min(r.maxZ, z));
+    const dx = x - cx;
+    const dz = z - cz;
+    const dSq = dx * dx + dz * dz;
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestX = cx;
+      bestZ = cz;
+    }
+  }
+  return { x: normalizeZero(bestX), z: normalizeZero(bestZ) };
+}
+
+/**
+ * Trace straight segment (sx, sz) -> (tx, tz) inside `bounds` (composite rects + gated walls),
+ * stopping at the earliest blocking wall or boundary exit. Zero heap allocations.
+ */
+export function traceSegmentInBounds(
+  sx: number,
+  sz: number,
+  tx: number,
+  tz: number,
+  bounds: ArenaBounds,
+): { x: number; z: number; t: number } {
+  let startX = sx;
+  let startZ = sz;
+  if (!isPointInBounds(startX, startZ, bounds)) {
+    const c = clampToArenaBounds(startX, startZ, bounds);
+    startX = c.x;
+    startZ = c.z;
+  }
+  const dx = tx - startX;
+  const dz = tz - startZ;
+  if (Math.abs(dx) <= 1e-12 && Math.abs(dz) <= 1e-12) {
+    return { x: normalizeZero(startX), z: normalizeZero(startZ), t: 1 };
+  }
+
+  let reach = 0;
+  const rects = bounds.rects;
+  for (let iter = 0; iter < rects.length; iter += 1) {
+    let expanded = false;
+    for (let i = 0; i < rects.length; i += 1) {
+      const r = rects[i]!;
+      let tMin = 0;
+      let tMax = 1;
+      if (Math.abs(dx) <= 1e-12) {
+        if (startX < r.minX - 1e-12 || startX > r.maxX + 1e-12) continue;
+      } else {
+        const invDx = 1 / dx;
+        let tx1 = (r.minX - startX) * invDx;
+        let tx2 = (r.maxX - startX) * invDx;
+        if (tx1 > tx2) {
+          const tmp = tx1;
+          tx1 = tx2;
+          tx2 = tmp;
+        }
+        if (tx1 > tMin) tMin = tx1;
+        if (tx2 < tMax) tMax = tx2;
+        if (tMin > tMax + 1e-12) continue;
+      }
+      if (Math.abs(dz) <= 1e-12) {
+        if (startZ < r.minZ - 1e-12 || startZ > r.maxZ + 1e-12) continue;
+      } else {
+        const invDz = 1 / dz;
+        let tz1 = (r.minZ - startZ) * invDz;
+        let tz2 = (r.maxZ - startZ) * invDz;
+        if (tz1 > tz2) {
+          const tmp = tz1;
+          tz1 = tz2;
+          tz2 = tmp;
+        }
+        if (tz1 > tMin) tMin = tz1;
+        if (tz2 < tMax) tMax = tz2;
+        if (tMin > tMax + 1e-12) continue;
+      }
+      if (tMin <= reach + 1e-9 && tMax > reach) {
+        reach = Math.min(1, tMax);
+        expanded = true;
+      }
+    }
+    if (!expanded || reach >= 1) break;
+  }
+
+  let tHit = reach;
+  const walls = bounds.walls;
+  for (let i = 0; i < walls.length; i += 1) {
+    const w = walls[i]!;
+    if (w.axis === 'x') {
+      if (startX < w.pos - 1e-12 && startX + dx * tHit > w.pos - WALL_CLEARANCE) {
+        if (dx > 1e-12) {
+          const tCross = Math.max(0, Math.min(1, (w.pos - startX) / dx));
+          const zCross = startZ + tCross * dz;
+          if (isWallBlockingAt(w, zCross, bounds.gateOpen)) {
+            const tStop = Math.max(0, (w.pos - WALL_CLEARANCE - startX) / dx);
+            if (tStop < tHit) tHit = tStop;
+          }
+        }
+      } else if (startX > w.pos + 1e-12 && startX + dx * tHit < w.pos + WALL_CLEARANCE) {
+        if (dx < -1e-12) {
+          const tCross = Math.max(0, Math.min(1, (w.pos - startX) / dx));
+          const zCross = startZ + tCross * dz;
+          if (isWallBlockingAt(w, zCross, bounds.gateOpen)) {
+            const tStop = Math.max(0, (w.pos + WALL_CLEARANCE - startX) / dx);
+            if (tStop < tHit) tHit = tStop;
+          }
+        }
+      } else if (Math.abs(startX - w.pos) <= 1e-9) {
+        const endZ = startZ + dz * tHit;
+        if (isWallBlockingAt(w, endZ, bounds.gateOpen)) {
+          if (!isWallBlockingAt(w, startZ, bounds.gateOpen) && bounds.gateOpen && w.gateMin !== undefined && w.gateMax !== undefined && Math.abs(dz) > 1e-12) {
+            const edge = dz > 0 ? w.gateMax : w.gateMin;
+            const tStop = Math.max(0, (edge - startZ) / dz);
+            if (tStop < tHit) tHit = tStop;
+          } else {
+            tHit = 0;
+          }
+        }
+      }
+    } else {
+      if (startZ < w.pos - 1e-12 && startZ + dz * tHit > w.pos - WALL_CLEARANCE) {
+        if (dz > 1e-12) {
+          const tCross = Math.max(0, Math.min(1, (w.pos - startZ) / dz));
+          const xCross = startX + tCross * dx;
+          if (isWallBlockingAt(w, xCross, bounds.gateOpen)) {
+            const tStop = Math.max(0, (w.pos - WALL_CLEARANCE - startZ) / dz);
+            if (tStop < tHit) tHit = tStop;
+          }
+        }
+      } else if (startZ > w.pos + 1e-12 && startZ + dz * tHit < w.pos + WALL_CLEARANCE) {
+        if (dz < -1e-12) {
+          const tCross = Math.max(0, Math.min(1, (w.pos - startZ) / dz));
+          const xCross = startX + tCross * dx;
+          if (isWallBlockingAt(w, xCross, bounds.gateOpen)) {
+            const tStop = Math.max(0, (w.pos + WALL_CLEARANCE - startZ) / dz);
+            if (tStop < tHit) tHit = tStop;
+          }
+        }
+      } else if (Math.abs(startZ - w.pos) <= 1e-9) {
+        const endX = startX + dx * tHit;
+        if (isWallBlockingAt(w, endX, bounds.gateOpen)) {
+          if (!isWallBlockingAt(w, startX, bounds.gateOpen) && bounds.gateOpen && w.gateMin !== undefined && w.gateMax !== undefined && Math.abs(dx) > 1e-12) {
+            const edge = dx > 0 ? w.gateMax : w.gateMin;
+            const tStop = Math.max(0, (edge - startX) / dx);
+            if (tStop < tHit) tHit = tStop;
+          } else {
+            tHit = 0;
+          }
+        }
+      }
+    }
+  }
+
+  let hx = startX + dx * tHit;
+  let hz = startZ + dz * tHit;
+  if (!isPointInBounds(hx, hz, bounds)) {
+    const c = clampToArenaBounds(hx, hz, bounds);
+    hx = c.x;
+    hz = c.z;
+  }
+  return { x: normalizeZero(hx), z: normalizeZero(hz), t: tHit };
+}
+
+/** Resolve target/dash movement in bounds + circular obstacles without crossing walls. */
+export function resolvePositionInBounds(
+  x: number,
+  z: number,
+  bounds: ArenaBounds,
+  obstacles: readonly ArenaObstacle[],
+  fallbackFromX = x,
+  fallbackFromZ = z,
+): { x: number; z: number } {
+  let pos = clampToArenaBounds(x, z, bounds);
+  if (bounds.walls.length > 0 && isPointInBounds(fallbackFromX, fallbackFromZ, bounds)) {
+    const traced = traceSegmentInBounds(fallbackFromX, fallbackFromZ, pos.x, pos.z, bounds);
+    pos = { x: traced.x, z: traced.z };
+  } else {
+    // Ensure spawn/direct placement doesn't land directly on a blocking wall seam.
+    for (let i = 0; i < bounds.walls.length; i += 1) {
+      const w = bounds.walls[i]!;
+      if (w.axis === 'x' && Math.abs(pos.x - w.pos) < WALL_CLEARANCE && isWallBlockingAt(w, pos.z, bounds.gateOpen)) {
+        const dir = fallbackFromX < w.pos ? -1 : 1;
+        pos = clampToArenaBounds(w.pos + dir * WALL_CLEARANCE, pos.z, bounds);
+      } else if (w.axis === 'z' && Math.abs(pos.z - w.pos) < WALL_CLEARANCE && isWallBlockingAt(w, pos.x, bounds.gateOpen)) {
+        const dir = fallbackFromZ < w.pos ? -1 : 1;
+        pos = clampToArenaBounds(pos.x, w.pos + dir * WALL_CLEARANCE, bounds);
+      }
+    }
+  }
+  if (obstacles.length === 0) {
+    return pos;
+  }
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    let adjusted = false;
+    for (const obs of obstacles) {
+      if (obs.r <= 0) continue;
+      const dx = pos.x - obs.x;
+      const dz = pos.z - obs.z;
+      const dist = dist2d(dx, dz);
+      if (dist < obs.r) {
+        adjusted = true;
+        let candX: number;
+        let candZ: number;
+        if (dist > 1e-9) {
+          const scale = obs.r / dist;
+          candX = obs.x + dx * scale;
+          candZ = obs.z + dz * scale;
+        } else {
+          const fdx = fallbackFromX - obs.x;
+          const fdz = fallbackFromZ - obs.z;
+          const fdist = dist2d(fdx, fdz);
+          if (fdist > 1e-9) {
+            const scale = obs.r / fdist;
+            candX = obs.x + fdx * scale;
+            candZ = obs.z + fdz * scale;
+          } else {
+            candX = obs.x;
+            candZ = obs.z + obs.r;
+          }
+        }
+        const clamped = clampToArenaBounds(candX, candZ, bounds);
+        if (bounds.walls.length > 0 && isPointInBounds(fallbackFromX, fallbackFromZ, bounds)) {
+          const traced = traceSegmentInBounds(fallbackFromX, fallbackFromZ, clamped.x, clamped.z, bounds);
+          pos = { x: traced.x, z: traced.z };
+        } else {
+          pos = clamped;
+        }
+      }
+    }
+    if (!adjusted) {
+      break;
+    }
+  }
+  return pos;
+}
+
+/** Resolve dash/segment endpoint respecting mode, walls, gate state, and circular obstacles. */
+export function resolveSegmentInArena(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+  config: SimConfig,
+  gateOpen: boolean,
+): { x: number; z: number } {
+  if (config.mode === 'loiDai' && !config.arenaBounds) {
+    return resolvePositionWithObstacles(
+      toX,
+      toZ,
+      config.arenaHalfSize,
+      config.obstacles,
+      fromX,
+      fromZ,
+    );
+  }
+  const bounds = getArenaBounds(config, gateOpen);
+  return resolvePositionInBounds(toX, toZ, bounds, config.obstacles, fromX, fromZ);
 }
 
 /** Clamp a world-space coordinate pair to the playable square arena. */
@@ -150,6 +496,35 @@ export function facingToward(
   return normalizeZero(deterministicAtan2(dx, dz));
 }
 
+const TLC_COL_OFFSETS = [-2.4, 0, 2.4] as const;
+const TLC_ROW_OFFSETS = [-5, -3, -1, 1, 3, 5] as const;
+
+/** Deterministic spawn position around team rally point X in Thế Lực Chiến (3x6 grid, >= 2m apart). */
+export function computeTlcSpawn(
+  slotInTeam: number,
+  teamId: TeamId,
+): { x: number; z: number; facing: number } {
+  const idx = ((slotInTeam % 18) + 18) % 18;
+  const col = Math.floor(idx / 6);
+  const row = idx % 6;
+  const baseX = teamId === 0 ? -TLC_RALLY_X : TLC_RALLY_X;
+  const xOff = teamId === 0 ? TLC_COL_OFFSETS[2 - col]! : TLC_COL_OFFSETS[col]!;
+  return {
+    x: normalizeZero(baseX + xOff),
+    z: normalizeZero(TLC_ROW_OFFSETS[row]!),
+    facing: teamId === 0 ? Math.PI / 2 : -Math.PI / 2,
+  };
+}
+
+/** Exact rally point X for Thế Lực Chiến respawn. */
+export function getTlcRespawnPoint(teamId: TeamId): { x: number; z: number; facing: number } {
+  return {
+    x: teamId === 0 ? -TLC_RALLY_X : TLC_RALLY_X,
+    z: 0,
+    facing: teamId === 0 ? Math.PI / 2 : -Math.PI / 2,
+  };
+}
+
 /** Compute deterministic opposing-rank spawn pose for a fighter within its team. */
 export function computeTeamSpawn(
   index: number,
@@ -170,6 +545,10 @@ export function computeTeamSpawn(
   if (teamSize <= 0) {
     teamSize = 1;
     slotInTeam = 0;
+  }
+
+  if (config.mode === 'theLucChien') {
+    return computeTlcSpawn(slotInTeam, teamId);
   }
 
   if (config.warmupTicks > 0) {
@@ -205,14 +584,24 @@ export function createFighter(
   const teamId: TeamId = init.teamId ?? (index === 0 ? 0 : 1);
   const resolvedTeamIds = teamIds ?? [0, 1];
   const spawn = computeTeamSpawn(index, teamId, resolvedTeamIds, config);
-  const pos = resolvePositionWithObstacles(
-    init.x ?? spawn.x,
-    init.z ?? spawn.z,
-    config.arenaHalfSize,
-    config.obstacles,
-  );
+  const rawX = init.x ?? spawn.x;
+  const rawZ = init.z ?? spawn.z;
+  const pos =
+    config.mode === 'loiDai' && !config.arenaBounds
+      ? resolvePositionWithObstacles(rawX, rawZ, config.arenaHalfSize, config.obstacles)
+      : resolvePositionInBounds(
+          rawX,
+          rawZ,
+          getArenaBounds(config, config.mode !== 'theLucChien' || config.tlcWaitTicks <= 0),
+          config.obstacles,
+          teamId === 0 ? rawX - 0.1 : rawX + 0.1,
+          rawZ,
+        );
   const character = getCharacter(init.characterId);
-  const maxHp = init.maxHp ?? character.maxHp;
+  const tier: FighterTier = init.tier ?? 'human';
+  const defaultMaxHp =
+    tier === 'superHard' ? Math.round(character.maxHp * TLC_SUPER_HARD_HP_MULT) : character.maxHp;
+  const maxHp = init.maxHp ?? defaultMaxHp;
   const maxMp = init.maxMp ?? config.maxMp;
   const hp = Math.max(0, Math.min(maxHp, init.hp ?? maxHp));
   const mp = Math.max(0, Math.min(maxMp, init.mp ?? maxMp));
@@ -223,15 +612,17 @@ export function createFighter(
     name: init.name ?? `Fighter ${index + 1}`,
     x: pos.x,
     z: pos.z,
-    facing: spawn.facing,
+    facing: init.facing ?? spawn.facing,
     hp,
     maxHp,
     mp,
     maxMp,
     moveSpeed: init.moveSpeed ?? config.moveSpeed,
     characterId: character.id,
+    tier,
     evadeChance: init.evadeChance ?? null,
     state: hp <= 0 ? 'dead' : 'idle',
+    respawnTicks: 0,
     targetId: null,
     autoAttack: false,
     moveTarget: null,
@@ -247,7 +638,7 @@ export function createFighter(
     mpPotionCd: 0,
     autoPotionCd: 0,
     hitReactTicks: 0,
-    stats: { kills: 0, deaths: 0, damage: 0, bestKep: 0 },
+    stats: { kills: 0, deaths: 0, damage: 0, bestKep: 0, contribution: 0 },
     rootTicks: 0,
     poisonTicks: 0,
     storedBonus: 0,
@@ -302,17 +693,26 @@ export function resetFighterForRound(
   fighter.hitReactTicks = 0;
 }
 
-/** Find a fighter by numeric id. */
+/** Find a fighter by numeric id (O(1) fast path when indexed sequentially). */
 export function findFighter(world: World, id: number): FighterState | undefined {
-  return world.fighters.find((f) => f.id === id);
+  const direct = world.fighters[id];
+  if (direct !== undefined && direct.id === id) {
+    return direct;
+  }
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.id === id) return f;
+  }
+  return undefined;
 }
 
-/** Find nearest alive enemy fighter (deterministic distance + id tie-break). */
+/** Find nearest alive active enemy fighter (deterministic distance + id tie-break). */
 export function findNearestEnemy(world: World, actor: FighterState): FighterState | null {
   let best: FighterState | null = null;
   let bestDist = Infinity;
-  for (const f of world.fighters) {
-    if (f.id === actor.id || f.teamId === actor.teamId || f.state === 'dead' || f.hp <= 0) {
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.id === actor.id || f.teamId === actor.teamId || !isFighterActive(f)) {
       continue;
     }
     const d = dist2d(f.x - actor.x, f.z - actor.z);
@@ -378,6 +778,79 @@ export function stepTowards(
       startZ,
     );
   }
+
+  const moved = dist2d(next.x - startX, next.z - startZ);
+  if (moved > 1e-5) {
+    fighter.facing = facingToward(startX, startZ, next.x, next.z, fighter.facing);
+  } else {
+    fighter.facing = facingToward(startX, startZ, clamped.x, clamped.z, fighter.facing);
+  }
+
+  fighter.x = next.x;
+  fighter.z = next.z;
+
+  if (dist <= maxStep && dist2d(next.x - clamped.x, next.z - clamped.z) <= 1e-5) {
+    return true;
+  }
+  return moved < maxStep * 0.01;
+}
+
+/** Advance a fighter toward a target coordinate inside generalized ArenaBounds with wall sliding. */
+export function stepTowardsInBounds(
+  fighter: FighterState,
+  targetX: number,
+  targetZ: number,
+  maxStep: number,
+  bounds: ArenaBounds,
+  obstacles: readonly ArenaObstacle[] = [],
+): boolean {
+  const startX = fighter.x;
+  const startZ = fighter.z;
+  const clamped = clampToArenaBounds(targetX, targetZ, bounds);
+  const dx = clamped.x - startX;
+  const dz = clamped.z - startZ;
+  const dist = dist2d(dx, dz);
+
+  if (dist <= 1e-9) {
+    return true;
+  }
+
+  const stepBudget = Math.min(dist, maxStep);
+  const desiredX = dist <= maxStep ? clamped.x : startX + dx * (maxStep / dist);
+  const desiredZ = dist <= maxStep ? clamped.z : startZ + dz * (maxStep / dist);
+
+  const hit = traceSegmentInBounds(startX, startZ, desiredX, desiredZ, bounds);
+  let curX = hit.x;
+  let curZ = hit.z;
+
+  // Slide along walls/boundaries using any remaining step budget.
+  if (hit.t < 1 - 1e-9) {
+    const used = dist2d(curX - startX, curZ - startZ);
+    const remBudget = Math.max(0, stepBudget - used);
+    if (remBudget > 1e-7) {
+      const remDx = clamped.x - curX;
+      if (Math.abs(remDx) > 1e-7) {
+        const sx = Math.sign(remDx) * Math.min(remBudget, Math.abs(remDx));
+        const slideX = traceSegmentInBounds(curX, curZ, curX + sx, curZ, bounds);
+        curX = slideX.x;
+        curZ = slideX.z;
+      }
+      const used2 = dist2d(curX - startX, curZ - startZ);
+      const remBudget2 = Math.max(0, stepBudget - used2);
+      const remDz = clamped.z - curZ;
+      if (remBudget2 > 1e-7 && Math.abs(remDz) > 1e-7) {
+        const sz = Math.sign(remDz) * Math.min(remBudget2, Math.abs(remDz));
+        const slideZ = traceSegmentInBounds(curX, curZ, curX, curZ + sz, bounds);
+        curX = slideZ.x;
+        curZ = slideZ.z;
+      }
+    }
+  }
+
+  const next =
+    obstacles.length > 0
+      ? resolvePositionInBounds(curX, curZ, bounds, obstacles, startX, startZ)
+      : { x: curX, z: curZ };
 
   const moved = dist2d(next.x - startX, next.z - startZ);
   if (moved > 1e-5) {
