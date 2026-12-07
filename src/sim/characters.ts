@@ -4,8 +4,8 @@ export const DEFAULT_CHARACTER_ID = 'thietThuong';
 
 /** Thiết Thương procs, all rolled once per Phong Lôi cast (see rollProcs in procs.ts). */
 export const THIET_THUONG_PROCS: readonly ProcDef[] = [
-  { id: 'nguTinh', skillId: 'phongLoi', chance: 0.25, group: 'exclusive' },
-  { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.15, group: 'exclusive' },
+  { id: 'nguTinh', skillId: 'phongLoi', chance: 0.35, group: 'exclusive' },
+  { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.23, group: 'exclusive' },
   { id: 'baoKich', skillId: 'phongLoi', chance: 0.25, group: 'independent' },
 ];
 
@@ -58,9 +58,9 @@ export const QUYEN_SU: CharacterDef = {
   skills: ['luot', 'quyenLien', 'chuong', null, null], passives: [],
   procs: [
     { id: 'khoaChan', skillId: 'luot', chance: 0.15, group: 'independent', status: 'root' },
-    px('noChuong', 'quyenLien', 0.25, 1.0),
-    px('noChuong', 'chuong', 0.25, 1.0),
-    px('quyenChanVu', 'chuong', 0.25, 2.0),
+    px('noChuong', 'quyenLien', 0.35, 1.0),
+    px('noChuong', 'chuong', 0.35, 1.0),
+    px('quyenChanVu', 'chuong', 0.35, 2.0),
   ],
   available: true,
 };

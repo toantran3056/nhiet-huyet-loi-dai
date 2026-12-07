@@ -92,7 +92,7 @@ describe('Phase 7 AI Opponent (Visibility, Determinism, Mechanics, and Balance)'
     // 1. Release when 280 * (count + 1) >= opp.hp + 800 (opp.hp = 600, count = 4 -> 280*5 = 1400 >= 1400)
     const wLethal = createWorld({
       seed: 1,
-      config: { countdownTicks: 0 },
+      config: { countdownTicks: 0, potionCooldownTicks: 10 },
       fighters: [
         { id: 0, x: 0, z: 0, hp: 600 },
         { id: 1, x: 2.5, z: 0, mp: 200 },
@@ -106,7 +106,7 @@ describe('Phase 7 AI Opponent (Visibility, Determinism, Mechanics, and Balance)'
     }
     expect(evLethal.some((e) => e.type === 'kepRelease' && e.actor === 1)).toBe(true);
 
-    // 1b. Does NOT release early at count=4 when opp is 1000 HP (1400 < 1000 + 800); keeps stacking to count=6 (1960 >= 1800)
+    // 1b. Does NOT release early at count=4 when opp is 1000 HP (1400 < 1000 + 1200 for 7t cd); keeps stacking to count=7 (2240 >= 2200)
     const wStack6 = createWorld({
       seed: 1,
       config: { countdownTicks: 0 },
@@ -118,7 +118,7 @@ describe('Phase 7 AI Opponent (Visibility, Determinism, Mechanics, and Balance)'
     wStack6.fighters[1].kepBank = { targetId: 0, count: 4, lastKepTick: 0 };
     const aiStack6 = createAiController('hard', 10, 1);
     const evStack6: SimEvent[] = [];
-    for (let t = 0; t < 200; t += 1) {
+    for (let t = 0; t < 300; t += 1) {
       const ev = step(wStack6, aiStack6.nextCommands(wStack6));
       aiStack6.observeEvents?.(ev);
       evStack6.push(...ev);
@@ -126,7 +126,7 @@ describe('Phase 7 AI Opponent (Visibility, Determinism, Mechanics, and Balance)'
     const rel6 = evStack6.find((e) => e.type === 'kepRelease' && e.actor === 1);
     expect(rel6).toBeDefined();
     if (rel6?.type === 'kepRelease') {
-      expect(rel6.multiplier).toBeGreaterThanOrEqual(7);
+      expect(rel6.multiplier).toBeGreaterThanOrEqual(8);
     }
 
     // 2. Release when bank age > 6.5s (390 ticks)

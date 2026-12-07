@@ -150,7 +150,7 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
   });
 
   describe('2. Quyền sư F3 — Chân Vũ Tuyệt Kích', () => {
-    it('rolls at ~25% independent chance and stacks additively (+200% base) with combo & Nộ Chưởng', () => {
+    it('rolls at ~35% independent chance and stacks additively (+200% base) with combo & Nộ Chưởng', () => {
       setForcedProcs(null);
       let count = 0;
       const N = 2000;
@@ -158,8 +158,8 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
         const w = mk(seed * 31, 'quyenSu');
         if (rollProcs(w, w.fighters[0], 'chuong').includes('quyenChanVu')) count += 1;
       }
-      expect(count / N).toBeGreaterThan(0.20);
-      expect(count / N).toBeLessThan(0.30);
+      expect(count / N).toBeGreaterThan(0.30);
+      expect(count / N).toBeLessThan(0.40);
 
       // Additive math (base 250)
       setForcedProcs(['quyenChanVu']);

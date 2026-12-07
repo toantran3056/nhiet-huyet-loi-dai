@@ -139,7 +139,7 @@ describe('9k characters: procs & passives', () => {
     expect(rate('cungThu', 'lienTien', 'hoaTien')).toBeCloseTo(0.35, 1);
     expect(rate('ninja', 'nhatKich', 'noKich')).toBeCloseTo(0.2, 1);
     expect(rate('ninja', 'nhatKich', 'ninjaBaoKich')).toBeCloseTo(0.15, 1);
-    expect(rate('quyenSu', 'chuong', 'noChuong')).toBeCloseTo(0.25, 1);
+    expect(rate('quyenSu', 'chuong', 'noChuong')).toBeCloseTo(0.35, 1);
     expect(rate('quyenSu', 'luot', 'khoaChan')).toBeCloseTo(0.15, 1);
     setForcedProcs([]);
   });
@@ -399,7 +399,7 @@ describe('9q: Quyền Liên damage by stack, Nộ Chưởng chance', () => {
     expect(hits(run(w, 80, skill('quyenLien'))).reduce((a, e) => a + e.dmg, 0)).toBe(500);
     setForcedProcs([]);
   });
-  it('Nộ Chưởng on F3: 55% with stack 4-5, else 25%', () => {
+  it('Nộ Chưởng on F3: 65% with stack 4-5, else 35%', () => {
     setForcedProcs(null);
     const rate = (combo: number): number => {
       let n = 0;
@@ -410,8 +410,8 @@ describe('9q: Quyền Liên damage by stack, Nộ Chưởng chance', () => {
       }
       return n / 8000;
     };
-    for (const c of [0, 1, 2, 3]) expect(rate(c)).toBeCloseTo(0.25, 1);
-    for (const c of [4, 5]) expect(rate(c)).toBeCloseTo(0.55, 1);
+    for (const c of [0, 1, 2, 3]) expect(rate(c)).toBeCloseTo(0.35, 1);
+    for (const c of [4, 5]) expect(rate(c)).toBeCloseTo(0.65, 1);
     setForcedProcs([]);
   });
   it('Quyền sư Lướt reaches 8m, Ninja Lướt stays 7m', () => {

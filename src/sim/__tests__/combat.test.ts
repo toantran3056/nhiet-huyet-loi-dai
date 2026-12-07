@@ -950,7 +950,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(death!.tick).toBe(192 + 54); // 246 (5th hit: 200*5 = 1000)
     expect(evNoHeal.filter((e) => e.type === 'hit')).toHaveLength(5);
 
-    // 3. Defender being released on (kẹp x4 -> x5, 200x5+400=1400) CAN drink HP potions between hits (cd=10t -> heals 4x200=800) and survive with 400 HP
+    // 3. Defender being released on (kẹp x4 -> x5, 200x5+400=1400) CAN drink HP potions between hits (cd=7/8t -> heals 5x200=1000) and survive with 600 HP
     const wHealBetween = makeFightWorld({ });
     const evHeal: SimEvent[] = [];
     let healReleaseStarted = false;
@@ -974,8 +974,8 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
       evHeal.push(...ev);
     }
     expect(wHealBetween.fighters[1].state).not.toBe('dead');
-    expect(wHealBetween.fighters[1].hp).toBe(400);
-    expect(evHeal.filter((e) => e.type === 'potion' && e.actor === 1 && e.kind === 'hp')).toHaveLength(4);
+    expect(wHealBetween.fighters[1].hp).toBe(600); // 13h: 7/8-tick potion cd fits one more 200 heal
+    expect(evHeal.filter((e) => e.type === 'potion' && e.actor === 1 && e.kind === 'hp')).toHaveLength(5);
 
     // 4. Kẹp x6 (multiplier x7 -> 280x5 + 560 = 1960) kills optimal 10t-healing defender while raw F1 spam cannot in 30s
     const maxTicks30s = 30 * 60;

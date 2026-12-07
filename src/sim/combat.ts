@@ -39,8 +39,16 @@ import type { FighterState, PendingHit, SimEvent, SkillDef, World } from './type
 
 const RANGE_EPSILON = 1e-9;
 
-/** Minimum ticks between two automatic HP-potion drinks (max 3 per second at 60Hz). */
-export const AUTO_POTION_MIN_TICKS = 20;
+/** 13h: auto-drink is limited only by the shared potion cooldown (8 per second). Kept for compatibility. */
+export const AUTO_POTION_MIN_TICKS = 0;
+
+/**
+ * Potion cooldown alternates base and base+1 ticks by tick parity, so the default base of 7 gives
+ * exactly 8 drinks per 60 ticks when drinking continuously.
+ */
+function potionCooldown(world: World): number {
+  return world.config.potionCooldownTicks + (world.tick & 1);
+}
 
 /** Decrement active cooldowns and visual hit-reaction timers by 1 tick. */
 export function tickFighterTimers(fighter: FighterState): void {
@@ -602,7 +610,7 @@ function drinkHpPotion(world: World, fighter: FighterState, events: SimEvent[], 
   if (Number.isFinite(fighter.hpPotions)) {
     fighter.hpPotions -= 1;
   }
-  fighter.hpPotionCd = world.config.potionCooldownTicks;
+  fighter.hpPotionCd = potionCooldown(world);
   events.push({
     type: 'potion',
     tick: world.tick,
@@ -628,7 +636,7 @@ export function autoDrinkPotion(world: World, fighter: FighterState, events: Sim
   if (fighter.state === 'dead' || fighter.hp >= fighter.maxHp) return;
   if (fighter.hpPotions <= 0 || fighter.hpPotionCd > 0 || fighter.autoPotionCd > 0) return;
   drinkHpPotion(world, fighter, events, true);
-  fighter.autoPotionCd = AUTO_POTION_MIN_TICKS;
+  fighter.autoPotionCd = AUTO_POTION_MIN_TICKS; // 0: only the shared cooldown gates auto-drink
 }
 
 /** Apply potion command in any alive state without interrupting active casts. */
@@ -658,7 +666,7 @@ export function handlePotionCommand(
   if (Number.isFinite(fighter.mpPotions)) {
     fighter.mpPotions -= 1;
   }
-  fighter.mpPotionCd = world.config.potionCooldownTicks;
+  fighter.mpPotionCd = potionCooldown(world);
   events.push({
     type: 'potion',
     tick: world.tick,

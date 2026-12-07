@@ -48,7 +48,7 @@ describe('Thiết Thương procs', () => {
     setAutoPotionEnabled(false);
   });
 
-  it('roll distribution ~25/15/60 exclusive and ~25% bạo kích; exclusivity holds', () => {
+  it('roll distribution ~35/23/42 exclusive and ~25% bạo kích; exclusivity holds', () => {
     let ngu = 0;
     let nhat = 0;
     let none = 0;
@@ -64,12 +64,12 @@ describe('Thiết Thương procs', () => {
       else none += 1;
       if (procs.includes('baoKich')) bao += 1;
     }
-    expect(ngu / N).toBeGreaterThan(0.24);
-    expect(ngu / N).toBeLessThan(0.26);
-    expect(nhat / N).toBeGreaterThan(0.14);
-    expect(nhat / N).toBeLessThan(0.16);
-    expect(none / N).toBeGreaterThan(0.59);
-    expect(none / N).toBeLessThan(0.61);
+    expect(ngu / N).toBeGreaterThan(0.34);
+    expect(ngu / N).toBeLessThan(0.36);
+    expect(nhat / N).toBeGreaterThan(0.22);
+    expect(nhat / N).toBeLessThan(0.24);
+    expect(none / N).toBeGreaterThan(0.41);
+    expect(none / N).toBeLessThan(0.43);
     expect(bao / N).toBeGreaterThan(0.24);
     expect(bao / N).toBeLessThan(0.26);
   });
@@ -211,29 +211,51 @@ describe('auto potion / MP / crit removal', () => {
     setAutoPotionEnabled(false);
   });
 
-  it('auto-drinks at most 3 per second; manual key still shares cooldown and can add', () => {
+  it('auto-drinks at most 8 per second (13h); manual key still shares cooldown and can add', () => {
     const w = mk(1);
     w.fighters[1].hp = 1; // hurt target: heals +200 per auto drink
     w.fighters[1].maxHp = 100000;
     w.fighters[1].hp = 1;
     const ev = run(w, 60);
     const drinks = ev.filter((e) => e.type === 'potion' && e.actor === 1);
-    expect(drinks.length).toBe(3);
+    expect(drinks.length).toBe(8);
     expect(drinks.every((e) => e.type === 'potion' && e.auto === true)).toBe(true);
-    // gaps >= 20 ticks
+    // gaps alternate 7/8 ticks
     const ticks = drinks.map((e) => e.tick);
-    expect(ticks[1]! - ticks[0]!).toBeGreaterThanOrEqual(20);
+    expect(ticks[1]! - ticks[0]!).toBeGreaterThanOrEqual(7);
 
-    // manual drinking every tick is limited only by the shared 10-tick cooldown
+    // Manual & auto share the same 7/8-tick cooldown:
+    // 1) Manual drink at full HP (tick 0) starts the shared cooldown and delays auto-drink until tick 7;
+    //    subsequent manual spam while hurt cannot exceed the shared 8/s rate.
     const w2 = mk(1);
     w2.fighters[1].maxHp = 100000;
+    w2.fighters[1].hp = 100000;
+    const ev2 = run(w2, 1, () => [{ actor: 1, type: 'potion', kind: 'hp' }]);
     w2.fighters[1].hp = 1;
-    const ev2 = run(w2, 60, () => [{ actor: 1, type: 'potion', kind: 'hp' }]);
+    ev2.push(...run(w2, 59, () => [{ actor: 1, type: 'potion', kind: 'hp' }]));
     const all = ev2.filter((e) => e.type === 'potion' && e.actor === 1);
     const manual = all.filter((e) => e.type === 'potion' && !e.auto);
-    expect(manual.length).toBeGreaterThan(0);
-    expect(all.length).toBeGreaterThan(3);
-    expect(all.length).toBeLessThanOrEqual(6);
+    const autoAfterManual = all.filter((e) => e.type === 'potion' && e.auto === true);
+    expect(manual.length).toBe(1);
+    expect(manual[0]!.tick).toBe(0);
+    expect(autoAfterManual.length).toBe(7);
+    expect(autoAfterManual[0]!.tick).toBeGreaterThanOrEqual(7);
+    expect(all.length).toBe(8);
+
+    // 2) With auto-potion off, manual drinking every tick is capped at 8/s by the same 7/8-tick cooldown.
+    const w3 = mk(1);
+    w3.fighters[1].maxHp = 100000;
+    w3.fighters[1].hp = 1;
+    setAutoPotionEnabled(false);
+    let ev3;
+    try {
+      ev3 = run(w3, 60, () => [{ actor: 1, type: 'potion', kind: 'hp' }]);
+    } finally {
+      setAutoPotionEnabled(true);
+    }
+    const manualOnly = ev3.filter((e) => e.type === 'potion' && e.actor === 1 && !e.auto);
+    expect(manualOnly.length).toBe(8);
+    expect(manualOnly[1]!.tick - manualOnly[0]!.tick).toBeGreaterThanOrEqual(7);
   });
 
   it('full-hp fighters never drink; potions unlimited; MP never decreases', () => {

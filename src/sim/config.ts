@@ -95,7 +95,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   spawnDistance: 10,
   hpPotionHeal: 200,
   mpPotionRestore: 100,
-  potionCooldownTicks: 10,
+  potionCooldownTicks: 7, // 13h: alternates 7/8 ticks → 8 potions per second
   hpPotionsPerRound: Infinity,
   mpPotionsPerRound: Infinity,
   evadeChance: 0,
