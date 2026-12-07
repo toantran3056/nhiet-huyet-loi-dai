@@ -15,6 +15,8 @@ import {
   PHONG_LOI_TIME_WARP_TABLE,
   clampSkillTargetDistance,
   kiemPhapDashOffset,
+  thienMaVisualOffset,
+  THIEN_MA_JUMP_HEIGHT,
   createCharacterAnimController,
   parseRetargetedClipBundle,
   parseRetargetedClipJson,
@@ -321,9 +323,12 @@ describe('Character skeleton, weapons & animation controller', () => {
     const measuredShaftRadius = (shaftBox.max.x - shaftBox.min.x) * 0.5;
     expect(measuredShaftRadius).toBeCloseTo(expectedShaftRadius, 3);
 
+    const headMesh = mainWeapon.weaponGroup.getObjectByName('weapon-head') as THREE.Mesh;
+    expect(headMesh.scale.x).toBeCloseTo(1.35, 3);
+    const expectedRepTipY = 1.76 + 1.1317 * 0.35;
     const box = new THREE.Box3().setFromObject(mainWeapon.weaponGroup);
-    expect(box.max.y - box.min.y).toBeCloseTo(2.40, 2);
-    expect(mainWeapon.weaponTip.position.y).toBeCloseTo(1.76, 2);
+    expect(box.max.y - box.min.y).toBeCloseTo(2.4 + 1.1317 * 0.35, 2);
+    expect(mainWeapon.weaponTip.position.y).toBeCloseTo(expectedRepTipY, 2);
     expect(mainWeapon.weaponGroup.parent).toBe(rig.boneMap.weapon);
 
     const backWeapons = createBackWeaponArray(rig, textures, assets, 'azure');
@@ -454,9 +459,11 @@ describe('Character skeleton, weapons & animation controller', () => {
 
     const offsetL = getLeftHandGripOffset(model.rig);
     const offsetR = getRightHandGripOffset(model.rig);
-    // Calibrated wrist-to-palm offset scales with the hand mesh; the new Thiet Thuong body (smaller hands) measures ~0.039m.
-    expect(offsetL.length()).toBeGreaterThan(0.035);
-    expect(offsetR.length()).toBeGreaterThan(0.035);
+    // Calibrated wrist-to-palm hollow offset (~2.7cm inside closed fist between wrist & knuckles).
+    expect(offsetL.length()).toBeGreaterThan(0.018);
+    expect(offsetR.length()).toBeGreaterThan(0.018);
+    expect(offsetL.length()).toBeLessThan(0.055);
+    expect(offsetR.length()).toBeLessThan(0.055);
 
     const anims = ['idle', 'run', 'normal', 'phongLoi', 'hit', 'death', 'victory'] as const;
     const SAMPLES_PER_ANIM = 20;
@@ -1063,7 +1070,7 @@ describe('Character skeleton, weapons & animation controller', () => {
 
     const { model, dispose } = await loadProductionCharacterForTest();
     const box = new THREE.Box3().setFromObject(model.weapon.weaponGroup);
-    expect(box.max.y - box.min.y).toBeCloseTo(2.40, 2);
+    expect(box.max.y - box.min.y).toBeCloseTo(2.62, 2);
     expect(model.weaponTip.position.y).toBeCloseTo(WEAPON_TIP_LOCAL_Y, 2);
     expect(WEAPON_BLADE_BASE_LOCAL_Y).toBeGreaterThanOrEqual(1.10);
     expect(WEAPON_BLADE_BASE_LOCAL_Y).toBeLessThan(WEAPON_HEAD_CENTER_LOCAL_Y);
@@ -1148,6 +1155,19 @@ describe('9u kiemPhapDashOffset', () => {
   });
 });
 
+describe('11a thienMaVisualOffset', () => {
+  it('stays grounded outside 15..82, arcs to ~1.65m at peak ~45..48, and returns to 0 on cancel', () => {
+    expect(thienMaVisualOffset(0, 7)).toEqual({ y: 0, z: 0 });
+    expect(thienMaVisualOffset(15, 7)).toEqual({ y: 0, z: 0 });
+    const peak47 = thienMaVisualOffset(47, 7);
+    expect(peak47.y).toBeCloseTo(THIEN_MA_JUMP_HEIGHT, 1);
+    expect(peak47.z).toBeGreaterThan(0);
+    expect(thienMaVisualOffset(82, 7).y).toBe(0);
+    expect(thienMaVisualOffset(86, 7)).toEqual({ y: 0, z: 0 });
+    expect(thienMaVisualOffset(96, 7)).toEqual({ y: 0, z: 0 });
+  });
+});
+
 describe('10c weapon GLBs, grip modes & scale-invariant hand anchor calibration', () => {
   it('assigns expected GripMode and weapon mounts across all 5 characters', () => {
     expect(getGripMode(getCharacterModelConfig('thietThuong'))).toBe('twoHand');
@@ -1155,6 +1175,12 @@ describe('10c weapon GLBs, grip modes & scale-invariant hand anchor calibration'
     expect(getGripMode(getCharacterModelConfig('cungThu'))).toBe('oneHandL');
     expect(getGripMode(getCharacterModelConfig('ninja'))).toBe('dualHand');
     expect(getGripMode(getCharacterModelConfig('quyenSu'))).toBe('none');
+    expect(getGripMode(getCharacterModelConfig('daoKhach'))).toBe('oneHand');
+
+    expect(getCharacterModelConfig('kiemKhach').weapons[0]!.scale).toEqual([1.3, 1.3, 1.3]);
+    expect(getCharacterModelConfig('cungThu').weapons[0]!.scale).toEqual([1.3, 1.3, 1.3]);
+    expect(getCharacterModelConfig('ninja').weapons[0]!.scale).toEqual([1.3, 1.3, 1.3]);
+    expect(getCharacterModelConfig('daoKhach').weapons[0]!.url).toContain('dao-dao-khach.glb');
 
     const cungCfg = getCharacterModelConfig('cungThu');
     expect(cungCfg.weapons).toHaveLength(1);
@@ -1286,9 +1312,10 @@ describe('10c weapon GLBs, grip modes & scale-invariant hand anchor calibration'
       });
 
     const specs = [
-      { path: 'public/models/sword-kiem-khach.glb', expectedHeight: 1.46 },
-      { path: 'public/models/bow-cung-thu.glb', expectedHeight: 1.26 },
-      { path: 'public/models/sword-ninja.glb', expectedHeight: 0.72 },
+      { path: 'public/models/sword-kiem-khach.glb', expectedHeight: 1.46, maxTris: 12000 },
+      { path: 'public/models/bow-cung-thu.glb', expectedHeight: 1.26, maxTris: 12000 },
+      { path: 'public/models/sword-ninja.glb', expectedHeight: 0.72, maxTris: 12000 },
+      { path: 'public/models/dao-dao-khach.glb', expectedHeight: 1.65, maxTris: 20000 },
     ];
 
     for (const spec of specs) {
@@ -1312,7 +1339,7 @@ describe('10c weapon GLBs, grip modes & scale-invariant hand anchor calibration'
           }
         }
       }
-      expect(tris).toBeLessThanOrEqual(12000);
+      expect(tris).toBeLessThanOrEqual(spec.maxTris);
       expect(maxY - minY).toBeCloseTo(spec.expectedHeight, 2);
       expect(minY).toBeLessThan(0);
       expect(maxY).toBeGreaterThan(0);

@@ -174,7 +174,8 @@ export interface SwordVfx {
     scale: number,
     gold: boolean,
     bright: number,
-    ground: boolean
+    ground: boolean,
+    vertical?: boolean
   ): void;
   sparks(at: THREE.Vector3, count: number, gold: boolean): void;
   /** Bright star-shaped glint (billboard) at a point, e.g. on a fist / blade at the moment of a hit. */
@@ -321,7 +322,16 @@ void main(){
   let flashAge = FLASH_SECONDS;
   let flashPeak = 0;
 
-  const placeArc = (slot: ArcSlot, ground: boolean, x: number, y: number, z: number, swing: number, sc: number): void => {
+  const placeArc = (
+    slot: ArcSlot,
+    ground: boolean,
+    vertical: boolean,
+    x: number,
+    y: number,
+    z: number,
+    swing: number,
+    sc: number
+  ): void => {
     _fwd.set(_fwdX, 0, _fwdZ);
     _right.set(-_fwdZ, 0, _fwdX);
     if (ground) {
@@ -329,6 +339,11 @@ void main(){
       _c.copy(_fwd);
       _b.copy(_right).negate();
       _z.copy(_up);
+    } else if (vertical) {
+      // Vertical overhead cleave plane slicing downward along the attack direction.
+      _c.copy(_up).negate();
+      _b.copy(_fwd);
+      _z.crossVectors(_c, _b);
     } else {
       const cs = Math.cos(swing);
       const sn = Math.sin(swing);
@@ -361,14 +376,14 @@ void main(){
       g.mesh.quaternion.copy(_q);
       g.mesh.scale.set(1, len, 1);
     },
-    slash(x, y, z, fx, fz, swingRad, scale, gold, bright, ground): void {
+    slash(x, y, z, fx, fz, swingRad, scale, gold, bright, ground, vertical = false): void {
       const l = Math.hypot(fx, fz) || 1;
       _fwdX = fx / l;
       _fwdZ = fz / l;
       const i = allocSlot(arcs, arcCursor);
       arcCursor = i + 1;
       const s = arcs[i]!;
-      placeArc(s, false, x, y, z, swingRad, scale);
+      placeArc(s, false, vertical, x, y, z, swingRad, scale);
       s.active = true;
       s.age = 0;
       s.life = ground ? ARC_LIFE_SECONDS * 1.35 : ARC_LIFE_SECONDS;
@@ -383,7 +398,7 @@ void main(){
         const gi = allocSlot(grounds, groundCursor);
         groundCursor = gi + 1;
         const gs = grounds[gi]!;
-        placeArc(gs, true, x + _fwdX * 0.9, 0.04, z + _fwdZ * 0.9, 0, scale * 1.15);
+        placeArc(gs, true, false, x + _fwdX * 0.9, 0.04, z + _fwdZ * 0.9, 0, scale * 1.15);
         gs.active = true;
         gs.age = 0;
         gs.driftX = 0;

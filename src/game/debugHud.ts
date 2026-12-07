@@ -45,6 +45,10 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.actor + 1} PROC ${ev.procId}`;
     case 'combo':
       return `[t:${ev.tick}] P${ev.actor + 1} COMBO x${ev.count}`;
+    case 'nhietDan':
+      return `[t:${ev.tick}] P${ev.actor + 1} NHIỆT ĐAN x${ev.count}`;
+    case 'reflect':
+      return `[t:${ev.tick}] P${ev.actor + 1} PHẢN ĐÒN -> P${ev.attackerId + 1}${ev.reflectedStatus ? ` (${ev.reflectedStatus})` : ` ${ev.dmg}`}`;
     case 'kep':
       return `[t:${ev.tick}] P${ev.actor + 1} KẸP ×${ev.count}`;
     case 'kepRelease':

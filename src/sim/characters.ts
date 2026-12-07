@@ -58,6 +58,33 @@ export const QUYEN_SU: CharacterDef = {
   available: true,
 };
 
+const DAO_KHACH_PROCS = (skillId: string): readonly ProcDef[] => [
+  px('daoBaoKich', skillId, 0.25, 0.45),
+  px('daoPhaGiap', skillId, 0.4, 0.3),
+  px('daoChanVu', skillId, 0.15, 1.25),
+];
+
+export const DAO_KHACH: CharacterDef = {
+  id: 'daoKhach',
+  nameKey: 'char.daoKhach',
+  maxHp: 1200,
+  attackRange: 1.3,
+  normal: {
+    duration: 60,
+    commitTick: 24,
+    hits: [{ tick: 24, damage: 50 }],
+    variants: [
+      { animId: 'daoNormalA', commitTick: 24, hits: [{ tick: 24, damage: 50 }] },
+      { animId: 'daoNormalB', commitTick: 24, hits: [{ tick: 24, damage: 50 }] },
+    ],
+  },
+  skills: ['daoPhap', 'thienMaQuangHuyet', null, null, null],
+  passives: ['phanDon'],
+  procs: [...DAO_KHACH_PROCS('daoPhap'), ...DAO_KHACH_PROCS('thienMaQuangHuyet')],
+  reflect: { chance: 0.3 },
+  available: true,
+};
+
 /** Registry of all characters; add new characters here (set `available: true` until playable). */
 export const CHARACTERS: Readonly<Record<string, CharacterDef>> = {
   thietThuong: THIET_THUONG,
@@ -65,6 +92,7 @@ export const CHARACTERS: Readonly<Record<string, CharacterDef>> = {
   cungThu: CUNG_THU,
   ninja: NINJA,
   quyenSu: QUYEN_SU,
+  daoKhach: DAO_KHACH,
 };
 
 /** Dev-only (`?unlockAll=1`, offline): treat locked characters as playable. */

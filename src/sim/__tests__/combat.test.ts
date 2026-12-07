@@ -258,18 +258,18 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     const whiffStart = world.tick;
     const evWhiff = stepMany(world, 48, (t) => {
       if (t === whiffStart) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
-      if (t === whiffStart + 7) return [{ actor: 0, type: 'move', x: 0.2, z: 0 }];
+      if (t === whiffStart + 15) return [{ actor: 0, type: 'move', x: 0.2, z: 0 }];
       return [];
     });
     expect(evWhiff).toContainEqual({
       type: 'whiff',
-      tick: whiffStart + 7,
+      tick: whiffStart + 15,
       actor: 0,
       skillId: 'phongLoi',
     });
     expect(evWhiff).toContainEqual({
       type: 'kepLost',
-      tick: whiffStart + 7,
+      tick: whiffStart + 15,
       actor: 0,
       targetId: 1,
       reason: 'whiff',

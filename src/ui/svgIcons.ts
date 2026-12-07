@@ -352,6 +352,22 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
     );
     return svg;
   },
+  daoPhap: () => {
+    const svg = skillIconBase('#f59e0b', 'rgba(245,158,11,0.2)');
+    svg.append(
+      el('path', { d: 'M10 29L22 17c4-4 8-7 11-8-1 5-4 9-8 13L13 32z', fill: '#fde047', stroke: '#92400e', 'stroke-width': '1.2' }),
+      el('path', { d: 'M8 26l6 6M11 31l-4 4', stroke: '#d97706', 'stroke-width': '2', ...STROKE })
+    );
+    return svg;
+  },
+  thienMaQuangHuyet: () => {
+    const svg = skillIconBase('#ef4444', 'rgba(239,68,68,0.24)');
+    svg.append(
+      el('path', { d: 'M8 28c4-11 12-18 23-20-6 7-8 14-7 21', stroke: '#fca5a5', 'stroke-width': '2.8', ...STROKE }),
+      el('path', { d: 'M13 33l4-9 4 9 4-11 4 11 4-8 3 8z', fill: '#fbbf24', stroke: '#b91c1c', 'stroke-width': '1' })
+    );
+    return svg;
+  },
 };
 
 /** SVG hotbar icon for a skill id, or null when there is no custom icon. */

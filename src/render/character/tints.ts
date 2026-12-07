@@ -4,4 +4,5 @@ export const CHARACTER_TINTS: Readonly<Record<string, number>> = {
   cungThu: 0x9dffb5,
   ninja: 0x5c5c70,
   quyenSu: 0xffb070,
+  daoKhach: 0x9fc5ff,
 };

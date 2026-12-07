@@ -91,6 +91,9 @@ export interface HandGripAnchor {
 export interface HandGripMetrics {
   readonly leftPalmToShaftDist: number;
   readonly rightPalmToShaftDist: number;
+  /** Perpendicular distance (m) from anatomical closed-fist palm center (`gripCenterLocal`) to weapon axis. */
+  readonly leftPalmAxisDist: number;
+  readonly rightPalmAxisDist: number;
   readonly leftGripPosError: number;
   readonly rightGripPosError: number;
   readonly gripSeparation: number;
@@ -247,14 +250,24 @@ export function updateRigShaftRadius(rig: CharacterRig, shaftRadius: number): vo
 }
 
 /**
- * Measures wrist -> fist grip center offsets directly from the character's skinned mesh
- * geometry (in bind pose) for both `hand_L` and `hand_R`, then computes the inner palm
- * surface anchor (`palmCenterLocal = gripCenterLocal - palmNormalLocal * shaftRadius`).
+ * Computes anatomical closed-fist palm center (`gripCenterLocal`) in `hand_*` bone local space:
+ * 1. Scans 5 mm cross-sections below the lowest forearm cuff/bracer flare (`wU > 0.072 || uMax > 0.054`)
+ *    to locate the wrist crease (`yWrist`) and cuts the hand triangles below `yWrist + 6 mm`.
+ * 2. Searches within the anatomical palm hollow (`y` between `minY + 0.40 * handLen` and
+ *    `yWrist - 0.30 * handLen`, inward palm offset `u = +0.012..+0.0185 m`, central `z`) using
+ *    12-ray 360-degree cross-section enclosure against the hand mesh (`>= 11/12` rays within `6 cm`,
+ *    uniform inner-wall distance, stable across `z ± 6 mm` so flexed wrists keep full wrap).
+ * Falls back cleanly on minimal synthetic test meshes (< 80 hand vertices).
  */
+/** Along -palmNormal (negative = toward the palm / under the curled fingers). Tuned visually 11d. */
+const FIST_SEAT_DEPTH = -0.004;
+const FIST_SEAT_RISE = 0.012;
+
 export function calibrateHandGripAnchorsFromMesh(
   rig: CharacterRig,
   skinnedMesh: THREE.SkinnedMesh,
-  shaftRadius = rig.shaftRadius
+  shaftRadius = rig.shaftRadius,
+  seatDeep = false
 ): void {
   const geo = skinnedMesh.geometry;
   const pos = geo.getAttribute('position');
@@ -265,6 +278,14 @@ export function calibrateHandGripAnchorsFromMesh(
   const skelBones = skinnedMesh.skeleton.bones;
   const invHandWorld = new THREE.Matrix4();
   const vLocal = new THREE.Vector3();
+  const pct = (sorted: number[], q: number): number =>
+    sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * q)))]!;
+
+  // The GLB fists are closed, finger-less meshes. With the raw enclosure result the handle lay on the outer
+  // face of the curled fingers; seat it one finger-thickness inward so the fingers cover it and it sits in the
+  // palm, and 1.2cm toward the wrist (slim-handled held weapons only; see model.ts gripSlim).
+  const seatInFist = (p: THREE.Vector3, side: 'L' | 'R'): THREE.Vector3 =>
+    !seatDeep ? p : p.addScaledVector(side === 'L' ? PALM_NORMAL_LOCAL_L : PALM_NORMAL_LOCAL_R, -FIST_SEAT_DEPTH).setY(p.y + FIST_SEAT_RISE);
 
   const measureSide = (side: 'L' | 'R'): THREE.Vector3 | null => {
     const boneName = side === 'L' ? 'hand_L' : 'hand_R';
@@ -282,17 +303,9 @@ export function calibrateHandGripAnchorsFromMesh(
       invHandWorld.copy(bone.matrixWorld).invert();
     }
 
-    let minX = Infinity;
-    let maxX = -Infinity;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    let minZ = Infinity;
-    let maxZ = -Infinity;
-    let sumX = 0;
-    let sumY = 0;
-    let sumZ = 0;
-    let count = 0;
-
+    const vWeight = new Float32Array(pos.count);
+    const vAllLocal: (THREE.Vector3 | undefined)[] = new Array(pos.count);
+    const handPts: THREE.Vector3[] = [];
     for (let i = 0; i < pos.count; i++) {
       let wHand = 0;
       for (let k = 0; k < 4; k++) {
@@ -300,33 +313,229 @@ export function calibrateHandGripAnchorsFromMesh(
           wHand += skinWgt.getComponent(i, k);
         }
       }
-      if (wHand < 0.5) continue;
+      vWeight[i] = wHand;
+      if (wHand < 0.35) continue;
 
       vLocal.set(pos.getX(i), pos.getY(i), pos.getZ(i)).applyMatrix4(invHandWorld);
-      const dist = vLocal.length();
-      if (vLocal.y <= -0.015 && vLocal.y >= -0.14 && dist < 0.15) {
-        if (vLocal.x < minX) minX = vLocal.x;
-        if (vLocal.x > maxX) maxX = vLocal.x;
-        if (vLocal.y < minY) minY = vLocal.y;
-        if (vLocal.y > maxY) maxY = vLocal.y;
-        if (vLocal.z < minZ) minZ = vLocal.z;
-        if (vLocal.z > maxZ) maxZ = vLocal.z;
-        sumX += vLocal.x;
-        sumY += vLocal.y;
-        sumZ += vLocal.z;
-        count++;
+      vAllLocal[i] = vLocal.clone();
+      if (wHand >= 0.45 && vLocal.y <= 0.015 && vLocal.y >= -0.14 && vLocal.length() < 0.16) {
+        handPts.push(vAllLocal[i]!);
       }
     }
 
-    if (count < 16) return null;
-    const midX = (minX + maxX) * 0.5;
-    const midY = (minY + maxY) * 0.5;
-    const midZ = (minZ + maxZ) * 0.5;
-    return new THREE.Vector3(
-      (midX + sumX / count) * 0.5,
-      (midY + sumY / count) * 0.5,
-      (midZ + sumZ / count) * 0.5
+    if (handPts.length < 16) return null;
+
+    // Minimal synthetic meshes (e.g. 27-vertex unit test cube) use simple bounds+centroid average.
+    if (handPts.length < 80) {
+      const boxPts = handPts.filter((v) => v.y <= -0.015);
+      if (boxPts.length < 16) return null;
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      let sx = 0, sy = 0, sz = 0;
+      for (const p of boxPts) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+        if (p.z < minZ) minZ = p.z;
+        if (p.z > maxZ) maxZ = p.z;
+        sx += p.x; sy += p.y; sz += p.z;
+      }
+      const n = boxPts.length;
+      return new THREE.Vector3(
+        ((minX + maxX) * 0.5 + sx / n) * 0.5,
+        ((minY + maxY) * 0.5 + sy / n) * 0.5,
+        ((minZ + maxZ) * 0.5 + sz / n) * 0.5
+      );
+    }
+
+    const uSign = side === 'L' ? -1 : 1;
+    let minY = Infinity;
+    const step = 0.005;
+    const bins = new Map<number, THREE.Vector3[]>();
+    for (const p of handPts) {
+      if (p.y < minY) minY = p.y;
+      const b = Math.round(p.y / step);
+      let list = bins.get(b);
+      if (!list) {
+        list = [];
+        bins.set(b, list);
+      }
+      list.push(p);
+    }
+
+    const stats = [...bins.keys()]
+      .sort((a, b) => b - a)
+      .map((b) => {
+        const sub = bins.get(b)!;
+        if (sub.length < 4) return null;
+        const us = sub.map((v) => v.x * uSign).sort((a, c) => a - c);
+        const uMin = us[0]!;
+        const uMax = us[us.length - 1]!;
+        return { y: b * step, n: sub.length, uMin, uMax, wU: uMax - uMin };
+      })
+      .filter((s): s is NonNullable<typeof s> => s !== null);
+
+    // 1. Wrist crease below lowest gauntlet/cuff flare
+    let lastCuffIdx = -1;
+    for (let i = 0; i < stats.length; i++) {
+      const s = stats[i]!;
+      if (s.y > 0.01 || s.y < minY + 0.036) continue;
+      if (s.wU > 0.072 || s.uMax > 0.054) lastCuffIdx = i;
+    }
+    let yWrist = Math.max(minY + 0.038, -0.005);
+    for (let i = Math.max(0, lastCuffIdx + 1); i < stats.length; i++) {
+      const s = stats[i]!;
+      if (s.y > 0.001 || s.y < minY + 0.036) continue;
+      if (s.wU <= 0.070 && s.uMax <= 0.052) {
+        yWrist = s.y;
+        break;
+      }
+    }
+
+    // 2. Collect hand-only triangles (exclude cuff/gauntlet armor above wrist crease)
+    const idxAttr = geo.index;
+    const triCount = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(pos.count / 3);
+    const handTris: [THREE.Vector3, THREE.Vector3, THREE.Vector3][] = [];
+    for (let t = 0; t < triCount; t++) {
+      const ia = idxAttr ? idxAttr.getX(t * 3) : t * 3;
+      const ib = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const ic = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
+      if (vWeight[ia]! < 0.35 && vWeight[ib]! < 0.35 && vWeight[ic]! < 0.35) continue;
+      const va = vAllLocal[ia];
+      const vb = vAllLocal[ib];
+      const vc = vAllLocal[ic];
+      if (!va || !vb || !vc) continue;
+      if (Math.max(va.y, vb.y, vc.y) <= yWrist + 0.006 && Math.min(va.y, vb.y, vc.y) >= minY - 0.005) {
+        handTris.push([va, vb, vc]);
+      }
+    }
+
+    // 3. Slice hand triangles at z and measure 12-ray enclosure (every 30 deg in X-Y plane perp to grip Z axis)
+    const sliceSegments2D = (zPlane: number): [number, number, number, number][] => {
+      const segs: [number, number, number, number][] = [];
+      for (const [a, b, c] of handTris) {
+        const minZ = Math.min(a.z, b.z, c.z);
+        const maxZ = Math.max(a.z, b.z, c.z);
+        if (zPlane < minZ || zPlane > maxZ || maxZ - minZ < 1e-6) continue;
+        const pts2: number[] = [];
+        const edges: [THREE.Vector3, THREE.Vector3][] = [[a, b], [b, c], [c, a]];
+        for (const [p, q] of edges) {
+          const dz = q.z - p.z;
+          if (Math.abs(dz) < 1e-7) continue;
+          const t = (zPlane - p.z) / dz;
+          if (t >= -1e-6 && t <= 1 + 1e-6) {
+            const ct = Math.max(0, Math.min(1, t));
+            pts2.push(p.x + (q.x - p.x) * ct, p.y + (q.y - p.y) * ct);
+          }
+        }
+        if (pts2.length >= 4) {
+          // Deduplicate if vertex touched zPlane twice
+          const ax = pts2[0]!, ay = pts2[1]!;
+          let bx = pts2[2]!, by = pts2[3]!;
+          if (Math.hypot(bx - ax, by - ay) < 1e-6 && pts2.length >= 6) {
+            bx = pts2[4]!;
+            by = pts2[5]!;
+          }
+          if (Math.hypot(bx - ax, by - ay) >= 1e-6) segs.push([ax, ay, bx, by]);
+        }
+      }
+      return segs;
+    };
+
+    const rayDirs: [number, number][] = [];
+    for (let k = 0; k < 12; k++) {
+      const ang = (k * Math.PI) / 6;
+      rayDirs.push([uSign * Math.cos(ang), Math.sin(ang)]);
+    }
+
+    const evalEnclosure2D = (ox: number, oy: number, segs: readonly [number, number, number, number][]) => {
+      let hits = 0;
+      let sumCm = 0;
+      let minCm = 99;
+      let maxCm = 0;
+      for (const [dx, dy] of rayDirs) {
+        let bestT = Infinity;
+        for (const [ax, ay, bx, by] of segs) {
+          const sx = bx - ax;
+          const sy = by - ay;
+          const denom = dx * sy - dy * sx;
+          if (Math.abs(denom) < 1e-8) continue;
+          const rx = ax - ox;
+          const ry = ay - oy;
+          const t = (rx * sy - ry * sx) / denom;
+          const uSeg = (rx * dy - ry * dx) / denom;
+          if (t > 1e-4 && t <= 0.06 && uSeg >= -1e-5 && uSeg <= 1 + 1e-5 && t < bestT) {
+            bestT = t;
+          }
+        }
+        if (bestT < Infinity) {
+          const dCm = bestT * 100;
+          hits++;
+          sumCm += dCm;
+          if (dCm < minCm) minCm = dCm;
+          if (dCm > maxCm) maxCm = dCm;
+        }
+      }
+      return { hits, meanCm: hits > 0 ? sumCm / hits : 99, minCm, maxCm };
+    };
+
+    const handLen = Math.max(0.03, yWrist - minY);
+    const yLo = minY + handLen * 0.40;
+    const yHi = yWrist - handLen * 0.30;
+    const yTarget = yWrist - handLen * 0.51;
+    const palmBand = handPts.filter((v) => v.y <= yWrist - handLen * 0.20 && v.y >= yWrist - handLen * 0.72);
+    const zSrc = (palmBand.length >= 8 ? palmBand : handPts).map((v) => v.z).sort((a, c) => a - c);
+    const zCenter = Math.max(-0.004, Math.min(0.008, (pct(zSrc, 0.15) + pct(zSrc, 0.85)) * 0.5));
+
+    if (handTris.length >= 24) {
+      let bestScore = -Infinity;
+      let bestPt: THREE.Vector3 | null = null;
+      for (let dz = -0.006; dz <= 0.0065; dz += 0.003) {
+        const z = zCenter + dz;
+        const segs = sliceSegments2D(z);
+        const segsP = sliceSegments2D(z + 0.006);
+        const segsM = sliceSegments2D(z - 0.006);
+        if (segs.length < 4) continue;
+        for (let y = yLo; y <= yHi + 1e-5; y += 0.002) {
+          for (let u = 0.012; u <= 0.0185; u += 0.002) {
+            const ox = u * uSign;
+            const ev = evalEnclosure2D(ox, y, segs);
+            if (ev.hits < 9 || ev.meanCm > 3.0) continue;
+            const evP = evalEnclosure2D(ox, y, segsP);
+            const evM = evalEnclosure2D(ox, y, segsM);
+            const minHits = Math.min(ev.hits, evP.hits, evM.hits);
+            if (ev.hits >= 11 && minHits >= 10 && ev.meanCm <= 2.6 && ev.minCm >= 0.6) {
+              const score =
+                minHits * 25 +
+                ev.hits * 18 +
+                Math.min(ev.minCm, 1.3) * 8 -
+                (ev.maxCm - ev.minCm) * 2.0 -
+                Math.abs(ev.meanCm - 1.35) * 6 -
+                Math.abs(y - yTarget) * 220 -
+                Math.abs(u - 0.0155) * 160 -
+                Math.abs(dz) * 120;
+              if (score > bestScore) {
+                bestScore = score;
+                bestPt = new THREE.Vector3(ox, y, z);
+              }
+            }
+          }
+        }
+      }
+      if (bestPt) return seatInFist(bestPt, side);
+    }
+
+    // Fallback: slice-based anatomical center if enclosure search had too few triangles
+    let band = handPts.filter(
+      (v) => v.y <= yWrist - 0.004 && v.y >= yLo && Math.abs(v.y - yTarget) <= 0.012
     );
+    if (band.length < 16) band = handPts.filter((v) => Math.abs(v.y - yTarget) <= 0.014);
+    if (band.length < 4) return null;
+    const us = band.map((v) => v.x * uSign).sort((a, c) => a - c);
+    const uBack = pct(us, 0.10);
+    const uFingersOuter = pct(us, 0.94);
+    const uHollow = Math.max(0.012, Math.min(0.022, uBack + (uFingersOuter - uBack) * 0.56));
+    return seatInFist(new THREE.Vector3(uHollow * uSign, yTarget, zCenter), side);
   };
 
   const measuredL = measureSide('L');
@@ -927,6 +1136,8 @@ export function measureHandGripMetrics(
   return {
     leftPalmToShaftDist: distToShaftAxis(_mPalmL),
     rightPalmToShaftDist: distToShaftAxis(_mPalmR),
+    leftPalmAxisDist: distToShaftAxis(_mHandGripL),
+    rightPalmAxisDist: distToShaftAxis(_mHandGripR),
     leftGripPosError: _mHandGripL.distanceTo(_mGripL),
     rightGripPosError: _mHandGripR.distanceTo(_mGripR),
     gripSeparation: _mGripR.distanceTo(_mGripL),

@@ -1426,6 +1426,10 @@ function mountArenaMatchLocal(searchParams: URLSearchParams, online?: OnlineMatc
   const opponentKind: OpponentKind = aiParam !== null ? 'ai' : 'dummy';
   const aiDifficulty: AiDifficulty = aiParam ?? 'normal';
   const seed = Math.round(parseNumberParam(searchParams, 'seed', 7));
+  const charParam = searchParams.get('char');
+  const oppParam = searchParams.get('opp');
+  const playerCharacter = charParam && isCharacterSelectable(charParam) ? charParam : undefined;
+  const opponentCharacter = oppParam && isCharacterSelectable(oppParam) ? oppParam : undefined;
 
   const settingsStore = createSettingsStore();
   const audioEngine = getSharedAudioEngine();
@@ -1441,6 +1445,8 @@ function mountArenaMatchLocal(searchParams: URLSearchParams, online?: OnlineMatc
     container: document.body,
     config: {
       characterId: 'thuong',
+      playerCharacter,
+      opponentCharacter,
       playerVariant: 'azure',
       rounds: 3,
       opponentKind,

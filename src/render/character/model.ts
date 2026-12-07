@@ -29,6 +29,7 @@ import {
 import {
   getCharacterModelConfig,
   getGripMode,
+  HELD_GRIP_TARGET_RADIUS,
   type CharacterModelConfig,
   type GripMode,
 } from './characterModels';
@@ -259,6 +260,55 @@ function configureStandardPbrMaterial(
   return mat;
 }
 
+const slimGripCache = new Map<string, THREE.BufferGeometry>();
+
+/**
+ * Returns `geo` with the handle span `[y0, y1]` (mesh-local) pulled radially toward the blade axis so its
+ * world radius (after `scaleXZ`) is about `HELD_GRIP_TARGET_RADIUS`; 1.5cm smooth blend at both ends so the
+ * guard and pommel keep their shape. Cached per source geometry + span so every model shares one copy (and its LODs).
+ */
+function slimGripGeometry(geo: THREE.BufferGeometry, span: readonly [number, number], scaleXZ: number): THREE.BufferGeometry {
+  const key = `${geo.uuid}:${span[0]}:${span[1]}:${scaleXZ}`;
+  const hit = slimGripCache.get(key);
+  if (hit) return hit;
+  const out = geo.clone();
+  const pos = out.getAttribute('position') as THREE.BufferAttribute;
+  const [y0, y1] = span;
+  const radii: number[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    if (y >= y0 && y <= y1) radii.push(Math.hypot(pos.getX(i), pos.getZ(i)));
+  }
+  if (radii.length < 8) {
+    slimGripCache.set(key, geo);
+    return geo;
+  }
+  radii.sort((a, b) => a - b);
+  // Outer skin of the handle (the 85th percentile ignores the few wrap/bead vertices that stick out further).
+  const handleR = radii[Math.floor(radii.length * 0.85)]! * scaleXZ;
+  const k = Math.min(1, HELD_GRIP_TARGET_RADIUS / Math.max(1e-4, handleR));
+  if (k >= 0.98) {
+    slimGripCache.set(key, geo);
+    return geo;
+  }
+  const blend = 0.015;
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    const d = y < y0 ? y0 - y : y > y1 ? y - y1 : 0;
+    if (d >= blend) continue;
+    const t = d / blend;
+    const w = 1 - t * t * (3 - 2 * t);
+    const f = 1 + (k - 1) * w;
+    pos.setX(i, pos.getX(i) * f);
+    pos.setZ(i, pos.getZ(i) * f);
+  }
+  pos.needsUpdate = true;
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  slimGripCache.set(key, out);
+  return out;
+}
+
 function extractFirstMesh(gltf: GLTF, label: string): THREE.Mesh {
   let found: THREE.Mesh | null = null;
   gltf.scene.traverse((obj) => {
@@ -353,20 +403,23 @@ function buildHeldWeapons(
       1.0
     );
     mats.push(mat);
-    const mesh = new THREE.Mesh(src.geometry, mat);
+    const sc0 = wc.scale ?? [1, 1, 1];
+    const geo = wc.gripSlim ? slimGripGeometry(src.geometry, wc.gripSlim, Math.max(sc0[0], sc0[2])) : src.geometry;
+    const mesh = new THREE.Mesh(geo, mat);
     mesh.name = `held-weapon-${wc.hand}`;
+    if (wc.roll) mesh.rotation.y = wc.roll;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    src.geometry.computeBoundingBox();
-    const sc = wc.scale ?? [1, 1, 1];
+    geo.computeBoundingBox();
+    const sc = sc0;
     mesh.scale.set(sc[0], sc[1], sc[2]);
-    const maxY = (src.geometry.boundingBox?.max.y ?? 0.8) * sc[1];
-    solidTriangles += countGeoTris(src.geometry);
+    const maxY = (geo.boundingBox?.max.y ?? 0.8) * sc[1];
+    solidTriangles += countGeoTris(geo);
     meshes.push(mesh);
     if (wc.hand === 'R' && !hasRight) {
       hasRight = true;
       headMaterial = mat;
-      shaftRadius = wc.gripRadius;
+      shaftRadius = wc.gripSlim ? HELD_GRIP_TARGET_RADIUS : wc.gripRadius;
       mesh.position.y = GRIP_RIGHT_LOCAL_Y;
       weaponGroup.add(mesh);
       tipY = GRIP_RIGHT_LOCAL_Y + maxY;
@@ -515,7 +568,7 @@ export async function createCharacterModel(
   } else {
     const held = buildHeldWeapons(rig, textures, cfg, heldGltfs);
     weapon = held.weapon;
-    calibrateHandGripAnchorsFromMesh(rig, skinnedBody, weapon.shaftRadius);
+    calibrateHandGripAnchorsFromMesh(rig, skinnedBody, weapon.shaftRadius, cfg.weapons.some((w) => w.gripSlim));
     // Left-hand weapons sit at the calibrated left fist anchor.
     for (const g of held.leftGroups) g.position.copy(rig.handAnchors.L.gripCenterLocal);
     backWeapons = EMPTY_BACK_WEAPONS();

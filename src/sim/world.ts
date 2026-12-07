@@ -372,6 +372,7 @@ function cloneFighter(f: FighterState): FighterState {
     dodgeBuff: f.dodgeBuff,
     combo: f.combo,
     comboTicks: f.comboTicks,
+    nhietDan: f.nhietDan,
   };
 }
 
@@ -420,6 +421,7 @@ function clonePendingHit(h: PendingHit): PendingHit {
     multiplier: h.multiplier,
     bonus: h.bonus,
     procs: [...h.procs],
+    ...(h.grantGroupId !== undefined ? { grantGroupId: h.grantGroupId } : {}),
   };
 }
 
@@ -647,6 +649,7 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.dodgeBuff);
     h = fnvMixF64(h, f.combo);
     h = fnvMixF64(h, f.comboTicks);
+    h = fnvMixF64(h, f.nhietDan);
   }
 
   h = fnvMixU32(h, world.pendingHits.length);
@@ -661,6 +664,7 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, hit.multiplier);
     h = fnvMixF64(h, hit.bonus);
     h = fnvMixStr(h, hit.procs.join(','));
+    h = fnvMixNullableF64(h, hit.grantGroupId ?? null);
   }
 
   return h >>> 0;

@@ -255,6 +255,7 @@ export function createFighter(
     dodgeBuff: 0,
     combo: 0,
     comboTicks: 0,
+    nhietDan: 0,
   };
 }
 

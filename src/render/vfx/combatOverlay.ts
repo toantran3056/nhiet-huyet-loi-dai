@@ -35,6 +35,9 @@ export const PROC_COLORS: Readonly<Record<string, string>> = {
   khoaChan: '#7dd3fc',
   noChuong: '#f472b6',
   noKich: '#f43f5e',
+  daoBaoKich: '#fde047',
+  daoPhaGiap: '#fb923c',
+  daoChanVu: '#ef4444',
 };
 export const KEP_LOST_POPUP_DURATION = 0.8;
 export const ROUND_BANNER_DURATION = 2.0;
@@ -524,9 +527,10 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'combo':
+      case 'nhietDan':
       case 'kepDodge':
       case 'proc': {
-        // Generic character-proc text floating above the CASTER's head.
+        // Generic character-proc / stack text floating above the CASTER's head.
         const pos = getFighterPos(ev.actor);
         const baseY = Math.max(
           DAMAGE_START_WORLD_Y,
@@ -535,7 +539,7 @@ export function feedCombatOverlayEvents(
         const slot = allocateSlot(state, POPUP_PRIORITY_PROC);
         slot.active = true;
         slot.age = 0;
-        slot.duration = PROC_POPUP_DURATION;
+        slot.duration = ev.type === 'nhietDan' ? 0.8 : PROC_POPUP_DURATION;
         slot.kind = 'proc';
         slot.priority = POPUP_PRIORITY_PROC;
         slot.targetId = ev.actor;
@@ -544,15 +548,85 @@ export function feedCombatOverlayEvents(
         slot.worldY = baseY;
         slot.worldZ = pos.z;
         slot.riseMeters = 0.6;
-        slot.fontSizePx = 30;
-        slot.color = ev.type === 'proc' ? (PROC_COLORS[ev.procId] ?? '#fde047') : ev.type === 'combo' ? '#fb923c' : '#cbd5e1';
+        slot.fontSizePx = ev.type === 'nhietDan' ? 21 : 30;
+        slot.color =
+          ev.type === 'proc'
+            ? (PROC_COLORS[ev.procId] ?? '#fde047')
+            : ev.type === 'combo'
+              ? '#fb923c'
+              : ev.type === 'nhietDan'
+                ? '#f59e0b'
+                : '#cbd5e1';
         slot.strokeCss = '3px #140804';
         slot.textShadow = PROC_OUTLINE_SHADOW;
         slot.critPrefix = '';
         slot.badgeText = '';
-        slot.text = ev.type === 'proc' ? t(`proc.${ev.procId}`) : ev.type === 'combo' ? t('combat.combo', { count: ev.count }) : t('combat.evade');
-        state.lastProcText = slot.text;
+        slot.text =
+          ev.type === 'proc'
+            ? t(`proc.${ev.procId}`)
+            : ev.type === 'combo'
+              ? t('combat.combo', { count: ev.count })
+              : ev.type === 'nhietDan'
+                ? t('combat.nhietDan', { count: ev.count })
+                : t('combat.evade');
+        if (ev.type === 'proc') state.lastProcText = slot.text;
         stackPopupOnTarget(state, ev.actor, slot);
+        break;
+      }
+      case 'reflect': {
+        const actorPos = getFighterPos(ev.actor);
+        const actorY = Math.max(
+          DAMAGE_START_WORLD_Y,
+          (actorPos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.5
+        );
+        const reflectSlot = allocateSlot(state, POPUP_PRIORITY_PROC);
+        reflectSlot.active = true;
+        reflectSlot.age = 0;
+        reflectSlot.duration = PROC_POPUP_DURATION;
+        reflectSlot.kind = 'proc';
+        reflectSlot.priority = POPUP_PRIORITY_PROC;
+        reflectSlot.targetId = ev.actor;
+        reflectSlot.multiplier = 1;
+        reflectSlot.worldX = actorPos.x;
+        reflectSlot.worldY = actorY;
+        reflectSlot.worldZ = actorPos.z;
+        reflectSlot.riseMeters = 0.6;
+        reflectSlot.fontSizePx = 27;
+        reflectSlot.color = '#fde047';
+        reflectSlot.strokeCss = '3px #140804';
+        reflectSlot.textShadow = PROC_OUTLINE_SHADOW;
+        reflectSlot.critPrefix = '';
+        reflectSlot.badgeText = '';
+        reflectSlot.text = t('combat.reflect');
+        stackPopupOnTarget(state, ev.actor, reflectSlot);
+
+        if (ev.dmg > 0) {
+          const atkPos = getFighterPos(ev.attackerId);
+          const atkY = Math.max(
+            DAMAGE_START_WORLD_Y,
+            (atkPos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.5
+          );
+          const dmgSlot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
+          dmgSlot.active = true;
+          dmgSlot.age = 0;
+          dmgSlot.duration = DAMAGE_POPUP_DURATION;
+          dmgSlot.kind = 'damage';
+          dmgSlot.priority = POPUP_PRIORITY_NORMAL;
+          dmgSlot.targetId = ev.attackerId;
+          dmgSlot.multiplier = 1;
+          dmgSlot.worldX = atkPos.x;
+          dmgSlot.worldY = atkY;
+          dmgSlot.worldZ = atkPos.z;
+          dmgSlot.riseMeters = 0.55;
+          dmgSlot.fontSizePx = BASE_DAMAGE_FONT_PX;
+          dmgSlot.color = '#fb923c';
+          dmgSlot.strokeCss = '3px #140804';
+          dmgSlot.textShadow = DARK_OUTLINE_SHADOW;
+          dmgSlot.critPrefix = '';
+          dmgSlot.badgeText = '';
+          dmgSlot.text = String(ev.dmg);
+          stackPopupOnTarget(state, ev.attackerId, dmgSlot);
+        }
         break;
       }
       case 'potion':

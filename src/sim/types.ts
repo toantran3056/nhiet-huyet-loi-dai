@@ -164,6 +164,22 @@ export type SimEvent =
       readonly count: number;
     }
   | {
+      /** Đao khách Nhiệt đan stack gained (+1 on landed non-kẹp F1 cast, max 10). */
+      readonly type: 'nhietDan';
+      readonly tick: number;
+      readonly actor: number;
+      readonly count: number;
+    }
+  | {
+      /** Đao khách passive Phản đòn: reflects damage or debuff onto attacker without harming Đao khách. */
+      readonly type: 'reflect';
+      readonly tick: number;
+      readonly actor: number;
+      readonly attackerId: number;
+      readonly dmg: number;
+      readonly reflectedStatus?: 'root' | 'poison';
+    }
+  | {
       readonly type: 'kep';
       readonly tick: number;
       readonly actor: number;
@@ -281,6 +297,8 @@ export interface FighterState {
   /** Quyền sư combo (0..5) and ticks until it expires. */
   combo: number;
   comboTicks: number;
+  /** Đao khách Nhiệt đan stacks (0..10); persists across rounds/death/target switch, spent only on F2 commit. */
+  nhietDan: number;
 }
 
 export interface FighterStats {
@@ -305,6 +323,8 @@ export interface PendingHit {
   bonus: number;
   /** Procs resolved when this hit lands (only set on the final hit of a cast). */
   procs: string[];
+  /** Non-release daoPhap cast id: awards +1 Nhiệt đan once when any hit lands non-evaded. */
+  grantGroupId?: number;
 }
 
 export type MatchPhase = 'countdown' | 'warmup' | 'fighting' | 'roundEnd' | 'matchEnd';
@@ -345,7 +365,12 @@ export interface CharacterDef {
   /** If set, overrides the range (m) of ALL this character's attacks (normal + skills). */
   readonly attackRange?: number;
   /** Replaces the shared normal attack (duration / commit / hits) for this character only. */
-  readonly normal?: { readonly duration: number; readonly commitTick: number; readonly hits: readonly SkillHitDef[] };
+  readonly normal?: {
+    readonly duration: number;
+    readonly commitTick: number;
+    readonly hits: readonly SkillHitDef[];
+    readonly variants?: readonly SkillVariantDef[];
+  };
   /** Client input hint: after an F1 cast ends the local player re-casts it until any other input (Ninja). */
   readonly autoRepeatF1?: boolean;
   /** Skill ids for slots F1..F5 (null = empty). */
@@ -354,6 +379,8 @@ export interface CharacterDef {
   readonly procs: readonly ProcDef[];
   /** Incoming-damage dodge passive: 'hit' rolls per hit, 'cast' once per incoming cast. */
   readonly dodge?: { readonly mode: 'hit' | 'cast'; readonly chance: number };
+  /** Incoming-hit/status reflect passive chance (Đao khách Phản đòn). */
+  readonly reflect?: { readonly chance: number };
   /** False = listed but not selectable yet. */
   readonly available: boolean;
 }

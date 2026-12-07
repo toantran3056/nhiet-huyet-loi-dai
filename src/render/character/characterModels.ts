@@ -12,7 +12,17 @@ export interface HeldWeaponConfig {
   readonly gripRadius: number;
   /** Per-axis mesh scale about the grip centre (length along Y, blade width X, thickness Z). */
   readonly scale?: readonly [number, number, number];
+  /**
+   * Handle span (mesh-local Y, before `scale`) that is slimmed radially so the chibi fist (a closed, finger-less
+   * mesh about 3.5cm deep) visibly wraps it instead of the handle poking out through the fingers.
+   */
+  readonly gripSlim?: readonly [number, number];
+  /** Roll about the blade axis (radians), e.g. PI to turn a single-edged blade's cutting edge the other way. */
+  readonly roll?: number;
 }
+
+/** World radius every slimmed handle is brought to (fits inside the chibi fist). */
+export const HELD_GRIP_TARGET_RADIUS = 0.012;
 
 export interface CharacterModelConfig {
   readonly id: string;
@@ -36,7 +46,7 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
     id: 'kiemKhach',
     bodyUrl: assetUrl('/models/kiem-khach.glb'),
     spear: false,
-    weapons: [{ url: assetUrl('/models/sword-kiem-khach.glb'), hand: 'R', gripRadius: 0.02, scale: [1, 1, 1] }],
+    weapons: [{ url: assetUrl('/models/sword-kiem-khach.glb'), hand: 'R', gripRadius: 0.023, scale: [1.3, 1.3, 1.3], gripSlim: [-0.105, 0.09] }],
     anims: [
       ['idle', clip('kiemKhach', 'idle')],
       ['run', clip('kiemKhach', 'run')],
@@ -52,7 +62,7 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
     bodyUrl: assetUrl('/models/cung-thu.glb'),
     spear: false,
     // Left-hand bow: cungThu-normal & cungThu-lienTien extend hand_L forward to aim and draw with hand_R.
-    weapons: [{ url: assetUrl('/models/bow-cung-thu.glb'), hand: 'L', gripRadius: 0.02, scale: [1, 1, 1] }],
+    weapons: [{ url: assetUrl('/models/bow-cung-thu.glb'), hand: 'L', gripRadius: 0.023, scale: [1.3, 1.3, 1.3] }],
     anims: [
       ['idle', clip('cungThu', 'idle')],
       ['run', clip('cungThu', 'run')],
@@ -66,8 +76,8 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
     bodyUrl: assetUrl('/models/ninja.glb'),
     spear: false,
     weapons: [
-      { url: assetUrl('/models/sword-ninja.glb'), hand: 'R', gripRadius: 0.018, scale: [1, 1, 1] },
-      { url: assetUrl('/models/sword-ninja.glb'), hand: 'L', gripRadius: 0.018, scale: [1, 1, 1] },
+      { url: assetUrl('/models/sword-ninja.glb'), hand: 'R', gripRadius: 0.021, scale: [1.3, 1.3, 1.3], gripSlim: [-0.065, 0.065] },
+      { url: assetUrl('/models/sword-ninja.glb'), hand: 'L', gripRadius: 0.021, scale: [1.3, 1.3, 1.3], gripSlim: [-0.065, 0.065] },
     ],
     anims: [
       ['idle', clip('ninja', 'idle')],
@@ -94,6 +104,20 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
       ['quyenLienB', clip('quyenSu', 'quyenLienB')],
       ['chuong', clip('quyenSu', 'chuong')],
       ['hit', clip('quyenSu', 'hit')],
+      DEATH_CLIP,
+    ],
+  },
+  daoKhach: {
+    id: 'daoKhach',
+    bodyUrl: assetUrl('/models/dao-khach.glb'),
+    spear: false,
+    weapons: [{ url: assetUrl('/models/dao-dao-khach.glb'), hand: 'R', gripRadius: 0.019, scale: [1, 1, 1], gripSlim: [-0.075, 0.19], roll: Math.PI }],
+    anims: [
+      ['idle', clip('daoKhach', 'idle')],
+      ['run', clip('daoKhach', 'run')],
+      ['daoNormalA', clip('daoKhach', 'normalA')],
+      ['daoNormalB', clip('daoKhach', 'normalB')],
+      ['daoPhap', clip('daoKhach', 'daoPhap')],
       DEATH_CLIP,
     ],
   },

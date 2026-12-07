@@ -21,9 +21,12 @@ import {
   CHUONG_COMBO_BONUS,
   COMBO_EXPIRE_TICKS,
   COMBO_MAX,
+  NHIET_DAN_MAX,
   QUYEN_LIEN_DAMAGE,
   NINJA_STORED_TICKS,
   ROOT_TICKS,
+  THIEN_MA_BASE_DAMAGE,
+  THIEN_MA_NHIET_DAN_BONUS_PCT,
   getSkillFor,
   kepWindowOf,
   skillBaseTotal,
@@ -88,7 +91,25 @@ function rollDodge(world: World, target: FighterState): boolean {
   return roll.value < d.chance;
 }
 
-/** Passive reward after a successful dodge (Kiếm khách buff / Ninja stored bonus). */
+/** Roll the target's Phản đòn passive once. Returns false when target has no reflect passive. */
+function rollReflect(world: World, target: FighterState): boolean {
+  const r = getCharacter(target.characterId).reflect;
+  if (!r) return false;
+  const roll = nextRandom(world.rngState);
+  world.rngState = roll.nextState;
+  return roll.value < r.chance;
+}
+
+function applyPoisonEffect(
+  victim: FighterState,
+  effect: { readonly maxHpCut: number; readonly durationTicks: number },
+): void {
+  if (victim.poisonTicks === 0) {
+    victim.maxHp = Math.max(1, victim.maxHp - effect.maxHpCut);
+    victim.hp = Math.min(victim.hp, victim.maxHp);
+  }
+  victim.poisonTicks = effect.durationTicks;
+}
 function applyDodgeReward(target: FighterState, skillBaseDamage: number): void {
   const d = getCharacter(target.characterId).dodge;
   if (!d) return;
@@ -200,6 +221,14 @@ export function triggerCommit(
     events.push({ type: 'combo', tick: world.tick, actor: fighter.id, count: fighter.combo });
   }
 
+  // Đao khách F2 spends all Nhiệt đan at commit, scaling base damage by +10% per stack before procs/dodges.
+  let thienMaBase: number | undefined;
+  if (skill.id === 'thienMaQuangHuyet') {
+    const spent = fighter.nhietDan;
+    fighter.nhietDan = 0;
+    thienMaBase = Math.round(THIEN_MA_BASE_DAMAGE * (1 + THIEN_MA_NHIET_DAN_BONUS_PCT * spent));
+  }
+
   const target = findFighter(world, targetId);
   if (!target || target.state === 'dead') {
     return;
@@ -208,7 +237,7 @@ export function triggerCommit(
   const timing = skillTiming(skill, fighter.cast.variant);
   // Quyền Liên: base damage depends on the combo stack this cast produces (capped at COMBO_MAX), split evenly over its hits.
   const comboBase = skill.combo === 'build' ? QUYEN_LIEN_DAMAGE[fighter.combo] : undefined;
-  const baseTotal = comboBase ?? skillBaseTotal(skill, fighter.cast.variant);
+  const baseTotal = thienMaBase ?? comboBase ?? skillBaseTotal(skill, fighter.cast.variant);
   const procs = fighter.cast.procs;
   const procDefs = getCharacter(fighter.characterId).procs.filter((p) => p.skillId === skill.id);
 
@@ -287,16 +316,38 @@ export function triggerCommit(
     events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId, targetId });
   }
   if (procDefs.some((p) => p.status === 'root' && procs.includes(p.id))) {
-    target.rootTicks = ROOT_TICKS;
-    events.push({ type: 'status', tick: world.tick, actor: fighter.id, targetId, status: 'root' });
+    if (rollReflect(world, target)) {
+      fighter.rootTicks = ROOT_TICKS;
+      events.push({ type: 'status', tick: world.tick, actor: target.id, targetId: fighter.id, status: 'root' });
+      events.push({
+        type: 'reflect',
+        tick: world.tick,
+        actor: target.id,
+        attackerId: fighter.id,
+        dmg: 0,
+        reflectedStatus: 'root',
+      });
+    } else {
+      target.rootTicks = ROOT_TICKS;
+      events.push({ type: 'status', tick: world.tick, actor: fighter.id, targetId, status: 'root' });
+    }
   }
   if (skill.effect?.type === 'poison') {
-    if (target.poisonTicks === 0) {
-      target.maxHp = Math.max(1, target.maxHp - skill.effect.maxHpCut);
-      target.hp = Math.min(target.hp, target.maxHp);
+    if (rollReflect(world, target)) {
+      applyPoisonEffect(fighter, skill.effect);
+      events.push({ type: 'status', tick: world.tick, actor: target.id, targetId: fighter.id, status: 'poison' });
+      events.push({
+        type: 'reflect',
+        tick: world.tick,
+        actor: target.id,
+        attackerId: fighter.id,
+        dmg: 0,
+        reflectedStatus: 'poison',
+      });
+    } else {
+      applyPoisonEffect(target, skill.effect);
+      events.push({ type: 'status', tick: world.tick, actor: fighter.id, targetId, status: 'poison' });
     }
-    target.poisonTicks = skill.effect.durationTicks;
-    events.push({ type: 'status', tick: world.tick, actor: fighter.id, targetId, status: 'poison' });
   }
 
   const hasHits = timing.hits.length > 0;
@@ -328,6 +379,8 @@ export function triggerCommit(
   // Bạo Độc: a poisoned target takes +100 base per damaging cast (any attacker), split evenly and counted as base (kẹp-multiplied).
   const poisonBase = hasHits && target.poisonTicks > 0 ? POISON_BASE_BONUS : 0;
 
+  const grantGroupId = skill.id === 'daoPhap' && multiplier === 1 && hitCount > 0 ? world.nextHitId : undefined;
+
   for (let hitIndex = 0; hitIndex < hitCount; hitIndex += 1) {
     const hitDef = timing.hits[hitIndex];
     if (!hitDef) continue;
@@ -340,9 +393,11 @@ export function triggerCommit(
       hitIndex,
       triggerTick: world.tick + (hitDef.tick - timing.commitTick),
       baseDamage:
-        (comboBase !== undefined
-          ? Math.floor((comboBase * (hitIndex + 1)) / hitCount) - Math.floor((comboBase * hitIndex) / hitCount)
-          : hitDef.damage) +
+        (thienMaBase !== undefined
+          ? thienMaBase
+          : comboBase !== undefined
+            ? Math.floor((comboBase * (hitIndex + 1)) / hitCount) - Math.floor((comboBase * hitIndex) / hitCount)
+            : hitDef.damage) +
         Math.floor((poisonBase * (hitIndex + 1)) / hitCount) -
         Math.floor((poisonBase * hitIndex) / hitCount),
       multiplier,
@@ -352,6 +407,7 @@ export function triggerCommit(
         (hitIndex === 0 ? stored : 0),
       // Ngũ Tinh mirrors every hit of the cast onto the side targets; other procs ride the final hit only.
       procs: hitIndex === hitCount - 1 ? [...procs] : procs.includes('nguTinh') ? ['nguTinh'] : [],
+      ...(grantGroupId !== undefined ? { grantGroupId } : {}),
     });
     world.nextHitId += 1;
   }
@@ -892,73 +948,42 @@ export function updateFighterAction(
   }
 }
 
-/** Apply one hit (evade roll, damage, stats, death handling). Used for scheduled hits and proc extras. */
-function dealHit(world: World, hit: PendingHit, events: SimEvent[], proc?: string): void {
-  const target = findFighter(world, hit.targetId);
-  if (!target || target.state === 'dead' || target.hp <= 0) {
-    return;
+function applyDamageAndCheckDeath(
+  world: World,
+  victim: FighterState,
+  attackerId: number,
+  dmg: number,
+  events: SimEvent[],
+): void {
+  victim.hp = Math.max(0, victim.hp - dmg);
+  if (world.config.hitReactTicks > 0) {
+    victim.hitReactTicks = world.config.hitReactTicks;
   }
 
-  const evadeChance = target.evadeChance ?? world.config.evadeChance;
-  let evaded = false;
-  if (evadeChance > 0) {
-    const roll = nextRandom(world.rngState);
-    world.rngState = roll.nextState;
-    evaded = roll.value < evadeChance;
-  }
-
-  const dodgeDef = getCharacter(target.characterId).dodge;
-  if (!evaded && dodgeDef && (dodgeDef.mode === 'hit' || proc !== undefined)) {
-    if (rollDodge(world, target)) {
-      evaded = true;
-      applyDodgeReward(target, hit.baseDamage);
-    }
-  }
-
-  const dmg = evaded ? 0 : Math.round(hit.baseDamage * hit.multiplier + hit.bonus);
-
-  target.hp = Math.max(0, target.hp - dmg);
-  if (!evaded && world.config.hitReactTicks > 0) {
-    target.hitReactTicks = world.config.hitReactTicks;
-  }
-
-  events.push({
-    type: 'hit',
-    tick: world.tick,
-    actor: hit.attackerId,
-    targetId: hit.targetId,
-    skillId: hit.skillId,
-    dmg,
-    evaded,
-    hitIndex: hit.hitIndex,
-    multiplier: hit.multiplier,
-    ...(proc ? { proc } : {}),
-  });
-
-  const attacker = findFighter(world, hit.attackerId);
-  if (attacker && !evaded) {
+  const attacker = findFighter(world, attackerId);
+  if (attacker) {
     attacker.stats.damage += dmg;
   }
 
-  if (target.hp <= 0) {
-    target.stats.deaths += 1;
+  if (victim.hp <= 0) {
+    victim.stats.deaths += 1;
     if (attacker) attacker.stats.kills += 1;
-    target.state = 'dead';
-    target.cast = null;
-    target.queuedSkillId = null;
-    target.moveTarget = null;
-    target.rememberedMove = null;
-    target.chaseSkillId = null;
-    target.autoAttack = false;
+    victim.state = 'dead';
+    victim.cast = null;
+    victim.queuedSkillId = null;
+    victim.moveTarget = null;
+    victim.rememberedMove = null;
+    victim.chaseSkillId = null;
+    victim.autoAttack = false;
     events.push({
       type: 'death',
       tick: world.tick,
-      actor: target.id,
-      killerId: hit.attackerId,
+      actor: victim.id,
+      killerId: attackerId,
     });
-    clearKepBanksOnDeath(world, target.id, events);
+    clearKepBanksOnDeath(world, victim.id, events);
     for (const other of world.fighters) {
-      if (other.targetId === target.id) {
+      if (other.targetId === victim.id) {
         other.targetId = null;
         other.autoAttack = false;
         if (other.state === 'chase') {
@@ -967,6 +992,101 @@ function dealHit(world: World, hit: PendingHit, events: SimEvent[], proc?: strin
         }
       }
     }
+  }
+}
+
+/** Apply one hit (evade roll, Phản đòn reflect roll, damage, stats, death handling). Used for scheduled hits and proc extras. */
+function dealHit(
+  world: World,
+  hit: PendingHit,
+  events: SimEvent[],
+  proc?: string,
+  isReflected = false,
+): void {
+  const target = findFighter(world, hit.targetId);
+  if (!target || target.state === 'dead' || target.hp <= 0) {
+    return;
+  }
+
+  let evaded = false;
+  if (!isReflected) {
+    const evadeChance = target.evadeChance ?? world.config.evadeChance;
+    if (evadeChance > 0) {
+      const roll = nextRandom(world.rngState);
+      world.rngState = roll.nextState;
+      evaded = roll.value < evadeChance;
+    }
+
+    const dodgeDef = getCharacter(target.characterId).dodge;
+    if (!evaded && dodgeDef && (dodgeDef.mode === 'hit' || proc !== undefined)) {
+      if (rollDodge(world, target)) {
+        evaded = true;
+        applyDodgeReward(target, hit.baseDamage);
+      }
+    }
+  }
+
+  const dmg = evaded ? 0 : Math.round(hit.baseDamage * hit.multiplier + hit.bonus);
+
+  // Grant +1 Nhiệt đan once per landed non-kẹp daoPhap cast before reflect check.
+  if (!evaded && !isReflected && hit.grantGroupId !== undefined) {
+    const gid = hit.grantGroupId;
+    for (const pending of world.pendingHits) {
+      if (pending.grantGroupId === gid) pending.grantGroupId = undefined;
+    }
+    const caster = findFighter(world, hit.attackerId);
+    if (caster && caster.nhietDan < NHIET_DAN_MAX) {
+      caster.nhietDan += 1;
+      events.push({ type: 'nhietDan', tick: world.tick, actor: caster.id, count: caster.nhietDan });
+    }
+  }
+
+  if (!evaded && !isReflected && rollReflect(world, target)) {
+    events.push({
+      type: 'reflect',
+      tick: world.tick,
+      actor: target.id,
+      attackerId: hit.attackerId,
+      dmg,
+    });
+    dealHit(
+      world,
+      {
+        id: hit.id,
+        attackerId: target.id,
+        targetId: hit.attackerId,
+        skillId: hit.skillId,
+        hitIndex: hit.hitIndex,
+        triggerTick: hit.triggerTick,
+        baseDamage: dmg,
+        multiplier: 1,
+        bonus: 0,
+        procs: [],
+      },
+      events,
+      proc,
+      true,
+    );
+    return;
+  }
+
+  if (!isReflected) {
+    events.push({
+      type: 'hit',
+      tick: world.tick,
+      actor: hit.attackerId,
+      targetId: hit.targetId,
+      skillId: hit.skillId,
+      dmg,
+      evaded,
+      hitIndex: hit.hitIndex,
+      multiplier: hit.multiplier,
+      ...(proc ? { proc } : {}),
+    });
+  }
+
+  if (!evaded) {
+    applyDamageAndCheckDeath(world, target, hit.attackerId, dmg, events);
   }
 }
 

@@ -11,6 +11,7 @@ import {
   createAfterimagePool,
 } from './afterimage';
 import { createRibbonTrail, type RibbonTrailHandle } from './bladeTrail';
+import { ThienMaDragonFxPool } from './thienMaDragonFx';
 import {
   createBaguaSealMaterial,
   createBladeTrailMaterial,
@@ -36,6 +37,7 @@ export const VFX_FOOTPRINT_POOL_SIZE = 24;
 export const VFX_WHIRLWIND_POOL_SIZE = 4;
 export const VFX_LIGHTNING_POOL_SIZE = 8;
 export const VFX_GROUND_CRACK_POOL_SIZE = 4;
+export const VFX_SPIKE_POOL_SIZE = 24;
 export const VFX_AFTERIMAGE_POOL_SIZE = AFTERIMAGE_POOL_SIZE;
 
 export const BLADE_TRAIL_MAX_AGE_SECONDS = 8 / SIM_TICK_RATE;
@@ -136,6 +138,12 @@ export interface VfxSystemHandle {
   triggerSwordSparks(at: THREE.Vector3, count: number, gold: boolean): void;
   triggerGlint(at: THREE.Vector3, size: number, gold: boolean): void;
   triggerSwordFlash(intensity: number, gold: boolean): void;
+  /** Đao khách F1: light gold blade slash arc + sparks. */
+  triggerDaoSlash(x: number, y: number, z: number, dirX: number, dirZ: number, hitIndex: number, procGold: boolean): void;
+  /** Đao khách F2: gold->blood-red vertical crescent + surging ground energy spike chain (up to 9m) + gated secondary FX. */
+  triggerThienMaQuangHuyet(fromX: number, fromZ: number, toX: number, toZ: number, nhietDan: number): void;
+  /** Đao khách Phản đòn: brief gold-crimson counter ring & sparks. */
+  triggerReflect(x: number, z: number): void;
   triggerHitFire(x: number, y: number, z: number, dirX: number, dirZ: number): void;
   triggerWhirlwind(x: number, z: number, trackObject?: THREE.Object3D): void;
   triggerLightning(x: number, z: number, includeScreenFlash?: boolean): void;
@@ -352,6 +360,7 @@ function createCrossedStreakGeometry(): THREE.BufferGeometry {
 export function createVfxSystem(): VfxSystemHandle {
   const group = new THREE.Group();
   group.name = 'vfx-system';
+  const thienMaDragon = new ThienMaDragonFxPool(group);
 
   let rngState = 0xa3c59b1d;
   const rand = (): number => {
@@ -368,8 +377,10 @@ export function createVfxSystem(): VfxSystemHandle {
   const _scale = new THREE.Vector3();
   const _dir = new THREE.Vector3();
   const _up = new THREE.Vector3(0, 1, 0);
+  const _xAxis = new THREE.Vector3(1, 0, 0);
   const _zFwd = new THREE.Vector3(0, 0, 1);
-  const _horizRot = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+  const _horizRot = new THREE.Quaternion().setFromAxisAngle(_xAxis, -Math.PI / 2);
+  const _spikeTiltQuat = new THREE.Quaternion();
   const _dashRibBase = new THREE.Vector3();
   const _dashRibTip = new THREE.Vector3();
   const _lastDashCenter = Array.from({ length: VFX_MAX_ACTORS }, () => new THREE.Vector3());
@@ -1021,6 +1032,67 @@ export function createVfxSystem(): VfxSystemHandle {
     }
   };
 
+  // =========================================================================
+  // 12. Pooled Ground Energy Spikes for Đao Khách F2 (1 DC, no shadows)
+  // =========================================================================
+  interface SpikeSlot {
+    active: boolean;
+    age: number;
+    delay: number;
+    duration: number;
+    x: number;
+    z: number;
+    radius: number;
+    height: number;
+    yaw: number;
+    tilt: number;
+  }
+  const spikeSlots: SpikeSlot[] = [];
+  for (let i = 0; i < VFX_SPIKE_POOL_SIZE; i += 1) {
+    spikeSlots.push({ active: false, age: 0, delay: 0, duration: 0.45, x: 0, z: 0, radius: 0.22, height: 1.0, yaw: 0, tilt: 0.15 });
+  }
+  const spikeGeo = new THREE.ConeGeometry(1, 1, 5, 1);
+  spikeGeo.translate(0, 0.5, 0);
+  {
+    const sPos = spikeGeo.getAttribute('position');
+    const cols = new Float32Array(sPos.count * 3);
+    for (let i = 0; i < sPos.count; i += 1) {
+      const py = sPos.getY(i); // 0 base (bright gold) -> 1 tip (blood red)
+      cols[i * 3 + 0] = 2.6 - 0.5 * py;
+      cols[i * 3 + 1] = 1.8 * (1 - py * 0.88);
+      cols[i * 3 + 2] = 0.22 * (1 - py);
+    }
+    spikeGeo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  }
+  const spikeMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const spikeInst = new THREE.InstancedMesh(spikeGeo, spikeMat, VFX_SPIKE_POOL_SIZE);
+  spikeInst.name = 'vfx-ground-spikes';
+  spikeInst.frustumCulled = false;
+  spikeInst.castShadow = false;
+  spikeInst.receiveShadow = false;
+  spikeInst.layers.set(2);
+  spikeInst.count = 0;
+  group.add(spikeInst);
+  let spikeCursor = 0;
+  const allocSpike = (): SpikeSlot => {
+    for (let i = 0; i < spikeSlots.length; i += 1) {
+      const idx = (spikeCursor + i) % spikeSlots.length;
+      if (!spikeSlots[idx]!.active) {
+        spikeCursor = idx + 1;
+        return spikeSlots[idx]!;
+      }
+    }
+    const slot = spikeSlots[spikeCursor % spikeSlots.length]!;
+    spikeCursor += 1;
+    return slot;
+  };
+
   let lastActiveParticles = 0;
   let lastActiveEffects = 0;
 
@@ -1043,6 +1115,8 @@ export function createVfxSystem(): VfxSystemHandle {
     for (const s of lSlots) if (s.active) lCount += 1;
     let crackCount = 0;
     for (const s of crackSlots) if (s.active) crackCount += 1;
+    let spikeCount = 0;
+    for (const s of spikeSlots) if (s.active) spikeCount += 1;
     const aftCount = afterimages.getActiveCount();
     let btCount = 0;
     let drCount = 0;
@@ -1060,6 +1134,7 @@ export function createVfxSystem(): VfxSystemHandle {
       wwCount +
       lCount +
       crackCount +
+      spikeCount +
       btCount +
       drCount +
       (pCount > 0 ? 1 : 0);
@@ -1149,6 +1224,13 @@ export function createVfxSystem(): VfxSystemHandle {
       crackParamsArr[1] = 0;
       crackParamsAttr.needsUpdate = true;
       crackInst.count = 1;
+
+      spikeInst.setMatrixAt(0, hiddenMat);
+      spikeInst.instanceMatrix.needsUpdate = true;
+      _tmpColor.setRGB(0, 0, 0);
+      spikeInst.setColorAt(0, _tmpColor);
+      if (spikeInst.instanceColor) spikeInst.instanceColor.needsUpdate = true;
+      spikeInst.count = 1;
 
       (lMat.uniforms.uSlotAlpha!.value as number[])[0] = 0;
       lMesh.visible = true;
@@ -1841,6 +1923,195 @@ export function createVfxSystem(): VfxSystemHandle {
       if (!secondaryFx) return;
       sword.flash(intensity, gold);
     },
+    triggerDaoSlash(x, y, z, dirX, dirZ, hitIndex, procGold): void {
+      const swingAngles = [-0.45, 0.55, 1.35];
+      const swing = swingAngles[Math.min(2, Math.max(0, hitIndex))]!;
+      const scale = (hitIndex >= 2 ? 1.35 : 1.0) * (procGold ? 1.18 : 1.0);
+      sword.slash(x, y, z, dirX, dirZ, swing, scale, true, procGold ? 1.15 : 0.9, false);
+      if (secondaryFx) {
+        _pos.set(x, y, z);
+        sword.sparks(_pos, hitIndex >= 2 ? 10 : 6, true);
+      }
+    },
+    triggerThienMaQuangHuyet(fromX, fromZ, toX, toZ, nhietDan): void {
+      const dx = toX - fromX;
+      const dz = toZ - fromZ;
+      const rawDist = Math.hypot(dx, dz);
+      const dist = Math.max(0.8, Math.min(9.2, rawDist));
+      const dirX = rawDist > 1e-4 ? dx / rawDist : 0;
+      const dirZ = rawDist > 1e-4 ? dz / rawDist : 1;
+      const yaw = Math.atan2(dirX, dirZ);
+      const scaleBoost = 1 + Math.min(10, Math.max(0, nhietDan)) * 0.035;
+      // Energy dragon weaving above the spike chain (11e).
+      thienMaDragon.trigger(fromX, fromZ, fromX + dirX * dist, fromZ + dirZ * dist, scaleBoost, nhietDan, secondaryFx);
+
+      // Primary 1: Gold -> blood-red vertical overhead crescent slash
+      sword.slash(
+        fromX + dirX * Math.min(1.4, dist * 0.45),
+        1.4,
+        fromZ + dirZ * Math.min(1.4, dist * 0.45),
+        dirX,
+        dirZ,
+        0,
+        1.75 * scaleBoost,
+        true,
+        1.45,
+        true,
+        true
+      );
+
+      // Primary 2: Surging ground energy spike chain from caster's feet all the way to target (up to 9m)
+      const spikeCount = Math.min(22, Math.max(7, Math.round(dist * 2.4)));
+      for (let i = 0; i < spikeCount; i += 1) {
+        const u = spikeCount > 1 ? i / (spikeCount - 1) : 1;
+        const s = allocSpike();
+        s.active = true;
+        s.age = 0;
+        s.delay = u * 0.14;
+        s.duration = 0.42;
+        const jitterSide = (i % 2 === 0 ? 1 : -1) * (0.06 + (rand() - 0.5) * 0.08) * (1 - u * 0.5);
+        const reach = u * dist;
+        s.x = fromX + dirX * reach - dirZ * jitterSide;
+        s.z = fromZ + dirZ * reach + dirX * jitterSide;
+        s.radius = (0.16 + 0.14 * u) * scaleBoost;
+        s.height = (0.65 + 0.85 * u) * scaleBoost;
+        s.yaw = yaw + (rand() - 0.5) * 0.25;
+        s.tilt = 0.12 + 0.14 * (1 - u);
+      }
+
+      // Primary 3: Impact blood-gold shockwave ring at target
+      const ring = allocRing();
+      ring.active = true;
+      ring.age = 0;
+      ring.duration = 0.46;
+      ring.x = fromX + dirX * dist;
+      ring.y = 0.06;
+      ring.z = fromZ + dirZ * dist;
+      ring.scaleStart = 0.45;
+      ring.scaleEnd = 2.65 * scaleBoost;
+      ring.kind = 2;
+      ring.billboard = false;
+      ring.trackWeaponBone = null;
+      ring.r = 2.6;
+      ring.g = 0.85;
+      ring.b = 0.25;
+      ring.intensity = 1.4;
+      ring.seed = rand() * Math.PI * 2;
+
+      if (!secondaryFx) return;
+
+      // Secondary: crimson-gold burst core pillar at target, chi mist clouds, and glowing embers
+      const endX = fromX + dirX * dist;
+      const endZ = fromZ + dirZ * dist;
+      const pil = allocPillar();
+      pil.active = true;
+      pil.age = 0;
+      pil.duration = 0.36;
+      pil.x = endX;
+      pil.y = 0.02;
+      pil.z = endZ;
+      pil.radiusStart = 0.45;
+      pil.radiusEnd = 0.95 * scaleBoost;
+      pil.heightStart = 2.8 * scaleBoost;
+      pil.heightEnd = 3.8 * scaleBoost;
+      pil.r = 2.7;
+      pil.g = 1.1;
+      pil.b = 0.3;
+      pil.intensity = 1.45;
+      pil.seed = rand() * Math.PI * 2;
+
+      // Chi clouds along wave
+      for (let i = 0; i < 14; i += 1) {
+        const u = i / 13;
+        const ang = rand() * Math.PI * 2;
+        const spd = 0.9 + rand() * 1.8;
+        spawnParticle({
+          x: fromX + dirX * (dist * u) + (rand() - 0.5) * 0.35,
+          y: 0.12 + rand() * 0.3,
+          z: fromZ + dirZ * (dist * u) + (rand() - 0.5) * 0.35,
+          vx: Math.cos(ang) * spd + dirX * 1.4,
+          vy: 0.6 + rand() * 1.2,
+          vz: Math.sin(ang) * spd + dirZ * 1.4,
+          gravity: 0.4,
+          drag: 2.2,
+          duration: 0.48 + rand() * 0.28,
+          sizeStart: 0.32 + rand() * 0.16,
+          sizeEnd: 0.55 + rand() * 0.2,
+          r: 2.0,
+          g: 0.72 + rand() * 0.45,
+          b: 0.2,
+          alphaMax: 0.65,
+          kind: 2,
+        });
+      }
+
+      // Rising gold-red embers at impact & along spikes
+      for (let i = 0; i < 24; i += 1) {
+        const ang = rand() * Math.PI * 2;
+        const spd = 1.8 + rand() * 3.6;
+        const isGold = i % 3 === 0;
+        spawnParticle({
+          x: endX + Math.cos(ang) * (0.1 + rand() * 0.4),
+          y: 0.15 + rand() * 0.85,
+          z: endZ + Math.sin(ang) * (0.1 + rand() * 0.4),
+          vx: Math.cos(ang) * spd,
+          vy: 1.6 + rand() * 3.4,
+          vz: Math.sin(ang) * spd,
+          gravity: 3.2,
+          drag: 1.9,
+          duration: 0.42 + rand() * 0.35,
+          sizeStart: 0.18 + rand() * 0.1,
+          sizeEnd: 0.04,
+          r: isGold ? 2.9 : 2.6,
+          g: isGold ? 2.2 : 0.45,
+          b: isGold ? 0.55 : 0.22,
+          alphaMax: 0.95,
+          kind: 3,
+        });
+      }
+      sword.flash(0.14, true);
+    },
+    triggerReflect(x, z): void {
+      const r = allocRing();
+      r.active = true;
+      r.age = 0;
+      r.duration = 0.32;
+      r.x = x;
+      r.y = 1.05;
+      r.z = z;
+      r.scaleStart = 0.25;
+      r.scaleEnd = 1.25;
+      r.kind = 1;
+      r.billboard = true;
+      r.trackWeaponBone = null;
+      r.r = 2.75;
+      r.g = 1.75;
+      r.b = 0.45;
+      r.intensity = 1.35;
+      r.seed = rand() * Math.PI * 2;
+      for (let i = 0; i < 10; i += 1) {
+        const ang = (i / 10) * Math.PI * 2 + rand() * 0.3;
+        const spd = 2.2 + rand() * 2.4;
+        spawnParticle({
+          x,
+          y: 1.0 + rand() * 0.3,
+          z,
+          vx: Math.cos(ang) * spd,
+          vy: 0.8 + rand() * 1.6,
+          vz: Math.sin(ang) * spd,
+          gravity: 3.6,
+          drag: 2.5,
+          duration: 0.28 + rand() * 0.12,
+          sizeStart: 0.18,
+          sizeEnd: 0.04,
+          r: 2.8,
+          g: 1.65,
+          b: 0.45,
+          alphaMax: 0.95,
+          kind: 3,
+        });
+      }
+    },
     getActiveSpears(): number {
       return spears.activeCount();
     },
@@ -1868,6 +2139,7 @@ export function createVfxSystem(): VfxSystemHandle {
       }
       for (const s of lSlots) s.active = false;
       for (const s of crackSlots) s.active = false;
+      for (const s of spikeSlots) s.active = false;
       screenFlashActive = false;
       screenFlashAge = 0;
       pGeo.setDrawRange(0, 0);
@@ -1878,6 +2150,7 @@ export function createVfxSystem(): VfxSystemHandle {
       fpInst.count = 0;
       wwInst.count = 0;
       crackInst.count = 0;
+      spikeInst.count = 0;
       lMesh.visible = false;
       flashMesh.visible = false;
       flashMat.uniforms.uAlpha!.value = 0;
@@ -1885,6 +2158,7 @@ export function createVfxSystem(): VfxSystemHandle {
     },
     update(deltaSeconds: number, camera?: THREE.Camera): void {
       const dt = Math.max(0, deltaSeconds);
+      thienMaDragon.update(dt);
       if (warmupFrames > 0) {
         warmupFrames -= 1;
       }
@@ -2248,12 +2522,52 @@ export function createVfxSystem(): VfxSystemHandle {
         crackInst.count = 0;
       }
 
+      // Update Đao Khách F2 Ground Energy Spikes (game-time dt, delayed erupt wave -> smooth fade)
+      let spikeOut = 0;
+      for (let i = 0; i < spikeSlots.length; i += 1) {
+        const s = spikeSlots[i]!;
+        if (!s.active) continue;
+        if (s.delay > 0) {
+          s.delay = Math.max(0, s.delay - dt);
+          if (s.delay > 0) continue;
+        }
+        s.age += dt;
+        if (s.age >= s.duration) {
+          s.active = false;
+          continue;
+        }
+        const prog = s.age / s.duration;
+        const grow = Math.min(1, prog / 0.16);
+        const h = s.height * (0.1 + 0.9 * (1 - Math.pow(1 - grow, 3))) * (1 - Math.max(0, (prog - 0.55) / 0.45));
+        const r = s.radius * (1 - 0.35 * prog);
+        const fade = prog < 0.15 ? prog / 0.15 : 1 - (prog - 0.15) / 0.85;
+        _pos.set(s.x, 0.0, s.z);
+        _quat.setFromAxisAngle(_up, s.yaw);
+        // Pitch tip slightly forward along travel ray without heap allocation
+        _spikeTiltQuat.setFromAxisAngle(_xAxis, s.tilt);
+        _quat.multiply(_spikeTiltQuat);
+        _scale.set(r, Math.max(0.02, h), r);
+        _mat4.compose(_pos, _quat, _scale);
+        spikeInst.setMatrixAt(spikeOut, _mat4);
+        _tmpColor.setRGB(fade, fade * (1 - prog * 0.45), fade * 0.5);
+        spikeInst.setColorAt(spikeOut, _tmpColor);
+        spikeOut += 1;
+      }
+      if (spikeOut > 0) {
+        spikeInst.count = spikeOut;
+        spikeInst.instanceMatrix.needsUpdate = true;
+        if (spikeInst.instanceColor) spikeInst.instanceColor.needsUpdate = true;
+      } else if (warmupFrames === 0) {
+        spikeInst.count = 0;
+      }
+
       computeCounts();
     },
     getStats(): VfxStatsSnapshot {
       return computeCounts();
     },
     dispose(): void {
+      thienMaDragon.dispose();
       spears.dispose();
       sword.dispose();
       unsubSecondaryFx();
@@ -2282,6 +2596,8 @@ export function createVfxSystem(): VfxSystemHandle {
       flashMat.dispose();
       crackGeo.dispose();
       crackMat.dispose();
+      spikeGeo.dispose();
+      spikeMat.dispose();
       group.removeFromParent();
       if (lastActiveEffects !== 0 || lastActiveParticles !== 0) {
         setVfxDebugTelemetry(0, 0);

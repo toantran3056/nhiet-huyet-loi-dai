@@ -103,6 +103,41 @@ export const COMBO_EXPIRE_TICKS = 240;
 export const ROOT_TICKS = 60;
 export const NINJA_STORED_TICKS = 300;
 
+/** Đao khách constants (F1 Đao Pháp + F2 Thiên Mã Quang Huyết + Nhiệt đan + Phản đòn). */
+export const NHIET_DAN_MAX = 10;
+export const THIEN_MA_BASE_DAMAGE = 550;
+export const THIEN_MA_NHIET_DAN_BONUS_PCT = 0.1;
+export const PHAN_DON_CHANCE = 0.3;
+
+/** Đao khách F1 Đao Pháp: 250 base total over 3 hits synced to f1skill.fbx, 108 ticks (1.8s), kẹp-able. */
+export const DAO_PHAP_SKILL: SkillDef = {
+  id: 'daoPhap',
+  duration: 108,
+  commitTick: 26,
+  range: 2.5,
+  mpCost: 0,
+  cooldown: 0,
+  canKep: true,
+  hits: [
+    { tick: 26, damage: 70 },
+    { tick: 44, damage: 80 },
+    { tick: 80, damage: 100 },
+  ],
+};
+
+/** Đao khách F2 Thiên Mã Quang Huyết: single leap slam up to 9m, 96 ticks (1.6s), cooldown 360 (6s), consumes all Nhiệt đan. */
+export const THIEN_MA_QUANG_HUYET_SKILL: SkillDef = {
+  id: 'thienMaQuangHuyet',
+  duration: 96,
+  commitTick: 36,
+  range: 9,
+  fixedRange: true,
+  mpCost: 0,
+  cooldown: 360,
+  canKep: false,
+  hits: [{ tick: 58, damage: THIEN_MA_BASE_DAMAGE }],
+};
+
 export const SKILLS: Readonly<Record<string, SkillDef>> = {
   normal: NORMAL_SKILL,
   phongLoi: PHONG_LOI_SKILL,
@@ -114,6 +149,8 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
   luotNinja: LUOT_NINJA_SKILL,
   quyenLien: QUYEN_LIEN_SKILL,
   chuong: CHUONG_SKILL,
+  daoPhap: DAO_PHAP_SKILL,
+  thienMaQuangHuyet: THIEN_MA_QUANG_HUYET_SKILL,
 };
 
 /** Effective commit tick / hits for a cast (applies the random variant if the skill has any). */
@@ -141,7 +178,13 @@ export function getSkillFor(fighter: { readonly characterId?: string | null }, s
   if (!ch.normal) return base;
   let sk = normalCache.get(ch.id);
   if (!sk) {
-    sk = { ...base, duration: ch.normal.duration, commitTick: ch.normal.commitTick, hits: ch.normal.hits };
+    sk = {
+      ...base,
+      duration: ch.normal.duration,
+      commitTick: ch.normal.commitTick,
+      hits: ch.normal.hits,
+      ...(ch.normal.variants ? { variants: ch.normal.variants } : {}),
+    };
     normalCache.set(ch.id, sk);
   }
   return sk;

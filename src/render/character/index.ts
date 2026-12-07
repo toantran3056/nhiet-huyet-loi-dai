@@ -9,6 +9,8 @@ export {
   clampSkillTargetDistance,
   kiemPhapDashOffset,
   isKiemPhapDashing,
+  thienMaVisualOffset,
+  THIEN_MA_JUMP_HEIGHT,
   computeWeaponWorldQuatFromShaftAndEdge,
   stripArmTracksForWeaponLayer,
   parseRetargetedClipBundle,

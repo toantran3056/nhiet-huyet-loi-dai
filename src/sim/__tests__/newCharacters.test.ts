@@ -26,19 +26,19 @@ const skill = (id: string, actor = 0) => (t: number): Command[] => (t === 0 ? [{
 const hits = (ev: SimEvent[]) => ev.filter((e): e is Extract<SimEvent, { type: 'hit' }> => e.type === 'hit');
 
 describe('9k characters: registry & timings', () => {
-  it('all 5 characters are playable; maxHp per character', () => {
-    expect(listAvailableCharacters().map((c) => c.id)).toEqual(['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu']);
-    expect([getCharacter('kiemKhach').maxHp, getCharacter('cungThu').maxHp, getCharacter('ninja').maxHp, getCharacter('quyenSu').maxHp]).toEqual([900, 850, 800, 1100]);
+  it('all 6 characters are playable; maxHp per character', () => {
+    expect(listAvailableCharacters().map((c) => c.id)).toEqual(['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach']);
+    expect([getCharacter('kiemKhach').maxHp, getCharacter('cungThu').maxHp, getCharacter('ninja').maxHp, getCharacter('quyenSu').maxHp, getCharacter('daoKhach').maxHp]).toEqual([900, 850, 800, 1100, 1200]);
     expect(mk(1, 'ninja').fighters[0].maxHp).toBe(800);
   });
-  it('Kiếm khách F1: 60/60/80 at 0.50/0.65/0.85s; kẹp window 22 (shared); cannot cast foreign skills', () => {
+  it('Kiếm khách F1: 60/60/80 at 0.50/0.65/0.85s; kẹp window 14 (shared); cannot cast foreign skills', () => {
     const w = mk(1, 'kiemKhach');
     const h = hits(run(w, 120, skill('kiemPhap')));
     expect(h.map((e) => e.dmg)).toEqual([60, 60, 80]);
     expect([h[1]!.tick - h[0]!.tick, h[2]!.tick - h[0]!.tick]).toEqual([9, 21]);
     const kp = mk(1, 'kiemKhach', 'thietThuong', 1.2);
-    // first hit tick 30, window 22 -> kẹp counts from cast tick 8 (tick 7 is a whiff)
-    run(kp, 15, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'kiemPhap' }] : t === 7 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));
+    // first hit tick 30, window 14 -> kẹp counts from cast tick 16 (tick 15 is a whiff)
+    run(kp, 17, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'kiemPhap' }] : t === 15 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));
     expect(kp.fighters[0].kepBank).toBeNull();
     const kq = mk(1, 'kiemKhach', 'thietThuong', 1.2);
     run(kq, 20, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'kiemPhap' }] : t === 17 ? [{ actor: 0, type: 'move', x: -5, z: 0 }] : []));

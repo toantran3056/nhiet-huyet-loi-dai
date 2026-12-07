@@ -62,23 +62,46 @@ const PRESETS = {
     },
     zClusterWindow: 0,
   },
+  dao: {
+    input: 'docs/models-src/vkdao.glb',
+    output: 'public/models/dao-dao-khach.glb',
+    totalLength: 1.65,
+    targetTris: 12000,
+    rotateY90: false,
+    rotateYNeg90: true, // raw +Z sharp edge -> -X (BLADE_EDGE_LOCAL)
+    handleThin: 0.90,
+    searchFracRange: [0.08, 0.25],
+    isDarkGripPixel: (r, g, b) => {
+      const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
+      const isRed = r > 65 && r > g * 1.4 && r > b * 1.4;
+      return lum < 75 && chroma < 42 && !isRed;
+    },
+    zClusterWindow: 0,
+  },
 };
 
 function inferPresetKey(inputPath, outputPath) {
   const s = `${inputPath} ${outputPath}`.toLowerCase();
+  if (s.includes('dao')) return 'dao';
   if (s.includes('cung') || s.includes('bow')) return 'cung';
   if (s.includes('nin') || s.includes('dagger')) return 'ninja';
   return 'kiem';
 }
 
-function rotateAttributeY90(acc) {
+function rotateAttributeY(acc, dir) {
   if (!acc) return;
   const arr = acc.getArray();
   for (let i = 0; i < arr.length; i += 3) {
     const x = arr[i];
     const z = arr[i + 2];
-    arr[i] = z;
-    arr[i + 2] = -x;
+    if (dir > 0) {
+      arr[i] = z;
+      arr[i + 2] = -x;
+    } else {
+      arr[i] = -z;
+      arr[i + 2] = x;
+    }
   }
   acc.setArray(arr);
 }
@@ -240,8 +263,11 @@ async function optimizeWeapon({ input, output, totalLength, targetTris, preset }
   const srcTris = prim.getIndices().getCount() / 3;
 
   if (preset.rotateY90) {
-    rotateAttributeY90(prim.getAttribute('POSITION'));
-    rotateAttributeY90(prim.getAttribute('NORMAL'));
+    rotateAttributeY(prim.getAttribute('POSITION'), 1);
+    rotateAttributeY(prim.getAttribute('NORMAL'), 1);
+  } else if (preset.rotateYNeg90) {
+    rotateAttributeY(prim.getAttribute('POSITION'), -1);
+    rotateAttributeY(prim.getAttribute('NORMAL'), -1);
   }
 
   const grip = await detectGripByBaseColor(prim, mat, preset);
@@ -421,10 +447,10 @@ if (runAll) {
     await optimizeWeapon({ ...p, preset: p });
   }
 } else {
-  const input = posArgs[0] || PRESETS.kiem.input;
-  const output = posArgs[1] || PRESETS.kiem.output;
-  const presetKey = flagPreset || inferPresetKey(input, output);
+  const presetKey = flagPreset || inferPresetKey(posArgs[0] || '', posArgs[1] || '');
   const preset = PRESETS[presetKey] || PRESETS.kiem;
+  const input = posArgs[0] || preset.input;
+  const output = posArgs[1] || preset.output;
   const totalLength = Number(posArgs[2] || preset.totalLength);
   const targetTris = Number(posArgs[3] || preset.targetTris);
   await optimizeWeapon({ input, output, totalLength, targetTris, preset });

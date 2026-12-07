@@ -21,8 +21,14 @@ import type { CharacterTextureBundle, CharacterVariant } from './textures';
  */
 export const BLADE_EDGE_LOCAL = new THREE.Vector3(-1, 0, 0);
 
-/** Local Y landmarks along the 2.40m weapon (`weapon` bone local space, tip at +1.76m). */
-export const WEAPON_TIP_LOCAL_Y = 1.76;
+/** Scale multiplier for held Long Nguyệt Kích spearhead only (11a Part B; shaft & back weapons unchanged). */
+export const HELD_SPEAR_HEAD_SCALE = 1.35;
+const WEAPON_BASE_TIP_LOCAL_Y = 1.76;
+const REAL_SPEAR_HEAD_HEIGHT = 0.6251;
+/** Local Y landmarks along Long Nguyệt Kích (`weapon` bone local space, tip at ~+1.98m after 1.35x held head scale). */
+export const WEAPON_TIP_LOCAL_Y = Number(
+  (WEAPON_BASE_TIP_LOCAL_Y + REAL_SPEAR_HEAD_HEIGHT * (HELD_SPEAR_HEAD_SCALE - 1)).toFixed(2)
+);
 export const WEAPON_BLADE_BASE_LOCAL_Y = 1.15;
 export const WEAPON_HEAD_CENTER_LOCAL_Y = 1.35;
 
@@ -80,7 +86,7 @@ interface WeaponHeadMetrics {
 }
 
 const TOTAL_WEAPON_HEIGHT = 2.40;
-const WEAPON_TIP_Y = WEAPON_TIP_LOCAL_Y;
+const WEAPON_TIP_Y = WEAPON_BASE_TIP_LOCAL_Y;
 const WEAPON_BOTTOM_Y = WEAPON_TIP_Y - TOTAL_WEAPON_HEIGHT; // -0.64m
 const BACK_HEAD_TARGET_HEIGHT = 0.45;
 const BACK_SHAFT_LENGTH = 0.55;
@@ -513,19 +519,29 @@ export function createLongNguyetKich(
 
   const metrics = inspectWeaponHeadAsset(assets);
   updateRigShaftRadius(rig, metrics.shaftRadius);
-  const headOffsetY = WEAPON_TIP_Y - metrics.maxY; // places spear tip at exact y = +1.76m
-  const headSocketY = headOffsetY + metrics.socketBottomY;
+  const headSocketY = WEAPON_TIP_Y - metrics.maxY + metrics.socketBottomY; // keeps unchanged shaft top at ~+1.14m
+  const headOffsetY = headSocketY - metrics.socketBottomY * HELD_SPEAR_HEAD_SCALE;
+  const headTipY = headOffsetY + metrics.maxY * HELD_SPEAR_HEAD_SCALE;
 
   // Keep secondary tassel bones anchored cleanly at socket base (rigid mesh; no tassel skinning)
-  rig.boneMap.weapon_tassel_1.position.set(-metrics.shaftCenterX, headSocketY, -metrics.shaftCenterZ);
+  rig.boneMap.weapon_tassel_1.position.set(
+    -metrics.shaftCenterX * HELD_SPEAR_HEAD_SCALE,
+    headSocketY,
+    -metrics.shaftCenterZ * HELD_SPEAR_HEAD_SCALE
+  );
   rig.boneMap.weapon_tassel_2.position.set(0, -0.095, 0);
 
-  // 1. Optimized Straight Spear Head Mesh (~0.62m, rigid on weapon bone)
+  // 1. Optimized Straight Spear Head Mesh (enlarged 1.35x uniformly on 3 axes while shaft/pommel stay 1x)
   const headMat = assets.headMaterial.clone();
   applyWeaponHeadGemBloom(headMat);
   const headMesh = new THREE.Mesh(assets.headGeometry, headMat);
   headMesh.name = 'weapon-head';
-  headMesh.position.set(-metrics.shaftCenterX, headOffsetY, -metrics.shaftCenterZ);
+  headMesh.scale.setScalar(HELD_SPEAR_HEAD_SCALE);
+  headMesh.position.set(
+    -metrics.shaftCenterX * HELD_SPEAR_HEAD_SCALE,
+    headOffsetY,
+    -metrics.shaftCenterZ * HELD_SPEAR_HEAD_SCALE
+  );
   headMesh.castShadow = true;
   headMesh.receiveShadow = true;
 
@@ -573,7 +589,7 @@ export function createLongNguyetKich(
     phaseOffset: 0.35,
   });
   addGoldBand(goldParts, upperBandY, shaftRadius, 0.024);
-  addGoldBand(goldParts, headSocketY, shaftRadius * 1.06, 0.020);
+  addGoldBand(goldParts, headSocketY, shaftRadius * 1.30, 0.024);
 
   // Lower X-wrap zone: top band at y=-0.012 (~1.77m from tip), X-wraps down to pommel collar band at y=-0.282
   const lowerWrapTopY = -0.012;
@@ -616,9 +632,9 @@ export function createLongNguyetKich(
   const weaponTip = new THREE.Object3D();
   weaponTip.name = 'weaponTip';
   weaponTip.position.set(
-    metrics.tipPosition.x - metrics.shaftCenterX,
-    WEAPON_TIP_Y,
-    metrics.tipPosition.z - metrics.shaftCenterZ
+    (metrics.tipPosition.x - metrics.shaftCenterX) * HELD_SPEAR_HEAD_SCALE,
+    headTipY,
+    (metrics.tipPosition.z - metrics.shaftCenterZ) * HELD_SPEAR_HEAD_SCALE
   );
 
   weaponGroup.add(headMesh, pommelMesh, shaftMesh, goldMesh, weaponTip);

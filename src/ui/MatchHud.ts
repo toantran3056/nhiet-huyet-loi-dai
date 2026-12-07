@@ -286,6 +286,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let comboEl: HTMLDivElement | null = null;
   let comboTextEl: HTMLDivElement | null = null;
   let comboFillEl: HTMLDivElement | null = null;
+  let nhietDanEl: HTMLDivElement | null = null;
+  let nhietDanTextEl: HTMLDivElement | null = null;
+  let nhietDanFillEl: HTMLDivElement | null = null;
   let controlsHintEl: HTMLDivElement | null = null;
   let renderedMajority = 0;
 
@@ -701,6 +704,20 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       comboTrack.appendChild(comboFillEl);
       comboEl.append(comboTextEl, comboTrack);
       bottomArea.appendChild(comboEl);
+
+      // Đao khách Nhiệt đan stack indicator (0..10), matches Quyền sư combo style.
+      nhietDanEl = document.createElement('div');
+      setData(nhietDanEl, 'testid', 'hud-nhiet-dan');
+      nhietDanEl.style.cssText = 'display:none;align-self:center;min-width:170px;margin-bottom:6px;padding:4px 14px 6px;border-radius:10px;background:rgba(36,10,8,0.84);border:1.5px solid #ef4444;box-shadow:0 0 14px rgba(239,68,68,0.5);text-align:center;font-weight:800;color:#fca5a5;text-shadow:0 1px 3px #000;';
+      nhietDanTextEl = document.createElement('div');
+      nhietDanTextEl.style.cssText = 'font-size:1.1rem;letter-spacing:0.03em;';
+      const nhietDanTrack = document.createElement('div');
+      nhietDanTrack.style.cssText = 'height:5px;margin-top:3px;border-radius:99px;background:rgba(0,0,0,0.6);overflow:hidden;';
+      nhietDanFillEl = document.createElement('div');
+      nhietDanFillEl.style.cssText = 'height:100%;background:linear-gradient(90deg,#f59e0b,#ef4444);';
+      nhietDanTrack.appendChild(nhietDanFillEl);
+      nhietDanEl.append(nhietDanTextEl, nhietDanTrack);
+      bottomArea.appendChild(nhietDanEl);
       bottomArea.appendChild(skillBarWrap);
       root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, bottomArea);
       container.appendChild(root);
@@ -839,6 +856,16 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         }
       }
 
+      if (nhietDanEl && nhietDanTextEl && nhietDanFillEl) {
+        if (p0.nhietDan > 0 || p0.characterId === 'daoKhach') {
+          setStyle(nhietDanEl, 'display', 'block');
+          setText(nhietDanTextEl, t('combat.nhietDanHud', { count: p0.nhietDan }));
+          setStyle(nhietDanFillEl, 'width', `${Math.min(100, (p0.nhietDan / 10) * 100).toFixed(1)}%`);
+        } else {
+          setStyle(nhietDanEl, 'display', 'none');
+        }
+      }
+
       // Fade controls hint after 10s of first match
       if (controlsHintEl) {
         if (firstMatchElapsedSeconds >= HINT_FADE_SECONDS) {
@@ -871,6 +898,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       comboEl = null;
       comboTextEl = null;
       comboFillEl = null;
+      nhietDanEl = null;
+      nhietDanTextEl = null;
+      nhietDanFillEl = null;
       blueRosterBox = null;
       redRosterBox = null;
       blueRosterHeader = null;

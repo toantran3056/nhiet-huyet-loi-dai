@@ -43,9 +43,13 @@ export type CharacterAnimName =
   | 'quyenLienA'
   | 'quyenLienB'
   | 'luotNinja'
-  | 'chuong';
+  | 'chuong'
+  | 'daoNormalA'
+  | 'daoNormalB'
+  | 'daoPhap'
+  | 'thienMaQuangHuyet';
 
-/** Skill animations of the 9n characters: mocap arms are kept (weapon follows the mocap hand when armed). */
+/** Skill animations of the 9n/11a characters: mocap arms are kept (weapon follows the mocap hand when armed). */
 export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
   'kiemPhap',
   'lienTien',
@@ -57,6 +61,9 @@ export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
   'quyenLienA',
   'quyenLienB',
   'chuong',
+  'daoNormalA',
+  'daoNormalB',
+  'daoPhap',
 ];
 
 export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
@@ -78,6 +85,10 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   quyenLienB: 55,
   luotNinja: 6,
   chuong: 100,
+  daoNormalA: 60,
+  daoNormalB: 60,
+  daoPhap: 108,
+  thienMaQuangHuyet: 96,
 };
 
 /**
@@ -139,6 +150,37 @@ export function isKiemPhapDashing(tick: number): boolean {
   return (tick >= KIEM_PHAP_OUT[0] && tick <= KIEM_PHAP_OUT[1]) || (tick >= KIEM_PHAP_BACK[0] && tick <= KIEM_PHAP_BACK[1]);
 }
 
+/**
+ * 11a Đao khách F2 (Thiên Mã Quang Huyết) visual-only parabolic jump (~1.65m height across ticks 15..82)
+ * + subtle forward lunge toward target, instantly returning to 0 on cancel/cut. Sim never moves.
+ */
+export const THIEN_MA_JUMP_HEIGHT = 1.65;
+export function thienMaVisualOffset(
+  tick: number,
+  targetDist: number
+): { readonly y: number; readonly z: number } {
+  const t = Math.max(0, Math.min(96, tick));
+  let y = 0;
+  if (t > 15 && t < 82) {
+    const u = (t - 15) / (82 - 15);
+    y = THIEN_MA_JUMP_HEIGHT * 4 * u * (1 - u);
+  }
+  const maxZ = Math.min(1.4, Math.max(0, targetDist - 0.9));
+  let z = 0;
+  if (t > 15 && t < 86) {
+    if (t <= 58) {
+      const u = (t - 15) / (58 - 15);
+      z = maxZ * (u * u * (3 - 2 * u));
+    } else if (t <= 66) {
+      z = maxZ;
+    } else {
+      const u = (t - 66) / (86 - 66);
+      z = maxZ * (1 - u * u * (3 - 2 * u));
+    }
+  }
+  return { y, z };
+}
+
 export const CUT_OFFSET_RECOVERY_TICKS = 4;
 
 export type PhongLoiSourceClipName =
@@ -170,8 +212,8 @@ export interface CharacterAnimController {
   readonly currentTick: number;
   readonly isPaused: boolean;
   getTickLength(name?: CharacterAnimName): number;
-  /** Visual-only root offset of the current anim/tick (x right, z forward in the character frame). */
-  getVisualOffset(): { readonly x: number; readonly z: number };
+  /** Visual-only root offset of the current anim/tick (x right, y jump height, z forward in the character frame). */
+  getVisualOffset(): { readonly x: number; readonly y: number; readonly z: number };
   setSkillTarget(distance?: number): void;
   play(name: CharacterAnimName, startTick?: number): void;
   setTick(tick: number): void;
@@ -2520,7 +2562,8 @@ function adaptHipY(rawPy: number, restHipY: number): number {
 function solveKeyframeWeaponAndArms(
   model: CharacterModelHandle,
   bodyPose: BonePoseEuler,
-  spec: WeaponHoldSpec
+  spec: WeaponHoldSpec,
+  solveLeft = true
 ): KeyframePose['quats'] {
   const rig = model.rig;
   const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -2594,7 +2637,12 @@ function solveKeyframeWeaponAndArms(
     weaponPosWorld,
     weaponQuatWorld,
     gripRightY,
-    gripLeftY
+    gripLeftY,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    solveLeft
   );
 
   // Record exact local rotations relative to restPose (note weapon is stored as exact local quat)
@@ -2738,11 +2786,12 @@ function createAllCharacterClips(
   const buildFrame = (
     tick: number,
     pose: BonePoseEuler,
-    weaponSpec: WeaponHoldSpec
+    weaponSpec: WeaponHoldSpec,
+    solveLeft = true
   ): KeyframePose => ({
     tick,
     pose,
-    quats: solveKeyframeWeaponAndArms(model, pose, weaponSpec),
+    quats: solveKeyframeWeaponAndArms(model, pose, weaponSpec, solveLeft),
   });
 
   // 1. IDLE (120 ticks, seamless loop)
@@ -3007,6 +3056,127 @@ function createAllCharacterClips(
     { tick: ANIM_TICK_LENGTHS.victory, pose: victoryPlanted.pose, quats: victoryPlanted.quats },
   ];
 
+  // 8. THIEN MA QUANG HUYET (Đao Khách F2, 96 ticks: crouch windup -> 1.65m leap -> tick 58 cleave -> follow -> land -> guard)
+  const thienMaFrames: KeyframePose[] = [
+    { tick: 0, pose: idle0.pose, quats: idle0.quats },
+    buildFrame(
+      15,
+      {
+        hips: { py: 0.68, pz: -0.08, rx: 0.22, ry: -0.55 },
+        spine: { rx: 0.14, ry: -0.22 },
+        chest: { rx: 0.16, ry: -0.32 },
+        head: { rx: -0.18, ry: 0.50 },
+        thigh_L: { rx: -0.62, rz: 0.16 },
+        shin_L: { rx: 1.05 },
+        foot_L: { rx: -0.35 },
+        thigh_R: { rx: 0.22, rz: -0.14 },
+        shin_R: { rx: 0.92 },
+        foot_R: { rx: -0.20 },
+        upperArm_L: { rx: -0.42, rz: -0.35 },
+        forearm_L: { rx: -0.55 },
+      },
+      {
+        gripRightChest: new THREE.Vector3(-0.28, -0.22, -0.10),
+        shaftDir: new THREE.Vector3(-0.34, -0.15, -0.93).normalize(),
+        edgeHint: new THREE.Vector3(-0.90, -0.30, 0.30).normalize(),
+      },
+      false
+    ),
+    buildFrame(
+      46, // Parabolic apex ~1.65m (ticks 45-48): dao raised overhead, left arm spread out, right knee tucked
+      {
+        hips: { py: 0.90, pz: 0.0, rx: -0.16, ry: -0.25 },
+        spine: { rx: -0.12, ry: -0.10 },
+        chest: { rx: -0.18, ry: -0.14 },
+        head: { rx: 0.24, ry: 0.35 },
+        thigh_L: { rx: 0.20, rz: 0.14 },
+        shin_L: { rx: 0.35 },
+        foot_L: { rx: 0.25 },
+        thigh_R: { rx: -1.15, rz: -0.12 },
+        shin_R: { rx: 1.65 },
+        foot_R: { rx: 0.32 },
+        upperArm_L: { rx: -0.18, ry: 0.25, rz: -1.15 },
+        forearm_L: { rx: -0.22 },
+      },
+      {
+        gripRightChest: new THREE.Vector3(-0.12, 0.38, -0.06),
+        shaftDir: new THREE.Vector3(-0.08, 0.62, -0.78).normalize(),
+        edgeHint: new THREE.Vector3(0.0, 0.78, 0.62).normalize(),
+      },
+      false
+    ),
+    buildFrame(
+      58, // Hit! Strong overhead cleave down in front, torso bent forward, left leg swept back
+      {
+        hips: { py: 0.84, pz: 0.08, rx: 0.40, ry: 0.28 },
+        spine: { rx: 0.22, ry: 0.10 },
+        chest: { rx: 0.24, ry: 0.12 },
+        head: { rx: -0.34, ry: -0.35 },
+        thigh_L: { rx: 0.86, rz: 0.12 },
+        shin_L: { rx: 0.40 },
+        foot_L: { rx: 0.22 },
+        thigh_R: { rx: -0.72, rz: -0.12 },
+        shin_R: { rx: 1.05 },
+        foot_R: { rx: -0.15 },
+        upperArm_L: { rx: 0.32, rz: -0.88 },
+        forearm_L: { rx: -0.28 },
+      },
+      {
+        gripRightChest: new THREE.Vector3(0.02, -0.14, 0.35),
+        shaftDir: new THREE.Vector3(-0.06, -0.68, 0.73).normalize(),
+        edgeHint: new THREE.Vector3(0.0, -0.73, -0.68).normalize(),
+      },
+      false
+    ),
+    buildFrame(
+      66, // Follow-through hold
+      {
+        hips: { py: 0.80, pz: 0.08, rx: 0.42, ry: 0.30 },
+        spine: { rx: 0.22, ry: 0.10 },
+        chest: { rx: 0.24, ry: 0.12 },
+        head: { rx: -0.34, ry: -0.35 },
+        thigh_L: { rx: 0.82, rz: 0.12 },
+        shin_L: { rx: 0.46 },
+        foot_L: { rx: 0.18 },
+        thigh_R: { rx: -0.68, rz: -0.12 },
+        shin_R: { rx: 1.08 },
+        foot_R: { rx: -0.18 },
+        upperArm_L: { rx: 0.28, rz: -0.82 },
+        forearm_L: { rx: -0.28 },
+      },
+      {
+        gripRightChest: new THREE.Vector3(0.02, -0.18, 0.34),
+        shaftDir: new THREE.Vector3(-0.06, -0.72, 0.69).normalize(),
+        edgeHint: new THREE.Vector3(0.0, -0.69, -0.72).normalize(),
+      },
+      false
+    ),
+    buildFrame(
+      82, // Land with bent knees
+      {
+        hips: { py: 0.66, pz: 0.04, rx: 0.24, ry: 0.16 },
+        spine: { rx: 0.12, ry: 0.04 },
+        chest: { rx: 0.10, ry: 0.04 },
+        head: { rx: -0.18, ry: -0.16 },
+        thigh_L: { rx: -0.58, rz: 0.14 },
+        shin_L: { rx: 1.15 },
+        foot_L: { rx: -0.34 },
+        thigh_R: { rx: -0.44, rz: -0.14 },
+        shin_R: { rx: 1.05 },
+        foot_R: { rx: -0.28 },
+        upperArm_L: { rx: -0.18, rz: -0.45 },
+        forearm_L: { rx: -0.50 },
+      },
+      {
+        gripRightChest: new THREE.Vector3(-0.08, -0.10, 0.28),
+        shaftDir: new THREE.Vector3(-0.28, -0.10, 0.95).normalize(),
+        edgeHint: new THREE.Vector3(-0.35, -0.90, -0.10).normalize(),
+      },
+      false
+    ),
+    { tick: 96, pose: idle0.pose, quats: idle0.quats },
+  ];
+
   const normalClip = buildClipFromKeyframes('normal', ANIM_TICK_LENGTHS.normal, normalFrames, model);
   const clips: Record<CharacterAnimName, THREE.AnimationClip> = {
     idle: buildClipFromKeyframes('idle', ANIM_TICK_LENGTHS.idle, idleFrames, model),
@@ -3016,7 +3186,7 @@ function createAllCharacterClips(
     hit: buildClipFromKeyframes('hit', ANIM_TICK_LENGTHS.hit, hitFrames, model),
     death: buildClipFromKeyframes('death', ANIM_TICK_LENGTHS.death, deathFrames, model),
     victory: buildClipFromKeyframes('victory', ANIM_TICK_LENGTHS.victory, victoryFrames, model),
-    // 9n skill anims fall back to a copy of the procedural normal attack until a mocap clip is supplied.
+    // 9n/11a mocap skill anims fall back to a copy of normal until their override GLTF/JSON loads; F2 uses keyframed clip.
     kiemPhap: normalClip.clone(),
     lienTien: normalClip.clone(),
     nhatKichA: normalClip.clone(),
@@ -3028,6 +3198,15 @@ function createAllCharacterClips(
     quyenLienB: normalClip.clone(),
     luotNinja: normalClip.clone(),
     chuong: normalClip.clone(),
+    daoNormalA: normalClip.clone(),
+    daoNormalB: normalClip.clone(),
+    daoPhap: normalClip.clone(),
+    thienMaQuangHuyet: buildClipFromKeyframes(
+      'thienMaQuangHuyet',
+      ANIM_TICK_LENGTHS.thienMaQuangHuyet,
+      thienMaFrames,
+      model
+    ),
   };
 
   restoreRigToRestPose(model);
@@ -3336,6 +3515,11 @@ class SecondarySpringRig {
 
 const _ikDesiredGripR = new THREE.Vector3();
 const _ikDesiredGripL = new THREE.Vector3();
+const _ikBowPoint = new THREE.Vector3();
+const _ikBowDir = new THREE.Vector3();
+const _ikBowTarget = new THREE.Vector3();
+const _ikBowInvMount = new THREE.Matrix4();
+const _ikBowToMount = new THREE.Matrix4();
 const _ikDesiredWeaponPos = new THREE.Vector3();
 const _ikDesiredWeaponQuat = new THREE.Quaternion();
 const _ikHandRQuat = new THREE.Quaternion();
@@ -3377,8 +3561,8 @@ const NINJA_CARRY_IDLE_L = new THREE.Vector3(0.22, 0.36, 0.90).normalize();
 /** Aligns bow local +Y along hand_L grip tunnel (+Z_hand) and bow front (+Z_bow) forward (-Y_hand). */
 const BOW_MOUNT_QUAT = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
 const CARRY_BLEND_TICKS = 8;
-/** Blade keep-out above the floor (m): tip/pommel centre lines stay this high so the blade width never reaches y=0. */
-const BLADE_FLOOR_MARGIN = 0.17;
+/** Blade keep-out above the floor (m): keeps wide curved blades (e.g. Đại Đao belly) safely above y=0. */
+const BLADE_FLOOR_MARGIN = 0.26;
 const _ikTipWorld = new THREE.Vector3();
 const _ikToChest = new THREE.Vector3();
 const _ikPostureEuler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -3730,7 +3914,7 @@ export function createCharacterAnimController(
   const ownClips = new Set<CharacterAnimName>();
   const rootOffsets = new Map<CharacterAnimName, { readonly x: readonly number[]; readonly z: readonly number[] }>();
   const edgeHints = new Map<CharacterAnimName, THREE.Vector3[]>();
-  const visualOffset = { x: 0, z: 0 };
+  const visualOffset = { x: 0, y: 0, z: 0 };
 
   const registerClipAction = (name: CharacterAnimName, clip: THREE.AnimationClip, isOverride: boolean) => {
     const existing = actions[name];
@@ -3899,6 +4083,86 @@ export function createCharacterAnimController(
     else dir.set((dir.x / hl) * h, y, (dir.z / hl) * h);
   };
 
+  let bowLocalPoints: THREE.Vector3[] | null = null;
+  const getBowLocalPoints = (mountL: THREE.Object3D): THREE.Vector3[] => {
+    if (bowLocalPoints) return bowLocalPoints;
+    const pts: THREE.Vector3[] = [];
+    mountL.updateMatrixWorld(true);
+    _ikBowInvMount.copy(mountL.matrixWorld).invert();
+    mountL.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.geometry) return;
+      const pos = mesh.geometry.getAttribute('position');
+      if (!pos || pos.count <= 0) return;
+      _ikBowToMount.multiplyMatrices(_ikBowInvMount, mesh.matrixWorld);
+      const stride = Math.max(1, Math.floor(pos.count / 120));
+      let minXi = 0, maxXi = 0, minYi = 0, maxYi = 0, minZi = 0, maxZi = 0;
+      for (let i = 0; i < pos.count; i += 1) {
+        if (pos.getX(i) < pos.getX(minXi)) minXi = i;
+        if (pos.getX(i) > pos.getX(maxXi)) maxXi = i;
+        if (pos.getY(i) < pos.getY(minYi)) minYi = i;
+        if (pos.getY(i) > pos.getY(maxYi)) maxYi = i;
+        if (pos.getZ(i) < pos.getZ(minZi)) minZi = i;
+        if (pos.getZ(i) > pos.getZ(maxZi)) maxZi = i;
+        if (i % stride === 0) {
+          pts.push(new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(_ikBowToMount));
+        }
+      }
+      for (const ei of [minXi, maxXi, minYi, maxYi, minZi, maxZi]) {
+        pts.push(new THREE.Vector3().fromBufferAttribute(pos, ei).applyMatrix4(_ikBowToMount));
+      }
+    });
+    bowLocalPoints = pts;
+    return pts;
+  };
+
+  const keepBowAboveFloor = (handL: THREE.Object3D, mountL: THREE.Object3D, gripY: number): void => {
+    handL.updateMatrixWorld(true);
+    mountL.quaternion.copy(BOW_MOUNT_QUAT);
+    mountL.updateMatrixWorld(true);
+    const pts = getBowLocalPoints(mountL);
+    if (pts.length === 0) return;
+    const margin = 0.03;
+    for (let pass = 0; pass < 2; pass += 1) {
+      const me = mountL.matrixWorld.elements;
+      let worstY = Infinity;
+      let worstIdx = -1;
+      for (let i = 0; i < pts.length; i += 1) {
+        const p = pts[i]!;
+        const wy = me[1]! * p.x + me[5]! * p.y + me[9]! * p.z + me[13]!;
+        if (wy < worstY) {
+          worstY = wy;
+          worstIdx = i;
+        }
+      }
+      if (worstIdx < 0 || worstY >= margin) break;
+      const wp = pts[worstIdx]!;
+      _ikBowPoint.set(
+        me[0]! * wp.x + me[4]! * wp.y + me[8]! * wp.z,
+        me[1]! * wp.x + me[5]! * wp.y + me[9]! * wp.z,
+        me[2]! * wp.x + me[6]! * wp.y + me[10]! * wp.z
+      );
+      const len = _ikBowPoint.length();
+      if (len < 1e-4) break;
+      const targetDy = Math.min(len * 0.99, margin - gripY + 0.005);
+      const currHoriz = Math.hypot(_ikBowPoint.x, _ikBowPoint.z);
+      const nextHoriz = Math.sqrt(Math.max(0, len * len - targetDy * targetDy));
+      _ikBowDir.copy(_ikBowPoint).divideScalar(len);
+      if (currHoriz < 1e-4) {
+        _ikBowTarget.set(0, targetDy, nextHoriz).divideScalar(len);
+      } else {
+        const s = nextHoriz / currHoriz;
+        _ikBowTarget.set(_ikBowPoint.x * s, targetDy, _ikBowPoint.z * s).divideScalar(len);
+      }
+      _ikHipsQuat.setFromUnitVectors(_ikBowDir, _ikBowTarget);
+      mountL.getWorldQuaternion(_ikDesiredWeaponQuat);
+      _ikDesiredWeaponQuat.premultiply(_ikHipsQuat);
+      handL.getWorldQuaternion(_ikHandRQuat);
+      mountL.quaternion.copy(_ikHandRQuat).invert().multiply(_ikDesiredWeaponQuat);
+      mountL.updateMatrixWorld(true);
+    }
+  };
+
   const cutRecoveryDurationSec = CUT_OFFSET_RECOVERY_TICKS / SIM_TICK_RATE;
   const cutOffset = new THREE.Vector3();
   let cutRemainingSec = 0;
@@ -4018,7 +4282,28 @@ export function createCharacterAnimController(
         _ikEdgeDir.copy(_ikOutwardFallback);
       }
 
-      if (model.gripMode === 'oneHand' || model.gripMode === 'dualHand') keepBladeAboveFloor(_ikDesiredGripR.y, _ikShaftDir);
+      if (model.gripMode === 'oneHand' || model.gripMode === 'dualHand') {
+        keepBladeAboveFloor(_ikDesiredGripR.y, _ikShaftDir);
+      } else if (model.gripMode === 'twoHand') {
+        // Clamp spear tip (+1.98m) & pommel (-0.64m) above -0.02m during mocap normal attacks too.
+        const reachTip = WEAPON_TIP_LOCAL_Y - rightY;
+        const reachPom = -0.64 - rightY;
+        const tipFloorMinY = 0.06;
+        const lowTip = _ikDesiredGripR.y + _ikShaftDir.y * reachTip;
+        const lowPom = _ikDesiredGripR.y + _ikShaftDir.y * reachPom;
+        const lowMin = Math.min(lowTip, lowPom);
+        if (lowMin < tipFloorMinY) {
+          const targetY =
+            lowTip < lowPom
+              ? (tipFloorMinY - _ikDesiredGripR.y) / Math.max(0.5, reachTip)
+              : (tipFloorMinY - _ikDesiredGripR.y) / Math.min(-0.5, reachPom);
+          const clampY = Math.max(-0.98, Math.min(0.98, targetY));
+          const hl = Math.hypot(_ikShaftDir.x, _ikShaftDir.z);
+          const h = Math.sqrt(Math.max(0, 1 - clampY * clampY));
+          if (hl < 1e-5) _ikShaftDir.set(0, clampY, h);
+          else _ikShaftDir.set((_ikShaftDir.x / hl) * h, clampY, (_ikShaftDir.z / hl) * h);
+        }
+      }
       computeWeaponWorldQuatFromShaftAndEdge(_ikShaftDir, _ikEdgeDir, _ikDesiredWeaponQuat);
       _ikPoleLeftHeroic.copy(_ikPoleLeftBase).add(new THREE.Vector3(HEROIC_POSTURE.elbowFlare, 0, 0));
       attachWeaponToMocapRightHandAndSolveLeftIK(
@@ -4092,17 +4377,20 @@ export function createCharacterAnimController(
         _ikShaftDir.applyQuaternion(_ikChestQuat).normalize();
         _ikEdgeDir.applyQuaternion(_ikChestQuat).normalize();
       }
-      // Enforce blade ground clearance >= -0.025m (safety within -5cm tolerance)
+      // Enforce blade ground clearance >= +0.16m pre-left-IK so 1.35x spearhead flame wings (~0.16m radial) & pommel stay well above -5cm tolerance
       // Prefer gently raising shaft pitch slightly before lifting grip height too high out of left-arm reach
+      const SPEAR_TIP_FLOOR_MIN_Y = 0.16;
       const reachFromGripRToTip = WEAPON_TIP_LOCAL_Y - rightY;
       const reachFromGripRToBase = WEAPON_BLADE_BASE_LOCAL_Y - rightY;
+      const reachFromGripRToPommel = -0.64 - rightY;
       let minBladeWorldY = Math.min(
         _ikDesiredGripR.y + _ikShaftDir.y * reachFromGripRToTip,
-        _ikDesiredGripR.y + _ikShaftDir.y * reachFromGripRToBase
+        _ikDesiredGripR.y + _ikShaftDir.y * reachFromGripRToBase,
+        _ikDesiredGripR.y + _ikShaftDir.y * reachFromGripRToPommel
       );
-      if (minBladeWorldY < -0.025 && _ikShaftDir.y < -0.5) {
-        // Slightly tilt steep downward slam angle within <= 30 deg from vertical so left hand stays in reach
-        const maxDownY = Math.min(-0.87, (-0.025 - _ikDesiredGripR.y) / Math.max(0.5, reachFromGripRToTip));
+      if (minBladeWorldY < SPEAR_TIP_FLOOR_MIN_Y && _ikShaftDir.y < -0.5) {
+        // Slightly tilt steep downward slam angle within reach so 1.35x spearhead wings stay cleanly above floor
+        const maxDownY = Math.min(-0.68, (SPEAR_TIP_FLOOR_MIN_Y - _ikDesiredGripR.y) / Math.max(0.5, reachFromGripRToTip));
         if (_ikShaftDir.y < maxDownY) {
           const horiz = Math.hypot(_ikShaftDir.x, _ikShaftDir.z) || 1;
           const newHoriz = Math.sqrt(Math.max(0, 1 - maxDownY * maxDownY));
@@ -4115,8 +4403,8 @@ export function createCharacterAnimController(
           _ikDesiredGripR.y + _ikShaftDir.y * reachFromGripRToBase
         );
       }
-      if (minBladeWorldY < -0.025) {
-        _ikDesiredGripR.y += Math.min(0.24, -0.025 - minBladeWorldY);
+      if (minBladeWorldY < SPEAR_TIP_FLOOR_MIN_Y) {
+        _ikDesiredGripR.y += Math.min(0.28, SPEAR_TIP_FLOOR_MIN_Y - minBladeWorldY);
       }
       computeWeaponWorldQuatFromShaftAndEdge(_ikShaftDir, _ikEdgeDir, _ikDesiredWeaponQuat);
     } else if (hasOverride.has(currentAnim)) {
@@ -4158,6 +4446,16 @@ export function createCharacterAnimController(
       handR.matrixWorld.decompose(_ikScrP, _ikHandRQuat, _ikScrS);
       _ikDesiredWeaponQuat.copy(_ikHandRQuat).multiply(weapon.quaternion);
       _ikDesiredGripR.copy(rig.handAnchors.R.gripCenterLocal).applyMatrix4(handR.matrixWorld);
+      if (model.gripMode === 'oneHand' || model.gripMode === 'dualHand') {
+        _ikShaftDir.set(0, 1, 0).applyQuaternion(_ikDesiredWeaponQuat).normalize();
+        const prevY = _ikShaftDir.y;
+        keepBladeAboveFloor(_ikDesiredGripR.y, _ikShaftDir);
+        if (Math.abs(_ikShaftDir.y - prevY) > 1e-4) {
+          _ikTipWorld.set(0, 1, 0).applyQuaternion(_ikDesiredWeaponQuat).normalize();
+          _ikHipsQuat.setFromUnitVectors(_ikTipWorld, _ikShaftDir);
+          _ikDesiredWeaponQuat.premultiply(_ikHipsQuat);
+        }
+      }
     }
 
     _ikLocalGripVec.set(0, rightY, 0).applyQuaternion(_ikDesiredWeaponQuat);
@@ -4203,12 +4501,13 @@ export function createCharacterAnimController(
   const applyTwoHandGripIK = (): void => {
     const mode = model.gripMode ?? 'twoHand';
     const mountL = model.rig.boneMap.hand_L.getObjectByName('held-weapon-L-mount');
+    model.group.updateMatrixWorld(true);
     if (mode !== 'none' && mode !== 'oneHandL') applyTwoHandGripIKInner();
     if (mode === 'twoHand') return;
     if (hasOverride.has(currentAnim) && armsKept.has(currentAnim)) {
       if (mode === 'oneHandL' && mountL) {
-        mountL.quaternion.copy(BOW_MOUNT_QUAT);
-        mountL.updateMatrixWorld(true);
+        _ikDesiredGripL.copy(model.rig.handAnchors.L.gripCenterLocal).applyMatrix4(model.rig.boneMap.hand_L.matrixWorld);
+        keepBowAboveFloor(model.rig.boneMap.hand_L, mountL, _ikDesiredGripL.y);
       } else if (mode === 'dualHand' && mountL) {
         const rig = model.rig;
         model.group.matrixWorld.decompose(_ikScrP, _ikModelQuat, _ikScrS);
@@ -4229,6 +4528,10 @@ export function createCharacterAnimController(
       }
       return;
     }
+    if (currentAnim === 'thienMaQuangHuyet') {
+      // Keep the authored aerial balance left-arm pose from the keyframed clip.
+      return;
+    }
     model.group.updateMatrixWorld(true);
     solveGuardArm(
       model.rig,
@@ -4239,7 +4542,8 @@ export function createCharacterAnimController(
     if (mode === 'none' || mode === 'oneHandL') solveGuardArm(model.rig, model.group, 'R', GUARD_FIST_R);
     if (mountL) {
       if (mode === 'oneHandL') {
-        mountL.quaternion.copy(BOW_MOUNT_QUAT);
+        _ikDesiredGripL.copy(model.rig.handAnchors.L.gripCenterLocal).applyMatrix4(model.rig.boneMap.hand_L.matrixWorld);
+        keepBowAboveFloor(model.rig.boneMap.hand_L, mountL, _ikDesiredGripL.y);
       } else if (mode === 'dualHand') {
         model.rig.boneMap.chest.getWorldQuaternion(_guardQuat);
         _guardAxis.set(0, 1, 0).applyQuaternion(_guardQuat);
@@ -4352,15 +4656,24 @@ export function createCharacterAnimController(
     getTickLength(name?: CharacterAnimName): number {
       return getClipTickLength(name ?? currentAnim);
     },
-    getVisualOffset(): { readonly x: number; readonly z: number } {
+    getVisualOffset(): { readonly x: number; readonly y: number; readonly z: number } {
       if (currentAnim === 'kiemPhap') {
         visualOffset.x = 0;
+        visualOffset.y = 0;
         visualOffset.z = kiemPhapDashOffset(currentTick, rawSkillTargetDistance);
+        return visualOffset;
+      }
+      if (currentAnim === 'thienMaQuangHuyet') {
+        const tm = thienMaVisualOffset(currentTick, rawSkillTargetDistance);
+        visualOffset.x = 0;
+        visualOffset.y = tm.y;
+        visualOffset.z = tm.z;
         return visualOffset;
       }
       const ro = rootOffsets.get(currentAnim);
       if (!ro || ro.z.length === 0) {
         visualOffset.x = 0;
+        visualOffset.y = 0;
         visualOffset.z = 0;
         return visualOffset;
       }
@@ -4368,6 +4681,7 @@ export function createCharacterAnimController(
       const i0 = Math.floor(f);
       const i1 = Math.min(ro.z.length - 1, i0 + 1);
       const k = f - i0;
+      visualOffset.y = 0;
       visualOffset.z = ro.z[i0]! + (ro.z[i1]! - ro.z[i0]!) * k;
       visualOffset.x = (ro.x[i0] ?? 0) + ((ro.x[i1] ?? 0) - (ro.x[i0] ?? 0)) * k;
       return visualOffset;

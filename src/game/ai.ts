@@ -518,6 +518,13 @@ export function createAiController(
       case 'cungThu':
         pick = 'lienTien';
         break;
+      case 'daoKhach':
+        if (ready('thienMaQuangHuyet') && dist <= 7 && (me.nhietDan >= 2 || dist > 2.2 || me.hp <= 600)) {
+          pick = 'thienMaQuangHuyet';
+        } else {
+          pick = 'daoPhap';
+        }
+        break;
       default:
         pick = getCharacter(me.characterId).skills.find((id) => ready(id)) ?? null;
     }

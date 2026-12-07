@@ -164,6 +164,7 @@ export type WirePendingHit = readonly [
   multiplier?: number,
   bonus?: number,
   procs?: readonly string[],
+  grantGroupId?: number,
 ];
 
 export interface WireFighterSparse {
@@ -183,6 +184,8 @@ export interface WireFighterSparse {
   readonly ca?: readonly [number | string, number, number, 0 | 1, (readonly string[])?, number?];
   /** status effects [root, poison, stored, storedTicks, dodgeBuff, combo, comboTicks] */
   readonly fx?: readonly [number, number, number, number, number, number, number];
+  /** Đao khách Nhiệt đan stacks (omitted when 0). */
+  readonly nd?: number;
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
@@ -439,6 +442,7 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     if (f.rootTicks || f.poisonTicks || f.storedBonus || f.storedBonusTicks || f.dodgeBuff || f.combo || f.comboTicks) {
       sp.fx = [f.rootTicks, f.poisonTicks, f.storedBonus, f.storedBonusTicks, f.dodgeBuff, f.combo, f.comboTicks];
     }
+    if (f.nhietDan !== 0) sp.nd = f.nhietDan;
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep) {
       sp.sk = [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
     }
@@ -473,6 +477,7 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
         h.triggerTick,
         h.baseDamage,
       ] as const;
+      if (h.grantGroupId !== undefined) return [...base, h.multiplier, h.bonus, h.procs, h.grantGroupId] as const;
       if (h.procs.length > 0) return [...base, h.multiplier, h.bonus, h.procs] as const;
       if (h.bonus !== 0) return [...base, h.multiplier, h.bonus] as const;
       if (h.multiplier !== 1) return [...base, h.multiplier] as const;
@@ -563,6 +568,7 @@ export function decompressSnapshot(
       dodgeBuff: sp.fx?.[4] ?? 0,
       combo: sp.fx?.[5] ?? 0,
       comboTicks: sp.fx?.[6] ?? 0,
+      nhietDan: sp.nd ?? 0,
     };
   });
 
@@ -577,6 +583,7 @@ export function decompressSnapshot(
     multiplier: arr[7] ?? 1,
     bonus: arr[8] ?? 0,
     procs: arr[9] ? [...arr[9]] : [],
+    ...(arr[10] !== undefined ? { grantGroupId: arr[10] } : {}),
   }));
 
   return {

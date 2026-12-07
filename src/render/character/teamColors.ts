@@ -35,6 +35,8 @@ const SPECS: Readonly<Record<string, RecolorSpec>> = {
   ninja: { bands: [RED], neutral: { sMax: 0.16, vMin: 0.34, tint: 0.42 } },
   // orange robe and dark red trousers
   quyenSu: { bands: [RED, { center: 22, half: 9, sMin: 0.68, vMin: 0.4 }] },
+  // blue robe & trousers; warm gold armor, skin, hair untouched
+  daoKhach: { bands: [{ center: 228, half: 38, sMin: 0.22, vMin: 0.12 }], keep: 'azure' },
 };
 
 const f = (n: number): string => n.toFixed(4);

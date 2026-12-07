@@ -100,7 +100,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   mpPotionsPerRound: Infinity,
   evadeChance: 0,
   hitReactTicks: 12,
-  kepWindowTicks: 22,
+  kepWindowTicks: 14,
   kepBankExpireTicks: 480,
   countdownTicks: 180,
   warmupTicks: 0,

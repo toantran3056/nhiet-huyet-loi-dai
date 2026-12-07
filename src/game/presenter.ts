@@ -66,7 +66,8 @@ interface FighterVisualState {
   smoothErrZ: number;
   smoothErrTimer: number;
   smoothErrDuration: number;
-  /** Visual-only forward offset (m) of skill choreography (sim position stays authoritative). */
+  /** Visual-only jump/forward offset (m) of skill choreography (sim position stays authoritative). */
+  visOffsetY: number;
   visOffsetZ: number;
   visDashActive: boolean;
   /** Arrows already released in the current Cung thủ F1 cast. */
@@ -295,10 +296,12 @@ const SKILL_ANIMS: Readonly<Record<string, CharacterAnimName>> = {
   lienTien: 'lienTien',
   baoDoc: 'baoDoc',
   chuong: 'chuong',
+  daoPhap: 'daoPhap',
+  thienMaQuangHuyet: 'thienMaQuangHuyet',
 };
 
-function skillToAnim(skillId: string, variant = 0): CharacterAnimName {
-  const animId = getSkill(skillId)?.variants?.[variant]?.animId;
+function skillToAnim(fighter: { readonly characterId?: string | null } | undefined, skillId: string, variant = 0): CharacterAnimName {
+  const animId = (fighter ? getSkillFor(fighter, skillId) : getSkill(skillId))?.variants?.[variant]?.animId;
   if (animId) return animId as CharacterAnimName;
   return SKILL_ANIMS[skillId] ?? 'normal';
 }
@@ -395,6 +398,7 @@ export function createMatchPresenter(
       smoothErrZ: 0,
       smoothErrTimer: 0,
       smoothErrDuration: 0.1,
+      visOffsetY: 0,
       visOffsetZ: 0,
       visDashActive: false,
       arrowsFired: 0,
@@ -459,6 +463,8 @@ export function createMatchPresenter(
   const swordProc: boolean[] = new Array<boolean>(10).fill(false);
   const _swordRaw = new THREE.Vector3();
   const fireProc: boolean[] = new Array<boolean>(10).fill(false);
+  const daoProc: boolean[] = new Array<boolean>(10).fill(false);
+  const thienMaCastStacks: number[] = new Array<number>(10).fill(0);
   const ghostCd: number[] = new Array<number>(10).fill(0);
   const _glintPos = new THREE.Vector3();
   const SWORD_DEFAULT_SWING = [-0.6, 0.35, -1.4];
@@ -602,6 +608,9 @@ export function createMatchPresenter(
               v.flashTimer = 0;
               v.knockbackTimer = 0;
               v.hurtVoiceCd = 0;
+              v.visOffsetY = 0;
+              v.visOffsetZ = 0;
+              v.visDashActive = false;
               v.renderX = f.x;
               v.renderZ = f.z;
               v.renderFacing = f.facing;
@@ -642,19 +651,23 @@ export function createMatchPresenter(
               if (v.idx < swordProc.length) {
                 swordProc[v.idx] = false;
                 fireProc[v.idx] = false;
+                daoProc[v.idx] = false;
                 swordVel[v.idx]!.set(0, 0, 0);
               }
               v.inVictory = false;
               resetSkillVfxTracking(v);
               const caster = world.fighters.find((item) => item.id === ev.actor);
+              if (caster && ev.skillId === 'thienMaQuangHuyet' && v.idx < thienMaCastStacks.length) {
+                thienMaCastStacks[v.idx] = caster.nhietDan;
+              }
               const target = world.fighters.find((item) => item.id === ev.targetId);
               if (caster && target) {
                 v.controller.setSkillTarget(
                   Math.hypot(target.x - caster.x, target.z - caster.z)
                 );
               }
-              v.controller.play(skillToAnim(ev.skillId, caster?.cast?.variant ?? 0), 0);
-              audio.playSfx(ev.skillId === 'phongLoi' ? 'attack_voice' : 'whoosh_light');
+              v.controller.play(skillToAnim(caster, ev.skillId, caster?.cast?.variant ?? 0), 0);
+              audio.playSfx(ev.skillId === 'phongLoi' || ev.skillId === 'thienMaQuangHuyet' ? 'attack_voice' : 'whoosh_light');
             }
             break;
           }
@@ -825,6 +838,19 @@ export function createMatchPresenter(
                 const involvesLocal = ev.actor === localPlayerId || ev.targetId === localPlayerId;
                 vfx.triggerSwordFlash(involvesLocal ? (last ? 0.2 : 0.13) : 0.05, true);
               }
+            } else if (ev.skillId === 'daoPhap') {
+              const cv = findVisual(ev.actor);
+              const si = cv ? cv.idx : -1;
+              const isProc = si >= 0 && daoProc[si] === true;
+              vfx.triggerDaoSlash(tx - dirX * 0.15, 1.15, tz - dirZ * 0.15, dirX, dirZ, ev.hitIndex, isProc);
+            } else if (ev.skillId === 'thienMaQuangHuyet') {
+              const cv = findVisual(ev.actor);
+              const casterFighter = world.fighters.find((f) => f.id === ev.actor);
+              const cx = cv ? cv.renderX : casterFighter?.x ?? tx;
+              const cz = cv ? cv.renderZ : casterFighter?.z ?? tz;
+              const stacks = cv && cv.idx < thienMaCastStacks.length ? thienMaCastStacks[cv.idx]! : 0;
+              vfx.triggerThienMaQuangHuyet(cx, cz, tx, tz, stacks);
+              audio.playSfx('slam');
             }
             audio.playSfx(ev.proc || (ev.hitIndex === 5 && ev.multiplier > 1) ? 'hit_crit' : 'hit');
             if (
@@ -847,6 +873,10 @@ export function createMatchPresenter(
             if (ev.procId === 'baoKiem') {
               const pv = findVisual(ev.actor);
               if (pv && pv.idx < swordProc.length) swordProc[pv.idx] = true;
+            }
+            if (ev.procId === 'daoBaoKich' || ev.procId === 'daoPhaGiap' || ev.procId === 'daoChanVu') {
+              const pv = findVisual(ev.actor);
+              if (pv && pv.idx < daoProc.length) daoProc[pv.idx] = true;
             }
             // Spears for Nhất Điểm Ngũ Thành / Ngũ Tinh Thương: launch now, land at the final hit (tick 66 - commit 30).
             if (ev.procId === 'nguTinh' || ev.procId === 'nhatDiem') {
@@ -885,6 +915,20 @@ export function createMatchPresenter(
                 ev.procId === 'nhatDiem'
               );
             }
+            break;
+          }
+          case 'nhietDan':
+            break;
+          case 'reflect': {
+            const rv = findVisual(ev.actor);
+            const rf = world.fighters.find((f) => f.id === ev.actor);
+            const rx = rv ? rv.renderX : rf?.x ?? 0;
+            const rz = rv ? rv.renderZ : rf?.z ?? 0;
+            vfx.triggerReflect(rx, rz);
+            if (ev.dmg > 0) {
+              applyHitReaction(ev.actor, ev.attackerId, world, HIT_FLASH_SECONDS, 0xfbbf24, HIT_FLASH_INTENSITY, true);
+            }
+            audio.playSfx('hit_crit');
             break;
           }
           case 'potion': {
@@ -1131,7 +1175,7 @@ export function createMatchPresenter(
           }
           v.controller.update(animDt);
         } else if (f.cast !== null) {
-          const skillAnim = skillToAnim(f.cast.skillId, f.cast.variant);
+          const skillAnim = skillToAnim(f, f.cast.skillId, f.cast.variant);
           const skillTick = visualClock.update(
             f.id,
             f.cast.skillId,
@@ -1171,26 +1215,36 @@ export function createMatchPresenter(
         pAdd('presenter.anim(controller)', _pa);
         if (!lodSkip) lodPendingDt[i] = 0;
 
-        // Visual-only skill choreography offset (Kiếm khách lunge, Cung thủ backflip + glide).
+        // Visual-only skill choreography offset (Kiếm khách lunge, Cung thủ backflip + glide, Đao khách F2 leap).
         {
           const off = v.controller.getVisualOffset();
           let tgtZ = f.state === 'dead' ? 0 : off.z;
-          const kiemDash = v.controller.currentAnim === 'kiemPhap' && f.cast !== null && f.state !== 'dead';
-          if (!kiemDash && tgtZ > 0 && f.cast !== null) {
+          const exactOff =
+            (v.controller.currentAnim === 'kiemPhap' || v.controller.currentAnim === 'thienMaQuangHuyet') &&
+            f.cast !== null &&
+            f.state !== 'dead';
+          if (!exactOff && tgtZ > 0 && f.cast !== null) {
             const tf = world.fighters.find((item) => item.id === f.cast!.targetId);
             if (tf) tgtZ = Math.min(tgtZ, Math.max(0, Math.hypot(tf.x - f.x, tf.z - f.z) - VISUAL_LUNGE_MIN_GAP));
           }
           const maxStep = 10 * Math.max(dt, 1 / 60);
-          if (kiemDash || v.visDashActive) {
-            // 9u: the kiemPhap dash is a pure function of cast tick, so follow it exactly; snap to 0 on cancel/interrupt.
+          if (exactOff || v.visDashActive) {
+            // Pure function of cast tick, so follow it exactly and snap to 0 immediately on cancel/interrupt.
             v.visOffsetZ = tgtZ;
-            v.visDashActive = kiemDash;
+            v.visOffsetY = exactOff ? off.y : 0;
+            v.visDashActive = exactOff;
           } else {
             v.visOffsetZ += Math.max(-maxStep, Math.min(maxStep, tgtZ - v.visOffsetZ));
+            v.visOffsetY = 0;
+          }
+          if (Math.abs(v.visOffsetY) > 1e-4) {
+            v.model.group.position.y += v.visOffsetY;
           }
           if (Math.abs(v.visOffsetZ) > 1e-4) {
             v.model.group.position.x += Math.sin(v.renderFacing) * v.visOffsetZ;
             v.model.group.position.z += Math.cos(v.renderFacing) * v.visOffsetZ;
+          }
+          if (Math.abs(v.visOffsetY) > 1e-4 || Math.abs(v.visOffsetZ) > 1e-4) {
             v.model.group.updateMatrixWorld(true);
           }
         }

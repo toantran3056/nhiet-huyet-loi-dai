@@ -80,6 +80,24 @@ export const CHAR_CLIP_SPECS = {
       { file: 'gethit.fbx', name: 'hit', warp: { totalTicks: 12, knots: [[0, 0], [12, 0.5]] } },
     ],
   },
+  dao: {
+    dir: 'dao',
+    prefix: 'daoKhach',
+    files: [
+      { file: 'idle.fbx', ...IDLE },
+      { file: 'run.fbx', ...RUN },
+      // Normal attack variants (0.8s..1.0s range -> 60 ticks, hit tick 24 of 60)
+      { file: 'danhthuong1.fbx', name: 'normalA', warp: { totalTicks: 60, knots: [[0, 0], [24, 0.60], [60, 1.3]] } },
+      { file: 'danhthuong2.fbx', name: 'normalB', warp: { totalTicks: 60, knots: [[0, 0], [24, 0.63], [60, 1.3667]] } },
+      // F1 Dao Phap: 108 ticks (1.8s), 3 hits at ticks 26 / 44 / 80
+      {
+        file: 'f1skill.fbx',
+        name: 'daoPhap',
+        warp: { totalTicks: 108, knots: [[0, 0], [26, 0.40], [44, 0.70], [80, 1.37], [108, 1.9667]] },
+        rootOffset: { returnFromTick: 84, scale: 0.45 },
+      },
+    ],
+  },
   shared: {
     dir: '.',
     prefix: '',

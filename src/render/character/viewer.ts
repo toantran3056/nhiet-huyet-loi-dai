@@ -57,6 +57,10 @@ const ANIM_LIST: readonly CharacterAnimName[] = [
   'quyenLienB',
   'luotNinja',
   'chuong',
+  'daoNormalA',
+  'daoNormalB',
+  'daoPhap',
+  'thienMaQuangHuyet',
 ];
 
 const ANIM_LABELS: Record<CharacterAnimName, string> = {
@@ -78,6 +82,10 @@ const ANIM_LABELS: Record<CharacterAnimName, string> = {
   quyenLienB: 'Quyền sư F2 B',
   luotNinja: 'Ninja F3',
   chuong: 'Quyền sư F3',
+  daoNormalA: 'Đao khách đánh A',
+  daoNormalB: 'Đao khách đánh B',
+  daoPhap: 'Đao khách F1',
+  thienMaQuangHuyet: 'Đao khách F2',
 };
 
 function clamp(v: number, min: number, max: number): number {
@@ -521,7 +529,7 @@ function mountCharacterFilmstripViewer(
  * Mounts the `?view=char` interactive character & animation showcase on the Snow Citadel arena.
  */
 
-const LINEUP_IDS = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu'] as const;
+const LINEUP_IDS = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach'] as const;
 
 /**
  * `?view=char&lineup=1[&ids=a,b][&anim=idle][&tick=N][&yaw=0][&dist=7][&pitch=6][&spacing=1.5]`:
@@ -548,7 +556,7 @@ function mountCharacterLineup(searchParams: URLSearchParams): () => void {
     ctrls.forEach((c, i) => {
       c.setTick(t);
       const o = c.getVisualOffset();
-      models[i]!.group.position.set(bases[i]!.x + o.x, 0, bases[i]!.z + o.z);
+      models[i]!.group.position.set(bases[i]!.x + o.x, o.y, bases[i]!.z + o.z);
     });
   };
   // Debug/check hook (.agbridge/check_09r_grip.mjs): live models + controllers + THREE.

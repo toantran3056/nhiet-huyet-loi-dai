@@ -398,7 +398,20 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
           previewDashIdx = 0;
           previewHasPrevTip = false;
           previewCtrl.setSkillTarget(1.25);
-          previewCtrl.play('phongLoi', 0);
+          const chId = flow.config.playerCharacter ?? 'thietThuong';
+          const previewAnim =
+            chId === 'daoKhach'
+              ? 'daoPhap'
+              : chId === 'kiemKhach'
+                ? 'kiemPhap'
+                : chId === 'cungThu'
+                  ? 'lienTien'
+                  : chId === 'ninja'
+                    ? 'nhatKichA'
+                    : chId === 'quyenSu'
+                      ? 'quyenLienA'
+                      : 'phongLoi';
+          previewCtrl.play(previewAnim, 0);
           selectScreen?.setSkillPlaying(true);
           audioEngine.playSfx('attack_voice');
           if (selectCamera) {
@@ -723,38 +736,41 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
           previewHasPrevTip = true;
 
           const curTick = previewCtrl.currentTick;
-          while (
-            previewDashIdx < PREVIEW_DASH_START_TICKS.length &&
-            curTick >= PREVIEW_DASH_START_TICKS[previewDashIdx]!
-          ) {
-            audioEngine.playSfx('dash');
-            previewDashIdx += 1;
+          const isPhongLoiPreview = previewCtrl.currentAnim === 'phongLoi';
+          if (isPhongLoiPreview) {
+            while (
+              previewDashIdx < PREVIEW_DASH_START_TICKS.length &&
+              curTick >= PREVIEW_DASH_START_TICKS[previewDashIdx]!
+            ) {
+              audioEngine.playSfx('dash');
+              previewDashIdx += 1;
+            }
+            while (
+              previewHeavyWhooshIdx < PREVIEW_HEAVY_WHOOSH_TICKS.length &&
+              curTick >= PREVIEW_HEAVY_WHOOSH_TICKS[previewHeavyWhooshIdx]!
+            ) {
+              audioEngine.playSfx('whoosh_heavy');
+              previewHeavyWhooshIdx += 1;
+            }
+            if (!previewJumpTriggered && curTick >= 55.2) {
+              previewJumpTriggered = true;
+              audioEngine.playSfx('jump');
+            }
+            if (!previewSlamTriggered && curTick >= 66) {
+              previewSlamTriggered = true;
+              previewVfx.triggerSlam66(previewTipWorld.x, previewTipWorld.z);
+              audioEngine.playSfx('slam');
+            }
+            if (!previewLandSlamTriggered && curTick >= 66.0) {
+              previewLandSlamTriggered = true;
+              audioEngine.playSfx('land');
+            }
+            if (!previewLandHopTriggered && curTick >= 100.0) {
+              previewLandHopTriggered = true;
+              audioEngine.playSfx('land');
+            }
           }
-          while (
-            previewHeavyWhooshIdx < PREVIEW_HEAVY_WHOOSH_TICKS.length &&
-            curTick >= PREVIEW_HEAVY_WHOOSH_TICKS[previewHeavyWhooshIdx]!
-          ) {
-            audioEngine.playSfx('whoosh_heavy');
-            previewHeavyWhooshIdx += 1;
-          }
-          if (!previewJumpTriggered && curTick >= 55.2) {
-            previewJumpTriggered = true;
-            audioEngine.playSfx('jump');
-          }
-          if (!previewSlamTriggered && curTick >= 66) {
-            previewSlamTriggered = true;
-            previewVfx.triggerSlam66(previewTipWorld.x, previewTipWorld.z);
-            audioEngine.playSfx('slam');
-          }
-          if (!previewLandSlamTriggered && curTick >= 66.0) {
-            previewLandSlamTriggered = true;
-            audioEngine.playSfx('land');
-          }
-          if (!previewLandHopTriggered && curTick >= 100.0) {
-            previewLandHopTriggered = true;
-            audioEngine.playSfx('land');
-          }
-          if (curTick >= 149.2) {
+          if (curTick >= previewCtrl.getTickLength() - 0.8) {
             previewSkillPlaying = false;
             previewModel.group.position.set(0, 0, 0);
             previewCtrl.play('idle');
