@@ -162,7 +162,7 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
   }
 
   for (const fighter of world.fighters) {
-    tickFighterTimers(fighter);
+    tickFighterTimers(fighter, world.tick, events);
   }
   for (const fighter of world.fighters) {
     autoDrinkPotion(world, fighter, events);
@@ -373,6 +373,8 @@ function cloneFighter(f: FighterState): FighterState {
     combo: f.combo,
     comboTicks: f.comboTicks,
     nhietDan: f.nhietDan,
+    rageHits: f.rageHits,
+    rageTicks: f.rageTicks,
   };
 }
 
@@ -664,6 +666,8 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.combo);
     h = fnvMixF64(h, f.comboTicks);
     h = fnvMixF64(h, f.nhietDan);
+    h = fnvMixF64(h, f.rageHits);
+    h = fnvMixF64(h, f.rageTicks);
   }
 
   h = fnvMixU32(h, world.pendingHits.length);

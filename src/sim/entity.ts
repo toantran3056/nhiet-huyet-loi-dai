@@ -256,6 +256,8 @@ export function createFighter(
     combo: 0,
     comboTicks: 0,
     nhietDan: 0,
+    rageHits: 0,
+    rageTicks: 0,
   };
 }
 
@@ -278,6 +280,8 @@ export function resetFighterForRound(
   fighter.dodgeBuff = 0;
   fighter.combo = 0;
   fighter.comboTicks = 0;
+  fighter.rageHits = 0;
+  fighter.rageTicks = 0;
   fighter.hp = fighter.maxHp;
   fighter.mp = fighter.maxMp;
   fighter.state = 'idle';

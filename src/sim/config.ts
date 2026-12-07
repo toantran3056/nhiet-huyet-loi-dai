@@ -88,6 +88,13 @@ export const ARENA_OBSTACLES: readonly ArenaObstacle[] = [
 /** Inter-round break length at 60Hz base tick rate: 3 seconds. */
 export const ROUND_END_WAIT_TICKS = 180;
 
+/** 13l: Rage (Nộ) constants in 60Hz base ticks. */
+export const RAGE_HIT_THRESHOLD = 40;
+export const RAGE_DURATION_TICKS = 15 * SIM_TICK_RATE; // 900 ticks (15s)
+export const RAGE_DAMAGE_TAKEN_MULT = 0.7; // -30% incoming base damage
+export const RAGE_DAMAGE_DEALT_MULT = 1.4; // +40% outgoing base damage
+export const RAGE_CHANCE_BONUS = 0.05; // +5 percentage points to proc & dodge chances
+
 /** Default simulation configuration values. */
 export const DEFAULT_CONFIG: SimConfig = {
   tickRate: SIM_TICK_RATE,

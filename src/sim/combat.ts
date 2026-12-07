@@ -1,5 +1,11 @@
 import { effectiveRange, getCharacter } from './characters';
 import {
+  RAGE_DAMAGE_DEALT_MULT,
+  RAGE_DAMAGE_TAKEN_MULT,
+  RAGE_DURATION_TICKS,
+  RAGE_HIT_THRESHOLD,
+} from './config';
+import {
   clampToArena,
   distanceBetween,
   facingToward,
@@ -14,6 +20,7 @@ import {
   NGU_TINH_RADIUS,
   NHAT_DIEM_BONUS,
   SPEAR_FLIGHT_TICKS,
+  rageAdjustedChance,
   rollProcs,
 } from './procs';
 import { nextRandom } from './rng';
@@ -51,7 +58,7 @@ function potionCooldown(world: World): number {
 }
 
 /** Decrement active cooldowns and visual hit-reaction timers by 1 tick. */
-export function tickFighterTimers(fighter: FighterState): void {
+export function tickFighterTimers(fighter: FighterState, tick = 0, events?: SimEvent[]): void {
   for (const key of Object.keys(fighter.cooldowns)) {
     const val = fighter.cooldowns[key];
     if (val === undefined || val <= 1) {
@@ -85,6 +92,12 @@ export function tickFighterTimers(fighter: FighterState): void {
     fighter.comboTicks -= 1;
     if (fighter.comboTicks === 0) fighter.combo = 0;
   }
+  if (fighter.rageTicks > 0) {
+    fighter.rageTicks -= 1;
+    if (fighter.rageTicks === 0 && events) {
+      events.push({ type: 'rageEnd', tick, actor: fighter.id });
+    }
+  }
 }
 
 /** maxHp removed by Bạo Độc while `poisonTicks > 0`. */
@@ -97,7 +110,8 @@ export const POISON_CUT = (BAO_DOC_SKILL.effect as { maxHpCut: number }).maxHpCu
 function rollDodge(world: World, target: FighterState, chanceOverride?: number): boolean {
   const d = getCharacter(target.characterId).dodge;
   if (!d) return false;
-  const chance = chanceOverride !== undefined ? chanceOverride : d.chance;
+  const baseChance = chanceOverride !== undefined ? chanceOverride : d.chance;
+  const chance = rageAdjustedChance(baseChance, target);
   const roll = nextRandom(world.rngState);
   world.rngState = roll.nextState;
   return roll.value < chance;
@@ -107,9 +121,10 @@ function rollDodge(world: World, target: FighterState, chanceOverride?: number):
 function rollReflect(world: World, target: FighterState): boolean {
   const r = getCharacter(target.characterId).reflect;
   if (!r) return false;
+  const chance = rageAdjustedChance(r.chance, target);
   const roll = nextRandom(world.rngState);
   world.rngState = roll.nextState;
-  return roll.value < r.chance;
+  return roll.value < chance;
 }
 
 function applyPoisonEffect(
@@ -1098,6 +1113,11 @@ function applyDamageAndCheckDeath(
       actor: victim.id,
       killerId: attackerId,
     });
+    if (victim.rageTicks > 0) {
+      victim.rageTicks = 0;
+      events.push({ type: 'rageEnd', tick: world.tick, actor: victim.id });
+    }
+    victim.rageHits = 0;
     clearKepBanksOnDeath(world, victim.id, events);
     for (const other of world.fighters) {
       if (other.targetId === victim.id) {
@@ -1108,6 +1128,13 @@ function applyDamageAndCheckDeath(
           other.state = 'idle';
         }
       }
+    }
+  } else if (dmg > 0 && victim.rageTicks === 0) {
+    victim.rageHits += 1;
+    if (victim.rageHits >= RAGE_HIT_THRESHOLD) {
+      victim.rageHits = 0;
+      victim.rageTicks = RAGE_DURATION_TICKS;
+      events.push({ type: 'rageStart', tick: world.tick, actor: victim.id });
     }
   }
 }
@@ -1123,9 +1150,10 @@ function tryTriggerHutMau(
   if (!kiem || kiem.state === 'dead' || kiem.hp <= 0) return;
   const ls = getCharacter(kiem.characterId).lifesteal;
   if (!ls) return;
+  const chance = rageAdjustedChance(ls.chance, kiem);
   const roll = nextRandom(world.rngState);
   world.rngState = roll.nextState;
-  if (roll.value >= ls.chance) return;
+  if (roll.value >= chance) return;
 
   const healed = Math.max(0, kiem.maxHp - kiem.hp);
   kiem.hp = kiem.maxHp;
@@ -1239,7 +1267,17 @@ function dealHit(
     return false;
   }
 
-  const dmg = Math.round(hit.baseDamage * hit.multiplier + hit.bonus);
+  const attacker = findFighter(world, hit.attackerId);
+  let baseDamage = hit.baseDamage;
+  if (!isReflected) {
+    if (attacker && attacker.rageTicks > 0) {
+      baseDamage *= RAGE_DAMAGE_DEALT_MULT;
+    }
+    if (target.rageTicks > 0) {
+      baseDamage *= RAGE_DAMAGE_TAKEN_MULT;
+    }
+  }
+  const dmg = Math.round(baseDamage * hit.multiplier + hit.bonus);
 
   // Grant +1 Nhiệt đan once per landed non-kẹp daoPhap cast before reflect check.
   if (!evaded && !isReflected && hit.grantGroupId !== undefined) {

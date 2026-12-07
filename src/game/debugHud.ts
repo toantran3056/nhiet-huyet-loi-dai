@@ -61,6 +61,10 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.actor + 1} WHIFF ${ev.skillId}`;
     case 'potion':
       return `[t:${ev.tick}] P${ev.actor + 1} ${ev.kind.toUpperCase()} +${ev.amount}`;
+    case 'rageStart':
+      return `[t:${ev.tick}] P${ev.actor + 1} NỘ!`;
+    case 'rageEnd':
+      return `[t:${ev.tick}] P${ev.actor + 1} HẾT NỘ`;
     case 'death':
       return `[t:${ev.tick}] P${ev.actor + 1} DEATH`;
     case 'roundStart':

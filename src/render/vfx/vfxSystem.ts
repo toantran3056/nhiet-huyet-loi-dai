@@ -27,6 +27,7 @@ import {
   createParticleMaterial,
   createPillarMaterial,
   createPoisonMistMaterial,
+  createRageAuraMaterial,
   createRingEffectMaterial,
   createScreenFlashMaterial,
   createWhirlwindMaterial,
@@ -45,6 +46,8 @@ export const VFX_LIGHTNING_POOL_SIZE = 8;
 export const VFX_GROUND_CRACK_POOL_SIZE = 4;
 export const VFX_SPIKE_POOL_SIZE = 24;
 export const VFX_POISON_MIST_POOL_SIZE = 36;
+export const VFX_RAGE_SPRITES_PER_ACTOR = 13;
+export const VFX_RAGE_AURA_POOL_SIZE = VFX_MAX_ACTORS * VFX_RAGE_SPRITES_PER_ACTOR;
 export const VFX_AFTERIMAGE_POOL_SIZE = AFTERIMAGE_POOL_SIZE;
 
 export const BLADE_TRAIL_MAX_AGE_SECONDS = 8 / SIM_TICK_RATE;
@@ -64,6 +67,7 @@ export interface VfxStatsSnapshot {
   readonly lightningBolts: number;
   readonly groundCracks: number;
   readonly poisonMists: number;
+  readonly rageAuras: number;
   readonly bladeTrails: number;
   readonly dashRibbons: number;
 }
@@ -80,6 +84,7 @@ export interface VfxPoolCaps {
   readonly lightningBolts: number;
   readonly groundCracks: number;
   readonly poisonMists: number;
+  readonly rageAuras: number;
   readonly bladeTrails: number;
   readonly dashRibbons: number;
 }
@@ -166,6 +171,8 @@ export interface VfxSystemHandle {
   triggerHealAura(x: number, z: number): void;
   /** Soft translucent green poison mist AoE spawned at Bạo Độc cast start. */
   triggerBaoDocMist(x: number, z: number, radius: number, durationSeconds: number): void;
+  /** Persistent red fiery-dust aura following a fighter while Nộ (Rage) is active. */
+  setFighterRage(fighterId: number, x: number, z: number, active: boolean): void;
   triggerDeathDissolve(x: number, z: number): void;
   triggerFootstep(x: number, z: number, facingRad: number): void;
   resetRound(): void;
@@ -1185,6 +1192,39 @@ export function createVfxSystem(): VfxSystemHandle {
     return mistSlots[oldestIdx]!;
   };
 
+  // =========================================================================
+  // 14. Pooled Red Fire-Dust Aura for 13l Rage (Nộ) (1 DC, cap 10 fighters)
+  // =========================================================================
+  interface RageActorSlot {
+    active: boolean;
+    fighterId: number;
+    x: number;
+    z: number;
+    clock: number;
+    seed: number;
+  }
+  const rageSlots: RageActorSlot[] = [];
+  for (let i = 0; i < VFX_MAX_ACTORS; i += 1) {
+    rageSlots.push({ active: false, fighterId: -1, x: 0, z: 0, clock: 0, seed: 0 });
+  }
+  const rageGeo = new THREE.PlaneGeometry(2, 2);
+  const rageParamsArr = new Float32Array(VFX_RAGE_AURA_POOL_SIZE * 4);
+  const rageColArr = new Float32Array(VFX_RAGE_AURA_POOL_SIZE * 3);
+  const rageParamsAttr = new THREE.InstancedBufferAttribute(rageParamsArr, 4);
+  rageParamsAttr.setUsage(THREE.DynamicDrawUsage);
+  const rageColAttr = new THREE.InstancedBufferAttribute(rageColArr, 3);
+  rageColAttr.setUsage(THREE.DynamicDrawUsage);
+  rageGeo.setAttribute('aParams', rageParamsAttr);
+  rageGeo.setAttribute('aColor', rageColAttr);
+  const rageMat = createRageAuraMaterial();
+  const rageInst = new THREE.InstancedMesh(rageGeo, rageMat, VFX_RAGE_AURA_POOL_SIZE);
+  rageInst.name = 'vfx-rage-aura';
+  rageInst.frustumCulled = false;
+  rageInst.layers.set(2);
+  rageInst.count = 0;
+  rageInst.renderOrder = 5;
+  group.add(rageInst);
+
   let lastActiveParticles = 0;
   let lastActiveEffects = 0;
 
@@ -1211,6 +1251,9 @@ export function createVfxSystem(): VfxSystemHandle {
     for (const s of spikeSlots) if (s.active) spikeCount += 1;
     let mistCount = 0;
     for (const s of mistSlots) if (s.active) mistCount += 1;
+    let rageCount = 0;
+    const rageSpritesPerSlot = secondaryFx ? VFX_RAGE_SPRITES_PER_ACTOR : 1;
+    for (const s of rageSlots) if (s.active) rageCount += rageSpritesPerSlot;
     const aftCount = afterimages.getActiveCount();
     let btCount = 0;
     let drCount = 0;
@@ -1230,6 +1273,7 @@ export function createVfxSystem(): VfxSystemHandle {
       crackCount +
       spikeCount +
       mistCount +
+      rageCount +
       btCount +
       drCount +
       (pCount > 0 ? 1 : 0);
@@ -1252,6 +1296,7 @@ export function createVfxSystem(): VfxSystemHandle {
       lightningBolts: lCount,
       groundCracks: crackCount,
       poisonMists: mistCount,
+      rageAuras: rageCount,
       bladeTrails: btCount,
       dashRibbons: drCount,
     };
@@ -1271,6 +1316,7 @@ export function createVfxSystem(): VfxSystemHandle {
       lightningBolts: VFX_LIGHTNING_POOL_SIZE,
       groundCracks: VFX_GROUND_CRACK_POOL_SIZE,
       poisonMists: VFX_POISON_MIST_POOL_SIZE,
+      rageAuras: VFX_RAGE_AURA_POOL_SIZE,
       bladeTrails: VFX_MAX_ACTORS,
       dashRibbons: VFX_MAX_ACTORS,
     },
@@ -1334,6 +1380,12 @@ export function createVfxSystem(): VfxSystemHandle {
       mistParamsArr[2] = 0;
       mistParamsAttr.needsUpdate = true;
       mistInst.count = 1;
+
+      rageInst.setMatrixAt(0, hiddenMat);
+      rageInst.instanceMatrix.needsUpdate = true;
+      rageParamsArr[2] = 0;
+      rageParamsAttr.needsUpdate = true;
+      rageInst.count = 1;
 
       (lMat.uniforms.uSlotAlpha!.value as number[])[0] = 0;
       lMesh.visible = true;
@@ -2042,6 +2094,60 @@ export function createVfxSystem(): VfxSystemHandle {
         });
       }
     },
+    setFighterRage(fighterId: number, x: number, z: number, active: boolean): void {
+      let match: RageActorSlot | undefined;
+      let free: RageActorSlot | undefined;
+      for (const s of rageSlots) {
+        if (s.fighterId === fighterId) {
+          match = s;
+          break;
+        }
+        if (!s.active && !free) {
+          free = s;
+        }
+      }
+      if (!active) {
+        if (match) {
+          match.active = false;
+          match.fighterId = -1;
+        }
+        return;
+      }
+      const slot = match ?? free ?? rageSlots[0]!;
+      const activating = !slot.active || slot.fighterId !== fighterId;
+      slot.active = true;
+      slot.fighterId = fighterId;
+      slot.x = x;
+      slot.z = z;
+      if (activating) {
+        slot.clock = 0;
+        slot.seed = (fighterId + 1) * 1.618;
+        if (secondaryFx) {
+          for (let i = 0; i < 12; i += 1) {
+            const ang = (i / 12) * Math.PI * 2 + rand() * 0.35;
+            const rad = 0.28 + rand() * 0.36;
+            spawnParticle({
+              x: x + Math.cos(ang) * rad,
+              y: 0.18 + rand() * 0.9,
+              z: z + Math.sin(ang) * rad,
+              vx: Math.cos(ang) * (0.5 + rand() * 0.8),
+              vy: 1.0 + rand() * 1.4,
+              vz: Math.sin(ang) * (0.5 + rand() * 0.8),
+              gravity: -0.25,
+              drag: 1.8,
+              duration: 0.45 + rand() * 0.25,
+              sizeStart: 0.24 + rand() * 0.1,
+              sizeEnd: 0.05,
+              r: 1.35,
+              g: 0.22 + rand() * 0.2,
+              b: 0.06,
+              alphaMax: 0.75,
+              kind: 0,
+            });
+          }
+        }
+      }
+    },
     triggerDeathDissolve(x: number, z: number): void {
       // Gentle non-blood light motes dispersing into the air
       for (let i = 0; i < 22; i += 1) {
@@ -2318,6 +2424,10 @@ export function createVfxSystem(): VfxSystemHandle {
       for (const s of crackSlots) s.active = false;
       for (const s of spikeSlots) s.active = false;
       for (const s of mistSlots) s.active = false;
+      for (const s of rageSlots) {
+        s.active = false;
+        s.fighterId = -1;
+      }
       screenFlashActive = false;
       screenFlashAge = 0;
       pGeo.setDrawRange(0, 0);
@@ -2330,6 +2440,7 @@ export function createVfxSystem(): VfxSystemHandle {
       crackInst.count = 0;
       spikeInst.count = 0;
       mistInst.count = 0;
+      rageInst.count = 0;
       lMesh.visible = false;
       flashMesh.visible = false;
       flashMat.uniforms.uAlpha!.value = 0;
@@ -2778,6 +2889,62 @@ export function createVfxSystem(): VfxSystemHandle {
         mistInst.count = 0;
       }
 
+      // Update Red Fire-Dust Rage Aura (per active raging fighter, clings to fighter's render pos)
+      let rageOut = 0;
+      const fireDustCount = VFX_RAGE_SPRITES_PER_ACTOR - 1;
+      for (let i = 0; i < rageSlots.length; i += 1) {
+        const s = rageSlots[i]!;
+        if (!s.active) continue;
+        s.clock += dt;
+
+        // 0: soft crimson ground rim at feet
+        const rimScale = 0.88 + 0.08 * Math.sin(s.clock * 4.5 + s.seed);
+        _pos.set(s.x, 0.045, s.z);
+        _scale.set(rimScale, rimScale, rimScale);
+        _mat4.compose(_pos, _horizRot, _scale);
+        rageInst.setMatrixAt(rageOut, _mat4);
+        rageParamsArr[rageOut * 4] = s.clock;
+        rageParamsArr[rageOut * 4 + 1] = 0;
+        rageParamsArr[rageOut * 4 + 2] = secondaryFx ? 0.56 : 0.44;
+        rageParamsArr[rageOut * 4 + 3] = s.seed;
+        rageColArr[rageOut * 3] = 1.05;
+        rageColArr[rageOut * 3 + 1] = 0.16;
+        rageColArr[rageOut * 3 + 2] = 0.08;
+        rageOut += 1;
+
+        if (!secondaryFx) continue;
+
+        // 1..12: soft orbiting & rising red fire-dust sprites clinging to body
+        for (let k = 0; k < fireDustCount; k += 1) {
+          const cycleDur = 0.85 + (k % 3) * 0.18;
+          const phase = (s.clock / cycleDur + k / fireDustCount) % 1;
+          const ang = s.seed + (k / fireDustCount) * Math.PI * 2 + s.clock * (1.8 + (k % 3) * 0.45);
+          const rad = 0.42 + 0.16 * Math.sin(k * 2.1 + phase * Math.PI);
+          const py = 0.18 + phase * 1.48;
+          const sc = (0.34 + 0.12 * (k % 2)) * (0.75 + 0.4 * Math.sin(phase * Math.PI));
+          _pos.set(s.x + Math.cos(ang) * rad, py, s.z + Math.sin(ang) * rad);
+          _scale.set(sc, sc, sc);
+          _mat4.compose(_pos, camQuat, _scale);
+          rageInst.setMatrixAt(rageOut, _mat4);
+          rageParamsArr[rageOut * 4] = phase;
+          rageParamsArr[rageOut * 4 + 1] = 1;
+          rageParamsArr[rageOut * 4 + 2] = 0.52;
+          rageParamsArr[rageOut * 4 + 3] = s.seed + k * 0.7;
+          rageColArr[rageOut * 3] = 1.15;
+          rageColArr[rageOut * 3 + 1] = 0.14 + 0.22 * (1 - phase);
+          rageColArr[rageOut * 3 + 2] = 0.06;
+          rageOut += 1;
+        }
+      }
+      if (rageOut > 0) {
+        rageInst.count = rageOut;
+        rageInst.instanceMatrix.needsUpdate = true;
+        rageParamsAttr.needsUpdate = true;
+        rageColAttr.needsUpdate = true;
+      } else if (warmupFrames === 0) {
+        rageInst.count = 0;
+      }
+
       computeCounts();
     },
     getStats(): VfxStatsSnapshot {
@@ -2818,6 +2985,8 @@ export function createVfxSystem(): VfxSystemHandle {
       spikeMat.dispose();
       mistGeo.dispose();
       mistMat.dispose();
+      rageGeo.dispose();
+      rageMat.dispose();
       group.removeFromParent();
       if (lastActiveEffects !== 0 || lastActiveParticles !== 0) {
         setVfxDebugTelemetry(0, 0);

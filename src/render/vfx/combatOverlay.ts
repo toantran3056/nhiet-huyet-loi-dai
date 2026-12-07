@@ -720,6 +720,34 @@ export function feedCombatOverlayEvents(
         }
         break;
       }
+      case 'rageStart': {
+        const pos = getFighterPos(ev.actor);
+        const baseY = Math.max(
+          DAMAGE_START_WORLD_Y,
+          (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.5
+        );
+        const slot = allocateSlot(state, POPUP_PRIORITY_PROC);
+        slot.active = true;
+        slot.age = 0;
+        slot.duration = PROC_POPUP_DURATION;
+        slot.kind = 'proc';
+        slot.priority = POPUP_PRIORITY_PROC;
+        slot.targetId = ev.actor;
+        slot.multiplier = 1;
+        slot.worldX = pos.x;
+        slot.worldY = baseY;
+        slot.worldZ = pos.z;
+        slot.riseMeters = 0.65;
+        slot.fontSizePx = 30;
+        slot.color = '#ff4d2e';
+        slot.strokeCss = '3px #140804';
+        slot.textShadow = PROC_OUTLINE_SHADOW;
+        slot.critPrefix = '';
+        slot.badgeText = '';
+        slot.text = t('combat.rageStart');
+        stackPopupOnTarget(state, ev.actor, slot);
+        break;
+      }
       case 'potion':
         // No floating "+N" heal text (manual or auto drinks).
         break;

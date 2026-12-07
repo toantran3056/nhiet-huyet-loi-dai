@@ -989,3 +989,73 @@ void main() {
 }`,
   });
 }
+
+/**
+ * Pooled soft red fiery dust & ground rim shader for 13l Rage (Nộ) state.
+ * aParams = vec4(phase, kind 0=groundRim/1=fireDust, maxOpacity, seed).
+ */
+export function createRageAuraMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
+    vertexShader: /* glsl */ `
+attribute vec4 aParams;
+attribute vec3 aColor;
+varying vec2 vUv;
+varying vec4 vParams;
+varying vec3 vColor;
+
+void main() {
+  vUv = uv;
+  vParams = aParams;
+  vColor = aColor;
+  vec4 mvPos = vec4(position, 1.0);
+  #ifdef USE_INSTANCING
+    mvPos = instanceMatrix * mvPos;
+  #endif
+  mvPos = modelViewMatrix * mvPos;
+  gl_Position = projectionMatrix * mvPos;
+}`,
+    fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
+varying vec2 vUv;
+varying vec4 vParams;
+varying vec3 vColor;
+
+void main() {
+  float phase = vParams.x;
+  float kind = vParams.y;
+  float maxOpacity = vParams.z;
+  float seed = vParams.w;
+  if (maxOpacity <= 0.002) discard;
+
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+
+  float mask = 0.0;
+  if (kind < 0.5) {
+    float ang = atan(p.y, p.x) + seed;
+    float shimmer = 0.78 + 0.22 * sin(ang * 5.0 - phase * 4.2) * cos(ang * 3.0 + phase * 3.1);
+    float ring = smoothstep(0.24, 0.0, abs(r - 0.68)) * shimmer;
+    float inner = smoothstep(0.82, 0.15, r) * 0.25;
+    mask = ring + inner;
+  } else {
+    float life = sin(clamp(phase, 0.0, 1.0) * 3.14159265);
+    float radial = smoothstep(1.0, 0.06, r);
+    radial = pow(radial, 1.65);
+    float wisp = 0.72 + 0.28 * sin(p.x * 4.0 + seed + phase * 5.0) * cos(p.y * 4.0 - seed - phase * 4.0);
+    mask = radial * wisp * life;
+  }
+
+  float a = clamp(mask * maxOpacity * uVfxIntensity, 0.0, 1.0);
+  if (a <= 0.004) discard;
+  gl_FragColor = vec4(vColor, a);
+}`,
+  });
+}

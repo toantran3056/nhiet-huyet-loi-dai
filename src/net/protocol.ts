@@ -194,6 +194,8 @@ export interface WireFighterSparse {
   readonly fx?: readonly [number, number, number, number, number, number, number];
   /** Đao khách Nhiệt đan stacks (omitted when 0). */
   readonly nd?: number;
+  /** Rage state [rageHits, rageTicks] (omitted when both 0). */
+  readonly rg?: readonly [number, number];
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
@@ -451,6 +453,7 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
       sp.fx = [f.rootTicks, f.poisonTicks, f.storedBonus, f.storedBonusTicks, f.dodgeBuff, f.combo, f.comboTicks];
     }
     if (f.nhietDan !== 0) sp.nd = f.nhietDan;
+    if (f.rageHits !== 0 || f.rageTicks !== 0) sp.rg = [f.rageHits, f.rageTicks];
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep) {
       sp.sk = [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
     }
@@ -637,6 +640,8 @@ export function decompressSnapshot(
       combo: sp.fx?.[5] ?? 0,
       comboTicks: sp.fx?.[6] ?? 0,
       nhietDan: sp.nd ?? 0,
+      rageHits: sp.rg?.[0] ?? 0,
+      rageTicks: sp.rg?.[1] ?? 0,
     };
   });
 

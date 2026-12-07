@@ -7,6 +7,11 @@ export {
   ARENA_PROP_POSITIONS,
   ARENA_OBSTACLES,
   DEFAULT_CONFIG,
+  RAGE_CHANCE_BONUS,
+  RAGE_DAMAGE_DEALT_MULT,
+  RAGE_DAMAGE_TAKEN_MULT,
+  RAGE_DURATION_TICKS,
+  RAGE_HIT_THRESHOLD,
   resolveConfig,
 } from './config';
 export { NORMAL_SKILL, PHONG_LOI_SKILL, SKILLS, getSkill, skillTiming, skillBaseTotal } from './skills';

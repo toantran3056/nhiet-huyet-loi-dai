@@ -1004,9 +1004,22 @@ export function createMatchPresenter(
             }
             break;
           }
+          case 'rageStart': {
+            const rv = findVisual(ev.actor);
+            const rf = world.fighters.find((f) => f.id === ev.actor);
+            const rx = rv ? rv.renderX : rf?.x ?? 0;
+            const rz = rv ? rv.renderZ : rf?.z ?? 0;
+            vfx.setFighterRage(ev.actor, rx, rz, true);
+            break;
+          }
+          case 'rageEnd': {
+            vfx.setFighterRage(ev.actor, 0, 0, false);
+            break;
+          }
           case 'death': {
             const v = findVisual(ev.actor);
             const f = world.fighters.find((item) => item.id === ev.actor);
+            vfx.setFighterRage(ev.actor, 0, 0, false);
             if (v) {
               v.inVictory = false;
               v.inKepWindow = false;
@@ -1562,7 +1575,10 @@ export function createMatchPresenter(
 
       for (const f of world.fighters) {
         const v = findVisual(f.id);
-        if (v) skillFx.setStatus(f.id, v.renderX, v.renderZ, f.rootTicks > 0 && f.state !== 'dead', f.poisonTicks > 0 && f.state !== 'dead');
+        if (v) {
+          skillFx.setStatus(f.id, v.renderX, v.renderZ, f.rootTicks > 0 && f.state !== 'dead', f.poisonTicks > 0 && f.state !== 'dead');
+          vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && f.state !== 'dead' && f.hp > 0);
+        }
       }
       const _ps = pNow();
       skillFx.update(dt, (id) => {

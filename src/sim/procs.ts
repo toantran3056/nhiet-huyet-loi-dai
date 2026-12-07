@@ -1,7 +1,14 @@
 import { getCharacter } from './characters';
+import { RAGE_CHANCE_BONUS } from './config';
 import { nextRandom } from './rng';
 import { NO_CHUONG_CHANCE_HIGH, NO_CHUONG_HIGH_COMBO } from './skills';
 import type { FighterState, World } from './types';
+
+/** Adjust a character ability probability for Nộ (+0.05) and clamp to [0, 1]. */
+export function rageAdjustedChance(baseChance: number, fighter: Pick<FighterState, 'rageTicks'>): number {
+  const raw = fighter.rageTicks > 0 ? baseChance + RAGE_CHANCE_BONUS : baseChance;
+  return Math.max(0, Math.min(1, raw));
+}
 
 /** Debug-only: force these proc ids on every roll (offline `?forceProc=`); never set online. */
 let forcedProcs: readonly string[] | null = null;
@@ -25,7 +32,7 @@ export function rollProcs(world: World, fighter: FighterState, skillId: string):
     world.rngState = roll.nextState;
     let acc = 0;
     for (const p of exclusive) {
-      acc += p.chance;
+      acc += rageAdjustedChance(p.chance, fighter);
       if (roll.value < acc) {
         out.push(p.id);
         break;
@@ -37,8 +44,8 @@ export function rollProcs(world: World, fighter: FighterState, skillId: string):
     const roll = nextRandom(world.rngState);
     world.rngState = roll.nextState;
     // Nộ Chưởng on the Chưởng cast: 65% with combo stack 4-5, else the base 35%.
-    const chance = p.id === 'noChuong' && skillId === 'chuong' && fighter.combo >= NO_CHUONG_HIGH_COMBO ? NO_CHUONG_CHANCE_HIGH : p.chance;
-    if (roll.value < chance) out.push(p.id);
+    const baseChance = p.id === 'noChuong' && skillId === 'chuong' && fighter.combo >= NO_CHUONG_HIGH_COMBO ? NO_CHUONG_CHANCE_HIGH : p.chance;
+    if (roll.value < rageAdjustedChance(baseChance, fighter)) out.push(p.id);
   }
 
   if (forcedProcs !== null) {

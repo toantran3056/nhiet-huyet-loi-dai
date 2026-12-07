@@ -232,14 +232,9 @@ export type SimEvent =
   | { readonly type: 'cancel'; readonly tick: number; readonly actor: number; readonly skillId: string }
   | { readonly type: 'queued'; readonly tick: number; readonly actor: number; readonly skillId: string }
   | { readonly type: 'noMp'; readonly tick: number; readonly actor: number; readonly skillId: string }
-  | {
-      readonly type: 'potion';
-      readonly tick: number;
-      readonly actor: number;
-      readonly kind: 'hp' | 'mp';
-      readonly amount: number;
-      readonly auto?: boolean;
-    }
+  | { readonly type: 'potion'; readonly tick: number; readonly actor: number; readonly kind: 'hp' | 'mp'; readonly amount: number; readonly auto?: boolean }
+  | { readonly type: 'rageStart'; readonly tick: number; readonly actor: number }
+  | { readonly type: 'rageEnd'; readonly tick: number; readonly actor: number }
   | { readonly type: 'death'; readonly tick: number; readonly actor: number; readonly killerId: number | null };
 
 export type FighterPhaseState = 'idle' | 'move' | 'chase' | 'startup' | 'recovery' | 'dead';
@@ -302,6 +297,10 @@ export interface FighterState {
   comboTicks: number;
   /** Đao khách Nhiệt đan stacks (0..10); persists across rounds/death/target switch, spent only on F2 commit. */
   nhietDan: number;
+  /** Rage hit counter (0..39; hitting 40 triggers Nộ for 900 ticks and resets to 0). */
+  rageHits: number;
+  /** Remaining ticks in Nộ state (0 = not raging; max 900). */
+  rageTicks: number;
 }
 
 export interface FighterStats {

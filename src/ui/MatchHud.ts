@@ -1,7 +1,7 @@
 import { formatOpponentDisplayName, t } from '../i18n';
 import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../game/flow';
 import type { CharacterVariant } from '../render/character';
-import { SIM_TICK_RATE } from '../sim/config';
+import { RAGE_DURATION_TICKS, RAGE_HIT_THRESHOLD, SIM_TICK_RATE } from '../sim/config';
 import { getCharacter } from '../sim/characters';
 import { getSkill, NHIET_DAN_MAX } from '../sim/skills';
 import {
@@ -92,6 +92,9 @@ interface FighterHudEls {
   readonly hpText: HTMLSpanElement;
   readonly mpMainFill: HTMLDivElement;
   readonly mpText: HTMLSpanElement;
+  readonly rageWrap: HTMLDivElement | null;
+  readonly rageMainFill: HTMLDivElement | null;
+  readonly rageText: HTMLSpanElement | null;
   readonly kepBadge: HTMLDivElement | null;
   readonly kepLabel: HTMLDivElement | null;
   readonly kepSubLabel: HTMLDivElement | null;
@@ -154,13 +157,31 @@ function createFighterHudCard(
   mpWrap.append(mpMainFill, mpText);
 
   let subEl: HTMLDivElement | null = null;
+  let rageWrap: HTMLDivElement | null = null;
+  let rageMainFill: HTMLDivElement | null = null;
+  let rageText: HTMLSpanElement | null = null;
   if (isOpponent) {
     subEl = document.createElement('div');
     setData(subEl, 'testid', 'hud-target-sub');
     subEl.style.cssText = 'font-size:0.74rem;font-weight:600;letter-spacing:0.02em;margin-top:-2px;text-shadow:0 1px 3px rgba(0,0,0,0.85);';
     barsCol.append(nameEl, subEl, hpWrap, mpWrap);
   } else {
-    barsCol.append(nameEl, hpWrap, mpWrap);
+    rageWrap = document.createElement('div');
+    setClass(rageWrap, `${styles.barWrap ?? ''} ${styles.barWrapRage ?? ''}`);
+    setData(rageWrap, 'testid', 'hud-p1-rage-wrap');
+
+    rageMainFill = document.createElement('div');
+    setClass(rageMainFill, styles.rageMainFill ?? '');
+    setData(rageMainFill, 'testid', 'hud-p1-rage-fill');
+    setStyle(rageMainFill, 'width', '0.0%');
+
+    rageText = document.createElement('span');
+    setClass(rageText, `${styles.barText ?? ''} ${styles.barTextRage ?? ''}`);
+    setData(rageText, 'testid', 'hud-p1-rage-text');
+    setText(rageText, t('hud.ragePct', { pct: '0' }));
+
+    rageWrap.append(rageMainFill, rageText);
+    barsCol.append(nameEl, hpWrap, mpWrap, rageWrap);
   }
   root.append(portraitBox, barsCol);
 
@@ -200,6 +221,9 @@ function createFighterHudCard(
     hpText,
     mpMainFill,
     mpText,
+    rageWrap,
+    rageMainFill,
+    rageText,
     kepBadge,
     kepLabel,
     kepSubLabel,
@@ -481,6 +505,33 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
     setStyle(card.mpMainFill, 'width', `${mpPct.toFixed(1)}%`);
     setText(card.mpText, `${t('hud.mp')}: ${f.mp}/${f.maxMp}`);
+
+    if (card.rageWrap && card.rageMainFill && card.rageText) {
+      const isRaging = f.rageTicks > 0 && f.state !== 'dead';
+      if (isRaging) {
+        const ragePct = Math.max(0, Math.min(100, (f.rageTicks / RAGE_DURATION_TICKS) * 100));
+        const sec = (Math.ceil((f.rageTicks / SIM_TICK_RATE) * 10) / 10).toFixed(1);
+        setClass(card.rageWrap, `${styles.barWrap ?? ''} ${styles.barWrapRage ?? ''} ${styles.barWrapRageActive ?? ''}`);
+        setClass(card.rageMainFill, `${styles.rageMainFill ?? ''} ${styles.rageMainFillActive ?? ''}`);
+        setStyle(card.rageMainFill, 'width', `${ragePct.toFixed(1)}%`);
+        setText(card.rageText, t('hud.rageActive', { sec }));
+        setData(card.rageWrap, 'raging', 'true');
+        setData(card.rageWrap, 'rageHits', String(f.rageHits));
+        setData(card.rageWrap, 'rageTicks', String(f.rageTicks));
+        setData(card.rageWrap, 'ragePct', String(Number(ragePct.toFixed(1))));
+      } else {
+        const ragePct = Math.max(0, Math.min(100, (f.rageHits / RAGE_HIT_THRESHOLD) * 100));
+        const pctLabel = String(Number(ragePct.toFixed(1)));
+        setClass(card.rageWrap, `${styles.barWrap ?? ''} ${styles.barWrapRage ?? ''}`);
+        setClass(card.rageMainFill, styles.rageMainFill ?? '');
+        setStyle(card.rageMainFill, 'width', `${ragePct.toFixed(1)}%`);
+        setText(card.rageText, t('hud.ragePct', { pct: pctLabel }));
+        setData(card.rageWrap, 'raging', 'false');
+        setData(card.rageWrap, 'rageHits', String(f.rageHits));
+        setData(card.rageWrap, 'rageTicks', '0');
+        setData(card.rageWrap, 'ragePct', pctLabel);
+      }
+    }
 
     if (card.kepBadge && card.kepLabel && card.kepSubLabel && card.kepTimerFill) {
       if (f.kepBank !== null) {

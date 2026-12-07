@@ -818,6 +818,35 @@
   height: 0.78rem;
 }
 
+.barWrapRage {
+  height: 0.72rem;
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+.barWrapRageActive {
+  border-color: #ff6b4a;
+  box-shadow: 0 0 10px rgba(239, 35, 35, 0.72);
+}
+
+.rageMainFill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 0%;
+  background: linear-gradient(180deg, #fbbf24 0%, #ea580c 60%, #9a3412 100%);
+  transition: width 70ms linear;
+}
+
+.rageMainFillActive {
+  background: linear-gradient(180deg, #ff7b54 0%, #ef2323 48%, #991b1b 100%);
+  box-shadow: 0 0 8px rgba(255, 72, 48, 0.85);
+}
+
+.barTextRage {
+  font-size: 0.58rem;
+}
+
 .hpTrailFill {
   position: absolute;
   top: 0;
