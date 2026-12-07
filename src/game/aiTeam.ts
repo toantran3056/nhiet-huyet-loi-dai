@@ -1,6 +1,7 @@
 import { getCharacter } from '../sim/characters';
+import { TLC_LEFT_WAIT_RECT, TLC_MAIN_RECT, TLC_RIGHT_WAIT_RECT } from '../sim/config';
 import { BAO_DOC_SKILL } from '../sim/skills';
-import type { ArenaObstacle, FighterPhaseState, TeamId } from '../sim/types';
+import type { ArenaObstacle, ArenaRect, FighterPhaseState, TeamId } from '../sim/types';
 import { getOpponentProfile } from './aiKnowledge';
 
 export const TEAM_RECALC_TICKS = 10;
@@ -76,16 +77,17 @@ function clamp(val: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, val));
 }
 
-/** Clamps a point inside playable arena boundaries and pushes outside circular obstacles. */
-export function clampSafeArenaPoint(
+function pushOutsideObstacles(
   x: number,
   z: number,
-  arenaHalfSize: number,
+  minX: number,
+  maxX: number,
+  minZ: number,
+  maxZ: number,
   obstacles: readonly ArenaObstacle[]
 ): { x: number; z: number } {
-  const limit = Math.max(2, arenaHalfSize - 1.1);
-  let px = clamp(x, -limit, limit);
-  let pz = clamp(z, -limit, limit);
+  let px = clamp(x, minX, maxX);
+  let pz = clamp(z, minZ, maxZ);
 
   for (let pass = 0; pass < 2; pass += 1) {
     for (const obs of obstacles) {
@@ -95,10 +97,10 @@ export function clampSafeArenaPoint(
       const d = Math.hypot(dx, dz);
       if (d < safeR) {
         if (d > 1e-4) {
-          px = clamp(obs.x + (dx / d) * safeR, -limit, limit);
-          pz = clamp(obs.z + (dz / d) * safeR, -limit, limit);
+          px = clamp(obs.x + (dx / d) * safeR, minX, maxX);
+          pz = clamp(obs.z + (dz / d) * safeR, minZ, maxZ);
         } else {
-          pz = clamp(obs.z - safeR, -limit, limit);
+          pz = clamp(obs.z - safeR, minZ, maxZ);
         }
       }
     }
@@ -107,8 +109,56 @@ export function clampSafeArenaPoint(
   return { x: px, z: pz };
 }
 
+/** Clamps a point inside playable arena boundaries and pushes outside circular obstacles. */
+export function clampSafeArenaPoint(
+  x: number,
+  z: number,
+  arenaHalfSize: number,
+  obstacles: readonly ArenaObstacle[]
+): { x: number; z: number } {
+  const limit = Math.max(2, arenaHalfSize - 1.1);
+  return pushOutsideObstacles(x, z, -limit, limit, -limit, limit, obstacles);
+}
+
+const TLC_SAFE_MARGIN = 0.6;
+
+function pickTlcSafeRect(x: number, z: number): ArenaRect {
+  if (x < TLC_MAIN_RECT.minX && Math.abs(z) <= TLC_LEFT_WAIT_RECT.maxZ) {
+    return {
+      minX: TLC_LEFT_WAIT_RECT.minX + TLC_SAFE_MARGIN,
+      maxX: TLC_LEFT_WAIT_RECT.maxX - 0.3,
+      minZ: TLC_LEFT_WAIT_RECT.minZ + TLC_SAFE_MARGIN,
+      maxZ: TLC_LEFT_WAIT_RECT.maxZ - TLC_SAFE_MARGIN,
+    };
+  }
+  if (x > TLC_MAIN_RECT.maxX && Math.abs(z) <= TLC_RIGHT_WAIT_RECT.maxZ) {
+    return {
+      minX: TLC_RIGHT_WAIT_RECT.minX + 0.3,
+      maxX: TLC_RIGHT_WAIT_RECT.maxX - TLC_SAFE_MARGIN,
+      minZ: TLC_RIGHT_WAIT_RECT.minZ + TLC_SAFE_MARGIN,
+      maxZ: TLC_RIGHT_WAIT_RECT.maxZ - TLC_SAFE_MARGIN,
+    };
+  }
+  return {
+    minX: TLC_MAIN_RECT.minX + TLC_SAFE_MARGIN,
+    maxX: TLC_MAIN_RECT.maxX - TLC_SAFE_MARGIN,
+    minZ: TLC_MAIN_RECT.minZ + TLC_SAFE_MARGIN,
+    maxZ: TLC_MAIN_RECT.maxZ - TLC_SAFE_MARGIN,
+  };
+}
+
+/** Clamps a point inside playable Thế Lực Chiến bounds (main hall + waiting rooms) and outside obstacles. */
+export function clampSafeTlcPoint(
+  x: number,
+  z: number,
+  obstacles: readonly ArenaObstacle[] = []
+): { x: number; z: number } {
+  const r = pickTlcSafeRect(x, z);
+  return pushOutsideObstacles(x, z, r.minX, r.maxX, r.minZ, r.maxZ, obstacles);
+}
+
 function isAlive(f: { readonly state: FighterPhaseState; readonly hp: number }): boolean {
-  return f.state !== 'dead' && f.hp > 0;
+  return f.state !== 'dead' && f.state !== 'respawnHidden' && f.hp > 0;
 }
 
 function minDistanceFromTeam(
@@ -404,11 +454,16 @@ export function findBestBaoDocSpot(params: {
   readonly enemies: readonly TeamEnemySnapshot[];
   readonly arenaHalfSize: number;
   readonly obstacles: readonly ArenaObstacle[];
+  readonly clampPoint?: (x: number, z: number) => { x: number; z: number };
+  readonly maxNearbyNeighbors?: number;
 }): BaoDocSpot | null {
   const aliveEnemies = params.enemies.filter(isAlive).sort((a, b) => a.id - b.id);
   if (aliveEnemies.length === 0) return null;
 
-  const { self, arenaHalfSize, obstacles } = params;
+  const { self, arenaHalfSize, obstacles, maxNearbyNeighbors } = params;
+  const clampFn =
+    params.clampPoint ??
+    ((x: number, z: number) => clampSafeArenaPoint(x, z, arenaHalfSize, obstacles));
   const selfHpLow = self.hp <= 0.36 * Math.max(1, self.maxHp);
 
   interface Candidate {
@@ -420,12 +475,20 @@ export function findBestBaoDocSpot(params: {
   const candidates: Candidate[] = [{ x: self.x, z: self.z, isCurrentPos: true }];
 
   for (const anchor of aliveEnemies) {
-    const pAnchor = clampSafeArenaPoint(anchor.x, anchor.z, arenaHalfSize, obstacles);
+    const pAnchor = clampFn(anchor.x, anchor.z);
     candidates.push({ x: pAnchor.x, z: pAnchor.z, isCurrentPos: false });
 
-    const nearby = aliveEnemies.filter(
+    let nearby = aliveEnemies.filter(
       (o) => o.id !== anchor.id && Math.hypot(o.x - anchor.x, o.z - anchor.z) <= BAO_DOC_RADIUS * 2.0
     );
+    if (maxNearbyNeighbors !== undefined && nearby.length > maxNearbyNeighbors) {
+      nearby.sort(
+        (a, b) =>
+          Math.hypot(a.x - anchor.x, a.z - anchor.z) - Math.hypot(b.x - anchor.x, b.z - anchor.z) ||
+          a.id - b.id
+      );
+      nearby = nearby.slice(0, maxNearbyNeighbors);
+    }
 
     for (const other of nearby) {
       const dx = other.x - anchor.x;
@@ -433,11 +496,9 @@ export function findBestBaoDocSpot(params: {
       const d = Math.hypot(dx, dz);
       if (d > 1e-4) {
         for (const stepDist of [Math.min(d * 0.5, BAO_DOC_CAST_RANGE_SAFE), BAO_DOC_CAST_RANGE_SAFE * 0.92]) {
-          const pt = clampSafeArenaPoint(
+          const pt = clampFn(
             anchor.x + (dx / d) * stepDist,
-            anchor.z + (dz / d) * stepDist,
-            arenaHalfSize,
-            obstacles
+            anchor.z + (dz / d) * stepDist
           );
           candidates.push({ x: pt.x, z: pt.z, isCurrentPos: false });
         }
@@ -458,7 +519,7 @@ export function findBestBaoDocSpot(params: {
             cx = anchor.x + (dx / d) * BAO_DOC_CAST_RANGE_SAFE;
             cz = anchor.z + (dz / d) * BAO_DOC_CAST_RANGE_SAFE;
           }
-          const pt = clampSafeArenaPoint(cx, cz, arenaHalfSize, obstacles);
+          const pt = clampFn(cx, cz);
           candidates.push({ x: pt.x, z: pt.z, isCurrentPos: false });
         }
       }
@@ -541,8 +602,12 @@ export function findBestClusterEngagementPoint(params: {
   readonly splashRadius: number;
   readonly arenaHalfSize: number;
   readonly obstacles: readonly ArenaObstacle[];
+  readonly clampPoint?: (x: number, z: number) => { x: number; z: number };
 }): { x: number; z: number } {
   const { self, target, enemies, allies, desiredRadius, splashRadius, arenaHalfSize, obstacles } = params;
+  const clampFn =
+    params.clampPoint ??
+    ((x: number, z: number) => clampSafeArenaPoint(x, z, arenaHalfSize, obstacles));
   const dx = self.x - target.x;
   const dz = self.z - target.z;
   const d = Math.hypot(dx, dz);
@@ -551,22 +616,18 @@ export function findBestClusterEngagementPoint(params: {
   const otherEnemies = enemies.filter((e) => e.id !== target.id && isAlive(e));
   const aliveAllies = allies.filter(isAlive);
 
-  let bestPt = clampSafeArenaPoint(
+  let bestPt = clampFn(
     target.x + Math.cos(baseAngle) * desiredRadius,
-    target.z + Math.sin(baseAngle) * desiredRadius,
-    arenaHalfSize,
-    obstacles
+    target.z + Math.sin(baseAngle) * desiredRadius
   );
   let bestScore = -Infinity;
 
   const OFFSETS = [0, 0.55, -0.55, 1.1, -1.1, 1.75, -1.75, 2.4, -2.4, Math.PI];
   for (const off of OFFSETS) {
     const ang = baseAngle + off;
-    const pt = clampSafeArenaPoint(
+    const pt = clampFn(
       target.x + Math.cos(ang) * desiredRadius,
-      target.z + Math.sin(ang) * desiredRadius,
-      arenaHalfSize,
-      obstacles
+      target.z + Math.sin(ang) * desiredRadius
     );
 
     let splashCount = 0;
