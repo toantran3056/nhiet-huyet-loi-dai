@@ -427,6 +427,13 @@ function clonePendingHit(h: PendingHit): PendingHit {
     ...(h.hutMauSideExcluded !== undefined && h.hutMauSideExcluded.length > 0
       ? { hutMauSideExcluded: [...h.hutMauSideExcluded] }
       : {}),
+    ...(h.noDodge ? { noDodge: true } : {}),
+    ...(h.nguTinhDodgedIds !== undefined && h.nguTinhDodgedIds.length > 0
+      ? { nguTinhDodgedIds: [...h.nguTinhDodgedIds] }
+      : {}),
+    ...(h.nguTinhPassedIds !== undefined && h.nguTinhPassedIds.length > 0
+      ? { nguTinhPassedIds: [...h.nguTinhPassedIds] }
+      : {}),
   };
 }
 
@@ -676,6 +683,17 @@ export function hashWorld(world: World): number {
     h = fnvMixU32(h, sideEx ? sideEx.length : 0);
     if (sideEx) {
       for (const id of sideEx) h = fnvMixF64(h, id);
+    }
+    h = fnvMixBool(h, hit.noDodge === true);
+    const ngDodged = hit.nguTinhDodgedIds;
+    h = fnvMixU32(h, ngDodged ? ngDodged.length : 0);
+    if (ngDodged) {
+      for (const id of ngDodged) h = fnvMixF64(h, id);
+    }
+    const ngPassed = hit.nguTinhPassedIds;
+    h = fnvMixU32(h, ngPassed ? ngPassed.length : 0);
+    if (ngPassed) {
+      for (const id of ngPassed) h = fnvMixF64(h, id);
     }
   }
 

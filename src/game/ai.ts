@@ -1,5 +1,21 @@
 import { DEFAULT_CHARACTER_ID, effectiveRange, getCharacter } from '../sim/characters';
-import { getSkill, getSkillFor } from '../sim/skills';
+import { NGU_TINH_RADIUS } from '../sim/procs';
+import {
+  BAO_DOC_SKILL,
+  CHUONG_SKILL,
+  DAO_PHAP_SKILL,
+  KIEM_PHAP_SKILL,
+  LIEN_TIEN_SKILL,
+  LUOT_NINJA_SKILL,
+  LUOT_SKILL,
+  NHAT_KICH_SKILL,
+  QUYEN_LIEN_SKILL,
+  THIEN_MA_QUANG_HUYET_SKILL,
+  getSkill,
+  getSkillFor,
+  kepWindowOf,
+  skillBaseTotal,
+} from '../sim/skills';
 import type {
   ArenaObstacle,
   Command,
@@ -11,14 +27,49 @@ import type {
   World,
 } from '../sim/types';
 import { AI_DIFFICULTY_CONFIG, type AiLevelConfig } from './aiConfig';
+import {
+  CHARACTER_PLAYBOOKS,
+  estimateChuongDamage,
+  estimateThienMaDamage,
+  getCharacterPlaybook,
+  getOpponentProfile,
+  isHeavyWindupSkill,
+} from './aiKnowledge';
 import { createAiRng, type AiRng } from './aiRng';
+import {
+  TEAM_RECALC_TICKS,
+  TEAM_TOO_FAR_DIST,
+  clampSafeArenaPoint,
+  findBestBaoDocSpot,
+  findBestClusterEngagementPoint,
+  planTeamTargets,
+  scoreTeamEnemy,
+  type TeamTargetPlan,
+} from './aiTeam';
 import type { AiDifficulty } from './flow';
+
+export {
+  CHARACTER_PLAYBOOKS,
+  getCharacterPlaybook,
+  getOpponentProfile,
+  type CharacterPlaybook,
+  type OpponentProfile,
+} from './aiKnowledge';
+export {
+  findBestBaoDocSpot,
+  planTeamTargets,
+  scoreTeamEnemy,
+  type BaoDocSpot,
+  type EnemyPriorityEval,
+  type TeamTargetPlan,
+} from './aiTeam';
 
 export type OpponentPolicyMode = 'dummy' | 'dummy-pot';
 
 export interface AiSelfView {
   readonly id: number;
   readonly teamId: TeamId;
+  readonly characterId?: string;
   readonly x: number;
   readonly z: number;
   readonly facing: number;
@@ -40,26 +91,40 @@ export interface AiSelfView {
     readonly lastKepTick: number;
   } | null;
   readonly phongLoiCd: number;
+  readonly cooldowns?: Readonly<Record<string, number>>;
   readonly hpPotions: number;
   readonly mpPotions: number;
   readonly hpPotionCd: number;
   readonly mpPotionCd: number;
+  readonly combo?: number;
+  readonly comboTicks?: number;
+  readonly nhietDan?: number;
+  readonly poisonTicks?: number;
+  readonly rootTicks?: number;
+  readonly storedBonus?: number;
+  readonly storedBonusTicks?: number;
+  readonly dodgeBuff?: number;
 }
 
 export interface AiAllyView {
   readonly id: number;
   readonly teamId: TeamId;
+  readonly characterId?: string;
   readonly x: number;
   readonly z: number;
   readonly facing: number;
   readonly hp: number;
   readonly maxHp: number;
   readonly state: FighterPhaseState;
+  readonly combo?: number;
+  readonly isPoisoned?: boolean;
+  readonly isRooted?: boolean;
 }
 
 export interface AiOpponentView {
   readonly id: number;
   readonly teamId: TeamId;
+  readonly characterId?: string;
   readonly x: number;
   readonly z: number;
   readonly facing: number;
@@ -68,6 +133,9 @@ export interface AiOpponentView {
   readonly mp: number;
   readonly maxMp: number;
   readonly state: FighterPhaseState;
+  readonly combo?: number;
+  readonly isPoisoned?: boolean;
+  readonly isRooted?: boolean;
   readonly cast: {
     readonly skillId: string;
     readonly tick: number;
@@ -110,10 +178,9 @@ export interface AiController {
 
 /**
  * Extracts strictly player-visible state for the AI actor:
- * - positions of both fighters
- * - HP/MP of both fighters
- * - opponent phase state & visible cast/anim tick
- * - own potion counts/CD, skill CD, and own kẹp bank
+ * - positions, character types, HP/MP, visible buffs/statuses (combo, poison, root)
+ * - opponent phase state & visible cast/anim tick (never cast.procs or cast.variant)
+ * - own potion counts/CD, own skill CDs, own kẹp bank, own combo/Nhiệt đan/storedBonus
  * Never reads opponent kepBank, sim rngState, pendingHits, or future commands.
  */
 export function extractAiObservation(world: World, actorId: number): AiObservation | null {
@@ -131,17 +198,22 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
       allies.push({
         id: f.id,
         teamId: f.teamId,
+        characterId: f.characterId,
         x: f.x,
         z: f.z,
         facing: f.facing,
         hp: f.hp,
         maxHp: f.maxHp,
         state: f.state,
+        combo: f.combo,
+        isPoisoned: f.poisonTicks > 0,
+        isRooted: f.rootTicks > 0,
       });
     } else {
       enemies.push({
         id: f.id,
         teamId: f.teamId,
+        characterId: f.characterId,
         x: f.x,
         z: f.z,
         facing: f.facing,
@@ -150,6 +222,9 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
         mp: f.mp,
         maxMp: f.maxMp,
         state: f.state,
+        combo: f.combo,
+        isPoisoned: f.poisonTicks > 0,
+        isRooted: f.rootTicks > 0,
         cast: f.cast
           ? {
               skillId: f.cast.skillId,
@@ -184,6 +259,12 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
     opponent = enemies[0]!;
   }
 
+  const ownCooldowns: Record<string, number> = {};
+  for (const key of Object.keys(self.cooldowns)) {
+    const val = self.cooldowns[key];
+    if (val !== undefined) ownCooldowns[key] = val;
+  }
+
   return {
     tick: world.tick,
     round: world.round,
@@ -198,6 +279,7 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
     self: {
       id: self.id,
       teamId: self.teamId,
+      characterId: self.characterId,
       x: self.x,
       z: self.z,
       facing: self.facing,
@@ -223,10 +305,19 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
           }
         : null,
       phongLoiCd: self.cooldowns.phongLoi ?? 0,
+      cooldowns: ownCooldowns,
       hpPotions: self.hpPotions,
       mpPotions: self.mpPotions,
       hpPotionCd: self.hpPotionCd,
       mpPotionCd: self.mpPotionCd,
+      combo: self.combo,
+      comboTicks: self.comboTicks,
+      nhietDan: self.nhietDan,
+      poisonTicks: self.poisonTicks,
+      rootTicks: self.rootTicks,
+      storedBonus: self.storedBonus,
+      storedBonusTicks: self.storedBonusTicks,
+      dodgeBuff: self.dodgeBuff,
     },
     opponent,
     allies,
@@ -236,36 +327,6 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
 
 function clamp(val: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, val));
-}
-
-function clampSafeArenaPoint(
-  x: number,
-  z: number,
-  arenaHalfSize: number,
-  obstacles: readonly ArenaObstacle[]
-): { x: number; z: number } {
-  const limit = Math.max(2, arenaHalfSize - 1.1);
-  let px = clamp(x, -limit, limit);
-  let pz = clamp(z, -limit, limit);
-
-  for (let pass = 0; pass < 2; pass += 1) {
-    for (const obs of obstacles) {
-      const safeR = obs.r + 0.65;
-      const dx = px - obs.x;
-      const dz = pz - obs.z;
-      const d = Math.hypot(dx, dz);
-      if (d < safeR) {
-        if (d > 1e-4) {
-          px = clamp(obs.x + (dx / d) * safeR, -limit, limit);
-          pz = clamp(obs.z + (dz / d) * safeR, -limit, limit);
-        } else {
-          pz = clamp(obs.z - safeR, -limit, limit);
-        }
-      }
-    }
-  }
-
-  return { x: px, z: pz };
 }
 
 const ALLY_SPREAD_OFFSETS: readonly number[] = [0, 0.55, -0.55, 1.1, -1.1, 1.65, -1.65, 2.25, -2.25];
@@ -331,6 +392,111 @@ function pickDirectionalPoint(
     }
   }
   return bestPoint;
+}
+
+function pickFlankBehindPoint(
+  obs: AiObservation,
+  desiredRadius: number,
+  angleJitterRad: number
+): { x: number; z: number } {
+  const { opponent, allies, self } = obs;
+  // In `sim/entity.ts` facingToward uses atan2(dx, dz), so forward is (sin(facing), cos(facing)).
+  // Behind opponent is (-sin(facing), -cos(facing)).
+  const behindX = -Math.sin(opponent.facing);
+  const behindZ = -Math.cos(opponent.facing);
+  const behindAng = Math.atan2(behindZ, behindX);
+  const candAngs = [0, 0.45, -0.45, 0.9, -0.9, 1.4, -1.4];
+  const bias = self.id % 2 === 0 ? 1 : -1;
+
+  let bestPt = clampSafeArenaPoint(
+    opponent.x + Math.cos(behindAng + angleJitterRad) * desiredRadius,
+    opponent.z + Math.sin(behindAng + angleJitterRad) * desiredRadius,
+    obs.arenaHalfSize,
+    obs.obstacles
+  );
+  let bestScore = -Infinity;
+
+  for (const off of candAngs) {
+    const a = behindAng + angleJitterRad * 0.35 + off * bias;
+    const pt = clampSafeArenaPoint(
+      opponent.x + Math.cos(a) * desiredRadius,
+      opponent.z + Math.sin(a) * desiredRadius,
+      obs.arenaHalfSize,
+      obs.obstacles
+    );
+    const minAllyD = allies.length > 0 ? Math.min(minDistanceToAliveAllies(pt.x, pt.z, allies), 2.2) : 2.2;
+    const score = minAllyD * 2.5 - Math.abs(off) * 0.6;
+    if (score > bestScore) {
+      bestScore = score;
+      bestPt = pt;
+    }
+  }
+  return bestPt;
+}
+
+function pickKiteDestination(
+  obs: AiObservation,
+  target: AiOpponentView,
+  desiredRange: number,
+  maxAllowedTargetDist: number
+): { x: number; z: number } {
+  const { self, enemies, allies } = obs;
+  let repulseX = 0;
+  let repulseZ = 0;
+  for (const e of enemies) {
+    if (e.state === 'dead' || e.hp <= 0) continue;
+    const dx = self.x - e.x;
+    const dz = self.z - e.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 8.5) {
+      const w = 1 / Math.max(0.5, d * d);
+      if (d > 1e-4) {
+        repulseX += (dx / d) * w;
+        repulseZ += (dz / d) * w;
+      }
+    }
+  }
+
+  const baseAng =
+    Math.hypot(repulseX, repulseZ) > 1e-4
+      ? Math.atan2(repulseZ, repulseX)
+      : Math.atan2(self.z - target.z, self.x - target.x);
+
+  const offsets = [0, 0.45, -0.45, 0.9, -0.9, 1.35, -1.35, 1.85, -1.85];
+  let bestPt = clampSafeArenaPoint(
+    target.x + Math.cos(baseAng) * desiredRange,
+    target.z + Math.sin(baseAng) * desiredRange,
+    obs.arenaHalfSize,
+    obs.obstacles
+  );
+  let bestScore = -Infinity;
+
+  for (const off of offsets) {
+    const a = baseAng + off;
+    const pt = clampSafeArenaPoint(
+      target.x + Math.cos(a) * desiredRange,
+      target.z + Math.sin(a) * desiredRange,
+      obs.arenaHalfSize,
+      obs.obstacles
+    );
+    const dToTarget = Math.hypot(pt.x - target.x, pt.z - target.z);
+    if (dToTarget > maxAllowedTargetDist) continue;
+
+    let minEnemyD = Infinity;
+    for (const e of enemies) {
+      if (e.state === 'dead' || e.hp <= 0) continue;
+      const d = Math.hypot(pt.x - e.x, pt.z - e.z);
+      if (d < minEnemyD) minEnemyD = d;
+    }
+    const minAllyD = allies.length > 0 ? Math.min(minDistanceToAliveAllies(pt.x, pt.z, allies), 2.0) : 2.0;
+    const score = minEnemyD * 3.0 + minAllyD * 0.9 - Math.abs(off) * 0.4;
+    if (score > bestScore) {
+      bestScore = score;
+      bestPt = pt;
+    }
+  }
+
+  return bestPt;
 }
 
 function chooseTeamTargetId(obs: AiObservation, currentTargetId: number | null): number | null {
@@ -461,19 +627,23 @@ export function createAiController(
   let sidestepDoneForOppCast = false;
   let sidestepSign = 1;
 
+  // Hard AI team-coordination & single-target stability state
+  let cachedTeamPlan: TeamTargetPlan | null = null;
+  let duoFocusTargetId: number | null = null;
+  let duoFocusTick = -TEAM_RECALC_TICKS;
+
   let kepAttempts = 0;
   let releaseCasts = 0;
   let normalBaitCasts = 0;
   let sidesteps = 0;
 
-  // --- Simple generic bot used for every character except Thiết Thương (9k) ---
+  // --- Simple generic bot used ONLY for easy/normal non-Thiết-Thương characters ---
   let simpleWait = 0;
   let simplePlannedKep = false;
   const simpleCharacterCommands = (world: World, me: FighterState): Command[] => {
     if (world.phase !== 'fighting' || me.state === 'dead' || me.hp <= 0) return [];
     const enemies = world.fighters.filter((f) => f.teamId !== me.teamId && f.state !== 'dead' && f.hp > 0);
     if (enemies.length === 0) return [];
-    // kẹp: only skills that allow it; try on ~1/3 of casts, 6 ticks before the first hit.
     if (me.cast !== null) {
       const sk = getSkillFor(me, me.cast.skillId);
       if (sk && sk.canKep && !me.cast.committed) {
@@ -562,6 +732,9 @@ export function createAiController(
     sidestepWaitTicks = null;
     sidestepDoneForOppCast = false;
     sidestepSign = rng.chance(0.5) ? 1 : -1;
+    cachedTeamPlan = null;
+    duoFocusTargetId = null;
+    duoFocusTick = -TEAM_RECALC_TICKS;
   };
 
   const shouldReleaseBankNow = (obs: AiObservation): boolean => {
@@ -610,8 +783,9 @@ export function createAiController(
     if (
       cfg.instantPotionOnReleaseMult !== null &&
       hpDrop >= phongLoiFirstHitDmg * cfg.instantPotionOnReleaseMult &&
-      opponent.cast?.skillId === phongLoiSkill.id &&
-      opponent.cast.tick <= phongLoiLastHitTick
+      opponent.cast !== null &&
+      (opponent.cast.skillId === phongLoiSkill.id ||
+        (difficulty === 'hard' && opponent.cast.skillId !== normalSkill.id))
     ) {
       releaseDefenseTicksLeft = Math.max(releaseDefenseTicksLeft, 40);
     }
@@ -637,7 +811,6 @@ export function createAiController(
         potionWaitTicks = null;
         return null;
       }
-      // Instant on big release burst or immediately when potion cooldown expires (dummy-pot optimal)
       if ((cfg.instantPotionOnBigHit && hpDrop >= obs.hpPotionHeal) || cdJustReady) {
         potionWaitTicks = null;
         return { actor: self.id, type: 'potion', kind: 'hp' };
@@ -679,7 +852,6 @@ export function createAiController(
       const lateral = (rng.chance(0.5) ? 1 : -1) * rng.nextRange(0.45, 0.95);
       return pickDirectionalPoint(obs, radius, lateral);
     }
-    // Normal: close or random step back within skill reach
     const radius = rng.nextRange(1.4, 2.55);
     const angleOff = rng.nextRange(-0.9, 0.9);
     return pickDirectionalPoint(obs, radius, angleOff);
@@ -697,13 +869,957 @@ export function createAiController(
       const a = rng.nextRange(-1.1, 1.1);
       return pickDirectionalPoint(obs, r, a);
     }
-    // Hard: maintain edge of phongLoi range [2.55, 2.90]
     const r = rng.nextRange(cfg.preferredRange[0], cfg.preferredRange[1]);
     const a = (rng.chance(0.5) ? 1 : -1) * rng.nextRange(0.28, 0.72);
     return pickDirectionalPoint(obs, r, a);
   };
 
+  // ============================================================================
+  // Hard AI Helpers (Character Playbook, Opponent Reading, Team Coordination)
+  // ============================================================================
+
+  const getSelfCooldown = (obs: AiObservation, skillId: string): number => {
+    if (obs.self.cooldowns) {
+      return obs.self.cooldowns[skillId] ?? 0;
+    }
+    if (skillId === phongLoiSkill.id) return obs.self.phongLoiCd;
+    return 0;
+  };
+
+  const chooseHardTargetId = (obs: AiObservation): number | null => {
+    const aliveEnemies = obs.enemies.filter((e) => e.state !== 'dead' && e.hp > 0);
+    if (aliveEnemies.length === 0) return null;
+    if (aliveEnemies.length === 1) return aliveEnemies[0]!.id;
+
+    const self = obs.self;
+    // Preserve active kẹp bank target unless dead or excessively far
+    if (self.kepBank !== null) {
+      const bankTarget = aliveEnemies.find((e) => e.id === self.kepBank!.targetId);
+      if (bankTarget) {
+        const bankDist = Math.hypot(bankTarget.x - self.x, bankTarget.z - self.z);
+        if (bankDist <= 11.5) {
+          return bankTarget.id;
+        }
+      }
+    }
+
+    const aliveAllies = obs.allies.filter((a) => a.state !== 'dead' && a.hp > 0);
+    const aliveTeam = [
+      {
+        id: self.id,
+        teamId: self.teamId,
+        x: self.x,
+        z: self.z,
+        hp: self.hp,
+        maxHp: self.maxHp,
+        state: self.state,
+        characterId: self.characterId,
+      },
+      ...aliveAllies,
+    ];
+
+    // Team of >= 3: full coordinated team target assignment with priority a -> b -> c & max 3 per target
+    if (aliveTeam.length >= 3) {
+      cachedTeamPlan = planTeamTargets(aliveTeam, aliveEnemies, cachedTeamPlan, obs.tick, obs.round);
+      return cachedTeamPlan.assignments[self.id] ?? cachedTeamPlan.primaryTargetId ?? aliveEnemies[0]!.id;
+    }
+
+    // 2vN (e.g., 2v2): still follow priority a -> b -> c with 10-tick recalc & hysteresis
+    const anyClose = aliveEnemies.some(
+      (e) => Math.hypot(e.x - self.x, e.z - self.z) <= TEAM_TOO_FAR_DIST
+    );
+    if (duoFocusTargetId !== null) {
+      const cur = aliveEnemies.find((e) => e.id === duoFocusTargetId);
+      if (cur && obs.tick - duoFocusTick < TEAM_RECALC_TICKS) {
+        const dCur = Math.hypot(cur.x - self.x, cur.z - self.z);
+        if (!anyClose || dCur <= TEAM_TOO_FAR_DIST) {
+          return cur.id;
+        }
+      }
+    }
+
+    let bestEnemy = aliveEnemies[0]!;
+    let bestScore = -Infinity;
+    for (const e of aliveEnemies) {
+      const ev = scoreTeamEnemy(e, aliveTeam, anyClose);
+      const sticky = e.id === duoFocusTargetId && (!anyClose || ev.minTeamDist <= TEAM_TOO_FAR_DIST) ? 180 : 0;
+      const sc = ev.score + sticky;
+      if (sc > bestScore + 1e-6 || (Math.abs(sc - bestScore) <= 1e-6 && e.id < bestEnemy.id)) {
+        bestScore = sc;
+        bestEnemy = e;
+      }
+    }
+    duoFocusTargetId = bestEnemy.id;
+    duoFocusTick = obs.tick;
+    return bestEnemy.id;
+  };
+
+  const shouldHardReleaseKepBank = (
+    obs: AiObservation,
+    skillId: string,
+    target: AiOpponentView
+  ): boolean => {
+    const bank = obs.self.kepBank;
+    if (!bank) return false;
+    const sk = getSkill(skillId);
+    if (!sk) return true;
+    if (obs.self.mp < sk.mpCost * 2 && sk.mpCost > 0) return true;
+
+    const bankAge = obs.tick - bank.lastKepTick;
+    if (bankAge > cfg.releaseExpireGuardSec * obs.tickRate) return true;
+
+    const selfCharId = obs.self.characterId ?? DEFAULT_CHARACTER_ID;
+    const oppProfile = getOpponentProfile(target.characterId);
+    const selfHpFrac = obs.self.hp / Math.max(1, obs.self.maxHp);
+    const playbook = getCharacterPlaybook(selfCharId);
+
+    // Avoid dumping a massive kẹp release into Đao khách Phản đòn at low HP unless bank is about to expire
+    if (
+      oppProfile.hasReflect &&
+      selfCharId !== 'kiemKhach' &&
+      selfHpFrac < playbook.cautiousVsReflectHpFraction &&
+      bank.count >= 2 &&
+      bankAge < 5.8 * obs.tickRate
+    ) {
+      return false;
+    }
+
+    const baseTotal = skillBaseTotal(sk, 0) + (target.isPoisoned ? 100 : 0);
+    const firstHitDmg = sk.hits[0]?.damage ?? 40;
+    const lastHitTick = sk.hits[sk.hits.length - 1]?.tick ?? sk.commitTick;
+    const releaseSpanTicks = Math.max(0, lastHitTick - sk.commitTick);
+
+    const nextMultiplier = bank.count + 1;
+    // Against dodgers, only count guaranteed carried stacks (`bank.count`) for lethal estimation when bank >= 1
+    const reliableMult =
+      oppProfile.hasDodge && selfCharId !== 'thietThuong' && bank.count >= 1
+        ? bank.count
+        : nextMultiplier;
+
+    const estimatedFirstHitDmg = firstHitDmg * reliableMult;
+    if (estimatedFirstHitDmg >= target.hp) {
+      return true;
+    }
+
+    const cd = Math.max(1, obs.potionCooldownTicks);
+    const maxHealsInSpan = Math.floor(releaseSpanTicks / cd) + 1;
+    const oppHealBuffer = maxHealsInSpan * obs.hpPotionHeal;
+    const estimatedTotalDmg = baseTotal * reliableMult;
+    if (estimatedTotalDmg >= target.hp + oppHealBuffer) {
+      return true;
+    }
+
+    // Kiếm khách low HP Hút Máu mode: release rapidly to trigger Hút Máu & keep pressure
+    if (selfCharId === 'kiemKhach' && selfHpFrac <= playbook.lowHpAggroFraction) {
+      return selfHpFrac <= 0.45 ? bank.count >= 1 : bank.count >= 2;
+    }
+
+    // For Thiết Thương: keeps default lethal + healBuffer behavior (stacks to >=6 vs 1000 HP)
+    if (selfCharId === 'thietThuong') {
+      // In team fight, unload >=3 stacks when >=2 additional enemies stand inside 6m Ngũ Tinh splash
+      if (obs.enemies.length >= 2 && bank.count >= 3) {
+        let clusterCount = 0;
+        for (const e of obs.enemies) {
+          if (e.id === target.id || e.state === 'dead' || e.hp <= 0) continue;
+          if (Math.hypot(e.x - obs.self.x, e.z - obs.self.z) <= NGU_TINH_RADIUS) {
+            clusterCount += 1;
+          }
+        }
+        if (clusterCount >= 2 && target.hp <= 1200) return true;
+      }
+      return false;
+    }
+
+    // Other kẹp characters (Kiếm, Cung, Đao) use character-specific stack caps
+    if (targetKepCount === null) {
+      targetKepCount = rng.nextInt(playbook.defaultKepStacks[0], playbook.defaultKepStacks[1]);
+    }
+    const maxStackCap = oppProfile.hasReflect && selfHpFrac < 0.55 ? Math.min(2, targetKepCount) : targetKepCount;
+    return bank.count >= maxStackCap;
+  };
+
+  const pickHardKepMoveDest = (obs: AiObservation): { x: number; z: number } => {
+    const selfCharId = obs.self.characterId ?? DEFAULT_CHARACTER_ID;
+    const playbook = getCharacterPlaybook(selfCharId);
+    const radius = rng.nextRange(playbook.preferredRange[0], playbook.preferredRange[1]);
+
+    if (playbook.positioningBias === 'flank_behind') {
+      return pickFlankBehindPoint(obs, radius, rng.nextRange(-0.55, 0.55));
+    }
+    if (playbook.positioningBias === 'kite') {
+      return pickKiteDestination(obs, obs.opponent, radius, 10.6);
+    }
+    if (playbook.positioningBias === 'cluster_center' && obs.enemies.length >= 2) {
+      return findBestClusterEngagementPoint({
+        self: obs.self,
+        target: obs.opponent,
+        enemies: obs.enemies,
+        allies: obs.allies,
+        desiredRadius: radius,
+        splashRadius: NGU_TINH_RADIUS,
+        arenaHalfSize: obs.arenaHalfSize,
+        obstacles: obs.obstacles,
+      });
+    }
+
+    const lateral = (rng.chance(0.5) ? 1 : -1) * rng.nextRange(0.45, 0.95);
+    return pickDirectionalPoint(obs, radius, lateral);
+  };
+
+  const pickHardRepositionDest = (obs: AiObservation, dist: number): { x: number; z: number } => {
+    const selfCharId = obs.self.characterId ?? DEFAULT_CHARACTER_ID;
+    const playbook = getCharacterPlaybook(selfCharId);
+    const r = rng.nextRange(playbook.preferredRange[0], playbook.preferredRange[1]);
+
+    if (playbook.positioningBias === 'flank_behind') {
+      return pickFlankBehindPoint(obs, r, rng.nextRange(-0.6, 0.6));
+    }
+    if (playbook.positioningBias === 'kite') {
+      return pickKiteDestination(obs, obs.opponent, r, 10.6);
+    }
+    if (playbook.positioningBias === 'cluster_center' && obs.enemies.length >= 2) {
+      return findBestClusterEngagementPoint({
+        self: obs.self,
+        target: obs.opponent,
+        enemies: obs.enemies,
+        allies: obs.allies,
+        desiredRadius: r,
+        splashRadius: NGU_TINH_RADIUS,
+        arenaHalfSize: obs.arenaHalfSize,
+        obstacles: obs.obstacles,
+      });
+    }
+    if (playbook.positioningBias === 'hit_and_run' && dist < 2.2) {
+      return pickDirectionalPoint(obs, rng.nextRange(2.3, 3.1), (rng.chance(0.5) ? 1 : -1) * 0.65);
+    }
+    const a = (rng.chance(0.5) ? 1 : -1) * rng.nextRange(0.28, 0.72);
+    return pickDirectionalPoint(obs, r, a);
+  };
+
+  const findNearbyBaoDocThreat = (obs: AiObservation, radius = 2.45): AiOpponentView | null => {
+    for (const e of obs.enemies) {
+      if (e.state === 'dead' || e.hp <= 0) continue;
+      if (e.cast && e.cast.skillId === BAO_DOC_SKILL.id && !e.cast.committed) {
+        if (Math.hypot(e.x - obs.self.x, e.z - obs.self.z) <= radius) {
+          return e;
+        }
+      }
+    }
+    return null;
+  };
+
+  const hardNextCommandsFromObs = (rawObs: AiObservation): Command[] => {
+    const anyEnemyAlive = rawObs.enemies.some((e) => e.state !== 'dead' && e.hp > 0);
+    if (rawObs.phase !== 'fighting' || rawObs.self.state === 'dead' || !anyEnemyAlive) {
+      wasFighting = false;
+      cachedTeamPlan = null;
+      return [];
+    }
+
+    if (!wasFighting || rawObs.round !== lastRound) {
+      wasFighting = true;
+      resetRoundState(rawObs);
+    }
+
+    let obs = rawObs;
+    const cmds: Command[] = [];
+
+    const selfCharId = rawObs.self.characterId ?? DEFAULT_CHARACTER_ID;
+    const playbook = getCharacterPlaybook(selfCharId);
+
+    // Check if Ninja wants to align target to an optimal >=2 enemy Bạo Độc cluster spot
+    const baoDocReady =
+      selfCharId === 'ninja' &&
+      rawObs.self.cast === null &&
+      getSelfCooldown(rawObs, BAO_DOC_SKILL.id) === 0 &&
+      rawObs.enemies.filter((e) => e.state !== 'dead' && e.hp > 0).length >= 2;
+    const baoDocSpot = baoDocReady
+      ? findBestBaoDocSpot({
+          self: rawObs.self,
+          enemies: rawObs.enemies,
+          arenaHalfSize: rawObs.arenaHalfSize,
+          obstacles: rawObs.obstacles,
+        })
+      : null;
+    const useBaoDocClusterTarget =
+      baoDocSpot !== null &&
+      baoDocSpot.coveredCount >= playbook.baoDocMinClusterInTeam &&
+      baoDocSpot.unpoisonedCount >= 1 &&
+      baoDocSpot.distFromSelf <= 10.5;
+
+    let desiredTargetId: number | null = null;
+    if (useBaoDocClusterTarget && baoDocSpot) {
+      desiredTargetId = baoDocSpot.anchorId;
+    } else if (rawObs.enemies.length > 1) {
+      desiredTargetId = chooseHardTargetId(rawObs);
+    }
+
+    if (desiredTargetId !== null) {
+      const resolvedOpp = rawObs.enemies.find((e) => e.id === desiredTargetId) ?? rawObs.opponent;
+      if (resolvedOpp.id !== rawObs.opponent.id) {
+        obs = { ...rawObs, opponent: resolvedOpp };
+      }
+      if (rawObs.self.targetId !== desiredTargetId) {
+        cmds.push({ actor: rawObs.self.id, type: 'target', targetId: desiredTargetId, autoAttack: false });
+      }
+    }
+
+    const { self, opponent } = obs;
+
+    // 1. Potion decision (never interrupts cast)
+    const potCmd = evaluatePotion(obs);
+    if (potCmd) {
+      cmds.push(potCmd);
+    }
+    prevSelfHp = self.hp;
+    prevHpPotionCd = self.hpPotionCd;
+
+    if (targetKepCount === null && playbook.kepSkillId !== null) {
+      targetKepCount = rng.nextInt(playbook.defaultKepStacks[0], playbook.defaultKepStacks[1]);
+    }
+
+    // Track opponent cast state for sidestep / counterplay
+    const oppCastActive = opponent.cast !== null;
+    if (oppCastActive && !prevOppCastActive) {
+      sidestepDoneForOppCast = false;
+      sidestepWaitTicks = sampleReaction();
+      sidestepSign = rng.chance(0.5) ? 1 : -1;
+    } else if (!oppCastActive) {
+      sidestepWaitTicks = null;
+      sidestepDoneForOppCast = false;
+    }
+    prevOppCastActive = oppCastActive;
+
+    const baoDocThreat = findNearbyBaoDocThreat(obs);
+
+    // 2. Active own cast handling
+    if (self.cast !== null) {
+      const castSkill = getSkillFor({ characterId: selfCharId }, self.cast.skillId);
+      const isNewCast =
+        !trackedCastActive ||
+        self.cast.skillId !== trackedCastSkillId ||
+        self.cast.tick < trackedCastPrevTick;
+
+      if (isNewCast) {
+        trackedCastActive = true;
+        trackedCastSkillId = self.cast.skillId;
+        plannedKepMoveTick = null;
+        plannedNormalCancelTick = null;
+        castKepAttemptRecorded = false;
+
+        if (castSkill && castSkill.canKep) {
+          const canExecuteKep = intendedKepNextCast && self.mp >= castSkill.mpCost;
+          if (canExecuteKep && cfg.canKep) {
+            const winStart = Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, { kepWindowTicks: obs.kepWindowTicks }));
+            const winEnd = Math.max(winStart, castSkill.commitTick - 1);
+            const rawTick = Math.round(playbook.kepTargetTick + rng.nextNormal(0, cfg.kepTimingStdDev));
+            // Keep strictly inside [winStart + 1, winEnd] to avoid accidental whiffs on fast skills like Đao Pháp (commit 26)
+            plannedKepMoveTick = clamp(rawTick, Math.min(winEnd, winStart + 1), winEnd);
+          } else if (self.kepBank !== null) {
+            releaseCasts += 1;
+          }
+          intendedKepNextCast = false;
+        } else if (self.cast.skillId === normalSkill.id && cfg.cancelNormalBait) {
+          normalBaitCasts += 1;
+          const commit = castSkill?.commitTick ?? 24;
+          const feint = rng.chance(0.38);
+          plannedNormalCancelTick =
+            commit < 20
+              ? (feint ? rng.nextInt(5, 8) : rng.nextInt(commit + 1, commit + 5))
+              : (feint ? rng.nextInt(10, 19) : rng.nextInt(25, 29));
+        }
+      }
+      trackedCastPrevTick = self.cast.tick;
+
+      if (castSkill && castSkill.canKep && !self.cast.committed) {
+        const winStart = Math.max(
+          0,
+          castSkill.commitTick - kepWindowOf(castSkill, { kepWindowTicks: obs.kepWindowTicks })
+        );
+        const oppThreatWhileInWindow =
+          plannedKepMoveTick !== null &&
+          self.cast.tick >= winStart &&
+          (baoDocThreat !== null ||
+            (opponent.cast !== null &&
+              !opponent.cast.committed &&
+              isHeavyWindupSkill(opponent.cast.skillId) &&
+              self.cast.tick >= winStart + 2));
+
+        if (
+          (plannedKepMoveTick !== null && self.cast.tick === plannedKepMoveTick - 1) ||
+          oppThreatWhileInWindow
+        ) {
+          if (!castKepAttemptRecorded) {
+            kepAttempts += 1;
+            castKepAttemptRecorded = true;
+          }
+          let dest: { x: number; z: number };
+          if (baoDocThreat) {
+            const dx = self.x - baoDocThreat.x;
+            const dz = self.z - baoDocThreat.z;
+            const d = Math.hypot(dx, dz) || 1;
+            dest = clampSafeArenaPoint(
+              baoDocThreat.x + (dx / d) * 2.7,
+              baoDocThreat.z + (dz / d) * 2.7,
+              obs.arenaHalfSize,
+              obs.obstacles
+            );
+          } else {
+            dest = pickHardKepMoveDest(obs);
+          }
+          cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
+          plannedKepMoveTick = null;
+          actionWaitTicks = sampleReaction();
+          if (self.kepBank === null && playbook.kepSkillId !== null) {
+            targetKepCount = rng.nextInt(playbook.defaultKepStacks[0], playbook.defaultKepStacks[1]);
+          }
+          return cmds;
+        }
+        return cmds;
+      }
+
+      if (self.cast.skillId === normalSkill.id && cfg.cancelNormalBait) {
+        let shouldCancelBait =
+          plannedNormalCancelTick !== null && self.cast.tick >= plannedNormalCancelTick;
+
+        if (
+          !shouldCancelBait &&
+          cfg.sidestepOnOpponentCast &&
+          oppCastActive &&
+          !sidestepDoneForOppCast
+        ) {
+          if (sidestepWaitTicks !== null && sidestepWaitTicks > 0) {
+            sidestepWaitTicks -= 1;
+          } else {
+            shouldCancelBait = true;
+            sidestepDoneForOppCast = true;
+            sidesteps += 1;
+          }
+        }
+
+        const primarySkillReady =
+          playbook.kepSkillId !== null
+            ? getSelfCooldown(obs, playbook.kepSkillId) === 0
+            : false;
+        if (!shouldCancelBait && primarySkillReady && self.cast.tick >= 12) {
+          shouldCancelBait = true;
+        }
+
+        if (shouldCancelBait) {
+          const dest = pickHardRepositionDest(obs, Math.hypot(opponent.x - self.x, opponent.z - self.z));
+          cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
+          plannedNormalCancelTick = null;
+          actionWaitTicks = Math.max(2, Math.floor(sampleReaction() * 0.5));
+          return cmds;
+        }
+      }
+
+      return cmds;
+    }
+
+    // Cast just ended
+    if (trackedCastActive) {
+      trackedCastActive = false;
+      trackedCastSkillId = null;
+      trackedCastPrevTick = -1;
+      plannedKepMoveTick = null;
+      plannedNormalCancelTick = null;
+      if (actionWaitTicks <= 0) {
+        actionWaitTicks = sampleReaction();
+      }
+    }
+
+    const dist = Math.hypot(opponent.x - self.x, opponent.z - self.z);
+    const oppProfile = getOpponentProfile(opponent.characterId);
+    const selfHpFrac = self.hp / Math.max(1, self.maxHp);
+
+    // Dodge enemy Bạo Độc 2m AoE before commit, and hold outside 2.4m until it commits
+    const baoDocHold = findNearbyBaoDocThreat(obs, 3.4);
+    if (baoDocThreat !== null && self.state !== 'move') {
+      const dx = self.x - baoDocThreat.x;
+      const dz = self.z - baoDocThreat.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const away = clampSafeArenaPoint(
+        baoDocThreat.x + (dx / d) * 2.75,
+        baoDocThreat.z + (dz / d) * 2.75,
+        obs.arenaHalfSize,
+        obs.obstacles
+      );
+      cmds.push({ actor: self.id, type: 'move', x: away.x, z: away.z });
+      sidesteps += 1;
+      actionWaitTicks = 6;
+      return cmds;
+    }
+    if (baoDocHold !== null && selfCharId !== 'cungThu' && (self.state === 'move' || (baoDocHold.id === opponent.id && dist > 2.35))) {
+      // Wait / continue moving outside 2m poison radius until Ninja's Bạo Độc finishes committing
+      actionWaitTicks = Math.max(2, Math.min(8, 31 - (baoDocHold.cast?.tick ?? 0)));
+      return cmds;
+    }
+
+    // Handle chase state: wait, unless a dash gap-closer or long-range finisher is immediately better
+    if (self.state === 'chase') {
+      if (selfCharId === 'quyenSu' && dist > 1.5 && dist <= LUOT_SKILL.range && getSelfCooldown(obs, LUOT_SKILL.id) === 0) {
+        cmds.push({ actor: self.id, type: 'skill', skillId: LUOT_SKILL.id });
+        return cmds;
+      }
+      if (
+        selfCharId === 'ninja' &&
+        dist > 2.5 &&
+        dist <= LUOT_NINJA_SKILL.range &&
+        getSelfCooldown(obs, LUOT_NINJA_SKILL.id) === 0
+      ) {
+        cmds.push({ actor: self.id, type: 'skill', skillId: LUOT_NINJA_SKILL.id });
+        return cmds;
+      }
+      return cmds;
+    }
+
+    // 3. Hard sidestep while neutral & opponent is winding up a heavy cast
+    const skipDefensiveSidestep =
+      useBaoDocClusterTarget ||
+      baoDocThreat !== null ||
+      baoDocHold !== null ||
+      (selfCharId === 'kiemKhach' && selfHpFrac <= playbook.lowHpAggroFraction) ||
+      (selfCharId === 'quyenSu' && dist <= 1.35) ||
+      (opponent.cast !== null && opponent.cast.committed);
+
+    if (
+      !skipDefensiveSidestep &&
+      cfg.sidestepOnOpponentCast &&
+      oppCastActive &&
+      opponent.cast !== null &&
+      !opponent.cast.committed &&
+      isHeavyWindupSkill(opponent.cast.skillId) &&
+      !sidestepDoneForOppCast
+    ) {
+      if (sidestepWaitTicks !== null && sidestepWaitTicks > 0) {
+        sidestepWaitTicks -= 1;
+      } else {
+        sidestepDoneForOppCast = true;
+        sidesteps += 1;
+        const dest = pickHardRepositionDest(obs, dist);
+        cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
+        actionWaitTicks = Math.max(4, Math.floor(sampleReaction() * 0.6));
+        return cmds;
+      }
+    }
+
+    // Wait out reaction timer before initiating a new neutral decision
+    if (actionWaitTicks > 0) {
+      actionWaitTicks -= 1;
+      return cmds;
+    }
+
+    // ========================================================================
+    // 4. Character-Specific Playbook Decision Logic (Hard AI)
+    // ========================================================================
+
+    // --- A. Quyền Sư: F1 Lướt (8m) + F2 Quyền Liên (build combo 3..5) -> F3 Chưởng ---
+    if (selfCharId === 'quyenSu') {
+      const combo = self.combo ?? 0;
+      const comboTicks = self.comboTicks ?? 0;
+      const luotCd = getSelfCooldown(obs, LUOT_SKILL.id);
+
+      // Gap close with F1 Lướt (8m)
+      if (dist > 1.4 && dist <= LUOT_SKILL.range && luotCd === 0) {
+        cmds.push({ actor: self.id, type: 'skill', skillId: LUOT_SKILL.id });
+        return cmds;
+      }
+
+      if (dist > 2.2) {
+        const approach = pickDirectionalPoint(obs, 1.05, rng.nextRange(-0.25, 0.25));
+        cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
+        actionWaitTicks = Math.min(4, sampleReaction());
+        return cmds;
+      }
+
+      const estChuong = estimateChuongDamage(combo, opponent.isPoisoned ?? false);
+      const isLethalNoCombo = !oppProfile.hasDodge && opponent.hp <= 230;
+      const reflectDangerForBigChuong =
+        oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction && combo >= 3;
+
+      let shouldCastChuong = false;
+      if (oppProfile.hasDodge) {
+        // STRICT RULE: against Ninja/Kiếm khách, NEVER spend F3 Chưởng while combo < 3
+        if (combo >= playbook.minComboToSpendVsDodge && !reflectDangerForBigChuong) {
+          shouldCastChuong =
+            combo >= 4 ||
+            opponent.hp <= estChuong * 1.1 ||
+            comboTicks <= 100 ||
+            selfHpFrac <= 0.55 ||
+            rng.chance(0.75);
+        }
+      } else {
+        if (reflectDangerForBigChuong) {
+          shouldCastChuong = false;
+        } else if (isLethalNoCombo) {
+          shouldCastChuong = true;
+        } else if (combo >= playbook.minComboToSpendNormal) {
+          shouldCastChuong =
+            combo >= 5 ||
+            (combo >= playbook.idealComboToSpend && (opponent.hp <= estChuong * 1.2 || comboTicks <= 110 || rng.chance(0.7))) ||
+            opponent.hp <= estChuong ||
+            comboTicks <= 85 ||
+            selfHpFrac <= 0.45;
+        } else if (combo >= 2 && comboTicks <= 48 && comboTicks > 33) {
+          shouldCastChuong = true;
+        }
+      }
+
+      cmds.push({
+        actor: self.id,
+        type: 'skill',
+        skillId: shouldCastChuong ? CHUONG_SKILL.id : QUYEN_LIEN_SKILL.id,
+      });
+      return cmds;
+    }
+
+    // --- B. Đao Khách: F1 Đao Pháp (kẹp safety + Nhiệt đan stack) & F2 Thiên Mã Quang Huyết (9m) ---
+    if (selfCharId === 'daoKhach') {
+      const nhietDan = self.nhietDan ?? 0;
+      const f2Cd = getSelfCooldown(obs, THIEN_MA_QUANG_HUYET_SKILL.id);
+      const estF2 = estimateThienMaDamage(nhietDan, opponent.isPoisoned ?? false);
+      const reflectDanger =
+        oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction;
+      const wantRelease = shouldHardReleaseKepBank(obs, DAO_PHAP_SKILL.id, opponent);
+
+      if (wantRelease && dist <= 1.8) {
+        intendedKepNextCast = false;
+        cmds.push({ actor: self.id, type: 'skill', skillId: DAO_PHAP_SKILL.id });
+        return cmds;
+      }
+
+      // Check F2 Thiên Mã Quang Huyết (range 9m, consumes Nhiệt đan)
+      if (f2Cd === 0 && dist <= THIEN_MA_QUANG_HUYET_SKILL.range && !reflectDanger) {
+        const oppLowHp =
+          opponent.hp <= estF2 * (oppProfile.hasDodge ? 0.85 : 1.15) ||
+          opponent.hp / Math.max(1, opponent.maxHp) <= 0.4;
+        const highNhietDan =
+          nhietDan >= (oppProfile.hasDodge ? playbook.highNhietDanThreshold + 1 : playbook.highNhietDanThreshold);
+        const midRangeSnipe = dist > 2.3 && nhietDan >= playbook.snipeNhietDanThreshold;
+        const lowSelfDump = selfHpFrac <= 0.45 && nhietDan >= 2;
+
+        if (oppLowHp || highNhietDan || midRangeSnipe || lowSelfDump) {
+          cmds.push({ actor: self.id, type: 'skill', skillId: THIEN_MA_QUANG_HUYET_SKILL.id });
+          return cmds;
+        }
+      }
+
+      if (wantRelease) {
+        intendedKepNextCast = false;
+        cmds.push({ actor: self.id, type: 'skill', skillId: DAO_PHAP_SKILL.id });
+        return cmds;
+      }
+
+      if (dist > 2.0) {
+        const approach = pickDirectionalPoint(obs, 1.05, rng.nextRange(-0.25, 0.25));
+        cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
+        actionWaitTicks = Math.min(4, sampleReaction());
+        return cmds;
+      }
+
+      if (self.kepBank !== null) {
+        intendedKepNextCast = true;
+        cmds.push({ actor: self.id, type: 'skill', skillId: DAO_PHAP_SKILL.id });
+        return cmds;
+      }
+
+      // From neutral (kepBank === null): kẹp F1 when enemy is threatening/winding up or low HP or Nhiệt đan already high;
+      // otherwise let F1 commit to stack Nhiệt đan cleanly.
+      const enemyWindup = opponent.cast !== null && !opponent.cast.committed;
+      const shouldKepForSafety =
+        enemyWindup ||
+        selfHpFrac < 0.45 ||
+        (nhietDan >= playbook.highNhietDanThreshold && rng.chance(0.75)) ||
+        rng.chance(0.35);
+
+      intendedKepNextCast = shouldKepForSafety;
+      cmds.push({ actor: self.id, type: 'skill', skillId: DAO_PHAP_SKILL.id });
+      return cmds;
+    }
+
+    // --- C. Ninja: Bạo Độc 2m cluster positioning, giữ khoảng cách, Lướt 7m, Nhất Kích burst ---
+    if (selfCharId === 'ninja') {
+      const baoDocCd = getSelfCooldown(obs, BAO_DOC_SKILL.id);
+      const luotCd = getSelfCooldown(obs, LUOT_NINJA_SKILL.id);
+      const storedBonus = self.storedBonus ?? 0;
+
+      // 1) Team/cluster Bạo Độc priority (>=2 enemies in 2m)
+      if (useBaoDocClusterTarget && baoDocSpot) {
+        let coveredAtSelf = 0;
+        for (const e of obs.enemies) {
+          if (e.state === 'dead' || e.hp <= 0) continue;
+          if (Math.hypot(e.x - self.x, e.z - self.z) <= 1.99) {
+            coveredAtSelf += 1;
+          }
+        }
+        const atClusterSpot =
+          coveredAtSelf >= baoDocSpot.coveredCount &&
+          baoDocSpot.distFromSelf <= 0.25 &&
+          dist <= 1.29;
+        if (atClusterSpot) {
+          cmds.push({ actor: self.id, type: 'skill', skillId: BAO_DOC_SKILL.id });
+          return cmds;
+        }
+        if (luotCd === 0 && baoDocSpot.distFromSelf >= 3.2 && baoDocSpot.distFromSelf <= LUOT_NINJA_SKILL.range) {
+          cmds.push({ actor: self.id, type: 'skill', skillId: LUOT_NINJA_SKILL.id });
+          return cmds;
+        }
+        cmds.push({ actor: self.id, type: 'move', x: baoDocSpot.x, z: baoDocSpot.z });
+        actionWaitTicks = 2;
+        return cmds;
+      }
+
+      // 2) Single-target Bạo Độc if off CD, target unpoisoned, in range, and safe vs Đao reflect
+      if (
+        baoDocCd === 0 &&
+        !opponent.isPoisoned &&
+        dist <= 1.3 &&
+        !(oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction)
+      ) {
+        cmds.push({ actor: self.id, type: 'skill', skillId: BAO_DOC_SKILL.id });
+        return cmds;
+      }
+
+      // 3) Stored-bonus punish or chase with F3 Lướt (7m)
+      if (
+        luotCd === 0 &&
+        dist > 2.6 &&
+        dist <= LUOT_NINJA_SKILL.range &&
+        (storedBonus > 0 || oppProfile.attackRange > 5 || opponent.hp <= 550 || selfHpFrac >= 0.45)
+      ) {
+        cmds.push({ actor: self.id, type: 'skill', skillId: LUOT_NINJA_SKILL.id });
+        return cmds;
+      }
+
+      // 4) Hit-and-run spacing ("giữ khoảng cách") against dangerous melee windups or reflect low HP
+      const meleeWindupThreat =
+        opponent.cast !== null &&
+        !opponent.cast.committed &&
+        oppProfile.attackRange <= 2.5 &&
+        isHeavyWindupSkill(opponent.cast.skillId) &&
+        storedBonus === 0 &&
+        opponent.hp > 260;
+
+      if (
+        (meleeWindupThreat && dist <= 2.2) ||
+        (oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction && dist <= 2.4 && opponent.hp > 320)
+      ) {
+        const spacePt = pickDirectionalPoint(obs, rng.nextRange(2.45, 3.2), sidestepSign * 0.6);
+        cmds.push({ actor: self.id, type: 'move', x: spacePt.x, z: spacePt.z });
+        actionWaitTicks = Math.min(8, sampleReaction());
+        return cmds;
+      }
+
+      if (dist > 1.75) {
+        const approach = pickDirectionalPoint(obs, 1.05, rng.nextRange(-0.35, 0.35));
+        cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
+        actionWaitTicks = Math.min(4, sampleReaction());
+        return cmds;
+      }
+
+      cmds.push({ actor: self.id, type: 'skill', skillId: NHAT_KICH_SKILL.id });
+      return cmds;
+    }
+
+    // --- D. Kiếm Khách: Hút Máu low-HP aggression, F1 Kiếm Pháp kẹp, flank behind opponent ---
+    if (selfCharId === 'kiemKhach') {
+      const inHutMauAggro = selfHpFrac <= playbook.lowHpAggroFraction;
+      const wantRelease = shouldHardReleaseKepBank(obs, KIEM_PHAP_SKILL.id, opponent);
+
+      if (wantRelease) {
+        intendedKepNextCast = false;
+        cmds.push({ actor: self.id, type: 'skill', skillId: KIEM_PHAP_SKILL.id });
+        return cmds;
+      }
+
+      if (dist > 1.85) {
+        const flank = pickFlankBehindPoint(obs, 1.0, 0);
+        cmds.push({ actor: self.id, type: 'move', x: flank.x, z: flank.z });
+        actionWaitTicks = Math.min(4, sampleReaction());
+        return cmds;
+      }
+
+      if (self.kepBank !== null) {
+        intendedKepNextCast = true;
+        cmds.push({ actor: self.id, type: 'skill', skillId: KIEM_PHAP_SKILL.id });
+        return cmds;
+      }
+
+      // Low HP Hút Máu all-in: cast direct Kiếm Pháp (3 hits -> 30% chance to full heal + 2x dmg!)
+      if (inHutMauAggro && selfHpFrac <= 0.45) {
+        intendedKepNextCast = false;
+        cmds.push({ actor: self.id, type: 'skill', skillId: KIEM_PHAP_SKILL.id });
+        return cmds;
+      }
+
+      // Otherwise flank behind slightly between cycles or weave kẹp Kiếm Pháp
+      if (obs.allies.length > 0 && minDistanceToAliveAllies(self.x, self.z, obs.allies) < 1.25 && self.state !== 'move') {
+        const spreadPt = pickFlankBehindPoint(obs, 1.15, sidestepSign * 0.65);
+        cmds.push({ actor: self.id, type: 'move', x: spreadPt.x, z: spreadPt.z });
+        actionWaitTicks = 4;
+        return cmds;
+      }
+
+      intendedKepNextCast = !inHutMauAggro || rng.chance(0.5);
+      cmds.push({ actor: self.id, type: 'skill', skillId: KIEM_PHAP_SKILL.id });
+      return cmds;
+    }
+
+    // --- E. Cung Thủ: 11m range kiting + Liên Tiễn kẹp/proc burst ---
+    if (selfCharId === 'cungThu') {
+      let nearestEnemyDist = dist;
+      for (const e of obs.enemies) {
+        if (e.state === 'dead' || e.hp <= 0) continue;
+        const d = Math.hypot(e.x - self.x, e.z - self.z);
+        if (d < nearestEnemyDist) nearestEnemyDist = d;
+      }
+
+      const wantRelease = shouldHardReleaseKepBank(obs, LIEN_TIEN_SKILL.id, opponent);
+      if (wantRelease && dist <= 11.0) {
+        intendedKepNextCast = false;
+        cmds.push({ actor: self.id, type: 'skill', skillId: LIEN_TIEN_SKILL.id });
+        return cmds;
+      }
+
+      // Kite away when threats get inside kiteTriggerRange (keep target within 11m attack range)
+      const safeToKite =
+        nearestEnemyDist < playbook.kiteTriggerRange &&
+        (self.kepBank === null || obs.tick - self.kepBank.lastKepTick < 5.0 * obs.tickRate) &&
+        opponent.hp > 350 &&
+        self.state !== 'move';
+
+      if (safeToKite) {
+        const kitePt = pickKiteDestination(obs, opponent, rng.nextRange(8.3, 10.2), 10.6);
+        cmds.push({ actor: self.id, type: 'move', x: kitePt.x, z: kitePt.z });
+        actionWaitTicks = Math.min(8, sampleReaction());
+        return cmds;
+      }
+
+      if (dist > 10.75) {
+        const moveIn = pickKiteDestination(obs, opponent, 9.2, 10.5);
+        cmds.push({ actor: self.id, type: 'move', x: moveIn.x, z: moveIn.z });
+        actionWaitTicks = Math.min(6, sampleReaction());
+        return cmds;
+      }
+
+      if (self.kepBank !== null) {
+        intendedKepNextCast = true;
+        cmds.push({ actor: self.id, type: 'skill', skillId: LIEN_TIEN_SKILL.id });
+        return cmds;
+      }
+
+      // Against Đao khách Phản đòn at low HP, prefer small direct/1-stack shots rather than huge burst
+      if (oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction) {
+        intendedKepNextCast = false;
+        cmds.push({ actor: self.id, type: 'skill', skillId: LIEN_TIEN_SKILL.id });
+        return cmds;
+      }
+
+      // Direct cast finishes <= 480 HP targets quickly using Liên Tiễn's strong proc bonuses
+      intendedKepNextCast = opponent.hp > 480;
+      cmds.push({ actor: self.id, type: 'skill', skillId: LIEN_TIEN_SKILL.id });
+      return cmds;
+    }
+
+    // --- F. Thiết Thương (Hard): Phong Lôi kẹp/xả + Ngũ Tinh 6m cluster positioning + Đao/Dodge adaptation ---
+    const hasMpForSkill = self.mp >= phongLoiSkill.mpCost;
+    const phongLoiReady = self.phongLoiCd === 0 && hasMpForSkill;
+    const wantReleaseNow = shouldHardReleaseKepBank(obs, phongLoiSkill.id, opponent);
+    const thietRange = effectiveRange({ characterId: DEFAULT_CHARACTER_ID }, phongLoiSkill);
+    const canKepMore = !wantReleaseNow && self.mp >= cfg.minMpForKep;
+
+    if (wantReleaseNow && hasMpForSkill) {
+      if (self.phongLoiCd === 0) {
+        intendedKepNextCast = false;
+        cmds.push({ actor: self.id, type: 'skill', skillId: phongLoiSkill.id });
+        return cmds;
+      }
+      if (dist > thietRange - 0.1) {
+        const approach = pickHardRepositionDest(obs, dist);
+        cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
+        actionWaitTicks = Math.min(self.phongLoiCd, sampleReaction());
+        return cmds;
+      }
+      actionWaitTicks = Math.min(self.phongLoiCd, 3);
+      return cmds;
+    }
+
+    if (self.kepBank !== null && phongLoiReady && canKepMore) {
+      intendedKepNextCast = true;
+      cmds.push({ actor: self.id, type: 'skill', skillId: phongLoiSkill.id });
+      return cmds;
+    }
+
+    if (dist > playbook.preferredRange[1] + 0.4) {
+      if (phongLoiReady && self.kepBank !== null) {
+        intendedKepNextCast = canKepMore;
+        cmds.push({ actor: self.id, type: 'skill', skillId: phongLoiSkill.id });
+        return cmds;
+      }
+      const dest = pickHardRepositionDest(obs, dist);
+      cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
+      actionWaitTicks = sampleReaction();
+      return cmds;
+    }
+
+    if (
+      obs.allies.length > 0 &&
+      !wantReleaseNow &&
+      minDistanceToAliveAllies(self.x, self.z, obs.allies) < 1.35 &&
+      self.state !== 'move'
+    ) {
+      const dest = pickHardRepositionDest(obs, dist);
+      cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
+      actionWaitTicks = Math.max(4, Math.floor(sampleReaction() * 0.6));
+      return cmds;
+    }
+
+    if (phongLoiReady) {
+      if (rng.chance(cfg.repositionChance)) {
+        const dest = pickHardRepositionDest(obs, dist);
+        cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
+        actionWaitTicks = sampleReaction();
+        return cmds;
+      }
+      const weaveNormal = self.kepBank === null && rng.chance(0.28);
+      if (weaveNormal) {
+        cmds.push({ actor: self.id, type: 'skill', skillId: normalSkill.id });
+        actionWaitTicks = sampleReaction();
+        return cmds;
+      }
+      intendedKepNextCast = canKepMore;
+      cmds.push({ actor: self.id, type: 'skill', skillId: phongLoiSkill.id });
+      return cmds;
+    }
+
+    if (!hasMpForSkill || self.phongLoiCd > 10) {
+      if (rng.chance(cfg.normalAttackRatio)) {
+        cmds.push({ actor: self.id, type: 'skill', skillId: normalSkill.id });
+        actionWaitTicks = sampleReaction();
+        return cmds;
+      }
+      if (rng.chance(cfg.repositionChance)) {
+        const dest = pickHardRepositionDest(obs, dist);
+        cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
+        actionWaitTicks = sampleReaction();
+        return cmds;
+      }
+    }
+
+    actionWaitTicks = Math.max(2, Math.min(sampleReaction(), self.phongLoiCd || sampleReaction()));
+    return cmds;
+  };
+
+  // ============================================================================
+  // Main Entry (preserves Easy/Normal 100% untouched; routes Hard to new engine)
+  // ============================================================================
+
   const nextCommandsFromObs = (rawObs: AiObservation): Command[] => {
+    if (difficulty === 'hard') {
+      return hardNextCommandsFromObs(rawObs);
+    }
+
     const anyEnemyAlive = rawObs.enemies.some((e) => e.state !== 'dead' && e.hp > 0);
     if (rawObs.phase !== 'fighting' || rawObs.self.state === 'dead' || !anyEnemyAlive) {
       wasFighting = false;
@@ -748,7 +1864,7 @@ export function createAiController(
       targetKepCount = rng.nextInt(cfg.targetKepCountRange[0], cfg.targetKepCountRange[1]);
     }
 
-    // Track opponent cast state for Hard sidestep reaction
+    // Track opponent cast state for sidestep reaction
     const oppCastActive = opponent.cast !== null;
     if (oppCastActive && !prevOppCastActive) {
       sidestepDoneForOppCast = false;
@@ -812,7 +1928,6 @@ export function createAiController(
       }
 
       if (self.cast.skillId === normalSkill.id && cfg.cancelNormalBait) {
-        // React to opponent cast by sidestepping mid-bait, or cancel at planned bait tick / when phongLoi is ready
         let shouldCancelBait =
           plannedNormalCancelTick !== null && self.cast.tick >= plannedNormalCancelTick;
 
@@ -878,7 +1993,7 @@ export function createAiController(
       return cmds;
     }
 
-    // 3. Hard sidestep while neutral & opponent is casting
+    // 3. Sidestep while neutral & opponent is casting
     if (
       cfg.sidestepOnOpponentCast &&
       oppCastActive &&
@@ -908,7 +2023,6 @@ export function createAiController(
     const phongLoiReady = self.phongLoiCd === 0 && hasMpForSkill;
     const wantReleaseNow = shouldReleaseBankNow(obs);
 
-    // Urgent release (lethal, near-expire, or last 1-cast MP): cast phongLoi immediately
     if (wantReleaseNow && hasMpForSkill) {
       if (self.phongLoiCd === 0) {
         intendedKepNextCast = false;
@@ -925,8 +2039,6 @@ export function createAiController(
       return cmds;
     }
 
-    // If holding a kẹp bank and building stacks, prioritize continuing kẹp promptly on Hard
-    // (Normal still weaves occasional steps/normals unless bank is nearing expiry).
     const bankUrgent =
       self.kepBank !== null && obs.tick - self.kepBank.lastKepTick >= 5.2 * obs.tickRate;
     if (
@@ -940,7 +2052,6 @@ export function createAiController(
       return cmds;
     }
 
-    // If out of range, move toward preferred engagement band
     if (dist > cfg.preferredRange[1] + 0.35) {
       if (
         cfg.normalAttackStyle === 'bait_cancel' &&
@@ -958,7 +2069,6 @@ export function createAiController(
       return cmds;
     }
 
-    // Hard spacing check: keep near edge of range if too close when skill on CD
     if (
       cfg.movementStyle === 'edge_sidestep' &&
       dist < cfg.preferredRange[0] - 0.55 &&
@@ -971,7 +2081,6 @@ export function createAiController(
       return cmds;
     }
 
-    // Spread away from stacked teammates before initiating a neutral attack when crowded
     if (
       obs.allies.length > 0 &&
       !wantReleaseNow &&
@@ -986,7 +2095,6 @@ export function createAiController(
       return cmds;
     }
 
-    // Easy ignores MP calculations ("không tính"): can occasionally press skill even if < 20 MP once in a while
     if (difficulty === 'easy' && self.mp < phongLoiSkill.mpCost && self.phongLoiCd === 0 && rng.chance(0.2)) {
       intendedKepNextCast = false;
       cmds.push({ actor: self.id, type: 'skill', skillId: phongLoiSkill.id });
@@ -994,7 +2102,6 @@ export function createAiController(
       return cmds;
     }
 
-    // Ready to cast phongLoi from neutral
     if (phongLoiReady) {
       if (rng.chance(cfg.repositionChance)) {
         const dest = pickRepositionDest(obs, dist);
@@ -1020,7 +2127,6 @@ export function createAiController(
       return cmds;
     }
 
-    // phongLoi on cooldown or low MP: use normal attacks / bait / spacing
     if (hasMpForSkill === false || self.phongLoiCd > 10) {
       if (rng.chance(cfg.normalAttackRatio)) {
         cmds.push({ actor: self.id, type: 'skill', skillId: normalSkill.id });
@@ -1058,8 +2164,10 @@ export function createAiController(
       }
     },
     nextCommands(world: World): Command[] {
-      const me = world.fighters.find((f) => f.id === actorId);
-      if (me && me.characterId !== DEFAULT_CHARACTER_ID) return simpleCharacterCommands(world, me);
+      if (difficulty !== 'hard') {
+        const me = world.fighters.find((f) => f.id === actorId);
+        if (me && me.characterId !== DEFAULT_CHARACTER_ID) return simpleCharacterCommands(world, me);
+      }
       const obs = extractAiObservation(world, actorId);
       if (!obs) return [];
       return nextCommandsFromObs(obs);

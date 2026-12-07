@@ -247,17 +247,46 @@ describe('9k characters: procs & passives', () => {
     expect(w2.fighters[0].storedBonus).toBe(0);
   });
 
-  it('Ninja whole-cast dodge keeps the kẹp bank', () => {
+  it('Ninja whole-cast dodge keeps a non-target kẹp bank, and discharges same-target kẹp bank for accumulated damage only', () => {
+    // 1. Casting onto Ninja while holding a kẹp bank for ANOTHER target keeps the bank when Ninja dodges.
+    let keptOtherBank = false;
     for (let s = 1; s <= 200; s += 1) {
-      const w = mk(s, 'thietThuong', 'ninja');
-      w.fighters[0].kepBank = { targetId: 1, count: 2, lastKepTick: 0 };
+      const w = createWorld({
+        seed: s,
+        config: { countdownTicks: 0 },
+        fighters: [
+          { id: 0, teamId: 0, x: 0, z: 0, characterId: 'thietThuong' },
+          { id: 1, teamId: 1, x: 2, z: 0, characterId: 'ninja' },
+          { id: 2, teamId: 1, x: 5, z: 0, characterId: 'thietThuong' },
+        ],
+      });
+      w.fighters[0].kepBank = { targetId: 2, count: 2, lastKepTick: 0 };
       const ev = run(w, 160, skill('phongLoi'));
       if (hits(ev).length === 1 && hits(ev)[0]!.evaded) {
         expect(w.fighters[0].kepBank?.count).toBe(2);
-        return;
+        keptOtherBank = true;
+        break;
       }
     }
-    throw new Error('no dodge found');
+    expect(keptOtherBank).toBe(true);
+
+    // 2. Xả kẹp directly onto Ninja: when dodged, bank discharges and accumulated kẹp damage (280 * 2 = 560) still lands.
+    let dodgedRelease = false;
+    for (let s = 1; s <= 200; s += 1) {
+      const w = mk(s, 'thietThuong', 'ninja');
+      w.fighters[1].maxHp = 5000;
+      w.fighters[1].hp = 5000;
+      w.fighters[0].kepBank = { targetId: 1, count: 2, lastKepTick: 0 };
+      const ev = run(w, 160, skill('phongLoi'));
+      const h = hits(ev);
+      if (h.some((e) => e.evaded)) {
+        expect(w.fighters[0].kepBank).toBeNull();
+        expect(h.filter((e) => !e.evaded).reduce((sum, e) => sum + e.dmg, 0)).toBe(560);
+        dodgedRelease = true;
+        break;
+      }
+    }
+    expect(dodgedRelease).toBe(true);
   });
 });
 

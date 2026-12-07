@@ -62,7 +62,7 @@ export interface SkillVariantDef {
 /** Non-damage effect resolved at commit. */
 export type SkillEffect =
   | { readonly type: 'dash'; readonly stopDistance: number }
-  | { readonly type: 'poison'; readonly maxHpCut: number; readonly durationTicks: number };
+  | { readonly type: 'poison'; readonly maxHpCut: number; readonly durationTicks: number; readonly radius: number };
 
 export interface SkillDef {
   readonly id: string;
@@ -334,6 +334,12 @@ export interface PendingHit {
   hutMauGroupId?: number;
   /** Side-target ids that already rolled Hút Máu for this Ngũ Tinh cast. */
   hutMauSideExcluded?: number[];
+  /** True when this hit bypasses dodge/evade rolls (e.g. post-dodge accumulated kẹp carry). */
+  noDodge?: boolean;
+  /** Side Ninja ids that already rolled and dodged this Ngũ Tinh cast. */
+  nguTinhDodgedIds?: number[];
+  /** Side Ninja ids that already rolled and failed to dodge this Ngũ Tinh cast. */
+  nguTinhPassedIds?: number[];
 }
 
 export type MatchPhase = 'countdown' | 'warmup' | 'fighting' | 'roundEnd' | 'matchEnd';

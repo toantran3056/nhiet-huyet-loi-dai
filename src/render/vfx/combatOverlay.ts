@@ -684,6 +684,36 @@ export function feedCombatOverlayEvents(
         }
         break;
       }
+      case 'status': {
+        if (ev.status === 'poison') {
+          const pos = getFighterPos(ev.targetId);
+          const baseY = Math.max(
+            DAMAGE_START_WORLD_Y,
+            (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.5
+          );
+          const slot = allocateSlot(state, POPUP_PRIORITY_PROC);
+          slot.active = true;
+          slot.age = 0;
+          slot.duration = PROC_POPUP_DURATION;
+          slot.kind = 'proc';
+          slot.priority = POPUP_PRIORITY_PROC;
+          slot.targetId = ev.targetId;
+          slot.multiplier = 1;
+          slot.worldX = pos.x;
+          slot.worldY = baseY;
+          slot.worldZ = pos.z;
+          slot.riseMeters = 0.6;
+          slot.fontSizePx = 24;
+          slot.color = '#84cc16';
+          slot.strokeCss = '3px #140804';
+          slot.textShadow = PROC_OUTLINE_SHADOW;
+          slot.critPrefix = '';
+          slot.badgeText = '';
+          slot.text = t('status.poison');
+          stackPopupOnTarget(state, ev.targetId, slot);
+        }
+        break;
+      }
       case 'potion':
         // No floating "+N" heal text (manual or auto drinks).
         break;

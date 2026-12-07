@@ -16,6 +16,8 @@ export interface SkillFxHandle {
   clearFx(): void;
   spawnBeam(from: THREE.Vector3, to: THREE.Vector3, durationSec: number): void;
   spawnDashStreak(fromX: number, fromZ: number, toX: number, toZ: number): void;
+  /** Expanding 2m ground poison wave ring when Bạo Độc commits. */
+  spawnPoisonZone(x: number, z: number, radius?: number): void;
   /** Persistent per-fighter status rings (call every frame). */
   setStatus(fighterId: number, x: number, z: number, root: boolean, poison: boolean): void;
   update(dt: number, getTargetChest: (id: number) => THREE.Vector3 | null): void;
@@ -36,6 +38,9 @@ interface Timed {
   mat: THREE.Material & { opacity: number };
   age: number;
   life: number;
+  scaleFrom?: number;
+  scaleTo?: number;
+  baseOpacity?: number;
 }
 
 export function createSkillFx(): SkillFxHandle {
@@ -69,9 +74,16 @@ export function createSkillFx(): SkillFxHandle {
   const _dir = new THREE.Vector3();
   let clock = 0;
 
-  const addTimed = (obj: THREE.Object3D, mat: Timed['mat'], life: number): void => {
+  const addTimed = (
+    obj: THREE.Object3D,
+    mat: Timed['mat'],
+    life: number,
+    scaleFrom?: number,
+    scaleTo?: number,
+    baseOpacity?: number,
+  ): void => {
     group.add(obj);
-    timed.push({ obj, mat, age: 0, life });
+    timed.push({ obj, mat, age: 0, life, scaleFrom, scaleTo, baseOpacity });
   };
 
   return {
@@ -96,6 +108,16 @@ export function createSkillFx(): SkillFxHandle {
       fireballs.clear();
       for (const a of arrows) { a.mesh.visible = false; arrowPool.push(a.mesh); }
       arrows.length = 0;
+      for (const tm of timed) {
+        group.remove(tm.obj);
+        (tm.obj as THREE.Mesh).geometry?.dispose();
+        tm.mat.dispose();
+      }
+      timed.length = 0;
+      for (const r of rings.values()) {
+        r.root.visible = false;
+        r.poison.visible = false;
+      }
     },
     spawnBeam(from, to, durationSec): void {
       const len = from.distanceTo(to);
@@ -117,6 +139,21 @@ export function createSkillFx(): SkillFxHandle {
       mesh.position.copy(a).lerp(b, 0.5);
       mesh.lookAt(b);
       addTimed(mesh, mat, 0.25);
+    },
+    spawnPoisonZone(x, z, radius = 2): void {
+      const geo = new THREE.RingGeometry(0.76, 1.0, 40);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0x84cc16,
+        transparent: true,
+        opacity: 0.85,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(x, 0.06, z);
+      mesh.scale.setScalar(0.35);
+      addTimed(mesh, mat, 0.38, 0.35, radius, 0.85);
     },
     setStatus(id, x, z, root, poison): void {
       let r = rings.get(id);
@@ -169,7 +206,12 @@ export function createSkillFx(): SkillFxHandle {
           tm.mat.dispose();
           timed.splice(i, 1);
         } else {
-          tm.mat.opacity = 0.85 * (1 - tm.age / tm.life);
+          const p = tm.age / tm.life;
+          tm.mat.opacity = (tm.baseOpacity ?? 0.85) * (1 - p);
+          if (tm.scaleFrom !== undefined && tm.scaleTo !== undefined) {
+            const ease = 1 - (1 - p) * (1 - p);
+            tm.obj.scale.setScalar(tm.scaleFrom + (tm.scaleTo - tm.scaleFrom) * ease);
+          }
         }
       }
     },

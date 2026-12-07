@@ -630,13 +630,17 @@ export function createMatchPresenter(
           case 'commit': {
             const caster = world.fighters.find((f) => f.id === ev.actor);
             const cv = findVisual(ev.actor);
-            const tv = findVisual(ev.targetId);
-            if (caster && cv && tv) {
+            if (caster && cv) {
               _fxFrom.set(cv.renderX, 1.3, cv.renderZ);
-              // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
-              if (ev.skillId === 'chuong') {
-                _fxChest.set(tv.renderX, 1.2, tv.renderZ);
-                skillFx.spawnBeam(_fxFrom, _fxChest, 0.35);
+              if (ev.skillId === 'baoDoc') {
+                skillFx.spawnPoisonZone(cv.renderX, cv.renderZ, 2);
+              } else if (ev.skillId === 'chuong') {
+                const tv = findVisual(ev.targetId);
+                if (tv) {
+                  // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
+                  _fxChest.set(tv.renderX, 1.2, tv.renderZ);
+                  skillFx.spawnBeam(_fxFrom, _fxChest, 0.35);
+                }
               }
             }
             break;
