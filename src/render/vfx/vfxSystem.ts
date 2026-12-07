@@ -4,7 +4,11 @@ import type { CharacterModelHandle } from '../character/model';
 import { PALETTE } from '../palette';
 import { createSpearVfx, type SpearTarget } from './spears';
 import { createSwordVfx } from './swordFx';
-import { getSecondaryFxEnabled, onSecondaryFxChange } from '../../game/fxSettings';
+import {
+  getSecondaryFxEnabled,
+  onSecondaryFxChange,
+  onVfxIntensityChange,
+} from '../../game/fxSettings';
 import {
   AFTERIMAGE_DURATION,
   AFTERIMAGE_POOL_SIZE,
@@ -26,6 +30,7 @@ import {
   createRingEffectMaterial,
   createScreenFlashMaterial,
   createWhirlwindMaterial,
+  syncSharedVfxIntensityUniform,
 } from './shaders';
 
 export const VFX_MAX_ACTORS = 10;
@@ -384,6 +389,7 @@ function createCrossedStreakGeometry(): THREE.BufferGeometry {
  * Uses a dedicated visual PRNG so match simulation RNG is never touched.
  */
 export function createVfxSystem(): VfxSystemHandle {
+  const initialVfxIntensity = syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
   group.name = 'vfx-system';
   const thienMaDragon = new ThienMaDragonFxPool(group);
@@ -1093,9 +1099,12 @@ export function createVfxSystem(): VfxSystemHandle {
   const spikeMat = new THREE.MeshBasicMaterial({
     vertexColors: true,
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.9 * initialVfxIntensity,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
+  });
+  const unsubVfxIntensity = onVfxIntensityChange((next) => {
+    spikeMat.opacity = 0.9 * next;
   });
   const spikeInst = new THREE.InstancedMesh(spikeGeo, spikeMat, VFX_SPIKE_POOL_SIZE);
   spikeInst.name = 'vfx-ground-spikes';
@@ -2779,6 +2788,7 @@ export function createVfxSystem(): VfxSystemHandle {
       spears.dispose();
       sword.dispose();
       unsubSecondaryFx();
+      unsubVfxIntensity();
       afterimages.dispose();
       for (let i = 0; i < bladeTrails.length; i += 1) {
         bladeTrails[i]!.dispose();

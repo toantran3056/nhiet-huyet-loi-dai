@@ -74,7 +74,7 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
   });
 
   describe('1. Quyền sư F3 (chuong) — dodge reduction at combo 3..5', () => {
-    it('reduces Ninja cast-dodge from 35% (combo 0-2) to 15% (combo 3-5)', () => {
+    it('reduces Ninja cast-dodge from 30% (combo 0-2) to 10% (combo 3-5)', () => {
       setForcedProcs([]);
       const N = 800;
       const measureNinjaDodge = (combo: number): number => {
@@ -93,17 +93,17 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
 
       for (const c of [0, 1, 2]) {
         const r = measureNinjaDodge(c);
-        expect(r).toBeGreaterThan(0.28);
-        expect(r).toBeLessThan(0.42);
+        expect(r).toBeGreaterThan(0.23);
+        expect(r).toBeLessThan(0.37);
       }
       for (const c of [3, 4, 5]) {
         const r = measureNinjaDodge(c);
-        expect(r).toBeGreaterThan(0.09);
-        expect(r).toBeLessThan(0.21);
+        expect(r).toBeGreaterThan(0.04);
+        expect(r).toBeLessThan(0.16);
       }
     });
 
-    it('reduces Kiếm khách hit-dodge from 45% (combo 0-2) to 15% (combo 3-5)', () => {
+    it('reduces Kiếm khách hit-dodge from 40% (combo 0-2) to 10% (combo 3-5)', () => {
       setForcedProcs([]);
       const N = 800;
       const measureKiemDodge = (combo: number): number => {
@@ -123,13 +123,13 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
 
       for (const c of [0, 1, 2]) {
         const r = measureKiemDodge(c);
-        expect(r).toBeGreaterThan(0.38);
-        expect(r).toBeLessThan(0.52);
+        expect(r).toBeGreaterThan(0.33);
+        expect(r).toBeLessThan(0.47);
       }
       for (const c of [3, 4, 5]) {
         const r = measureKiemDodge(c);
-        expect(r).toBeGreaterThan(0.09);
-        expect(r).toBeLessThan(0.21);
+        expect(r).toBeGreaterThan(0.04);
+        expect(r).toBeLessThan(0.16);
       }
     });
 
@@ -144,13 +144,13 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
         const h = hits(run(w, 40, skill('quyenLien')));
         if (h[0]!.evaded) dodged += 1;
       }
-      expect(dodged / N).toBeGreaterThan(0.28);
-      expect(dodged / N).toBeLessThan(0.42);
+      expect(dodged / N).toBeGreaterThan(0.23);
+      expect(dodged / N).toBeLessThan(0.37);
     });
   });
 
   describe('2. Quyền sư F3 — Chân Vũ Tuyệt Kích', () => {
-    it('rolls at ~35% independent chance and stacks additively (+200% base) with combo & Nộ Chưởng', () => {
+    it('rolls at ~25% independent chance and stacks additively (+200% base) with combo & Nộ Chưởng', () => {
       setForcedProcs(null);
       let count = 0;
       const N = 2000;
@@ -158,8 +158,8 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
         const w = mk(seed * 31, 'quyenSu');
         if (rollProcs(w, w.fighters[0], 'chuong').includes('quyenChanVu')) count += 1;
       }
-      expect(count / N).toBeGreaterThan(0.30);
-      expect(count / N).toBeLessThan(0.40);
+      expect(count / N).toBeGreaterThan(0.20);
+      expect(count / N).toBeLessThan(0.30);
 
       // Additive math (base 250)
       setForcedProcs(['quyenChanVu']);
@@ -242,7 +242,7 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
   });
 
   describe('4. Ninja F1 — Ám Ảnh Sát Kích', () => {
-    it('procs at ~30% once per cast and doubles ENTIRE F1 damage without triggering kẹp multiplier', () => {
+    it('procs at ~20% once per cast and doubles ENTIRE F1 damage without triggering kẹp multiplier', () => {
       setForcedProcs(null);
       let procCount = 0;
       let multiHitDoubleSeen = false;
@@ -259,8 +259,8 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
           if (h.length === 2) multiHitDoubleSeen = true;
         }
       }
-      expect(procCount / N).toBeGreaterThan(0.25);
-      expect(procCount / N).toBeLessThan(0.35);
+      expect(procCount / N).toBeGreaterThan(0.15);
+      expect(procCount / N).toBeLessThan(0.25);
       expect(multiHitDoubleSeen).toBe(true);
       expect(t('proc.amAnhSatKich')).toBe('Ám Ảnh Sát Kích');
 
@@ -319,7 +319,7 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
   });
 
   describe('5. Kiếm khách — Hút Máu (nội tại)', () => {
-    it('case (a): 30% once per cast when Kiếm khách hits opponent; 600/900 -> heals 300 -> deals 600; works on kẹp release', () => {
+    it('case (a): 20% once per cast when Kiếm khách hits opponent; 600/900 -> heals 300 -> deals 600; works on kẹp release', () => {
       setForcedProcs([]);
       let triggered = 0;
       let checkedFormula = false;
@@ -343,8 +343,8 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
         }
       }
       expect(checkedFormula).toBe(true);
-      expect(triggered / N).toBeGreaterThan(0.24);
-      expect(triggered / N).toBeLessThan(0.36);
+      expect(triggered / N).toBeGreaterThan(0.14);
+      expect(triggered / N).toBeLessThan(0.26);
 
       // Kẹp release cast (x2) also triggers Hút Máu at most once per cast
       let kepTriggered = false;
@@ -369,7 +369,7 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
       expect(kepTriggered).toBe(true);
     });
 
-    it('case (b): 30% once per cast at first landed hit when enemy hits Kiếm khách; damage applies first and death prevents Hút Máu', () => {
+    it('case (b): 20% once per cast at first landed hit when enemy hits Kiếm khách; damage applies first and death prevents Hút Máu', () => {
       setForcedProcs([]);
       let castsLanded = 0;
       let triggered = 0;
@@ -396,8 +396,8 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
           expect(w.fighters[1].hp).toBe(900 - laterDmg);
         }
       }
-      expect(triggered / castsLanded).toBeGreaterThan(0.24);
-      expect(triggered / castsLanded).toBeLessThan(0.36);
+      expect(triggered / castsLanded).toBeGreaterThan(0.14);
+      expect(triggered / castsLanded).toBeLessThan(0.26);
       expect(rolledAfterHit0Dodge).toBe(true);
 
       // Verify hit damage applies BEFORE Hút Máu heal: 600/900 hit by 250 chuong -> hp 350 -> heals 550 -> deals 1100!
@@ -493,7 +493,7 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
         expect(hm.filter((e) => e.actor === 1).length).toBeLessThanOrEqual(1);
       }
 
-      // 4. Full HP: still triggers ~30% with heal=0 and dmg=0
+      // 4. Full HP: still triggers ~20% with heal=0 and dmg=0
       let fullTriggers = 0;
       const M = 400;
       for (let seed = 1; seed <= M; seed += 1) {
@@ -507,8 +507,8 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
           expect(w.fighters[1].hp).toBe(5000 - 200);
         }
       }
-      expect(fullTriggers / M).toBeGreaterThan(0.22);
-      expect(fullTriggers / M).toBeLessThan(0.38);
+      expect(fullTriggers / M).toBeGreaterThan(0.12);
+      expect(fullTriggers / M).toBeLessThan(0.28);
 
       // 5. Ngũ Tinh Thương splash hitting side-target Kiếm khách rolls Hút Máu at most once per cast
       setForcedProcs(['nguTinh']);
@@ -583,7 +583,7 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
       run(w, 40);
       run(restored, 40);
       expect(hashWorld(restored)).toBe(hashWorld(w));
-      expect(getCharacter('kiemKhach').lifesteal).toEqual({ chance: 0.3, damageMult: 2 });
+      expect(getCharacter('kiemKhach').lifesteal).toEqual({ chance: 0.2, damageMult: 2 });
     });
   });
 });

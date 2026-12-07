@@ -97,10 +97,10 @@ export const CHUONG_SKILL: SkillDef = {
 export const CHUONG_COMBO_BONUS: Readonly<Record<number, number>> = { 2: 0.5, 3: 1.2, 4: 1.6, 5: 2.4 };
 /** Quyền Liên base total by the combo stack the cast produces (1..5); split evenly over its 2 hits. */
 export const QUYEN_LIEN_DAMAGE: Readonly<Record<number, number>> = { 1: 150, 2: 200, 3: 250, 4: 300, 5: 400 };
-export const NO_CHUONG_CHANCE_HIGH = 0.65;
+export const NO_CHUONG_CHANCE_HIGH = 0.55;
 export const NO_CHUONG_HIGH_COMBO = 4;
 export const CHUONG_DODGE_REDUCE_COMBO = 3;
-export const CHUONG_REDUCED_DODGE_CHANCE = 0.15;
+export const CHUONG_REDUCED_DODGE_CHANCE = 0.1;
 export const COMBO_MAX = 5;
 export const COMBO_EXPIRE_TICKS = 240;
 export const ROOT_TICKS = 60;

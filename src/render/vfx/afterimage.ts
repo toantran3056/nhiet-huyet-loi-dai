@@ -4,6 +4,7 @@ import type { CharacterModelHandle } from '../character/model';
 import {
   createAfterimageMaterial,
   createAfterimageWeaponMaterial,
+  syncSharedVfxIntensityUniform,
 } from './shaders';
 
 export const AFTERIMAGE_POOL_SIZE = 12;
@@ -96,10 +97,10 @@ function findBodySkinnedMesh(model: CharacterModelHandle): THREE.SkinnedMesh | n
 export function createAfterimagePool(
   capacity: number = AFTERIMAGE_POOL_SIZE
 ): AfterimagePoolHandle {
+  syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
   group.name = 'vfx-afterimages';
 
-  const baseMaterial = createAfterimageMaterial();
   const weaponGeo = createSpearSilhouetteGeometry();
   const weaponAlphaArray = new Float32Array(capacity);
   weaponGeo.setAttribute(
@@ -158,7 +159,7 @@ export function createAfterimagePool(
     // Freeze skeleton so WebGLObjects.update() never overwrites the snapshotted pose
     frozenSkeleton.update = () => {};
 
-    const mat = baseMaterial.clone();
+    const mat = createAfterimageMaterial();
     const mesh = new THREE.SkinnedMesh(bodyTemplateGeo, mat);
     mesh.name = 'vfx-afterimage-body';
     mesh.matrixAutoUpdate = false;
@@ -335,7 +336,6 @@ export function createAfterimagePool(
         s.material?.dispose();
         s.bodyMesh?.removeFromParent();
       }
-      baseMaterial.dispose();
       weaponGeo.dispose();
       weaponMat.dispose();
       group.removeFromParent();

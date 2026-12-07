@@ -44,7 +44,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
   });
 
   describe('1. Ngũ Tinh Thương splash dodge on Ninja & Kiếm khách', () => {
-    it('Ninja side target rolls 35% ONCE per Ngũ Tinh cast (all-or-nothing splash, +280 storedBonus, 1 Né)', () => {
+    it('Ninja side target rolls 30% ONCE per Ngũ Tinh cast (all-or-nothing splash, +280 storedBonus, 1 Né)', () => {
       setForcedProcs(['nguTinh']);
       const N = 600;
       let dodgedCasts = 0;
@@ -80,8 +80,8 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
 
       expect(dodgedCasts + hitCasts).toBe(N);
       const rate = dodgedCasts / N;
-      expect(rate).toBeGreaterThan(0.28);
-      expect(rate).toBeLessThan(0.42);
+      expect(rate).toBeGreaterThan(0.23);
+      expect(rate).toBeLessThan(0.37);
       setForcedProcs([]);
     });
 
@@ -135,7 +135,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
       setForcedProcs([]);
     });
 
-    it('Kiếm khách side target rolls 45% PER splash hit, sets dodgeBuff, and shows Né popup', () => {
+    it('Kiếm khách side target rolls 40% PER splash hit, sets dodgeBuff, and shows Né popup', () => {
       setForcedProcs(['nguTinh']);
       const N = 300;
       let totalSplashHits = 0;
@@ -160,8 +160,8 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
       }
 
       const rate = dodgedSplashHits / totalSplashHits;
-      expect(rate).toBeGreaterThan(0.39);
-      expect(rate).toBeLessThan(0.51);
+      expect(rate).toBeGreaterThan(0.34);
+      expect(rate).toBeLessThan(0.46);
       expect(mixedCasts).toBeGreaterThan(150);
 
       // CombatOverlay renders "Né" on dodged Ngũ Tinh splash hit

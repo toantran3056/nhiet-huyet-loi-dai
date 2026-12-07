@@ -1,4 +1,21 @@
 import * as THREE from 'three';
+import { getVfxIntensity, onVfxIntensityChange } from '../../game/fxSettings';
+
+/** Single shared uniform object mutated in-place when `vfxIntensity` changes so every ShaderMaterial updates without shader recompilation. */
+export const SHARED_VFX_INTENSITY_UNIFORM: { value: number } = {
+  value: getVfxIntensity(),
+};
+
+onVfxIntensityChange((intensity) => {
+  SHARED_VFX_INTENSITY_UNIFORM.value = intensity;
+});
+
+/** Re-synchronizes the shared shader uniform with persisted/current `vfxIntensity` settings. */
+export function syncSharedVfxIntensityUniform(): number {
+  const v = getVfxIntensity();
+  SHARED_VFX_INTENSITY_UNIFORM.value = v;
+  return v;
+}
 
 /**
  * Translucent ice-cyan/white Fresnel silhouette shader for skinned dash afterimages.
@@ -15,6 +32,7 @@ export function createAfterimageMaterial(): THREE.ShaderMaterial {
       uAlpha: { value: 1.0 },
       uCoreColor: { value: new THREE.Color(0x32b8ff) },
       uRimColor: { value: new THREE.Vector3(1.60, 2.35, 3.10) },
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
     vertexShader: /* glsl */ `
 #include <skinning_pars_vertex>
@@ -40,6 +58,7 @@ void main() {
 uniform float uAlpha;
 uniform vec3 uCoreColor;
 uniform vec3 uRimColor;
+uniform float uVfxIntensity;
 varying vec3 vViewNormal;
 varying vec3 vViewPos;
 varying float vHeightFade;
@@ -50,7 +69,7 @@ void main() {
   float ndotv = clamp(abs(dot(N, V)), 0.0, 1.0);
   float fresnel = pow(1.0 - ndotv, 1.65);
   vec3 col = mix(uCoreColor * 0.95, uRimColor, fresnel);
-  float alpha = uAlpha * (0.44 + 0.56 * fresnel) * mix(0.68, 1.0, vHeightFade);
+  float alpha = uAlpha * (0.44 + 0.56 * fresnel) * mix(0.68, 1.0, vHeightFade) * uVfxIntensity;
   if (alpha < 0.004) discard;
   gl_FragColor = vec4(col, alpha);
 }`,
@@ -66,7 +85,9 @@ export function createAfterimageWeaponMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
-    uniforms: {},
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
     vertexShader: /* glsl */ `
 attribute float aAlpha;
 varying float vAlpha;
@@ -87,6 +108,7 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying float vAlpha;
 varying vec3 vViewNormal;
 varying vec3 vViewPos;
@@ -97,7 +119,8 @@ void main() {
   vec3 V = normalize(vViewPos);
   float rim = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 1.4);
   vec3 col = mix(vec3(0.28, 0.78, 1.15), vec3(1.65, 2.40, 3.05), rim);
-  float a = vAlpha * (0.50 + 0.50 * rim);
+  float a = vAlpha * (0.50 + 0.50 * rim) * uVfxIntensity;
+  if (a < 0.004) discard;
   gl_FragColor = vec4(col, a);
 }`,
   });
@@ -115,6 +138,7 @@ export function createBladeTrailMaterial(): THREE.ShaderMaterial {
     side: THREE.DoubleSide,
     uniforms: {
       uCutAlpha: { value: 1.0 },
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
     vertexShader: /* glsl */ `
 attribute float aAge;
@@ -128,6 +152,7 @@ void main() {
 }`,
     fragmentShader: /* glsl */ `
 uniform float uCutAlpha;
+uniform float uVfxIntensity;
 varying vec2 vUv;
 varying float vAge;
 
@@ -148,7 +173,7 @@ void main() {
 
   float edgeSoft = smoothstep(0.0, 0.15, vUv.y) * smoothstep(1.0, 0.93, vUv.y * 0.94);
   float alpha = pow(life, 1.45) * (0.35 + 0.65 * bladeGrad) * edgeSoft * uCutAlpha * 0.85;
-  gl_FragColor = vec4(col, alpha);
+  gl_FragColor = vec4(col * uVfxIntensity, alpha);
 }`,
   });
 }
@@ -164,6 +189,7 @@ export function createDashRibbonMaterial(): THREE.ShaderMaterial {
     side: THREE.DoubleSide,
     uniforms: {
       uCutAlpha: { value: 1.0 },
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
     vertexShader: /* glsl */ `
 attribute float aAge;
@@ -177,6 +203,7 @@ void main() {
 }`,
     fragmentShader: /* glsl */ `
 uniform float uCutAlpha;
+uniform float uVfxIntensity;
 varying vec2 vUv;
 varying float vAge;
 
@@ -191,7 +218,7 @@ void main() {
   vec3 col = mix(outerCol, coreCol, beam * pow(life, 1.2));
 
   float alpha = pow(life, 1.35) * beam * uCutAlpha * 0.72;
-  gl_FragColor = vec4(col, alpha);
+  gl_FragColor = vec4(col * uVfxIntensity, alpha);
 }`,
   });
 }
@@ -205,7 +232,9 @@ export function createDashStreakMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-    uniforms: {},
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
     vertexShader: /* glsl */ `
 attribute float aAlpha;
 varying vec2 vUv;
@@ -222,6 +251,7 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying vec2 vUv;
 varying float vAlpha;
 
@@ -238,7 +268,7 @@ void main() {
   vec3 col = mix(vec3(0.55, 1.45, 2.40), vec3(2.20, 2.75, 3.10), core);
   float a = shape * tailFade * vAlpha * 0.88;
   if (a <= 0.004) discard;
-  gl_FragColor = vec4(col, a);
+  gl_FragColor = vec4(col * uVfxIntensity, a);
 }`,
   });
 }
@@ -257,6 +287,7 @@ export function createParticleMaterial(): THREE.ShaderMaterial {
     blending: THREE.NormalBlending,
     uniforms: {
       uViewportScale: { value: 420.0 },
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
     vertexShader: /* glsl */ `
 attribute vec3 aColor;
@@ -283,6 +314,7 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying vec3 vColor;
 varying float vAlpha;
 varying float vKind;
@@ -318,7 +350,7 @@ void main() {
     mask = pow(1.0 - r, 1.75);
   }
 
-  float a = mask * vAlpha;
+  float a = mask * vAlpha * uVfxIntensity;
   if (a <= 0.004) discard;
   gl_FragColor = vec4(vColor, a);
 }`,
@@ -335,7 +367,9 @@ export function createRingEffectMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-    uniforms: {},
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
     vertexShader: /* glsl */ `
 attribute vec4 aParams;
 attribute vec3 aColor;
@@ -355,6 +389,7 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying vec2 vUv;
 varying vec4 vParams;
 varying vec3 vColor;
@@ -405,7 +440,7 @@ void main() {
 
   alpha = clamp(alpha * intensity, 0.0, 1.0);
   if (alpha <= 0.004) discard;
-  gl_FragColor = vec4(vColor, alpha);
+  gl_FragColor = vec4(vColor * uVfxIntensity, alpha);
 }`,
   });
 }
@@ -420,7 +455,9 @@ export function createPillarMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-    uniforms: {},
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
     vertexShader: /* glsl */ `
 attribute vec4 aParams;
 attribute vec3 aColor;
@@ -446,6 +483,7 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying vec2 vUv;
 varying vec4 vParams;
 varying vec3 vColor;
@@ -484,7 +522,7 @@ void main() {
 
   float alpha = clamp(centerFacing * verticalFade * streaks * env * intensity * 0.78, 0.0, 1.0);
   if (alpha <= 0.004) discard;
-  gl_FragColor = vec4(vColor, alpha);
+  gl_FragColor = vec4(vColor * uVfxIntensity, alpha);
 }`,
   });
 }
@@ -499,7 +537,9 @@ export function createBaguaSealMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-    uniforms: {},
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
     vertexShader: /* glsl */ `
 attribute vec4 aParams;
 attribute vec3 aColor;
@@ -519,6 +559,7 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying vec2 vUv;
 varying vec4 vParams;
 varying vec3 vColor;
@@ -582,7 +623,7 @@ void main() {
   vec3 finalCol = goldCol * goldPattern + cyanCol * cyanEnergy;
   float alpha = clamp((goldPattern + cyanEnergy) * env * intensity, 0.0, 1.5);
   if (alpha <= 0.004) discard;
-  gl_FragColor = vec4(finalCol * env * intensity, alpha);
+  gl_FragColor = vec4(finalCol * env * intensity * uVfxIntensity, alpha);
 }`,
   });
 }
@@ -640,7 +681,9 @@ export function createWhirlwindMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
-    uniforms: {},
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
     vertexShader: /* glsl */ `
 attribute vec4 aParams;
 attribute vec3 aColor;
@@ -675,6 +718,7 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying vec2 vUv;
 varying vec4 vParams;
 varying vec3 vColor;
@@ -702,7 +746,7 @@ void main() {
   vec3 coreCol = mix(vColor, vec3(2.15, 2.75, 3.15), s1 * 0.55);
   float alpha = clamp(facing * vFade * bands * env * intensity * 0.85, 0.0, 1.2);
   if (alpha <= 0.004) discard;
-  gl_FragColor = vec4(coreCol, alpha);
+  gl_FragColor = vec4(coreCol * uVfxIntensity, alpha);
 }`,
   });
 }
@@ -719,6 +763,7 @@ export function createLightningBoltMaterial(slotCount = 8): THREE.ShaderMaterial
     uniforms: {
       uSlotAlpha: { value: new Array(slotCount).fill(0) },
       uSlotProg: { value: new Array(slotCount).fill(0) },
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
     vertexShader: /* glsl */ `
 attribute float aSlotIndex;
@@ -741,6 +786,7 @@ void main() {
   gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying vec2 vRibbonUv;
 varying float vAlpha;
 varying float vProg;
@@ -758,7 +804,7 @@ void main() {
 
   float a = (halo * 0.72 + core * 0.95) * tipFade * vAlpha;
   if (a <= 0.004) discard;
-  gl_FragColor = vec4(col, clamp(a, 0.0, 1.4));
+  gl_FragColor = vec4(col * uVfxIntensity, clamp(a, 0.0, 1.4));
 }`,
   });
 }
@@ -775,6 +821,7 @@ export function createScreenFlashMaterial(): THREE.ShaderMaterial {
     uniforms: {
       uAlpha: { value: 0.0 },
       uColor: { value: new THREE.Color(0xcceeff) },
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
     vertexShader: /* glsl */ `
 void main() {
@@ -783,9 +830,10 @@ void main() {
     fragmentShader: /* glsl */ `
 uniform float uAlpha;
 uniform vec3 uColor;
+uniform float uVfxIntensity;
 void main() {
   if (uAlpha <= 0.001) discard;
-  gl_FragColor = vec4(uColor * uAlpha, uAlpha);
+  gl_FragColor = vec4(uColor * uAlpha * uVfxIntensity, uAlpha);
 }`,
   });
 }
@@ -799,7 +847,9 @@ export function createGroundCrackMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
-    uniforms: {},
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
     vertexShader: /* glsl */ `
 attribute vec4 aParams;
 attribute vec3 aColor;
@@ -819,6 +869,7 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying vec2 vUv;
 varying vec4 vParams;
 varying vec3 vColor;
@@ -862,7 +913,7 @@ void main() {
   vec3 outerScorch = vec3(0.32, 0.18, 0.05);
   vec3 goldGlow = vColor * mix(1.0, 1.45, coreImpact);
   vec3 col = mix(outerScorch, goldGlow, smoothstep(0.15, 0.72, crack));
-  float alpha = crack * fadeEnv * intensity;
+  float alpha = crack * fadeEnv * intensity * uVfxIntensity;
   if (alpha <= 0.004) discard;
   gl_FragColor = vec4(col * (0.4 + 0.9 * fadeEnv), clamp(alpha, 0.0, 1.0));
 }`,
@@ -879,7 +930,9 @@ export function createPoisonMistMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.NormalBlending,
     side: THREE.DoubleSide,
-    uniforms: {},
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
     vertexShader: /* glsl */ `
 attribute vec4 aParams;
 attribute vec3 aColor;
@@ -899,6 +952,7 @@ void main() {
   gl_Position = projectionMatrix * mvPos;
 }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying vec2 vUv;
 varying vec4 vParams;
 varying vec3 vColor;
@@ -929,7 +983,7 @@ void main() {
     mask = radial * wisp;
   }
 
-  float a = clamp(mask * env * maxOpacity, 0.0, 1.0);
+  float a = clamp(mask * env * maxOpacity * uVfxIntensity, 0.0, 1.0);
   if (a <= 0.004) discard;
   gl_FragColor = vec4(vColor, a);
 }`,

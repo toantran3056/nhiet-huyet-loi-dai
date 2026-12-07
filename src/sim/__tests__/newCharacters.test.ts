@@ -133,13 +133,13 @@ describe('9k characters: procs & passives', () => {
       }
       return n / 8000;
     };
-    expect(rate('kiemKhach', 'kiemPhap', 'baoKiem')).toBeCloseTo(0.4, 1);
-    expect(rate('cungThu', 'lienTien', 'xaTien')).toBeCloseTo(0.3, 1);
-    expect(rate('cungThu', 'lienTien', 'baoTien')).toBeCloseTo(0.6, 1);
-    expect(rate('cungThu', 'lienTien', 'hoaTien')).toBeCloseTo(0.45, 1);
-    expect(rate('ninja', 'nhatKich', 'noKich')).toBeCloseTo(0.3, 1);
-    expect(rate('ninja', 'nhatKich', 'ninjaBaoKich')).toBeCloseTo(0.25, 1);
-    expect(rate('quyenSu', 'chuong', 'noChuong')).toBeCloseTo(0.35, 1);
+    expect(rate('kiemKhach', 'kiemPhap', 'baoKiem')).toBeCloseTo(0.3, 1);
+    expect(rate('cungThu', 'lienTien', 'xaTien')).toBeCloseTo(0.2, 1);
+    expect(rate('cungThu', 'lienTien', 'baoTien')).toBeCloseTo(0.5, 1);
+    expect(rate('cungThu', 'lienTien', 'hoaTien')).toBeCloseTo(0.35, 1);
+    expect(rate('ninja', 'nhatKich', 'noKich')).toBeCloseTo(0.2, 1);
+    expect(rate('ninja', 'nhatKich', 'ninjaBaoKich')).toBeCloseTo(0.15, 1);
+    expect(rate('quyenSu', 'chuong', 'noChuong')).toBeCloseTo(0.25, 1);
     expect(rate('quyenSu', 'luot', 'khoaChan')).toBeCloseTo(0.15, 1);
     setForcedProcs([]);
   });
@@ -153,7 +153,7 @@ describe('9k characters: procs & passives', () => {
     setForcedProcs([]);
   });
 
-  it('Kiếm khách dodges ~25% of incoming hits individually; dodge buff +30% flat on next cast', () => {
+  it('Kiếm khách dodges ~40% of incoming hits individually; dodge buff +30% flat on next cast', () => {
     let hitsN = 0;
     let dodged = 0;
     let mixed = 0;
@@ -165,8 +165,8 @@ describe('9k characters: procs & passives', () => {
       dodged += d;
       if (d > 0 && d < h.length) mixed += 1;
     }
-    expect(dodged / hitsN).toBeGreaterThan(0.4);
-    expect(dodged / hitsN).toBeLessThan(0.5);
+    expect(dodged / hitsN).toBeGreaterThan(0.35);
+    expect(dodged / hitsN).toBeLessThan(0.45);
     expect(mixed).toBeGreaterThan(20);
     const w = mk(1, 'kiemKhach');
     w.fighters[0].dodgeBuff = 0.3;
@@ -200,12 +200,12 @@ describe('9k characters: procs & passives', () => {
         expect(w.fighters[0].kepBank?.count).toBe(3);
       }
     }
-    expect(dodges / 200).toBeGreaterThan(0.35);
-    expect(dodges / 200).toBeLessThan(0.55);
-    expect(counted).toBeGreaterThan(90);
+    expect(dodges / 200).toBeGreaterThan(0.30);
+    expect(dodges / 200).toBeLessThan(0.50);
+    expect(counted).toBeGreaterThan(100);
   });
 
-  it('Ninja dodges whole casts (35%), stores base damage for 5s, no stacking, works on any hit', () => {
+  it('Ninja dodges whole casts (30%), stores base damage for 5s, no stacking, works on any hit', () => {
     let casts = 0;
     let dodged = 0;
     let found: World | null = null;
@@ -221,8 +221,8 @@ describe('9k characters: procs & passives', () => {
         expect(h.some((e) => e.evaded)).toBe(false);
       }
     }
-    expect(dodged / casts).toBeGreaterThan(0.28);
-    expect(dodged / casts).toBeLessThan(0.42);
+    expect(dodged / casts).toBeGreaterThan(0.23);
+    expect(dodged / casts).toBeLessThan(0.37);
     const w = found!;
     const ninja = w.fighters[1];
     expect(ninja.storedBonus).toBe(280);
@@ -399,7 +399,7 @@ describe('9q: Quyền Liên damage by stack, Nộ Chưởng chance', () => {
     expect(hits(run(w, 80, skill('quyenLien'))).reduce((a, e) => a + e.dmg, 0)).toBe(500);
     setForcedProcs([]);
   });
-  it('Nộ Chưởng on F3: 65% with stack 4-5, else 35%', () => {
+  it('Nộ Chưởng on F3: 55% with stack 4-5, else 25%', () => {
     setForcedProcs(null);
     const rate = (combo: number): number => {
       let n = 0;
@@ -410,8 +410,8 @@ describe('9q: Quyền Liên damage by stack, Nộ Chưởng chance', () => {
       }
       return n / 8000;
     };
-    for (const c of [0, 1, 2, 3]) expect(rate(c)).toBeCloseTo(0.35, 1);
-    for (const c of [4, 5]) expect(rate(c)).toBeCloseTo(0.65, 1);
+    for (const c of [0, 1, 2, 3]) expect(rate(c)).toBeCloseTo(0.25, 1);
+    for (const c of [4, 5]) expect(rate(c)).toBeCloseTo(0.55, 1);
     setForcedProcs([]);
   });
   it('Quyền sư Lướt reaches 8m, Ninja Lướt stays 7m', () => {
@@ -458,8 +458,8 @@ describe('9p: multi-proc, Bạo Độc bonus, ninja normal/dash, combo event', (
       }
       if (procs.length === 3) triple += 1;
     }
-    expect(multi).toBeGreaterThan(100);
-    expect(triple).toBeGreaterThan(10);
+    expect(multi).toBeGreaterThan(60);
+    expect(triple).toBeGreaterThan(5);
     setForcedProcs(['xaTien', 'baoTien', 'hoaTien']);
     const w = mk(1, 'cungThu', 'thietThuong', 6);
     expect(run(w, 40, skill('lienTien')).filter((e) => e.type === 'proc').length).toBe(3);

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getVfxIntensity, onVfxIntensityChange } from '../../game/fxSettings';
 
 /**
  * Proc spear VFX (Thiết Thương: Nhất Điểm Ngũ Thành / Ngũ Tinh Thương).
@@ -66,6 +67,10 @@ interface Impact {
   readonly sparks: THREE.Mesh[];
   readonly sparkMat: THREE.MeshBasicMaterial;
   readonly vel: Float32Array;
+  baseFlashOp: number;
+  baseRingOp: number;
+  basePillarOp: number;
+  baseSparkOp: number;
   active: boolean;
   age: number;
   scale: number;
@@ -108,6 +113,7 @@ const SPARK_DIRS = (() => {
 })();
 
 export function createSpearVfx(): SpearVfx {
+  let intensity = getVfxIntensity();
   const group = new THREE.Group();
   group.name = 'vfx-spears';
   const geos: THREE.BufferGeometry[] = [];
@@ -164,6 +170,8 @@ export function createSpearVfx(): SpearVfx {
       metalness: 0.2,
       emissive: 0x4a0808,
       transparent: true,
+      opacity: intensity,
+      depthWrite: false,
     });
     const goldMat = new THREE.MeshStandardMaterial({
       color: 0xf2c14e,
@@ -171,13 +179,16 @@ export function createSpearVfx(): SpearVfx {
       metalness: 0.85,
       emissive: 0x7a5410,
       transparent: true,
+      opacity: intensity,
+      depthWrite: false,
     });
     const glowMat = tipMat();
-    glowMat.opacity = 0.12;
+    glowMat.opacity = 0.12 * intensity;
     const trailMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
       vertexColors: true,
       transparent: true,
+      opacity: intensity,
       toneMapped: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -292,6 +303,10 @@ export function createSpearVfx(): SpearVfx {
       sparks,
       sparkMat,
       vel: new Float32Array(SPARKS_PER_IMPACT * 3),
+      baseFlashOp: 0,
+      baseRingOp: 0,
+      basePillarOp: 0,
+      baseSparkOp: 0,
       active: false,
       age: 0,
       scale: 1,
@@ -326,6 +341,14 @@ export function createSpearVfx(): SpearVfx {
     im.active = true;
     im.age = 0;
     im.scale = scale;
+    im.baseFlashOp = 1;
+    im.baseRingOp = 0.95;
+    im.basePillarOp = 0.55;
+    im.baseSparkOp = 1;
+    im.flashMat.opacity = im.baseFlashOp * intensity;
+    im.ringMat.opacity = im.baseRingOp * intensity;
+    im.pillarMat.opacity = im.basePillarOp * intensity;
+    im.sparkMat.opacity = im.baseSparkOp * intensity;
     col.copy(slot.color);
     im.ringMat.color.copy(col);
     im.pillarMat.color.copy(col);
@@ -357,15 +380,19 @@ export function createSpearVfx(): SpearVfx {
       return;
     }
     const f = Math.max(0, 1 - a / 0.18);
-    im.flashMat.opacity = f;
+    im.baseFlashOp = f;
+    im.flashMat.opacity = f * intensity;
     im.flash.scale.setScalar((0.5 + (1 - f) * 1.2) * s * 1.3);
     const ru = Math.min(1, a / 0.45);
     im.ring.scale.setScalar((0.3 + ru * 2.6) * s);
-    im.ringMat.opacity = (1 - ru) * 0.95;
+    im.baseRingOp = (1 - ru) * 0.95;
+    im.ringMat.opacity = im.baseRingOp * intensity;
     const pu = Math.min(1, a / 0.3);
     im.pillar.scale.set(s * (1 - pu * 0.5), 3.2 * s * (0.4 + pu * 0.6), s * (1 - pu * 0.5));
-    im.pillarMat.opacity = (1 - pu) * 0.55;
-    im.sparkMat.opacity = Math.max(0, 1 - a / dur);
+    im.basePillarOp = (1 - pu) * 0.55;
+    im.pillarMat.opacity = im.basePillarOp * intensity;
+    im.baseSparkOp = Math.max(0, 1 - a / dur);
+    im.sparkMat.opacity = im.baseSparkOp * intensity;
     for (let k = 0; k < SPARKS_PER_IMPACT; k += 1) {
       const m = im.sparks[k]!;
       const vy = im.vel[k * 3 + 1]! - GRAVITY * dt;
@@ -421,10 +448,23 @@ export function createSpearVfx(): SpearVfx {
 
   function setAlpha(s: SpearSlot, a: number): void {
     s.alpha = a;
-    s.shaftMat.opacity = a;
-    s.goldMat.opacity = a;
-    s.glowMat.opacity = 0.12 * a;
+    s.shaftMat.opacity = a * intensity;
+    s.goldMat.opacity = a * intensity;
+    s.glowMat.opacity = 0.12 * a * intensity;
+    s.trailMat.opacity = intensity;
   }
+
+  const unsubIntensity = onVfxIntensityChange((next) => {
+    intensity = next;
+    for (const s of slots) setAlpha(s, s.alpha);
+    for (const im of impacts) {
+      if (!im.active) continue;
+      im.flashMat.opacity = im.baseFlashOp * intensity;
+      im.ringMat.opacity = im.baseRingOp * intensity;
+      im.pillarMat.opacity = im.basePillarOp * intensity;
+      im.sparkMat.opacity = im.baseSparkOp * intensity;
+    }
+  });
 
   function release(s: SpearSlot): void {
     s.state = 'idle';
@@ -453,7 +493,6 @@ export function createSpearVfx(): SpearVfx {
         s.color.setHex(colorHex);
         s.accent = accentHex;
         s.glowMat.color.copy(s.color);
-        s.trailMat.opacity = 1;
         setAlpha(s, 1);
         s.delay = k * 0.025;
         const remain = land - s.delay;
@@ -581,6 +620,7 @@ export function createSpearVfx(): SpearVfx {
       }
     },
     dispose(): void {
+      unsubIntensity();
       for (const g of geos) g.dispose();
       for (const s of slots) {
         s.shaftMat.dispose();

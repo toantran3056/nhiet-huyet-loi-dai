@@ -72,3 +72,90 @@ export function onStatsOverlayChange(cb: Listener): () => void {
     statsListeners.delete(cb);
   };
 }
+
+/** "Độ đậm hiệu ứng" (3D skill VFX intensity, 0.2..1.0): default 0.5, persisted in localStorage. */
+export const VFX_INTENSITY_STORAGE_KEY = 'hkghpvp.vfxIntensity.v1';
+export const DEFAULT_VFX_INTENSITY = 0.5;
+export const MIN_VFX_INTENSITY = 0.2;
+export const MAX_VFX_INTENSITY = 1.0;
+
+type IntensityListener = (intensity: number) => void;
+const intensityListeners = new Set<IntensityListener>();
+let intensityInMemory = DEFAULT_VFX_INTENSITY;
+let intensityStorageFailed = false;
+
+export function clampVfxIntensity(val: unknown): number {
+  if (typeof val !== 'number' || !Number.isFinite(val)) return DEFAULT_VFX_INTENSITY;
+  return Math.max(MIN_VFX_INTENSITY, Math.min(MAX_VFX_INTENSITY, val));
+}
+
+function getDefaultVfxStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function loadVfxIntensity(
+  storage: Pick<Storage, 'getItem'> | null = getDefaultVfxStorage()
+): number {
+  if (!storage) return DEFAULT_VFX_INTENSITY;
+  try {
+    const raw = storage.getItem(VFX_INTENSITY_STORAGE_KEY);
+    if (raw === null || raw.trim() === '') return DEFAULT_VFX_INTENSITY;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_VFX_INTENSITY;
+    return clampVfxIntensity(parsed);
+  } catch {
+    return DEFAULT_VFX_INTENSITY;
+  }
+}
+
+export function saveVfxIntensity(
+  value: number,
+  storage: Pick<Storage, 'setItem'> | null = getDefaultVfxStorage()
+): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(VFX_INTENSITY_STORAGE_KEY, String(clampVfxIntensity(value)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getVfxIntensity(): number {
+  if (intensityStorageFailed) return intensityInMemory;
+  const st = getDefaultVfxStorage();
+  if (!st) return intensityInMemory;
+  try {
+    const raw = st.getItem(VFX_INTENSITY_STORAGE_KEY);
+    if (raw === null || raw.trim() === '') return DEFAULT_VFX_INTENSITY;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return DEFAULT_VFX_INTENSITY;
+    const clamped = clampVfxIntensity(parsed);
+    intensityInMemory = clamped;
+    return clamped;
+  } catch {
+    return intensityInMemory;
+  }
+}
+
+export function setVfxIntensity(
+  value: number,
+  storage: Pick<Storage, 'setItem'> | null = getDefaultVfxStorage()
+): number {
+  const next = clampVfxIntensity(value);
+  intensityInMemory = next;
+  intensityStorageFailed = storage !== null && !saveVfxIntensity(next, storage);
+  for (const cb of [...intensityListeners]) cb(next);
+  return next;
+}
+
+export function onVfxIntensityChange(cb: IntensityListener): () => void {
+  intensityListeners.add(cb);
+  return () => {
+    intensityListeners.delete(cb);
+  };
+}

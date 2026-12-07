@@ -48,7 +48,7 @@ describe('Thiết Thương procs', () => {
     setAutoPotionEnabled(false);
   });
 
-  it('roll distribution ~35/25/40 exclusive and ~35% bạo kích; exclusivity holds', () => {
+  it('roll distribution ~25/15/60 exclusive and ~25% bạo kích; exclusivity holds', () => {
     let ngu = 0;
     let nhat = 0;
     let none = 0;
@@ -64,14 +64,14 @@ describe('Thiết Thương procs', () => {
       else none += 1;
       if (procs.includes('baoKich')) bao += 1;
     }
-    expect(ngu / N).toBeGreaterThan(0.34);
-    expect(ngu / N).toBeLessThan(0.36);
-    expect(nhat / N).toBeGreaterThan(0.24);
-    expect(nhat / N).toBeLessThan(0.26);
-    expect(none / N).toBeGreaterThan(0.39);
-    expect(none / N).toBeLessThan(0.41);
-    expect(bao / N).toBeGreaterThan(0.34);
-    expect(bao / N).toBeLessThan(0.36);
+    expect(ngu / N).toBeGreaterThan(0.24);
+    expect(ngu / N).toBeLessThan(0.26);
+    expect(nhat / N).toBeGreaterThan(0.14);
+    expect(nhat / N).toBeLessThan(0.16);
+    expect(none / N).toBeGreaterThan(0.59);
+    expect(none / N).toBeLessThan(0.61);
+    expect(bao / N).toBeGreaterThan(0.24);
+    expect(bao / N).toBeLessThan(0.26);
   });
 
   it('is deterministic for the same seed', () => {

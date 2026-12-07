@@ -1,6 +1,12 @@
 import * as THREE from 'three';
 import { createFireballFx } from './fireballs';
-import { getSecondaryFxEnabled, onSecondaryFxChange } from '../../game/fxSettings';
+import { syncSharedVfxIntensityUniform } from './shaders';
+import {
+  getSecondaryFxEnabled,
+  getVfxIntensity,
+  onSecondaryFxChange,
+  onVfxIntensityChange,
+} from '../../game/fxSettings';
 
 /**
  * Simple placeholder VFX for the 9k characters: homing arrows, beam, dash streak and persistent
@@ -34,11 +40,14 @@ interface Arrow {
 interface Timed {
   obj: THREE.Object3D;
   mat: THREE.Material & { opacity: number };
+  baseOpacity: number;
   age: number;
   life: number;
 }
 
 export function createSkillFx(): SkillFxHandle {
+  syncSharedVfxIntensityUniform();
+  let intensity = getVfxIntensity();
   const group = new THREE.Group();
   group.name = 'skill-fx';
   const fireballs = createFireballFx();
@@ -51,7 +60,12 @@ export function createSkillFx(): SkillFxHandle {
   let fancy = getSecondaryFxEnabled();
   const arrowGeo = new THREE.ConeGeometry(0.035, 0.7, 6);
   arrowGeo.rotateX(Math.PI / 2);
-  const arrowMat = new THREE.MeshBasicMaterial({ color: 0xe8d8b0 });
+  const arrowMat = new THREE.MeshBasicMaterial({
+    color: 0xe8d8b0,
+    transparent: true,
+    opacity: intensity,
+    depthWrite: false,
+  });
   const arrowPool: THREE.Mesh[] = [];
   const _arrowTgt = new THREE.Vector3();
   const unsubFx = onSecondaryFxChange((on) => {
@@ -64,18 +78,29 @@ export function createSkillFx(): SkillFxHandle {
   });
   const timed: Timed[] = [];
   const rings = new Map<number, { root: THREE.Mesh; poison: THREE.Mesh }>();
-  const rootMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.8, side: THREE.DoubleSide, depthWrite: false });
-  const poisonMat = new THREE.MeshBasicMaterial({ color: 0x84cc16, transparent: true, opacity: 0.7, side: THREE.DoubleSide, depthWrite: false });
+  const rootMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.8 * intensity, side: THREE.DoubleSide, depthWrite: false });
+  const poisonMat = new THREE.MeshBasicMaterial({ color: 0x84cc16, transparent: true, opacity: 0.7 * intensity, side: THREE.DoubleSide, depthWrite: false });
+  const unsubIntensity = onVfxIntensityChange((next) => {
+    intensity = next;
+    arrowMat.opacity = next;
+    rootMat.opacity = 0.8 * next;
+    poisonMat.opacity = 0.7 * next;
+    for (const tm of timed) {
+      const p = tm.life > 0 ? Math.min(1, tm.age / tm.life) : 1;
+      tm.mat.opacity = tm.baseOpacity * (1 - p) * next;
+    }
+  });
   const _dir = new THREE.Vector3();
   let clock = 0;
 
   const addTimed = (
     obj: THREE.Object3D,
     mat: Timed['mat'],
+    baseOpacity: number,
     life: number,
   ): void => {
     group.add(obj);
-    timed.push({ obj, mat, age: 0, life });
+    timed.push({ obj, mat, baseOpacity, age: 0, life });
   };
 
   return {
@@ -115,22 +140,24 @@ export function createSkillFx(): SkillFxHandle {
       const len = from.distanceTo(to);
       const geo = new THREE.CylinderGeometry(0.22, 0.22, len, 10, 1, true);
       geo.rotateX(Math.PI / 2);
-      const mat = new THREE.MeshBasicMaterial({ color: 0xffb35c, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide });
+      const baseOpacity = 0.85;
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffb35c, transparent: true, opacity: baseOpacity * intensity, depthWrite: false, side: THREE.DoubleSide });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.copy(from).lerp(to, 0.5);
       mesh.lookAt(to);
-      addTimed(mesh, mat, durationSec);
+      addTimed(mesh, mat, baseOpacity, durationSec);
     },
     spawnDashStreak(fromX, fromZ, toX, toZ): void {
       const a = new THREE.Vector3(fromX, 1.0, fromZ);
       const b = new THREE.Vector3(toX, 1.0, toZ);
       const len = Math.max(0.1, a.distanceTo(b));
       const geo = new THREE.BoxGeometry(0.5, 0.05, len);
-      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.6, depthWrite: false });
+      const baseOpacity = 0.6;
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: baseOpacity * intensity, depthWrite: false });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.copy(a).lerp(b, 0.5);
       mesh.lookAt(b);
-      addTimed(mesh, mat, 0.25);
+      addTimed(mesh, mat, baseOpacity, 0.25);
     },
     setStatus(id, x, z, root, poison): void {
       let r = rings.get(id);
@@ -184,13 +211,14 @@ export function createSkillFx(): SkillFxHandle {
           timed.splice(i, 1);
         } else {
           const p = tm.age / tm.life;
-          tm.mat.opacity = 0.85 * (1 - p);
+          tm.mat.opacity = tm.baseOpacity * (1 - p) * intensity;
         }
       }
     },
     dispose(): void {
       group.removeFromParent();
       unsubFx();
+      unsubIntensity();
       fireballs.dispose();
       arrowGeo.dispose();
       arrowMat.dispose();

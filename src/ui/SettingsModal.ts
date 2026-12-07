@@ -1,5 +1,12 @@
 import { SUPPORTED_LOCALES, t } from '../i18n';
-import { getSecondaryFxEnabled, setSecondaryFxEnabled, getStatsOverlayEnabled, setStatsOverlayEnabled } from '../game/fxSettings';
+import {
+  getSecondaryFxEnabled,
+  setSecondaryFxEnabled,
+  getStatsOverlayEnabled,
+  setStatsOverlayEnabled,
+  getVfxIntensity,
+  setVfxIntensity,
+} from '../game/fxSettings';
 import type { SettingsStore } from '../game/settings';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
@@ -51,10 +58,14 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
       audioGroup.appendChild(audioTitle);
 
       const addSlider = (
+        targetGroup: HTMLElement,
         labelKey: string,
         testId: string,
         initialValue: number,
-        onInput: (val01: number) => void
+        onInput: (val01: number) => void,
+        minPct = 0,
+        maxPct = 100,
+        stepPct = 1
       ) => {
         const row = document.createElement('label');
         row.className = styles.sliderRow ?? '';
@@ -64,10 +75,11 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
 
         const input = document.createElement('input');
         input.type = 'range';
-        input.min = '0';
-        input.max = '100';
-        input.step = '1';
-        input.value = String(Math.round(initialValue * 100));
+        input.min = String(minPct);
+        input.max = String(maxPct);
+        input.step = String(stepPct);
+        const clampedInitPct = Math.max(minPct, Math.min(maxPct, Math.round(initialValue * 100)));
+        input.value = String(clampedInitPct);
         input.className = styles.sliderInput ?? '';
         input.dataset.testid = testId;
 
@@ -76,25 +88,30 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
         valEl.textContent = `${input.value}%`;
 
         const handler = () => {
-          const v = Math.max(0, Math.min(100, Number(input.value) || 0));
+          const parsed = Number(input.value);
+          const v = Math.max(minPct, Math.min(maxPct, Number.isFinite(parsed) ? parsed : minPct));
           valEl.textContent = `${v}%`;
           opts.uiAudio.unlockAndSync();
           onInput(v / 100);
         };
         input.addEventListener('input', handler);
-        cleanups.push(() => input.removeEventListener('input', handler));
+        input.addEventListener('change', handler);
+        cleanups.push(() => {
+          input.removeEventListener('input', handler);
+          input.removeEventListener('change', handler);
+        });
 
         row.append(lbl, input, valEl);
-        audioGroup.appendChild(row);
+        targetGroup.appendChild(row);
       };
 
-      addSlider('settings.masterVol', 'slider-master-vol', initial.masterVolume, (v) => {
+      addSlider(audioGroup, 'settings.masterVol', 'slider-master-vol', initial.masterVolume, (v) => {
         opts.settingsStore.update({ masterVolume: v });
       });
-      addSlider('settings.sfxVol', 'slider-sfx-vol', initial.sfxVolume, (v) => {
+      addSlider(audioGroup, 'settings.sfxVol', 'slider-sfx-vol', initial.sfxVolume, (v) => {
         opts.settingsStore.update({ sfxVolume: v });
       });
-      addSlider('settings.musicVol', 'slider-music-vol', initial.musicVolume, (v) => {
+      addSlider(audioGroup, 'settings.musicVol', 'slider-music-vol', initial.musicVolume, (v) => {
         opts.settingsStore.update({ musicVolume: v });
       });
 
@@ -158,6 +175,20 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
       cleanups.push(() => fxBox.removeEventListener('change', onFxChange));
       fxRow.append(fxLbl, fxBox);
       displayGroup.appendChild(fxRow);
+
+      // VFX intensity ("Độ đậm hiệu ứng") slider: 20%..100%, step 5%
+      addSlider(
+        displayGroup,
+        'settings.vfxIntensity',
+        'slider-vfx-intensity',
+        getVfxIntensity(),
+        (v) => {
+          setVfxIntensity(v);
+        },
+        20,
+        100,
+        5
+      );
 
       // FPS/ping corner readout ("Chỉ số FPS/mạng"), also F8 in-match
       const stRow = document.createElement('label');

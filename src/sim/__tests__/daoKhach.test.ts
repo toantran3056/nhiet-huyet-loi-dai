@@ -201,7 +201,7 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
     expect(f1Total).toBe(750);
     setForcedProcs([]);
 
-    // Statistical independence & proc rates (25% / 40% / 15%) across 400 casts
+    // Statistical independence & proc rates (15% / 30% / 5%) across 400 casts
     setForcedProcs(null);
     let cBao = 0;
     let cPha = 0;
@@ -216,13 +216,13 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
       if (procs.includes('daoChanVu')) cChan += 1;
       if (procs.length >= 2) multiCooccur += 1;
     }
-    expect(cBao / 400).toBeGreaterThan(0.18);
-    expect(cBao / 400).toBeLessThan(0.32);
-    expect(cPha / 400).toBeGreaterThan(0.33);
-    expect(cPha / 400).toBeLessThan(0.47);
-    expect(cChan / 400).toBeGreaterThan(0.10);
-    expect(cChan / 400).toBeLessThan(0.22);
-    expect(multiCooccur).toBeGreaterThan(20);
+    expect(cBao / 400).toBeGreaterThan(0.08);
+    expect(cBao / 400).toBeLessThan(0.22);
+    expect(cPha / 400).toBeGreaterThan(0.23);
+    expect(cPha / 400).toBeLessThan(0.37);
+    expect(cChan / 400).toBeGreaterThan(0);
+    expect(cChan / 400).toBeLessThan(0.12);
+    expect(multiCooccur).toBeGreaterThan(10);
     setForcedProcs([]);
   });
 

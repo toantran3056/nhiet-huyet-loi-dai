@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getVfxIntensity, onVfxIntensityChange } from '../../game/fxSettings';
 
 /**
  * Đao khách F2 (Thiên Mã Quang Huyết) energy dragon flying above the ground-spike chain.
@@ -29,6 +30,7 @@ interface DragonSlot {
   dist: number;
   scaleBoost: number;
   brightness: number;
+  alpha: number;
   secondaryEnabled: boolean;
 
   group: THREE.Group;
@@ -405,6 +407,8 @@ export class ThienMaDragonFxPool {
   private readonly parent: THREE.Object3D;
   private readonly pool: DragonSlot[] = [];
   private readonly sharedHeadGeo: THREE.BufferGeometry;
+  private intensity: number = getVfxIntensity();
+  private readonly unsubIntensity: () => void;
 
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpNext = new THREE.Vector3();
@@ -418,6 +422,18 @@ export class ThienMaDragonFxPool {
     this.parent = parent;
     this.sharedHeadGeo = createDragonHeadGeometry();
     for (let i = 0; i < POOL_SIZE; i++) this.pool.push(this.createSlot());
+    this.unsubIntensity = onVfxIntensityChange((next) => {
+      this.intensity = next;
+      this.applyLiveIntensity();
+    });
+  }
+
+  private applyLiveIntensity(): void {
+    for (const slot of this.pool) {
+      slot.bodyMat.opacity = slot.alpha * this.intensity;
+      slot.headMat.opacity = slot.alpha * this.intensity;
+      slot.sparkMat.opacity = slot.alpha * 0.9 * this.intensity;
+    }
   }
 
   private createSlot(): DragonSlot {
@@ -429,7 +445,7 @@ export class ThienMaDragonFxPool {
     const bodyMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 1,
+      opacity: this.intensity,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -444,7 +460,7 @@ export class ThienMaDragonFxPool {
     const headMat = new THREE.MeshBasicMaterial({
       vertexColors: true,
       transparent: true,
-      opacity: 1,
+      opacity: this.intensity,
       blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -464,7 +480,7 @@ export class ThienMaDragonFxPool {
       color: 0xffcc44,
       size: 0.16,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.9 * this.intensity,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -489,6 +505,7 @@ export class ThienMaDragonFxPool {
       dist: 1,
       scaleBoost: 1,
       brightness: 1,
+      alpha: 1,
       secondaryEnabled: true,
       group,
       bodyMesh,
@@ -574,9 +591,10 @@ export class ThienMaDragonFxPool {
     const alpha = (1 - tFade) * (1 - tFade);
     const bright = slot.brightness * alpha;
 
-    slot.bodyMat.opacity = alpha;
+    slot.alpha = alpha;
+    slot.bodyMat.opacity = alpha * this.intensity;
     slot.bodyMat.color.setScalar(bright);
-    slot.headMat.opacity = alpha;
+    slot.headMat.opacity = alpha * this.intensity;
     slot.headMat.color.setScalar(bright * 1.15);
 
     const posArr = slot.bodyPosAttr.array as Float32Array;
@@ -645,28 +663,30 @@ export class ThienMaDragonFxPool {
 
     slot.bodyPosAttr.needsUpdate = true;
 
-    if (slot.secondaryEnabled && dt > 0) {
-      slot.sparkMat.opacity = alpha * 0.9;
-      for (let i = 0; i < SPARK_COUNT; i++) {
-        if (slot.elapsed < TRAVEL_DURATION && i % 3 === 0) {
-          const s = Math.max(0, headS - (i / SPARK_COUNT) * 0.35);
-          this.evalPath(slot, s, phase, this.tmpPos);
-          slot.sparkPosAttr.setXYZ(
-            i,
-            this.tmpPos.x + slot.sparkVel[i * 3]! * slot.elapsed * 0.5,
-            this.tmpPos.y + slot.sparkVel[i * 3 + 1]! * slot.elapsed * 0.5,
-            this.tmpPos.z + slot.sparkVel[i * 3 + 2]! * slot.elapsed * 0.5
-          );
-        } else {
-          slot.sparkPosAttr.setXYZ(
-            i,
-            slot.sparkPosAttr.getX(i) + slot.sparkVel[i * 3]! * dt,
-            slot.sparkPosAttr.getY(i) + slot.sparkVel[i * 3 + 1]! * dt,
-            slot.sparkPosAttr.getZ(i) + slot.sparkVel[i * 3 + 2]! * dt
-          );
+    if (slot.secondaryEnabled) {
+      slot.sparkMat.opacity = alpha * 0.9 * this.intensity;
+      if (dt > 0) {
+        for (let i = 0; i < SPARK_COUNT; i++) {
+          if (slot.elapsed < TRAVEL_DURATION && i % 3 === 0) {
+            const s = Math.max(0, headS - (i / SPARK_COUNT) * 0.35);
+            this.evalPath(slot, s, phase, this.tmpPos);
+            slot.sparkPosAttr.setXYZ(
+              i,
+              this.tmpPos.x + slot.sparkVel[i * 3]! * slot.elapsed * 0.5,
+              this.tmpPos.y + slot.sparkVel[i * 3 + 1]! * slot.elapsed * 0.5,
+              this.tmpPos.z + slot.sparkVel[i * 3 + 2]! * slot.elapsed * 0.5
+            );
+          } else {
+            slot.sparkPosAttr.setXYZ(
+              i,
+              slot.sparkPosAttr.getX(i) + slot.sparkVel[i * 3]! * dt,
+              slot.sparkPosAttr.getY(i) + slot.sparkVel[i * 3 + 1]! * dt,
+              slot.sparkPosAttr.getZ(i) + slot.sparkVel[i * 3 + 2]! * dt
+            );
+          }
         }
+        slot.sparkPosAttr.needsUpdate = true;
       }
-      slot.sparkPosAttr.needsUpdate = true;
     }
   }
 
@@ -684,6 +704,7 @@ export class ThienMaDragonFxPool {
   }
 
   dispose(): void {
+    this.unsubIntensity();
     this.sharedHeadGeo.dispose();
     for (const slot of this.pool) {
       slot.bodyMesh.geometry.dispose();

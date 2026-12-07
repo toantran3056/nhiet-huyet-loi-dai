@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { createScreenFlashMaterial } from './shaders';
+import { onVfxIntensityChange } from '../../game/fxSettings';
+import {
+  SHARED_VFX_INTENSITY_UNIFORM,
+  createScreenFlashMaterial,
+  syncSharedVfxIntensityUniform,
+} from './shaders';
 
 /**
  * Kiếm khách F1 (Kiếm Pháp) VFX, all pooled: sword-qi glow along the blade while casting, a crescent qi arc per hit
@@ -58,6 +63,7 @@ function createArcMaterial(): THREE.ShaderMaterial {
       uLife: { value: ARC_LIFE_SECONDS },
       uGold: { value: 0 },
       uBright: { value: 1 },
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
     vertexShader: /* glsl */ `
 varying vec2 vUv;
@@ -71,6 +77,7 @@ uniform float uSweep;
 uniform float uLife;
 uniform float uGold;
 uniform float uBright;
+uniform float uVfxIntensity;
 varying vec2 vUv;
 void main() {
   float head = clamp(uAge / uSweep, 0.0, 1.0) * 1.35;
@@ -89,7 +96,7 @@ void main() {
   vec3 col = mix(edge, coreC, core);
   float a = (0.25 * glow + 0.85 * core) * shown * fade * ends * uBright;
   if (a <= 0.003) discard;
-  gl_FragColor = vec4(col, a);
+  gl_FragColor = vec4(col * uVfxIntensity, a);
 }`,
   });
 }
@@ -104,6 +111,7 @@ function createGlowMaterial(): THREE.ShaderMaterial {
       uLevel: { value: 0 },
       uTime: { value: 0 },
       uGold: { value: 0 },
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
     vertexShader: /* glsl */ `
 varying vec2 vUv;
@@ -120,6 +128,7 @@ void main() {
 uniform float uLevel;
 uniform float uTime;
 uniform float uGold;
+uniform float uVfxIntensity;
 varying vec2 vUv;
 varying vec3 vN;
 varying vec3 vV;
@@ -132,7 +141,7 @@ void main() {
   vec3 col = mix(ice, gold, uGold);
   float a = uLevel * (0.30 + 0.70 * flow) * (0.35 + 0.65 * fres) * tip;
   if (a <= 0.003) discard;
-  gl_FragColor = vec4(col, a * 0.9);
+  gl_FragColor = vec4(col * uVfxIntensity, a * 0.9);
 }`,
   });
 }
@@ -199,6 +208,7 @@ const _q = new THREE.Quaternion();
 const _col = new THREE.Color();
 
 export function createSwordVfx(): SwordVfx {
+  const initialIntensity = syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
   group.name = 'vfx-sword';
   const crescent = createCrescentGeometry();
@@ -264,8 +274,12 @@ export function createSwordVfx(): SwordVfx {
     sizeAttenuation: true,
     vertexColors: true,
     transparent: true,
+    opacity: initialIntensity,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
+  });
+  const unsubIntensity = onVfxIntensityChange((next) => {
+    sparkMat.opacity = next;
   });
   const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
   sparkPoints.frustumCulled = false;
@@ -282,9 +296,9 @@ export function createSwordVfx(): SwordVfx {
       depthWrite: false,
       depthTest: false,
       blending: THREE.AdditiveBlending,
-      uniforms: { uAge: { value: 0 }, uGold: { value: 0 } },
+      uniforms: { uAge: { value: 0 }, uGold: { value: 0 }, uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM },
       vertexShader: 'varying vec2 vUv; void main(){ vUv = uv - 0.5; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: `uniform float uAge; uniform float uGold; varying vec2 vUv;
+      fragmentShader: `uniform float uAge; uniform float uGold; uniform float uVfxIntensity; varying vec2 vUv;
 void main(){
   vec2 p = vUv * 2.0;
   float r = length(p);
@@ -293,7 +307,7 @@ void main(){
   float a = (star * 0.9 + core * 1.2) * (1.0 - uAge) * (1.0 - uAge);
   if (a < 0.004) discard;
   vec3 c = mix(vec3(1.2, 2.2, 3.0), vec3(3.0, 1.6, 0.5), uGold);
-  gl_FragColor = vec4(c, a);
+  gl_FragColor = vec4(c * uVfxIntensity, a);
 }`,
     });
     const mesh = new THREE.Mesh(glintGeo, mat);
@@ -553,6 +567,7 @@ void main(){
       flashMesh.visible = false;
     },
     dispose(): void {
+      unsubIntensity();
       crescent.dispose();
       glowGeo.dispose();
       glintGeo.dispose();

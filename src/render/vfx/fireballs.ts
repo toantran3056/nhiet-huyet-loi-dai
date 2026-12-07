@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { SHARED_VFX_INTENSITY_UNIFORM, syncSharedVfxIntensityUniform } from './shaders';
 
 /**
  * Cung thủ F1 fireballs: replaces the thin arrows. Pooled homing balls (glowing core + flame shell + fading trail ribbon,
@@ -16,7 +17,12 @@ function createFlameMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    uniforms: { uTime: { value: 0 }, uAlpha: { value: 1 }, uCore: { value: 1 } },
+    uniforms: {
+      uTime: { value: 0 },
+      uAlpha: { value: 1 },
+      uCore: { value: 1 },
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
     vertexShader: /* glsl */ `
 varying vec3 vN; varying vec3 vV; varying vec3 vP;
 void main() {
@@ -27,7 +33,7 @@ void main() {
   gl_Position = projectionMatrix * mv;
 }`,
     fragmentShader: /* glsl */ `
-uniform float uTime; uniform float uAlpha; uniform float uCore;
+uniform float uTime; uniform float uAlpha; uniform float uCore; uniform float uVfxIntensity;
 varying vec3 vN; varying vec3 vV; varying vec3 vP;
 void main() {
   float f = clamp(abs(dot(normalize(vN), normalize(vV))), 0.0, 1.0);
@@ -36,7 +42,7 @@ void main() {
   vec3 mid = vec3(2.4, 0.85, 0.12);
   vec3 col = mix(mid, hot, pow(f, 2.2 * (1.2 - uCore * 0.6)));
   float a = (uCore > 0.5 ? (0.55 + 0.45 * f) : pow(1.0 - f, 0.8) * 0.65) * flick * uAlpha;
-  gl_FragColor = vec4(col, a);
+  gl_FragColor = vec4(col * uVfxIntensity, a);
 }`,
   });
 }
@@ -47,17 +53,21 @@ function createTrailMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
     blending: THREE.AdditiveBlending,
     side: THREE.DoubleSide,
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
     vertexShader: /* glsl */ `
 attribute float aFade; varying float vFade; varying float vSide;
 void main() { vFade = aFade; vSide = uv.y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
     fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
 varying float vFade; varying float vSide;
 void main() {
   float edge = 1.0 - abs(vSide * 2.0 - 1.0);
   vec3 col = mix(vec3(2.2, 0.55, 0.08), vec3(3.0, 2.0, 0.8), vFade * vFade);
   float a = vFade * edge * 0.9;
   if (a < 0.004) discard;
-  gl_FragColor = vec4(col, a);
+  gl_FragColor = vec4(col * uVfxIntensity, a);
 }`,
   });
 }
@@ -110,6 +120,7 @@ const _s = new THREE.Vector3();
 const _w = new THREE.Vector3();
 
 export function createFireballFx(): FireballFx {
+  syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
   group.name = 'vfx-fireballs';
   const ico = new THREE.IcosahedronGeometry(1, 1);
