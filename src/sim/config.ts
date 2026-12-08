@@ -36,10 +36,36 @@ export const TLC_WAIT_TICKS = 600;
 export const TLC_MATCH_TICKS = 32400;
 export const TLC_RESPAWN_DEAD_TICKS = 240;
 export const TLC_RESPAWN_HIDDEN_TICKS = 240;
+export const TLC_BOT_RESPAWN_HIDDEN_TICKS = 480;
 
+export const TLC_EASY_HP_MULT = 0.5;
+export const TLC_EASY_DMG_MULT = 0.4;
+export const TLC_NORMAL_HP_MULT = 0.65;
+export const TLC_NORMAL_DMG_MULT = 0.6;
 export const TLC_SUPER_HARD_HP_MULT = 1.2;
 export const TLC_SUPER_HARD_DMG_MULT = 1.15;
 export const TLC_SUPER_HARD_CHANCE_BONUS = 0.05;
+
+export const TLC_TIER_HP_MULT: Readonly<Record<FighterTier, number>> = {
+  human: 1,
+  superHard: TLC_SUPER_HARD_HP_MULT,
+  hard: 1,
+  normal: TLC_NORMAL_HP_MULT,
+  easy: TLC_EASY_HP_MULT,
+};
+
+export const TLC_TIER_DMG_MULT: Readonly<Record<FighterTier, number>> = {
+  human: 1,
+  superHard: TLC_SUPER_HARD_DMG_MULT,
+  hard: 1,
+  normal: TLC_NORMAL_DMG_MULT,
+  easy: TLC_EASY_DMG_MULT,
+};
+
+/** Hidden respawn duration at rally point X in Thế Lực Chiến: 4s (240) for humans, 8s (480) for bots. */
+export function tlcRespawnHiddenTicks(tier: FighterTier): number {
+  return tier === 'human' ? TLC_RESPAWN_HIDDEN_TICKS : TLC_BOT_RESPAWN_HIDDEN_TICKS;
+}
 
 export const TLC_TIER_POINTS: Readonly<Record<FighterTier, number>> = {
   human: 25,

@@ -16,8 +16,8 @@ Thời gian ghi theo BASE (60 nhịp = 1s).
 - Hết 9 phút: phe nhiều điểm hơn thắng (bằng điểm = hoà).
 
 ## Chết & hồi sinh
-- Bị hạ: **4s** đầu camera đứng tại chỗ chết để xem (nhân vật nằm đó, không điều khiển).
-- Tiếp **4s**: nhân vật xuất hiện đứng yên tại điểm X phe mình ở trạng thái **vô hình** (đồng đội thấy mờ, đối thủ không thấy), không di chuyển/không ra chiêu, không bị chọn làm mục tiêu, không nhận sát thương/hiệu ứng.
+- Bị hạ: **4s** (240 nhịp) đầu nằm tại chỗ chết (người chơi có camera tự do tại chỗ để xem, không điều khiển).
+- Tiếp theo (14f): nhân vật xuất hiện đứng yên tại điểm X phe mình ở trạng thái **vô hình** (đồng đội thấy mờ ~35%, đối thủ không thấy) — **người chơi giữ 4s (240 nhịp, tổng 8s)**, **máy mọi cấp 8s (480 nhịp, tổng 12s)**. Trong thời gian này không di chuyển/không ra chiêu, không bị chọn làm mục tiêu, không nhận sát thương/hiệu ứng.
 - Sau đó: hồi đầy máu/mana, trở lại tham chiến tại điểm X.
 - **Nộ trong Thế Lực Chiến (14e)**: KHÔNG reset khi chết — bộ đếm Nộ giữ nguyên; nếu đang Nộ thì trạng thái Nộ vẫn tiếp tục đếm lùi trong lúc chết/chờ hồi sinh. Nhiệt đan giữ như luật hiện tại.
 
@@ -30,19 +30,26 @@ Thời gian ghi theo BASE (60 nhịp = 1s).
 1. Mặc định mỗi phe 18 máy: **1 siêu khó, 4 khó, 8 thường, 5 dễ**.
 2. Mỗi người chơi trong phe thay 1 máy khó. Hết máy khó → thay máy thường, hết thường → thay máy dễ. Tổng vẫn 18.
 3. Nếu một phe có **nhiều hơn phe kia ≥ 3 người chơi** thì phe đông hơn **không có máy siêu khó**; chỗ đó thay bằng máy khó nếu phe đó có ≤ 6 người chơi, nếu > 6 người chơi thì thay bằng máy thường, (hết thường) máy dễ. Phe ít người vẫn giữ máy siêu khó.
-4. **Máy siêu khó** = AI khó với: +20% máu tối đa, +15% sát thương gốc, +5 điểm mọi tỉ lệ khả năng của nhân vật được phân (cộng dồn với Nộ nếu có).
+4. **Sức mạnh theo cấp (chỉ áp dụng ở Thế Lực Chiến; Lôi đài không đổi)**:
+   - **Máy dễ (14f)**: ×0.5 máu tối đa, ×0.4 sát thương gốc gây ra (giảm 60%).
+   - **Máy thường (14f)**: ×0.65 máu tối đa, ×0.6 sát thương gốc gây ra (giảm 40%).
+   - **Máy khó**: giữ nguyên thông số gốc (×1 máu tối đa, ×1 sát thương gốc).
+   - **Máy siêu khó (14a)**: +20% máu tối đa (×1.2), +15% sát thương gốc (×1.15), +5 điểm mọi tỉ lệ khả năng của nhân vật được phân (cộng dồn với Nộ nếu có).
+   - Các hệ số sát thương này áp cùng chỗ với Nộ, nhân với các hệ số khác như hiện có.
 5. **Nhân vật**: mục tiêu mỗi phe 3 nhân vật mỗi loại (6 loại × 3 = 18). Người chơi chọn tự do không giới hạn. Máy được phân lần lượt vào loại đang **ít nhất** trong phe (hoà thì theo thứ tự cố định của danh sách nhân vật) cho tới đủ 18. Phân bổ deterministic theo seed trận.
 
 ## AI trong chế độ này
 - **Khó/siêu khó**: tư duy cục bộ — đồng đội ở gần (≤ ~10m) thì phối hợp dồn mục tiêu, ở xa thì đánh đơn lẻ; đánh đối thủ ở gần; ưu tiên mục tiêu dễ hạ nhất lúc đó (máu thấp, không né, đang bị đồng đội đánh). Chiến thuật playbook theo nhân vật (12c) giữ nguyên.
 - **Thường**: đánh tự do, ưu tiên máy dễ của đối thủ trước.
 - **Dễ**: ưu tiên đánh máy dễ; gặp máy khó/siêu khó/người chơi ở gần thì bỏ chạy.
-- AI không đọc RNG/lệnh tương lai (như 12c). Trong 10s chờ và 4s vô hình AI không ra lệnh.
+- AI không đọc RNG/lệnh tương lai (như 12c). Trong 10s chờ và 8s vô hình (4s với người chơi) AI không ra lệnh.
 
-## Giao diện
+## Giao diện & Hiển thị
 - Góc trên chính giữa: điểm 2 phe gọn, chữ đủ to + đồng hồ đếm ngược 9:00 (trong 10s chờ hiển thị đếm ngược mở cổng).
 - Kết thúc: banner chúc mừng phe thắng + bảng xếp hạng (cột: tên, nhân vật, hạ, bị hạ, sát thương, cống hiến), sắp theo cống hiến.
 - Chọn chế độ "Thế Lực Chiến" khi tạo trận offline và tạo phòng online.
+- **Hào quang phe theo cấp (14f)**: mỗi nhân vật đang sống (hoặc đồng đội đang `respawnHidden`) có vòng/đĩa bụi mờ dưới chân + quầng mềm quanh thân theo màu phe (Xanh xanh / Đỏ đỏ), chỉ vẽ 1 `InstancedMesh` gộp (không tạo geometry mỗi frame, nối `vfxIntensity` và `secondaryFx`). Cỡ tăng dần: Dễ < Thường < Khó < Siêu khó = Người. Khó/Siêu khó/Người có nhịp rực lửa và hạt lửa nhỏ bốc lên (bỏ hạt khi ở xa camera hoặc tắt `secondaryFx`); Dễ/Thường tĩnh nhẹ. Ẩn với đối thủ đang vô hình, mờ theo nhân vật với đồng đội vô hình.
+- **Tên trên đầu (14f)**: giữ nguyên cỡ chữ 6px, font vừa, chữ sáng gần trắng pha nhẹ màu phe + bóng tối mỏng 1px + nền viên thuốc tối bán trong suốt, tắt hiệu ứng gây nhoè/subpixel; khi chồng nhau giảm opacity tên xa camera; ẩn tên quá xa (> 26m) trừ người chơi, mục tiêu đang chọn/hover và đồng đội gần (≤ 12m). Giữ viền sáng mục tiêu 13k.
 
 ## Ràng buộc kỹ thuật
 - Sim deterministic, state mới vào clone/hash/wire; server dùng chung sim.

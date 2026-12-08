@@ -5,9 +5,9 @@ import {
   RAGE_DURATION_TICKS,
   RAGE_HIT_THRESHOLD,
   TLC_RESPAWN_DEAD_TICKS,
-  TLC_RESPAWN_HIDDEN_TICKS,
-  TLC_SUPER_HARD_DMG_MULT,
+  TLC_TIER_DMG_MULT,
   TLC_TIER_POINTS,
+  tlcRespawnHiddenTicks,
 } from './config';
 import {
   clampToArena,
@@ -100,13 +100,14 @@ function potionCooldown(world: World): number {
   return world.config.potionCooldownTicks + (world.tick & 1);
 }
 
-/** Advance Thế Lực Chiến death -> 240 dead -> 240 hidden at rally X -> full respawn cycle. */
+/** Advance Thế Lực Chiến death -> 240 dead -> 240 (human) / 480 (bot) hidden at rally X -> full respawn cycle. */
 export function tickTlcRespawn(world: World, fighter: FighterState, events: SimEvent[]): void {
   if (world.config.mode !== 'theLucChien' || fighter.respawnTicks <= 0) {
     return;
   }
   fighter.respawnTicks -= 1;
-  if (fighter.respawnTicks === TLC_RESPAWN_HIDDEN_TICKS && fighter.state === 'dead') {
+  const hiddenTicks = tlcRespawnHiddenTicks(fighter.tier);
+  if (fighter.respawnTicks <= hiddenTicks && fighter.respawnTicks > 0 && fighter.state === 'dead') {
     fighter.state = 'respawnHidden';
     const pt = getTlcRespawnPoint(fighter.teamId);
     fighter.x = pt.x;
@@ -1172,7 +1173,7 @@ function applyDamageAndCheckDeath(
         world.scores[attacker.teamId] += pts;
         attacker.stats.contribution += pts;
       }
-      victim.respawnTicks = TLC_RESPAWN_DEAD_TICKS + TLC_RESPAWN_HIDDEN_TICKS;
+      victim.respawnTicks = TLC_RESPAWN_DEAD_TICKS + tlcRespawnHiddenTicks(victim.tier);
     }
     victim.state = 'dead';
     victim.cast = null;
@@ -1347,8 +1348,8 @@ function dealHit(
   const attacker = findFighter(world, hit.attackerId);
   let baseDamage = hit.baseDamage;
   if (!isReflected) {
-    if (attacker && attacker.tier === 'superHard') {
-      baseDamage *= TLC_SUPER_HARD_DMG_MULT;
+    if (attacker && world.config.mode === 'theLucChien') {
+      baseDamage *= TLC_TIER_DMG_MULT[attacker.tier];
     }
     if (attacker && attacker.rageTicks > 0) {
       baseDamage *= RAGE_DAMAGE_DEALT_MULT;

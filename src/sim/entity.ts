@@ -3,7 +3,7 @@ import {
   TLC_CLOSED_RECTS,
   TLC_OPEN_RECTS,
   TLC_RALLY_X,
-  TLC_SUPER_HARD_HP_MULT,
+  TLC_TIER_HP_MULT,
   TLC_WALLS,
   WARMUP_ZONES,
 } from './config';
@@ -600,8 +600,8 @@ export function createFighter(
         );
   const character = getCharacter(init.characterId);
   const tier: FighterTier = init.tier ?? 'human';
-  const defaultMaxHp =
-    tier === 'superHard' ? Math.round(character.maxHp * TLC_SUPER_HARD_HP_MULT) : character.maxHp;
+  const hpMult = config.mode === 'theLucChien' ? TLC_TIER_HP_MULT[tier] : 1;
+  const defaultMaxHp = hpMult === 1 ? character.maxHp : Math.round(character.maxHp * hpMult);
   const maxHp = init.maxHp ?? defaultMaxHp;
   const maxMp = init.maxMp ?? config.maxMp;
   const hp = Math.max(0, Math.min(maxHp, init.hp ?? maxHp));

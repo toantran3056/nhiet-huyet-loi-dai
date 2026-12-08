@@ -1017,12 +1017,14 @@ export function createMatchPresenter(
           }
           case 'rageEnd': {
             vfx.setFighterRage(ev.actor, 0, 0, false);
+            vfx.setFighterTeamAura(ev.actor, 0, 0, 0, 'human', 0, false);
             break;
           }
           case 'death': {
             const v = findVisual(ev.actor);
             const f = world.fighters.find((item) => item.id === ev.actor);
             vfx.setFighterRage(ev.actor, 0, 0, false);
+            vfx.setFighterTeamAura(ev.actor, 0, 0, 0, 'human', 0, false);
             if (v) {
               v.inVictory = false;
               v.inKepWindow = false;
@@ -1647,6 +1649,23 @@ export function createMatchPresenter(
           const aliveVis = f.state !== 'dead' && f.state !== 'respawnHidden';
           skillFx.setStatus(f.id, v.renderX, v.renderZ, f.rootTicks > 0 && aliveVis, f.poisonTicks > 0 && aliveVis);
           vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && aliveVis && f.hp > 0);
+          if (isTlcMode) {
+            const isRespawnHidden = f.state === 'respawnHidden';
+            const hiddenToViewer = isRespawnHidden && f.teamId !== localTeamId;
+            const auraVisible = !hiddenToViewer && f.state !== 'dead' && (f.hp > 0 || isRespawnHidden);
+            const auraOpacity = isRespawnHidden ? v.deadAlpha : 1;
+            vfx.setFighterTeamAura(
+              f.id,
+              v.model.group.position.x,
+              v.model.group.position.z,
+              f.teamId,
+              f.tier,
+              auraOpacity,
+              auraVisible
+            );
+          } else {
+            vfx.setFighterTeamAura(f.id, 0, 0, f.teamId, f.tier, 0, false);
+          }
         }
       }
       const _ps = pNow();

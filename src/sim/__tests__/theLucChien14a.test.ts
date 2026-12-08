@@ -19,6 +19,7 @@ import {
   TLC_RALLY_X,
   TLC_RESPAWN_DEAD_TICKS,
   TLC_RESPAWN_HIDDEN_TICKS,
+  TLC_BOT_RESPAWN_HIDDEN_TICKS,
   TLC_RIGHT_WAIT_RECT,
   TLC_RIGHT_WAIT_WALK_RECT,
   TLC_SUPER_HARD_CHANCE_BONUS,
@@ -606,7 +607,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       const poisonDeathEvs = run(wPoison, 30, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'normal' }] : []));
       const tPoisonDeath = poisonDeathEvs.find((e) => e.type === 'death' && e.actor === 1)!.tick;
       expect(wPoison.fighters[1]!.state).toBe('dead');
-      run(wPoison, tPoisonDeath + TLC_RESPAWN_DEAD_TICKS + TLC_RESPAWN_HIDDEN_TICKS + 1 - wPoison.tick);
+      run(wPoison, tPoisonDeath + TLC_RESPAWN_DEAD_TICKS + TLC_BOT_RESPAWN_HIDDEN_TICKS + 1 - wPoison.tick);
       expect(wPoison.fighters[1]!.state).toBe('idle');
       expect(wPoison.fighters[1]!.maxHp).toBe(1200);
       expect(wPoison.fighters[1]!.hp).toBe(1200);

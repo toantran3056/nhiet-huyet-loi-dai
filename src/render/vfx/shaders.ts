@@ -1059,3 +1059,81 @@ void main() {
 }`,
   });
 }
+
+/**
+ * Pooled team & tier aura shader for Thế Lực Chiến:
+ * aParams = vec4(phase, kind 0=groundDisc / 1=bodyShroud / 2=risingEmber, maxOpacity, seed).
+ */
+export function createTeamAuraMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.NormalBlending,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
+    },
+    vertexShader: /* glsl */ `
+attribute vec4 aParams;
+attribute vec3 aColor;
+varying vec2 vUv;
+varying vec4 vParams;
+varying vec3 vColor;
+
+void main() {
+  vUv = uv;
+  vParams = aParams;
+  vColor = aColor;
+  vec4 mvPos = vec4(position, 1.0);
+  #ifdef USE_INSTANCING
+    mvPos = instanceMatrix * mvPos;
+  #endif
+  mvPos = modelViewMatrix * mvPos;
+  gl_Position = projectionMatrix * mvPos;
+}`,
+    fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
+varying vec2 vUv;
+varying vec4 vParams;
+varying vec3 vColor;
+
+void main() {
+  float phase = vParams.x;
+  float kind = vParams.y;
+  float maxOpacity = vParams.z;
+  float seed = vParams.w;
+  if (maxOpacity <= 0.002) discard;
+
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+
+  float mask = 0.0;
+  if (kind < 0.5) {
+    // 0: Soft dusty ground disc + swirling outer mist ring
+    float ang = atan(p.y, p.x) + seed;
+    float swirl = 0.80 + 0.20 * sin(ang * 4.0 + r * 3.5 - phase * 2.4) * cos(ang * 3.0 - phase * 1.8);
+    float disc = smoothstep(0.96, 0.14, r) * 0.36;
+    float haloRing = smoothstep(0.28, 0.0, abs(r - 0.64)) * 0.78 * swirl;
+    float outerEdge = smoothstep(1.0, 0.72, r);
+    mask = (disc + haloRing) * outerEdge;
+  } else if (kind < 1.5) {
+    // 1: Soft dusty body halo shroud around torso
+    float softFall = pow(smoothstep(1.0, 0.06, r), 1.65);
+    float rimAura = smoothstep(0.92, 0.48, r) * smoothstep(0.08, 0.52, r);
+    float wisp = 0.84 + 0.16 * sin(p.y * 4.5 - phase * 4.2 + seed) * cos(p.x * 3.8 + seed);
+    mask = (softFall * 0.62 + rimAura * 0.42) * wisp;
+  } else {
+    // 2: Rising ember / fire spark mote
+    float life = sin(clamp(phase, 0.0, 1.0) * 3.14159265);
+    float core = smoothstep(0.45, 0.0, r);
+    float halo = pow(smoothstep(1.0, 0.05, r), 1.9);
+    mask = clamp(halo * 0.65 + core * 0.75, 0.0, 1.0) * life;
+  }
+
+  float a = clamp(mask * maxOpacity * uVfxIntensity, 0.0, 1.0);
+  if (a <= 0.004) discard;
+  gl_FragColor = vec4(vColor, a);
+}`,
+  });
+}

@@ -250,10 +250,10 @@ describe('14c Thế Lực Chiến: AI theo chế độ', () => {
         ],
       });
       wRespawn.fighters[0]!.state = 'dead';
-      wRespawn.fighters[0]!.respawnTicks = 480;
+      wRespawn.fighters[0]!.respawnTicks = 720;
       const aiResp = createAiController('hard', 34, 0);
       let sawCmdDuringDeadOrHidden = false;
-      for (let t = 0; t < 480; t += 1) {
+      for (let t = 0; t < 720; t += 1) {
         const c = aiResp.nextCommands(wRespawn);
         if (c.length > 0) sawCmdDuringDeadOrHidden = true;
         step(wRespawn, c);

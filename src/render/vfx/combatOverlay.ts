@@ -11,6 +11,8 @@ export const NAMETAG_WORLD_Y = DEFAULT_FIGHTER_HEAD_TOP_Y + NAMETAG_HEAD_OFFSET_
 export const DAMAGE_START_WORLD_Y = 2.65;
 export const NAMETAG_MIN_FONT_PX = 6;
 export const NAMETAG_MAX_FONT_PX = 9;
+export const NAMETAG_FAR_HIDE_DIST_M = 26;
+export const NAMETAG_NEARBY_ALLY_DIST_M = 12;
 
 export const POPUP_PRIORITY_NORMAL = 1;
 export const POPUP_PRIORITY_PROC = 2;
@@ -105,6 +107,7 @@ export interface NametagSlotState {
   screenY: number;
   fontSizePx: number;
   depth: number;
+  distToLocal: number;
   visibleOnScreen: boolean;
 }
 
@@ -198,6 +201,7 @@ function createEmptyNametagSlot(): NametagSlotState {
     screenY: 0,
     fontSizePx: NAMETAG_MIN_FONT_PX,
     depth: 0,
+    distToLocal: 0,
     visibleOnScreen: false,
   };
 }
@@ -334,16 +338,26 @@ const KEP_OUTLINE_SHADOW =
 const RELEASE_OUTLINE_SHADOW =
   '-3px 0 3px #991b1b, 3px 0 3px #991b1b, 0 -3px 3px #991b1b, 0 3px 3px #991b1b, 0 0 18px rgba(251, 146, 60, 0.9)';
 
-const NAMETAG_OUTLINE_SHADOW = '0 1px 2px rgba(0,0,0,0.85)';
+const NAMETAG_OUTLINE_SHADOW = '0 1px 1px rgba(0, 0, 0, 0.96)';
 
 const NAMETAG_SELECTED_SHADOW =
-  '0 1px 2px #1a0605, 0 0 8px rgba(254, 240, 138, 0.85)';
+  '0 1px 1px #140602, 0 0 4px rgba(254, 240, 138, 0.75)';
 
 const NAMETAG_SELECTED_FRAME_SHADOW =
   '0 0 0 1px rgba(18, 6, 2, 0.9), 0 0 8px 2px rgba(251, 146, 60, 0.92), 0 0 14px 3px rgba(253, 224, 71, 0.55)';
 
 const NAMETAG_HOVER_SHADOW =
-  '0 1px 2px #1a0605, 0 0 9px rgba(254, 240, 138, 0.92)';
+  '0 1px 1px #140602, 0 0 4px rgba(254, 240, 138, 0.85)';
+
+const NAMETAG_ALLY_TEXT_COLOR = '#e4f4ff';
+const NAMETAG_ENEMY_TEXT_COLOR = '#ffe4e1';
+const NAMETAG_SELECTED_TEXT_COLOR = '#fff3c4';
+const NAMETAG_HOVER_TEXT_COLOR = '#fff7d6';
+
+const NAMETAG_ALLY_PILL_BG = 'rgba(10, 26, 46, 0.72)';
+const NAMETAG_ENEMY_PILL_BG = 'rgba(42, 12, 14, 0.72)';
+const NAMETAG_SELECTED_PILL_BG = 'rgba(24, 10, 4, 0.84)';
+const NAMETAG_HOVER_PILL_BG = 'rgba(48, 22, 8, 0.80)';
 
 /**
  * Computes screen-space hit rectangle for a `translate(-50%, -100%)` nametag anchored at `(screenX, screenY)`.
@@ -408,6 +422,7 @@ export function syncNametagPoolState(
   const isLocalAlive =
     localPlayer !== undefined && localPlayer.state !== 'dead' && localPlayer.state !== 'respawnHidden' && localPlayer.hp > 0;
   const selectedTargetId = isLocalAlive ? (localPlayer.targetId ?? null) : null;
+  const localPos = localPlayer ? getFighterPos(localPlayer.id) : null;
 
   for (let i = 0; i < state.nametags.length; i += 1) {
     const slot = state.nametags[i]!;
@@ -439,6 +454,7 @@ export function syncNametagPoolState(
     slot.worldX = pos.x;
     slot.worldY = headTopY + NAMETAG_HEAD_OFFSET_M;
     slot.worldZ = pos.z;
+    slot.distToLocal = localPos ? Math.hypot(pos.x - localPos.x, pos.z - localPos.z) : Infinity;
   }
 }
 
@@ -927,6 +943,8 @@ interface PopupSlotDom {
 interface NametagSlotDom {
   lastStaticKey: string;
   lastTransform: string;
+  lastOpacity: string;
+  lastZIndex: string;
   readonly root: HTMLDivElement;
   readonly nameEl: HTMLDivElement;
   readonly hpBarEl: HTMLDivElement;
@@ -934,7 +952,12 @@ interface NametagSlotDom {
   readonly comboEl: HTMLDivElement;
 }
 
-function applyNametagSelectionStyle(dom: NametagSlotDom, selected: boolean): void {
+function applyNametagSelectionStyle(
+  dom: NametagSlotDom,
+  selected: boolean,
+  isAlly: boolean = false,
+  isHovered: boolean = false
+): void {
   const selectedStr = selected ? 'true' : 'false';
   if (dom.root.dataset.selected !== selectedStr) {
     dom.root.dataset.selected = selectedStr;
@@ -948,11 +971,15 @@ function applyNametagSelectionStyle(dom: NametagSlotDom, selected: boolean): voi
   }
   if (selected) {
     dom.nameEl.style.border = '1.5px solid #fbbf24';
-    dom.nameEl.style.background = 'rgba(24, 10, 4, 0.78)';
+    dom.nameEl.style.background = NAMETAG_SELECTED_PILL_BG;
     dom.nameEl.style.boxShadow = NAMETAG_SELECTED_FRAME_SHADOW;
   } else {
     dom.nameEl.style.border = '1.5px solid transparent';
-    dom.nameEl.style.background = 'transparent';
+    dom.nameEl.style.background = isHovered
+      ? NAMETAG_HOVER_PILL_BG
+      : isAlly
+        ? NAMETAG_ALLY_PILL_BG
+        : NAMETAG_ENEMY_PILL_BG;
     dom.nameEl.style.boxShadow = 'none';
   }
 }
@@ -1008,22 +1035,26 @@ export function createCombatOverlay(
     el.style.alignItems = 'center';
     el.style.gap = '3px';
     el.style.pointerEvents = 'none';
-    el.style.willChange = 'transform';
+    el.style.opacity = '1';
+    el.style.zIndex = '2';
 
     const nameEl = document.createElement('div');
     nameEl.dataset.testid = 'nametag-name';
     nameEl.dataset.selected = 'false';
     nameEl.style.fontFamily = 'var(--font-body, "Be Vietnam Pro", system-ui, sans-serif)';
-    nameEl.style.fontWeight = '500';
+    nameEl.style.fontWeight = '400';
     nameEl.style.lineHeight = '1.15';
+    nameEl.style.letterSpacing = '0.02em';
     nameEl.style.whiteSpace = 'nowrap';
-    nameEl.style.padding = '1px 5px';
+    nameEl.style.padding = '1px 6px';
     nameEl.style.border = '1.5px solid transparent';
-    nameEl.style.borderRadius = '4px';
-    nameEl.style.background = 'transparent';
+    nameEl.style.borderRadius = '999px';
+    nameEl.style.background = NAMETAG_ENEMY_PILL_BG;
     nameEl.style.boxShadow = 'none';
-    nameEl.style.webkitTextStroke = '1.2px #0b0706';
-    nameEl.style.paintOrder = 'stroke fill';
+    nameEl.style.webkitTextStroke = '0px';
+    nameEl.style.paintOrder = 'normal';
+    (nameEl.style as unknown as Record<string, string>).webkitFontSmoothing = 'antialiased';
+    nameEl.style.textRendering = 'optimizeSpeed';
 
     const hpBarEl = document.createElement('div');
     hpBarEl.dataset.testid = 'nametag-hp-bar';
@@ -1047,15 +1078,26 @@ export function createCombatOverlay(
     comboEl.dataset.testid = 'nametag-combo';
     comboEl.style.display = 'none';
     comboEl.style.fontFamily = 'var(--font-body, "Be Vietnam Pro", system-ui, sans-serif)';
-    comboEl.style.fontWeight = '800';
+    comboEl.style.fontWeight = '600';
     comboEl.style.fontSize = '10px';
     comboEl.style.color = '#fb923c';
-    comboEl.style.webkitTextStroke = '1.4px #1a0b02';
-    comboEl.style.paintOrder = 'stroke fill';
+    comboEl.style.webkitTextStroke = '0px';
+    comboEl.style.paintOrder = 'normal';
+    comboEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
     comboEl.style.whiteSpace = 'nowrap';
     el.append(comboEl, nameEl, hpBarEl);
     nametagPoolEl.appendChild(el);
-    nametagNodes.push({ lastStaticKey: '', lastTransform: '', root: el, nameEl, hpBarEl, hpFillEl, comboEl });
+    nametagNodes.push({
+      lastStaticKey: '',
+      lastTransform: '',
+      lastOpacity: '1',
+      lastZIndex: '2',
+      root: el,
+      nameEl,
+      hpBarEl,
+      hpFillEl,
+      comboEl,
+    });
   }
 
   // 2. Floating Damage Popup Pool (zIndex 2, above nametags)
@@ -1145,6 +1187,12 @@ export function createCombatOverlay(
   const projVec = new THREE.Vector3();
   const worldVec = new THREE.Vector3();
   const nametagHitRects: NametagHitRect[] = [];
+  const visibleNametagOrder: number[] = [];
+  const tagLefts = new Float32Array(nametagPoolSize);
+  const tagRights = new Float32Array(nametagPoolSize);
+  const tagTops = new Float32Array(nametagPoolSize);
+  const tagBottoms = new Float32Array(nametagPoolSize);
+  const tagPriorities = new Uint8Array(nametagPoolSize);
 
   return {
     onTickEvents(events: readonly SimEvent[], world: World, getFighterPos: FighterPosResolver): void {
@@ -1200,7 +1248,13 @@ export function createCombatOverlay(
     ): void {
       advanceCombatOverlayState(state, deltaSeconds);
 
+      let activeSlotsCount = 0;
+      for (let i = 0; i < state.nametags.length; i += 1) {
+        if (state.nametags[i]!.active) activeSlotsCount += 1;
+      }
+
       let nametagVisible = 0;
+      visibleNametagOrder.length = 0;
       for (let i = 0; i < state.nametags.length; i += 1) {
         const tag = state.nametags[i]!;
         const dom = nametagNodes[i]!;
@@ -1212,7 +1266,7 @@ export function createCombatOverlay(
           if (dom.lastStaticKey !== '') {
             dom.lastStaticKey = '';
             dom.root.dataset.hovered = 'false';
-            applyNametagSelectionStyle(dom, false);
+            applyNametagSelectionStyle(dom, false, false, false);
           }
           continue;
         }
@@ -1221,7 +1275,13 @@ export function createCombatOverlay(
         const dist = camera.position.distanceTo(worldVec);
         projVec.copy(worldVec).project(camera);
 
+        const isPriority = tag.fighterId === state.localPlayerId || tag.isSelected || tag.isHovered;
+        const exemptFromFarHide =
+          isPriority || (tag.isAlly && tag.distToLocal <= NAMETAG_NEARBY_ALLY_DIST_M);
+        const tooFar = activeSlotsCount > 2 && dist > NAMETAG_FAR_HIDE_DIST_M && !exemptFromFarHide;
+
         if (
+          tooFar ||
           projVec.z < -1 ||
           projVec.z > 1 ||
           (state.nametags.length > NAMETAG_POOL_SIZE && (Math.abs(projVec.x) > 1.18 || Math.abs(projVec.y) > 1.18))
@@ -1233,7 +1293,7 @@ export function createCombatOverlay(
           if (dom.lastStaticKey !== '') {
             dom.lastStaticKey = '';
             dom.root.dataset.hovered = 'false';
-            applyNametagSelectionStyle(dom, false);
+            applyNametagSelectionStyle(dom, false, false, false);
           }
           continue;
         }
@@ -1242,17 +1302,28 @@ export function createCombatOverlay(
         const fontSize = computeNametagFontSizePx(dist);
         const screenX = (projVec.x * 0.5 + 0.5) * viewportWidth;
         const screenY = (-projVec.y * 0.5 + 0.5) * viewportHeight;
+        const snapX = Math.round(screenX);
+        const snapY = Math.round(screenY);
 
         tag.visibleOnScreen = true;
-        tag.screenX = screenX;
-        tag.screenY = screenY;
+        tag.screenX = snapX;
+        tag.screenY = snapY;
         tag.fontSizePx = fontSize;
         tag.depth = dist;
+
+        const estW = Math.max(46, Math.ceil(tag.name.length * fontSize * 0.62 + 14));
+        const estH = Math.ceil(fontSize * 1.15 + 7);
+        tagLefts[i] = snapX - estW * 0.5;
+        tagRights[i] = snapX + estW * 0.5;
+        tagTops[i] = snapY - estH;
+        tagBottoms[i] = snapY;
+        tagPriorities[i] = isPriority ? 1 : 0;
+        visibleNametagOrder.push(i);
 
         if (dom.root.style.display !== 'flex') {
           dom.root.style.display = 'flex';
         }
-        const transform = `translate3d(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px, 0) translate(-50%, -100%)${tag.isSelected || tag.isHovered ? ' scale(1.07)' : ''}`;
+        const transform = `translate(${snapX}px, ${snapY}px) translate(-50%, -100%)`;
         if (transform !== dom.lastTransform) {
           dom.lastTransform = transform;
           dom.root.style.transform = transform;
@@ -1279,27 +1350,80 @@ export function createCombatOverlay(
           dom.nameEl.textContent = tag.name;
         }
         dom.nameEl.style.fontSize = `${fontSize}px`;
-        if (tag.isAlly) {
-          dom.nameEl.style.color = '#4ce3c4';
-          dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
-          dom.nameEl.style.filter = 'none';
-        } else if (tag.isHovered) {
-          dom.nameEl.style.color = '#ffe58f';
+        if (tag.isHovered) {
+          dom.nameEl.style.color = NAMETAG_HOVER_TEXT_COLOR;
           dom.nameEl.style.textShadow = NAMETAG_HOVER_SHADOW;
-          dom.nameEl.style.filter = 'brightness(1.24)';
         } else if (tag.isSelected) {
-          dom.nameEl.style.color = '#ffe08a';
+          dom.nameEl.style.color = NAMETAG_SELECTED_TEXT_COLOR;
           dom.nameEl.style.textShadow = NAMETAG_SELECTED_SHADOW;
-          dom.nameEl.style.filter = 'brightness(1.18)';
-        } else {
-          dom.nameEl.style.color = '#f05446';
+        } else if (tag.isAlly) {
+          dom.nameEl.style.color = NAMETAG_ALLY_TEXT_COLOR;
           dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
-          dom.nameEl.style.filter = 'none';
+        } else {
+          dom.nameEl.style.color = NAMETAG_ENEMY_TEXT_COLOR;
+          dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
         }
-        applyNametagSelectionStyle(dom, !tag.isAlly && tag.isSelected);
+        dom.nameEl.style.filter = 'none';
+        applyNametagSelectionStyle(dom, !tag.isAlly && tag.isSelected, tag.isAlly, !tag.isAlly && tag.isHovered);
 
         if (dom.hpBarEl.style.display !== 'none') {
           dom.hpBarEl.style.display = 'none';
+        }
+      }
+
+      if (visibleNametagOrder.length > 1) {
+        visibleNametagOrder.sort((a, b) => {
+          const pa = tagPriorities[a]!;
+          const pb = tagPriorities[b]!;
+          if (pa !== pb) return pb - pa;
+          return state.nametags[a]!.depth - state.nametags[b]!.depth;
+        });
+        const overlapPad = 2;
+        for (let k = 0; k < visibleNametagOrder.length; k += 1) {
+          const idx = visibleNametagOrder[k]!;
+          const dom = nametagNodes[idx]!;
+          const isPrio = tagPriorities[idx] === 1;
+          let overlaps = 0;
+          if (!isPrio) {
+            const l = tagLefts[idx]! - overlapPad;
+            const r = tagRights[idx]! + overlapPad;
+            const top = tagTops[idx]! - overlapPad;
+            const b = tagBottoms[idx]! + overlapPad;
+            for (let m = 0; m < k; m += 1) {
+              const prevIdx = visibleNametagOrder[m]!;
+              if (
+                r > tagLefts[prevIdx]! &&
+                l < tagRights[prevIdx]! &&
+                b > tagTops[prevIdx]! &&
+                top < tagBottoms[prevIdx]!
+              ) {
+                overlaps += 1;
+                if (overlaps >= 2) break;
+              }
+            }
+          }
+          const opacityStr = isPrio || overlaps === 0 ? '1' : overlaps === 1 ? '0.55' : '0.22';
+          const zIndexStr = isPrio ? '4' : overlaps === 0 ? '2' : '1';
+          if (dom.lastOpacity !== opacityStr) {
+            dom.lastOpacity = opacityStr;
+            dom.root.style.opacity = opacityStr;
+          }
+          if (dom.lastZIndex !== zIndexStr) {
+            dom.lastZIndex = zIndexStr;
+            dom.root.style.zIndex = zIndexStr;
+          }
+        }
+      } else if (visibleNametagOrder.length === 1) {
+        const idx = visibleNametagOrder[0]!;
+        const dom = nametagNodes[idx]!;
+        if (dom.lastOpacity !== '1') {
+          dom.lastOpacity = '1';
+          dom.root.style.opacity = '1';
+        }
+        const zIndexStr = tagPriorities[idx] === 1 ? '4' : '2';
+        if (dom.lastZIndex !== zIndexStr) {
+          dom.lastZIndex = zIndexStr;
+          dom.root.style.zIndex = zIndexStr;
         }
       }
 

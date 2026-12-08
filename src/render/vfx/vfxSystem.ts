@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { SIM_TICK_RATE } from '../../sim/config';
+import type { FighterTier, TeamId } from '../../sim/types';
 import type { CharacterModelHandle } from '../character/model';
 import { PALETTE } from '../palette';
 import { createSpearVfx, type SpearTarget } from './spears';
@@ -30,6 +31,7 @@ import {
   createRageAuraMaterial,
   createRingEffectMaterial,
   createScreenFlashMaterial,
+  createTeamAuraMaterial,
   createWhirlwindMaterial,
   syncSharedVfxIntensityUniform,
 } from './shaders';
@@ -48,7 +50,78 @@ export const VFX_SPIKE_POOL_SIZE = 24;
 export const VFX_POISON_MIST_POOL_SIZE = 36;
 export const VFX_RAGE_SPRITES_PER_ACTOR = 13;
 export const VFX_RAGE_AURA_POOL_SIZE = VFX_MAX_ACTORS * VFX_RAGE_SPRITES_PER_ACTOR;
+export const VFX_TEAM_AURA_MAX_SPRITES_PER_ACTOR = 9;
+export const TEAM_AURA_PARTICLE_LOD_DIST = 18;
 export const VFX_AFTERIMAGE_POOL_SIZE = AFTERIMAGE_POOL_SIZE;
+
+export interface TeamAuraTierSpec {
+  readonly groundScale: number;
+  readonly bodyScaleX: number;
+  readonly bodyScaleY: number;
+  readonly groundOpacity: number;
+  readonly bodyOpacity: number;
+  readonly pulsing: boolean;
+  readonly emberCount: number;
+  readonly emberRiseHeight: number;
+}
+
+export const TEAM_AURA_TIER_SPECS: Readonly<Record<FighterTier, TeamAuraTierSpec>> = {
+  easy: {
+    groundScale: 0.56,
+    bodyScaleX: 0.54,
+    bodyScaleY: 0.80,
+    groundOpacity: 0.48,
+    bodyOpacity: 0.24,
+    pulsing: false,
+    emberCount: 0,
+    emberRiseHeight: 0,
+  },
+  normal: {
+    groundScale: 0.80,
+    bodyScaleX: 0.76,
+    bodyScaleY: 1.08,
+    groundOpacity: 0.62,
+    bodyOpacity: 0.34,
+    pulsing: false,
+    emberCount: 0,
+    emberRiseHeight: 0,
+  },
+  hard: {
+    groundScale: 1.08,
+    bodyScaleX: 1.02,
+    bodyScaleY: 1.38,
+    groundOpacity: 0.80,
+    bodyOpacity: 0.44,
+    pulsing: true,
+    emberCount: 5,
+    emberRiseHeight: 1.55,
+  },
+  // 14f: players use the super-hard aura size (user request).
+  human: {
+    groundScale: 1.42,
+    bodyScaleX: 1.34,
+    bodyScaleY: 1.76,
+    groundOpacity: 0.96,
+    bodyOpacity: 0.56,
+    pulsing: true,
+    emberCount: 7,
+    emberRiseHeight: 1.85,
+  },
+  superHard: {
+    groundScale: 1.42,
+    bodyScaleX: 1.34,
+    bodyScaleY: 1.76,
+    groundOpacity: 0.96,
+    bodyOpacity: 0.56,
+    pulsing: true,
+    emberCount: 7,
+    emberRiseHeight: 1.85,
+  },
+};
+
+export function getTeamAuraTierSpec(tier: FighterTier): TeamAuraTierSpec {
+  return TEAM_AURA_TIER_SPECS[tier];
+}
 
 export const BLADE_TRAIL_MAX_AGE_SECONDS = 8 / SIM_TICK_RATE;
 export const VFX_CUT_FADE_SECONDS = 3 / SIM_TICK_RATE;
@@ -68,6 +141,7 @@ export interface VfxStatsSnapshot {
   readonly groundCracks: number;
   readonly poisonMists: number;
   readonly rageAuras: number;
+  readonly teamAuras: number;
   readonly bladeTrails: number;
   readonly dashRibbons: number;
 }
@@ -85,6 +159,7 @@ export interface VfxPoolCaps {
   readonly groundCracks: number;
   readonly poisonMists: number;
   readonly rageAuras: number;
+  readonly teamAuras: number;
   readonly bladeTrails: number;
   readonly dashRibbons: number;
 }
@@ -173,6 +248,16 @@ export interface VfxSystemHandle {
   triggerBaoDocMist(x: number, z: number, radius: number, durationSeconds: number): void;
   /** Persistent red fiery-dust aura following a fighter while Nộ (Rage) is active. */
   setFighterRage(fighterId: number, x: number, z: number, active: boolean): void;
+  /** Persistent team & tier dusty aura for Thế Lực Chiến (instanced, LOD + vfxIntensity + secondaryFx aware). */
+  setFighterTeamAura(
+    fighterId: number,
+    x: number,
+    z: number,
+    teamId: TeamId,
+    tier: FighterTier,
+    opacityScale: number,
+    active: boolean
+  ): void;
   triggerDeathDissolve(x: number, z: number): void;
   triggerFootstep(x: number, z: number, facingRad: number): void;
   resetRound(): void;
@@ -402,6 +487,7 @@ export interface VfxSystemOptions {
 export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle {
   const maxActors = Math.max(VFX_MAX_ACTORS, options.maxActors ?? VFX_MAX_ACTORS);
   const ragePoolSize = maxActors * VFX_RAGE_SPRITES_PER_ACTOR;
+  const teamAuraPoolSize = maxActors * VFX_TEAM_AURA_MAX_SPRITES_PER_ACTOR;
   const initialVfxIntensity = syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
   group.name = 'vfx-system';
@@ -1231,6 +1317,53 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   rageInst.renderOrder = 5;
   group.add(rageInst);
 
+  // =========================================================================
+  // 15. Pooled Team & Tier Aura for Thế Lực Chiến (1 DC, up to maxActors)
+  // =========================================================================
+  interface TeamAuraActorSlot {
+    active: boolean;
+    fighterId: number;
+    x: number;
+    z: number;
+    teamId: TeamId;
+    tier: FighterTier;
+    opacityScale: number;
+    clock: number;
+    seed: number;
+  }
+  const teamAuraSlots: TeamAuraActorSlot[] = [];
+  for (let i = 0; i < maxActors; i += 1) {
+    teamAuraSlots.push({
+      active: false,
+      fighterId: -1,
+      x: 0,
+      z: 0,
+      teamId: 0,
+      tier: 'normal',
+      opacityScale: 1,
+      clock: 0,
+      seed: 0,
+    });
+  }
+  const teamAuraGeo = new THREE.PlaneGeometry(2, 2);
+  const teamAuraParamsArr = new Float32Array(teamAuraPoolSize * 4);
+  const teamAuraColArr = new Float32Array(teamAuraPoolSize * 3);
+  const teamAuraParamsAttr = new THREE.InstancedBufferAttribute(teamAuraParamsArr, 4);
+  teamAuraParamsAttr.setUsage(THREE.DynamicDrawUsage);
+  const teamAuraColAttr = new THREE.InstancedBufferAttribute(teamAuraColArr, 3);
+  teamAuraColAttr.setUsage(THREE.DynamicDrawUsage);
+  teamAuraGeo.setAttribute('aParams', teamAuraParamsAttr);
+  teamAuraGeo.setAttribute('aColor', teamAuraColAttr);
+  const teamAuraMat = createTeamAuraMaterial();
+  const teamAuraInst = new THREE.InstancedMesh(teamAuraGeo, teamAuraMat, teamAuraPoolSize);
+  teamAuraInst.name = 'vfx-team-aura';
+  teamAuraInst.frustumCulled = false;
+  teamAuraInst.layers.set(2);
+  teamAuraInst.count = 0;
+  teamAuraInst.renderOrder = 4;
+  group.add(teamAuraInst);
+  let lastTeamAuraOut = 0;
+
   let lastActiveParticles = 0;
   let lastActiveEffects = 0;
 
@@ -1260,6 +1393,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
     let rageCount = 0;
     const rageSpritesPerSlot = secondaryFx ? VFX_RAGE_SPRITES_PER_ACTOR : 1;
     for (const s of rageSlots) if (s.active) rageCount += rageSpritesPerSlot;
+    const teamAuraCount = lastTeamAuraOut;
     const aftCount = afterimages.getActiveCount();
     let btCount = 0;
     let drCount = 0;
@@ -1280,6 +1414,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       spikeCount +
       mistCount +
       rageCount +
+      teamAuraCount +
       btCount +
       drCount +
       (pCount > 0 ? 1 : 0);
@@ -1303,6 +1438,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       groundCracks: crackCount,
       poisonMists: mistCount,
       rageAuras: rageCount,
+      teamAuras: teamAuraCount,
       bladeTrails: btCount,
       dashRibbons: drCount,
     };
@@ -1323,6 +1459,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       groundCracks: VFX_GROUND_CRACK_POOL_SIZE,
       poisonMists: VFX_POISON_MIST_POOL_SIZE,
       rageAuras: ragePoolSize,
+      teamAuras: teamAuraPoolSize,
       bladeTrails: maxActors,
       dashRibbons: maxActors,
     },
@@ -1392,6 +1529,12 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       rageParamsArr[2] = 0;
       rageParamsAttr.needsUpdate = true;
       rageInst.count = 1;
+
+      teamAuraInst.setMatrixAt(0, hiddenMat);
+      teamAuraInst.instanceMatrix.needsUpdate = true;
+      teamAuraParamsArr[2] = 0;
+      teamAuraParamsAttr.needsUpdate = true;
+      teamAuraInst.count = 1;
 
       (lMat.uniforms.uSlotAlpha!.value as number[])[0] = 0;
       lMesh.visible = true;
@@ -2154,6 +2297,49 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         }
       }
     },
+    setFighterTeamAura(
+      fighterId: number,
+      x: number,
+      z: number,
+      teamId: TeamId,
+      tier: FighterTier,
+      opacityScale: number,
+      active: boolean
+    ): void {
+      let match: TeamAuraActorSlot | undefined;
+      let free: TeamAuraActorSlot | undefined;
+      for (const s of teamAuraSlots) {
+        if (s.fighterId === fighterId) {
+          match = s;
+          break;
+        }
+        if (!s.active && !free) {
+          free = s;
+        }
+      }
+      const clampedOpacity = Math.max(0, Math.min(1, opacityScale));
+      if (!active || clampedOpacity <= 0.001) {
+        if (match) {
+          match.active = false;
+          match.fighterId = -1;
+          if (!teamAuraSlots.some((s) => s.active)) lastTeamAuraOut = 0;
+        }
+        return;
+      }
+      const slot = match ?? free ?? teamAuraSlots[0]!;
+      const activating = !slot.active || slot.fighterId !== fighterId;
+      slot.active = true;
+      slot.fighterId = fighterId;
+      slot.x = x;
+      slot.z = z;
+      slot.teamId = teamId;
+      slot.tier = tier;
+      slot.opacityScale = clampedOpacity;
+      if (activating) {
+        slot.clock = 0;
+        slot.seed = (fighterId + 1) * 1.37;
+      }
+    },
     triggerDeathDissolve(x: number, z: number): void {
       // Gentle non-blood light motes dispersing into the air
       for (let i = 0; i < 22; i += 1) {
@@ -2434,6 +2620,11 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         s.active = false;
         s.fighterId = -1;
       }
+      for (const s of teamAuraSlots) {
+        s.active = false;
+        s.fighterId = -1;
+      }
+      lastTeamAuraOut = 0;
       screenFlashActive = false;
       screenFlashAge = 0;
       pGeo.setDrawRange(0, 0);
@@ -2447,6 +2638,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       spikeInst.count = 0;
       mistInst.count = 0;
       rageInst.count = 0;
+      teamAuraInst.count = 0;
       lMesh.visible = false;
       flashMesh.visible = false;
       flashMat.uniforms.uAlpha!.value = 0;
@@ -2951,6 +3143,105 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         rageInst.count = 0;
       }
 
+      // Update Team & Tier Aura for Thế Lực Chiến (1 instanced draw call, LOD + secondaryFx + vfxIntensity)
+      let teamAuraOut = 0;
+      for (let i = 0; i < teamAuraSlots.length; i += 1) {
+        const s = teamAuraSlots[i]!;
+        if (!s.active || s.opacityScale <= 0.001) continue;
+        const spec = TEAM_AURA_TIER_SPECS[s.tier];
+        const isBlue = s.teamId === 0;
+        const baseR = isBlue ? 0.22 : 1.28;
+        const baseG = isBlue ? 0.72 : 0.22;
+        const baseB = isBlue ? 1.28 : 0.16;
+
+        const isPulsing = spec.pulsing && secondaryFx;
+        if (spec.pulsing) {
+          s.clock += dt;
+        }
+        const pulseWave = isPulsing
+          ? 0.5 + 0.5 * (0.65 * Math.sin(s.clock * 4.8 + s.seed) + 0.35 * Math.sin(s.clock * 8.3 + s.seed * 1.7))
+          : 0.5;
+        const pulseScale = isPulsing ? 0.93 + 0.16 * pulseWave : 1.0;
+        const pulseBright = isPulsing ? 0.76 + 0.48 * pulseWave : 1.0;
+        const phaseParam = isPulsing ? s.clock : 0;
+        const colBoost = isPulsing ? 0.90 + 0.34 * pulseWave : 1.0;
+
+        // 0: Soft dusty ground disc / ring under feet
+        const gScale = spec.groundScale * pulseScale;
+        _pos.set(s.x, 0.028, s.z);
+        _scale.set(gScale, gScale, gScale);
+        _mat4.compose(_pos, _horizRot, _scale);
+        teamAuraInst.setMatrixAt(teamAuraOut, _mat4);
+        teamAuraParamsArr[teamAuraOut * 4] = phaseParam;
+        teamAuraParamsArr[teamAuraOut * 4 + 1] = 0;
+        teamAuraParamsArr[teamAuraOut * 4 + 2] = Math.min(1, spec.groundOpacity * pulseBright * s.opacityScale);
+        teamAuraParamsArr[teamAuraOut * 4 + 3] = s.seed;
+        teamAuraColArr[teamAuraOut * 3] = baseR * colBoost;
+        teamAuraColArr[teamAuraOut * 3 + 1] = baseG * colBoost;
+        teamAuraColArr[teamAuraOut * 3 + 2] = baseB * colBoost;
+        teamAuraOut += 1;
+
+        // 1: Soft dusty halo shroud around torso
+        const bScaleX = spec.bodyScaleX * pulseScale;
+        const bScaleY = spec.bodyScaleY * pulseScale;
+        _pos.set(s.x, 0.92, s.z);
+        _scale.set(bScaleX, bScaleY, 1);
+        _mat4.compose(_pos, camQuat, _scale);
+        teamAuraInst.setMatrixAt(teamAuraOut, _mat4);
+        teamAuraParamsArr[teamAuraOut * 4] = phaseParam;
+        teamAuraParamsArr[teamAuraOut * 4 + 1] = 1;
+        teamAuraParamsArr[teamAuraOut * 4 + 2] = Math.min(
+          1,
+          spec.bodyOpacity * pulseBright * (secondaryFx ? 1.0 : 0.78) * s.opacityScale
+        );
+        teamAuraParamsArr[teamAuraOut * 4 + 3] = s.seed;
+        teamAuraColArr[teamAuraOut * 3] = baseR * colBoost;
+        teamAuraColArr[teamAuraOut * 3 + 1] = baseG * colBoost;
+        teamAuraColArr[teamAuraOut * 3 + 2] = baseB * colBoost;
+        teamAuraOut += 1;
+
+        // 2: Rising flame sparks (ONLY Hard / SuperHard / Human, gated by secondaryFx and camera LOD distance)
+        if (isPulsing && spec.emberCount > 0) {
+          const camDist = camera
+            ? Math.hypot(camera.position.x - s.x, camera.position.y - 0.9, camera.position.z - s.z)
+            : 0;
+          if (camDist <= TEAM_AURA_PARTICLE_LOD_DIST) {
+            const emberR = isBlue ? 0.72 : 2.55;
+            const emberG = isBlue ? 1.65 : 0.85;
+            const emberB = isBlue ? 2.65 : 0.26;
+            for (let k = 0; k < spec.emberCount; k += 1) {
+              const cycleDur = 0.82 + (k % 3) * 0.20;
+              const phase = (s.clock / cycleDur + k / spec.emberCount) % 1;
+              const ang = s.seed + (k / spec.emberCount) * Math.PI * 2 + s.clock * (1.45 + (k % 2) * 0.45);
+              const rad = spec.groundScale * (0.38 + 0.22 * Math.sin(k * 1.9 + phase * Math.PI));
+              const py = 0.14 + phase * spec.emberRiseHeight;
+              const emberScale = (0.20 + 0.08 * (k % 2)) * (0.68 + 0.55 * Math.sin(phase * Math.PI));
+              _pos.set(s.x + Math.cos(ang) * rad, py, s.z + Math.sin(ang) * rad);
+              _scale.set(emberScale, emberScale, emberScale);
+              _mat4.compose(_pos, camQuat, _scale);
+              teamAuraInst.setMatrixAt(teamAuraOut, _mat4);
+              teamAuraParamsArr[teamAuraOut * 4] = phase;
+              teamAuraParamsArr[teamAuraOut * 4 + 1] = 2;
+              teamAuraParamsArr[teamAuraOut * 4 + 2] = Math.min(1, 0.98 * s.opacityScale);
+              teamAuraParamsArr[teamAuraOut * 4 + 3] = s.seed + k * 0.61;
+              teamAuraColArr[teamAuraOut * 3] = emberR;
+              teamAuraColArr[teamAuraOut * 3 + 1] = emberG;
+              teamAuraColArr[teamAuraOut * 3 + 2] = emberB;
+              teamAuraOut += 1;
+            }
+          }
+        }
+      }
+      lastTeamAuraOut = teamAuraOut;
+      if (teamAuraOut > 0) {
+        teamAuraInst.count = teamAuraOut;
+        teamAuraInst.instanceMatrix.needsUpdate = true;
+        teamAuraParamsAttr.needsUpdate = true;
+        teamAuraColAttr.needsUpdate = true;
+      } else if (warmupFrames === 0) {
+        teamAuraInst.count = 0;
+      }
+
       computeCounts();
     },
     getStats(): VfxStatsSnapshot {
@@ -2993,6 +3284,8 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       mistMat.dispose();
       rageGeo.dispose();
       rageMat.dispose();
+      teamAuraGeo.dispose();
+      teamAuraMat.dispose();
       group.removeFromParent();
       if (lastActiveEffects !== 0 || lastActiveParticles !== 0) {
         setVfxDebugTelemetry(0, 0);
