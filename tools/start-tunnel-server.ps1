@@ -2,8 +2,9 @@
 # Chạy bằng tools\start-tunnel-server.bat (bấm đúp). Nhấn Enter trong cửa sổ này để tắt cả hai.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-Set-Location $root
-$port = 8787
+# Server chạy từ bản ĐÃ ĐƯA LÊN (origin/master) trong thư mục riêng, không dính code đang sửa dở.
+$live = Join-Path (Split-Path -Parent $root) 'HKGHpvp-live'
+$port = 8788
 $cloudflared = 'C:\Program Files (x86)\cloudflared\cloudflared.exe'
 $pagesUrl = 'https://toantran3056.github.io/nhiet-huyet-loi-dai/'
 
@@ -21,8 +22,20 @@ if (Test-PortOpen) {
   Stop-PortOwner; Start-Sleep -Seconds 1
 }
 
+Write-Host 'Đang lấy bản mới nhất đã đưa lên...' -ForegroundColor Cyan
+git -C $root fetch -q origin
+if (-not (Test-Path $live)) {
+  git -C $root worktree add -q --detach $live origin/master
+} else {
+  git -C $live checkout -q --detach origin/master
+}
+if (-not (Test-Path (Join-Path $live 'node_modules'))) {
+  New-Item -ItemType Junction -Path (Join-Path $live 'node_modules') -Target (Join-Path $root 'node_modules') | Out-Null
+}
+Write-Host ("Bản server: " + (git -C $live log -1 --format='%h %s')) -ForegroundColor DarkGray
+
 Write-Host 'Đang bật game server (cửa sổ riêng)...' -ForegroundColor Cyan
-$server = Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$root'; npm run server" -PassThru
+$server = Start-Process powershell -ArgumentList '-NoExit', '-Command', "Set-Location '$live'; `$env:PORT='$port'; npm run server" -PassThru
 
 $deadline = (Get-Date).AddSeconds(120)
 while (-not (Test-PortOpen)) {

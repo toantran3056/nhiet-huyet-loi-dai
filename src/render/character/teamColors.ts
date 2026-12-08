@@ -31,6 +31,8 @@ const SPECS: Readonly<Record<string, RecolorSpec>> = {
   },
   // teal outfit is the blue palette already
   cungThu: { bands: [{ center: 195, half: 58, sMin: 0.2, vMin: 0.08 }], keep: 'azure' },
+  // bow (held weapon): same teal band as the outfit
+  cungThuBow: { bands: [{ center: 195, half: 58, sMin: 0.2, vMin: 0.08 }], keep: 'azure' },
   // silver-grey and red
   ninja: { bands: [RED], neutral: { sMax: 0.16, vMin: 0.34, tint: 0.42 } },
   // orange robe and dark red trousers

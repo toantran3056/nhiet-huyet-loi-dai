@@ -381,7 +381,8 @@ function buildHeldWeapons(
   rig: CharacterRig,
   textures: CharacterTextureBundle,
   cfg: CharacterModelConfig,
-  gltfs: readonly (GLTF | null)[]
+  gltfs: readonly (GLTF | null)[],
+  variant: CharacterVariant
 ): HeldWeaponsBuild {
   const weaponGroup = new THREE.Group();
   weaponGroup.name = 'held-weapons';
@@ -408,6 +409,8 @@ function buildHeldWeapons(
       textures,
       1.0
     );
+    // Cung thủ's bow is big and teal: recolor it with the team hue mask like the body.
+    if (cfg.id === 'cungThu') applyTeamColor(mat, 'cungThuBow', variant);
     mats.push(mat);
     const sc0 = wc.scale ?? [1, 1, 1];
     const geo = wc.gripSlim ? slimGripGeometry(src.geometry, wc.gripSlim, Math.max(sc0[0], sc0[2])) : src.geometry;
@@ -572,7 +575,7 @@ export async function createCharacterModel(
       backWeapons.dispose();
     };
   } else {
-    const held = buildHeldWeapons(rig, textures, cfg, heldGltfs);
+    const held = buildHeldWeapons(rig, textures, cfg, heldGltfs, variant);
     weapon = held.weapon;
     calibrateHandGripAnchorsFromMesh(rig, skinnedBody, weapon.shaftRadius, cfg.weapons.some((w) => w.gripSlim));
     // Left-hand weapons sit at the calibrated left fist anchor.
