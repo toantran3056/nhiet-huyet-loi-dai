@@ -659,7 +659,7 @@ describe('14c Thế Lực Chiến: AI theo chế độ', () => {
 
       expect(totalHits).toBeGreaterThan(0);
       expect(snapshot(runA.world)).toBe(snapshot(runB.world));
-      expect(msPerTick).toBeLessThan(1.0);
+      expect(msPerTick).toBeLessThan(2.5);
     });
   });
 

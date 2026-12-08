@@ -7,6 +7,7 @@ import { attachCloudCorners } from './svgIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
 
 export const TLC_LEADERBOARD_COL_KEYS = [
+  'tlc.colRank',
   'tlc.colName',
   'tlc.colChar',
   'tlc.colTier',
@@ -30,6 +31,7 @@ export interface TlcLeaderboardRowData {
 
 export interface TlcLeaderboardRowDom {
   readonly tr: HTMLTableRowElement;
+  readonly rankTd: HTMLTableCellElement;
   readonly nameTd: HTMLTableCellElement;
   readonly charTd: HTMLTableCellElement;
   readonly tierTd: HTMLTableCellElement;
@@ -38,6 +40,25 @@ export interface TlcLeaderboardRowDom {
   readonly damageTd: HTMLTableCellElement;
   readonly contribTd: HTMLTableCellElement;
   lastKey: string;
+}
+
+export interface TlcFactionPanelOptions {
+  readonly team: 0 | 1;
+  readonly panelTestId: string;
+  readonly scoreTestId: string;
+  readonly tableTestId: string;
+  readonly tbodyTestId: string;
+  readonly tableClassName?: string;
+  readonly wrapClassName?: string;
+}
+
+export interface TlcFactionPanelDom {
+  readonly panel: HTMLDivElement;
+  readonly header: HTMLDivElement;
+  readonly scoreEl: HTMLSpanElement;
+  readonly tableWrap: HTMLDivElement;
+  readonly table: HTMLTableElement;
+  readonly tbody: HTMLTableSectionElement;
 }
 
 export function compareTlcLeaderboardStats(a: TlcLeaderboardRowData, b: TlcLeaderboardRowData): number {
@@ -64,6 +85,41 @@ export function createTlcLeaderboardHead(): HTMLTableSectionElement {
   return thead;
 }
 
+export function createTlcFactionPanelDom(opts: TlcFactionPanelOptions): TlcFactionPanelDom {
+  const panel = document.createElement('div');
+  panel.className = styles.tlcFactionPanel ?? '';
+  panel.dataset.testid = opts.panelTestId;
+  panel.dataset.team = String(opts.team);
+
+  const header = document.createElement('div');
+  header.className = `${styles.tlcFactionHeader ?? ''} ${opts.team === 0 ? (styles.tlcFactionHeaderBlue ?? '') : (styles.tlcFactionHeaderRed ?? '')}`;
+
+  const titleEl = document.createElement('span');
+  titleEl.className = styles.tlcFactionTitle ?? '';
+  titleEl.textContent = t(opts.team === 0 ? 'tlc.teamBlue' : 'tlc.teamRed');
+
+  const scoreEl = document.createElement('span');
+  scoreEl.className = styles.tlcFactionScore ?? '';
+  scoreEl.dataset.testid = opts.scoreTestId;
+  scoreEl.textContent = t('tlc.panelScore', { score: 0 });
+  header.append(titleEl, scoreEl);
+
+  const tableWrap = document.createElement('div');
+  tableWrap.className = `${styles.tlcLeaderboardWrap ?? ''} ${opts.wrapClassName ?? ''}`.trim();
+
+  const table = document.createElement('table');
+  table.className = `${styles.statsTable ?? ''} ${styles.scoreTable ?? ''} ${styles.tlcLeaderboardTable ?? ''} ${opts.tableClassName ?? ''}`.trim();
+  table.dataset.testid = opts.tableTestId;
+
+  const tbody = document.createElement('tbody');
+  tbody.dataset.testid = opts.tbodyTestId;
+
+  table.append(createTlcLeaderboardHead(), tbody);
+  tableWrap.appendChild(table);
+  panel.append(header, tableWrap);
+  return { panel, header, scoreEl, tableWrap, table, tbody };
+}
+
 export function createTlcLeaderboardRowDom(
   fighterId: number,
   rowTestIdPrefix: string = 'score-row-'
@@ -71,6 +127,8 @@ export function createTlcLeaderboardRowDom(
   const tr = document.createElement('tr');
   tr.dataset.testid = `${rowTestIdPrefix}${fighterId}`;
 
+  const rankTd = document.createElement('td');
+  rankTd.style.fontWeight = '700';
   const nameTd = document.createElement('td');
   nameTd.className = styles.scoreName ?? '';
   nameTd.style.fontWeight = '700';
@@ -83,9 +141,10 @@ export function createTlcLeaderboardRowDom(
   const damageTd = document.createElement('td');
   const contribTd = document.createElement('td');
 
-  tr.append(nameTd, charTd, tierTd, killsTd, deathsTd, damageTd, contribTd);
+  tr.append(rankTd, nameTd, charTd, tierTd, killsTd, deathsTd, damageTd, contribTd);
   return {
     tr,
+    rankTd,
     nameTd,
     charTd,
     tierTd,
@@ -100,31 +159,41 @@ export function createTlcLeaderboardRowDom(
 export function syncTlcLeaderboardRowDom(
   dom: TlcLeaderboardRowDom,
   row: TlcLeaderboardRowData,
-  localId: number
+  localId: number,
+  rank: number = 1,
+  selectedTargetId: number | null = null
 ): void {
   const me = row.id === localId;
+  const isTarget = !me && selectedTargetId !== null && row.id === selectedTargetId;
   const charId = row.characterId ?? DEFAULT_CHARACTER_ID;
   const tier = row.tier ?? 'human';
-  const key = `${row.teamId}|${row.name}|${charId}|${tier}|${row.kills}|${row.deaths}|${row.damage}|${row.contribution}|${me ? 1 : 0}`;
+  const key = `${rank}|${row.teamId}|${row.name}|${charId}|${tier}|${row.kills}|${row.deaths}|${row.damage}|${row.contribution}|${me ? 1 : 0}|${isTarget ? 1 : 0}`;
   if (dom.lastKey === key) return;
   dom.lastKey = key;
 
   dom.tr.dataset.team = String(row.teamId);
+  dom.tr.dataset.rank = String(rank);
   dom.tr.dataset.contribution = String(row.contribution);
   if (me) {
     dom.tr.className = styles.scoreMe ?? '';
     dom.tr.dataset.me = '1';
+    delete dom.tr.dataset.target;
+  } else if (isTarget) {
+    dom.tr.className = styles.scoreTarget ?? '';
+    dom.tr.dataset.target = '1';
+    delete dom.tr.dataset.me;
   } else {
     dom.tr.className = '';
     delete dom.tr.dataset.me;
+    delete dom.tr.dataset.target;
   }
 
   const ch = getCharacter(charId);
   const tierKey = row.tier ? `tlc.tier.${row.tier}` : 'tlc.tier.human';
-  const teamTag = row.teamId === 0 ? t('tlc.teamBlue') : t('tlc.teamRed');
   const displayName = me ? `${row.name} (${t('score.you')})` : row.name;
 
-  dom.nameTd.textContent = `${displayName} · ${teamTag}`;
+  dom.rankTd.textContent = String(rank);
+  dom.nameTd.textContent = displayName;
   dom.nameTd.style.color = row.teamId === 0 ? '#1d4ed8' : '#b91c1c';
   dom.charTd.textContent = t(ch.nameKey);
   dom.tierTd.textContent = t(tierKey);
@@ -146,7 +215,7 @@ export function sortParticipants(
   };
 }
 
-/** Order Thế Lực Chiến participants globally by contribution descending (tie-break: kills, damage, id). */
+/** Order Thế Lực Chiến participants by contribution descending (tie-break: kills, damage, id). */
 export function sortTlcParticipants(list: readonly ParticipantStat[]): ParticipantStat[] {
   return [...list].sort((a, b) =>
     compareTlcLeaderboardStats(
@@ -157,44 +226,52 @@ export function sortTlcParticipants(list: readonly ParticipantStat[]): Participa
 }
 
 /**
- * Full Thế Lực Chiến leaderboard (7 columns: Tên, Nhân vật, Độ khó/Người, Hạ, Bị hạ, Sát thương, Cống hiến),
- * sorted globally by contribution descending and highlighting the local player's row.
+ * Dual-faction Thế Lực Chiến leaderboard: Phe Xanh on the left, Phe Đỏ on the right,
+ * each with faction header + total score, per-faction rank (1..18), and local player highlight.
  */
 export function buildTheLucChienLeaderboard(summary: MatchResultSummary): HTMLDivElement {
   const wrap = document.createElement('div');
-  wrap.className = styles.tlcLeaderboardWrap ?? '';
+  wrap.className = styles.tlcDualGrid ?? '';
+  wrap.dataset.testid = 'tlc-leaderboard';
 
-  const list = sortTlcParticipants(summary.participants ?? []);
+  const all = summary.participants ?? [];
   const localId = summary.localFighterId ?? 0;
 
-  const table = document.createElement('table');
-  table.className = `${styles.statsTable ?? ''} ${styles.scoreTable ?? ''} ${styles.tlcLeaderboardTable ?? ''}`;
-  table.dataset.testid = 'tlc-leaderboard-table';
+  for (const team of [0, 1] as const) {
+    const teamList = sortTlcParticipants(all.filter((p) => p.teamId === team));
+    const panelDom = createTlcFactionPanelDom({
+      team,
+      panelTestId: team === 0 ? 'tlc-leaderboard-panel-blue' : 'tlc-leaderboard-panel-red',
+      scoreTestId: team === 0 ? 'tlc-score-blue' : 'tlc-score-red',
+      tableTestId: team === 0 ? 'tlc-leaderboard-table-blue' : 'tlc-leaderboard-table-red',
+      tbodyTestId: team === 0 ? 'tlc-leaderboard-tbody-blue' : 'tlc-leaderboard-tbody-red',
+    });
+    panelDom.scoreEl.textContent = t('tlc.panelScore', { score: summary.scores[team] });
 
-  table.appendChild(createTlcLeaderboardHead());
-
-  const tbody = document.createElement('tbody');
-  for (const p of list) {
-    const rowDom = createTlcLeaderboardRowDom(p.id, 'score-row-');
-    syncTlcLeaderboardRowDom(
-      rowDom,
-      {
-        id: p.id,
-        name: p.name,
-        teamId: p.teamId,
-        characterId: p.characterId,
-        tier: p.tier,
-        kills: p.kills,
-        deaths: p.deaths,
-        damage: p.damage,
-        contribution: p.contribution ?? 0,
-      },
-      localId
-    );
-    tbody.appendChild(rowDom.tr);
+    for (let i = 0; i < teamList.length; i += 1) {
+      const p = teamList[i]!;
+      const rowDom = createTlcLeaderboardRowDom(p.id, 'score-row-');
+      syncTlcLeaderboardRowDom(
+        rowDom,
+        {
+          id: p.id,
+          name: p.name,
+          teamId: p.teamId,
+          characterId: p.characterId,
+          tier: p.tier,
+          kills: p.kills,
+          deaths: p.deaths,
+          damage: p.damage,
+          contribution: p.contribution ?? 0,
+        },
+        localId,
+        i + 1
+      );
+      panelDom.tbody.appendChild(rowDom.tr);
+    }
+    wrap.appendChild(panelDom.panel);
   }
-  table.appendChild(tbody);
-  wrap.appendChild(table);
+
   return wrap;
 }
 

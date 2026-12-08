@@ -391,10 +391,17 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
 
     const el = env.root;
     expect(el.querySelector('[data-testid="score-banner"]')!.textContent).toBe(t('tlc.winBlue'));
-    const table = el.querySelector('[data-testid="tlc-leaderboard-table"]');
-    expect(table).toBeTruthy();
-    expect(table!.textContent).toContain('XanhA');
-    expect(table!.textContent).toContain('DoBoss');
+    const dual = el.querySelector('[data-testid="tlc-leaderboard"]')!;
+    expect(dual.children[0]!.dataset.testid).toBe('tlc-leaderboard-panel-blue');
+    expect(dual.children[1]!.dataset.testid).toBe('tlc-leaderboard-panel-red');
+    expect(el.querySelector('[data-testid="tlc-score-blue"]')!.textContent).toContain('140');
+    expect(el.querySelector('[data-testid="tlc-score-red"]')!.textContent).toContain('110');
+    const blueTable = el.querySelector('[data-testid="tlc-leaderboard-table-blue"]')!;
+    const redTable = el.querySelector('[data-testid="tlc-leaderboard-table-red"]')!;
+    expect(blueTable.textContent).toContain('XanhA');
+    expect(blueTable.textContent).not.toContain('DoBoss');
+    expect(redTable.textContent).toContain('DoBoss');
+    expect(redTable.textContent).not.toContain('XanhA');
 
     const backBtn = el.querySelector('[data-testid="btn-score-back"]')!;
     expect(backBtn.textContent).toBe(t('score.back'));

@@ -467,7 +467,7 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     hud.unmount();
   });
 
-  it('bảng xếp hạng Thế Lực Chiến sắp theo Cống hiến giảm dần, đủ 7 cột, đánh dấu dòng mình và có nút Về sảnh', () => {
+  it('bảng xếp hạng Thế Lực Chiến tách 2 phe (Xanh trái, Đỏ phải), cột Hạng 1..N theo phe, đủ 8 cột, đánh dấu dòng mình và có nút Về sảnh', () => {
     const { body } = installDomEnv();
     const uiAudio = makeSilentUiAudio();
     const onExit = vi.fn();
@@ -489,6 +489,7 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
           { id: 1, name: 'Bot A', teamId: 0, kills: 1, deaths: 3, damage: 1800, bestKep: 2, characterId: 'thietThuong', tier: 'easy', contribution: 20 },
           { id: 2, name: 'Bot B', teamId: 1, kills: 6, deaths: 1, damage: 7200, bestKep: 4, characterId: 'ninja', tier: 'superHard', contribution: 125 },
           { id: 0, name: 'Bạn Chính', teamId: 0, kills: 4, deaths: 1, damage: 5400, bestKep: 5, characterId: 'kiemKhach', tier: 'human', contribution: 85 },
+          { id: 3, name: 'Bot C', teamId: 1, kills: 2, deaths: 2, damage: 3100, bestKep: 1, characterId: 'cungThu', tier: 'hard', contribution: 50 },
         ],
       },
       uiAudio,
@@ -498,17 +499,29 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     screen.mount(body as unknown as HTMLElement);
 
     expect(body.querySelector('[data-testid="result-outcome"]')!.textContent).toBe('Phe Xanh chiến thắng!');
-    const table = body.querySelector('[data-testid="tlc-leaderboard-table"]')!;
-    const ths = table.querySelectorAll('th').map((th) => th.textContent);
-    expect(ths).toEqual(['Tên', 'Nhân vật', 'Độ khó / Người', 'Hạ', 'Bị hạ', 'Sát thương', 'Cống hiến']);
+    const dual = body.querySelector('[data-testid="tlc-leaderboard"]')!;
+    expect(dual.children[0]!.dataset.testid).toBe('tlc-leaderboard-panel-blue');
+    expect(dual.children[1]!.dataset.testid).toBe('tlc-leaderboard-panel-red');
+    expect(body.querySelector('[data-testid="tlc-score-blue"]')!.textContent).toContain('140');
+    expect(body.querySelector('[data-testid="tlc-score-red"]')!.textContent).toContain('95');
 
-    const tbody = table.querySelector('tbody')!;
-    const rowContributions = tbody.children.map((tr) => Number(tr.dataset.contribution));
-    expect(rowContributions).toEqual([125, 85, 20]);
-    expect(tbody.children[1]!.dataset.testid).toBe('score-row-0');
-    expect(tbody.children[1]!.dataset.me).toBe('1');
-    expect(tbody.children[1]!.children[1]!.textContent).toBe('Kiếm Khách');
-    expect(tbody.children[1]!.children[2]!.textContent).toBe('Người');
+    const blueTable = body.querySelector('[data-testid="tlc-leaderboard-table-blue"]')!;
+    const redTable = body.querySelector('[data-testid="tlc-leaderboard-table-red"]')!;
+    const ths = blueTable.querySelectorAll('th').map((th) => th.textContent);
+    expect(ths).toEqual(['Hạng', 'Tên', 'Nhân vật', 'Độ khó / Người', 'Hạ', 'Bị hạ', 'Sát thương', 'Cống hiến']);
+    expect(redTable.querySelectorAll('th').map((th) => th.textContent)).toEqual(ths);
+
+    const blueTbody = body.querySelector('[data-testid="tlc-leaderboard-tbody-blue"]')!;
+    expect(blueTbody.children.map((tr) => Number(tr.dataset.contribution))).toEqual([85, 20]);
+    expect(blueTbody.children.map((tr) => tr.children[0]!.textContent)).toEqual(['1', '2']);
+    expect(blueTbody.children[0]!.dataset.testid).toBe('score-row-0');
+    expect(blueTbody.children[0]!.dataset.me).toBe('1');
+    expect(blueTbody.children[0]!.children[2]!.textContent).toBe('Kiếm Khách');
+    expect(blueTbody.children[0]!.children[3]!.textContent).toBe('Người');
+
+    const redTbody = body.querySelector('[data-testid="tlc-leaderboard-tbody-red"]')!;
+    expect(redTbody.children.map((tr) => Number(tr.dataset.contribution))).toEqual([125, 50]);
+    expect(redTbody.children.map((tr) => tr.children[0]!.textContent)).toEqual(['1', '2']);
 
     const backBtn = body.querySelector('[data-testid="btn-result-select"]')!;
     expect(backBtn.textContent).toBe('Về sảnh');

@@ -224,32 +224,51 @@ describe('14g Thế Lực Chiến: Tab bảng xếp hạng, chữ nổi nhỏ h�
       expect(board.dataset.visible).toBe('true');
       expect(board.style.display).toBe('flex');
 
-      // Verify 7 header columns + 2 faction scores + own row highlighted
-      const table = container.querySelector('[data-testid="tlc-tab-table"]')!;
-      const thead = table.children[0]!;
-      const ths = thead.children[0]!.children;
+      // Verify 2 faction panels (Blue left, Red right), 8 header columns (starting with Hạng), own row + target row highlighted
+      const grid = container.querySelector('[data-testid="tlc-tab-grid"]')!;
+      expect(grid.children[0]!.dataset.testid).toBe('tlc-tab-panel-blue');
+      expect(grid.children[1]!.dataset.testid).toBe('tlc-tab-panel-red');
+
+      const blueTable = container.querySelector('[data-testid="tlc-tab-table-blue"]')!;
+      const redTable = container.querySelector('[data-testid="tlc-tab-table-red"]')!;
+      const ths = blueTable.children[0]!.children[0]!.children;
       expect(ths.map((th) => th.textContent)).toEqual(TLC_LEADERBOARD_COL_KEYS.map((k) => t(k)));
+      expect(redTable.children[0]!.children[0]!.children.map((th) => th.textContent)).toEqual(
+        TLC_LEADERBOARD_COL_KEYS.map((k) => t(k))
+      );
 
       const blueScoreEl = container.querySelector('[data-testid="tlc-tab-score-blue"]')!;
       const redScoreEl = container.querySelector('[data-testid="tlc-tab-score-red"]')!;
       expect(blueScoreEl.textContent).toContain('0');
       expect(redScoreEl.textContent).toContain('0');
 
-      const tbody = container.querySelector('[data-testid="tlc-tab-tbody"]')!;
-      expect(tbody.children).toHaveLength(world.fighters.length);
-      const myRow = tbody.children.find((tr) => tr.dataset.testid === 'tlc-tab-row-0')!;
+      const blueTbody = container.querySelector('[data-testid="tlc-tab-tbody-blue"]')!;
+      const redTbody = container.querySelector('[data-testid="tlc-tab-tbody-red"]')!;
+      expect(blueTbody.children).toHaveLength(18);
+      expect(redTbody.children).toHaveLength(18);
+      expect(blueTbody.children.map((tr) => tr.children[0]!.textContent)).toEqual(
+        Array.from({ length: 18 }, (_, i) => String(i + 1))
+      );
+      expect(redTbody.children.map((tr) => tr.children[0]!.textContent)).toEqual(
+        Array.from({ length: 18 }, (_, i) => String(i + 1))
+      );
+      const myRow = blueTbody.children.find((tr) => tr.dataset.testid === 'tlc-tab-row-0')!;
       expect(myRow.dataset.me).toBe('1');
 
       // Snapshot DOM creation count after table has been built
       const createdAfterFirstOpen = docStub.createElementCount;
 
-      // Switch to active fighting, update stats/scores & run frames for ~1.1s simulated time
+      // Switch to active fighting, update stats/scores/target & run frames for ~1.1s simulated time
       world.phase = 'fighting';
       world.phaseTicksLeft = 32000;
       world.scores = [40, 25];
       world.fighters[5]!.stats.kills = 2;
       world.fighters[5]!.stats.damage = 1850;
       world.fighters[5]!.stats.contribution = 40;
+      world.fighters[20]!.stats.kills = 1;
+      world.fighters[20]!.stats.damage = 990;
+      world.fighters[20]!.stats.contribution = 25;
+      world.fighters[0]!.targetId = world.fighters[20]!.id;
       world.fighters[0]!.stats.deaths = 1;
       world.fighters[0]!.state = 'dead';
       world.fighters[0]!.hp = 0;
@@ -263,13 +282,27 @@ describe('14g Thế Lực Chiến: Tab bảng xếp hạng, chữ nổi nhỏ h�
       expect(refreshesAfter1s).toBeGreaterThanOrEqual(4);
       expect(refreshesAfter1s).toBeLessThanOrEqual(6);
 
-      // Highest contributor moved to row 0, and scores + stats text updated cleanly
+      // Highest contributor moved to row 0 in each faction with rank 1, target highlighted, and stats text updated cleanly
       expect(blueScoreEl.textContent).toContain('40');
       expect(redScoreEl.textContent).toContain('25');
-      expect(tbody.children[0]!.dataset.testid).toBe('tlc-tab-row-5');
-      expect(tbody.children[0]!.children[3]!.textContent).toBe('2');
-      expect(tbody.children[0]!.children[5]!.textContent).toBe('1850');
-      expect(tbody.children[0]!.children[6]!.textContent).toBe('40');
+      expect(blueTbody.children[0]!.dataset.testid).toBe('tlc-tab-row-5');
+      expect(blueTbody.children[0]!.children[0]!.textContent).toBe('1');
+      expect(blueTbody.children[0]!.children[4]!.textContent).toBe('2');
+      expect(blueTbody.children[0]!.children[6]!.textContent).toBe('1850');
+      expect(blueTbody.children[0]!.children[7]!.textContent).toBe('40');
+      expect(redTbody.children[0]!.dataset.testid).toBe(`tlc-tab-row-${world.fighters[20]!.id}`);
+      expect(redTbody.children[0]!.dataset.target).toBe('1');
+      expect(redTbody.children[0]!.children[0]!.textContent).toBe('1');
+
+      // Changing target updates highlighted row immediately without recreating DOM
+      world.fighters[0]!.targetId = world.fighters[21]!.id;
+      hud.update(world, 1 / 60, 3.02);
+      expect(docStub.createElementCount).toBe(createdAfterFirstOpen);
+      expect(redTbody.children[0]!.dataset.target).toBeUndefined();
+      const nextTargetRow = redTbody.children.find(
+        (tr) => tr.dataset.testid === `tlc-tab-row-${world.fighters[21]!.id}`
+      )!;
+      expect(nextTargetRow.dataset.target).toBe('1');
 
       // While dead or respawnHidden, Tab closes and re-opens without recreating DOM
       const tabClose = winStub.dispatch('keydown', { key: 'Tab', code: 'Tab' });
