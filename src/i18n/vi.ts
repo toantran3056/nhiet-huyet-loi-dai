@@ -428,4 +428,12 @@ export const vi: Record<string, string> = {
   'online.err.RATE_LIMIT': 'Thao tác quá nhanh, thử lại sau',
   'online.err.IN_ROOM': 'Bạn đang ở trong một phòng',
   'online.err.BAD_NICK': 'Biệt danh không hợp lệ',
+  'char.bossTo': 'Boss Lớn',
+  'char.bossNho': 'Boss Nhỏ',
+  'tlc.killFeedBoss': '{killer} hạ Boss Nhỏ +{pts}',
+  'tlc.winReasonBossLarge': 'Hạ Boss Lớn',
+  'combat.bossBuff': 'Buff Boss Nhỏ',
+  'combat.crit': 'Chí mạng',
+  'combat.longNham': 'LONG NHAM',
+  'combat.bangPhien': 'BĂNG PHIẾN',
 };

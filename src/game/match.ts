@@ -29,7 +29,17 @@ import {
 } from '../net';
 import { DEFAULT_GAME_SPEED, SIM_TICK_RATE, WARMUP_TICKS, getGameSpeed, setGameSpeed } from '../sim/config';
 import { pAdd, pNow, perf } from './perfProbe';
-import { buildTheLucChienRoster, createTheLucChienWorld, createWorld, hashWorld, isGateOpen, snapshot, step } from '../sim';
+import {
+  buildTheLucChienRoster,
+  createTheLucChienWorld,
+  createWorld,
+  findCombatTarget,
+  hashWorld,
+  isActorActive,
+  isGateOpen,
+  snapshot,
+  step,
+} from '../sim';
 import { setForcedProcs } from '../sim/procs';
 import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable } from '../sim/characters';
 import type {
@@ -665,7 +675,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
   const markers = createArenaMarkers(sceneHandle.scene);
   const combatOverlay = createCombatOverlay(container, localPlayerId, {
-    nametagPoolSize: Math.max(10, initWorld.fighters.length),
+    nametagPoolSize: Math.max(10, initWorld.fighters.length + initWorld.bosses.length),
     popupPoolSize: initWorld.fighters.length > 10 ? 72 : 40,
   });
   const statsOverlay = createStatsOverlay(container);
@@ -714,9 +724,17 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     facing: f.facing,
   }));
   const currPoses: FighterPoseSample[] = prevPoses.map((p) => ({ ...p }));
+  const bossPrevPoses: FighterPoseSample[] = initWorld.bosses.map((b) => ({
+    x: b.x,
+    z: b.z,
+    facing: b.facing,
+  }));
+  const bossCurrPoses: FighterPoseSample[] = bossPrevPoses.map((p) => ({ ...p }));
 
   let models: CharacterModelHandle[] = [];
   let controllers: CharacterAnimController[] = [];
+  let bossModels: CharacterModelHandle[] = [];
+  let bossControllers: CharacterAnimController[] = [];
   let vfx: VfxSystemHandle | null = null;
   let presenter: ReturnType<typeof createMatchPresenter> | null = null;
   let portraitUrls: readonly [string | null, string | null] = [null, null];
@@ -750,7 +768,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       return { x: p.x, z: p.z, topY: presenter.getHeadTopY(id) };
     }
     const w = getWorld();
-    const f = w.fighters.find((item) => item.id === id);
+    const f = findCombatTarget(w, id);
     return f ? { x: f.x, z: f.z, topY: 1.80 } : { x: 0, z: 0, topY: 1.80 };
   };
 
@@ -759,7 +777,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       return presenter.getFighterPickBounds(id);
     }
     const w = getWorld();
-    const f = w.fighters.find((item) => item.id === id);
+    const f = findCombatTarget(w, id);
     const x = f ? f.x : 0;
     const z = f ? f.z : 0;
     return {
@@ -1012,7 +1030,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         filtered.push(ev);
         continue;
       }
-      const actor = 'actor' in ev ? ev.actor : -1;
+      const actor = 'actor' in ev ? ev.actor : 'bossId' in ev ? ev.bossId : -1;
       const hitIdx = 'hitIndex' in ev ? ev.hitIndex : 0;
       const key = `${ev.type}:${ev.tick}:${actor}:${hitIdx}`;
       if (!seenCueKeys.has(key)) {
@@ -1174,6 +1192,15 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
             currPoses[i]!.z = f.z;
             currPoses[i]!.facing = f.facing;
           }
+          for (let i = 0; i < confWorld.bosses.length && i < bossCurrPoses.length; i += 1) {
+            const b = confWorld.bosses[i]!;
+            bossPrevPoses[i]!.x = b.x;
+            bossPrevPoses[i]!.z = b.z;
+            bossPrevPoses[i]!.facing = b.facing;
+            bossCurrPoses[i]!.x = b.x;
+            bossCurrPoses[i]!.z = b.z;
+            bossCurrPoses[i]!.facing = b.facing;
+          }
         },
         onReconcilePositions(beforePos, afterWorld) {
           if (afterWorld.round === lastReconcileRound && afterWorld.phase === 'fighting') {
@@ -1211,6 +1238,11 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       prevPoses[i]!.x = currPoses[i]!.x;
       prevPoses[i]!.z = currPoses[i]!.z;
       prevPoses[i]!.facing = currPoses[i]!.facing;
+    }
+    for (let i = 0; i < world.bosses.length && i < bossCurrPoses.length; i += 1) {
+      bossPrevPoses[i]!.x = bossCurrPoses[i]!.x;
+      bossPrevPoses[i]!.z = bossCurrPoses[i]!.z;
+      bossPrevPoses[i]!.facing = bossCurrPoses[i]!.facing;
     }
 
     const cmds: Command[] = [];
@@ -1257,6 +1289,20 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         prevPoses[i]!.facing = currPoses[i]!.facing;
       }
     }
+    for (let i = 0; i < world.bosses.length && i < bossCurrPoses.length; i += 1) {
+      const b = world.bosses[i]!;
+      bossCurrPoses[i]!.x = b.x;
+      bossCurrPoses[i]!.z = b.z;
+      bossCurrPoses[i]!.facing = b.facing;
+      if (
+        hadRoundStart ||
+        Math.hypot(bossCurrPoses[i]!.x - bossPrevPoses[i]!.x, bossCurrPoses[i]!.z - bossPrevPoses[i]!.z) > 2.5
+      ) {
+        bossPrevPoses[i]!.x = bossCurrPoses[i]!.x;
+        bossPrevPoses[i]!.z = bossCurrPoses[i]!.z;
+        bossPrevPoses[i]!.facing = bossCurrPoses[i]!.facing;
+      }
+    }
 
     syncPhaseAndInput(world);
   };
@@ -1288,13 +1334,28 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       await nextFrameYield();
       if (disposed) return;
 
-      const loadedModels = await Promise.all(
-        participants.map((p) =>
-          createCharacterModel({ characterId: p.init.characterId, variant: p.variant })
-        )
-      );
+      const [loadedModels, loadedBossModels] = await Promise.all([
+        Promise.all(
+          participants.map((p) =>
+            createCharacterModel({ characterId: p.init.characterId, variant: p.variant })
+          )
+        ),
+        Promise.all(
+          world.bosses.map((b) =>
+            createCharacterModel({
+              characterId: b.characterId,
+              variant: b.teamId === 1 ? 'crimson' : 'azure',
+            })
+          )
+        ),
+      ]);
       if (disposed) {
         for (const m of loadedModels) {
+          m.group.removeFromParent();
+          m.rig.skeleton.dispose();
+          m.dispose();
+        }
+        for (const m of loadedBossModels) {
           m.group.removeFromParent();
           m.rig.skeleton.dispose();
           m.dispose();
@@ -1303,23 +1364,25 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       }
 
       models = loadedModels;
+      bossModels = loadedBossModels;
       onProgress?.(52, 'loading.anims');
       await nextFrameYield();
       if (disposed) return;
 
       controllers = models.map((m) => createCharacterAnimController(m));
-      vfx = createVfxSystem({ maxActors: Math.max(10, models.length) });
+      bossControllers = bossModels.map((m) => createCharacterAnimController(m));
+      vfx = createVfxSystem({ maxActors: Math.max(10, models.length + bossModels.length) });
 
       // Render portraits once per variant before mounting in main scene
       const portraitByKey = new Map<string, string | null>();
-      const portraitOf = (i: number): string | null => {
-        const m = models[i]!;
+      const portraitOfModel = (m: CharacterModelHandle, ctrl: CharacterAnimController): string | null => {
         const key = `${m.characterId ?? ''}:${m.variant}`;
         if (!portraitByKey.has(key)) {
-          portraitByKey.set(key, renderCharacterPortrait(sceneHandle.renderer, m, controllers[i]!));
+          portraitByKey.set(key, renderCharacterPortrait(sceneHandle.renderer, m, ctrl));
         }
         return portraitByKey.get(key) ?? null;
       };
+      const portraitOf = (i: number): string | null => portraitOfModel(models[i]!, controllers[i]!);
       const localIdx = Math.max(
         0,
         participants.findIndex((p, idx) => (p.init.id ?? idx) === localPlayerId)
@@ -1329,9 +1392,16 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         participants.findIndex((p) => p.init.teamId !== participants[localIdx]!.init.teamId)
       );
       portraitUrls = [portraitOf(localIdx), portraitOf(opponentIdx)];
-      fighterPortraitUrls = new Map(participants.map((p, i) => [p.init.id ?? i, portraitOf(i)] as const));
+      const portraitEntries: Array<[number, string | null]> = participants.map((p, i) => [p.init.id ?? i, portraitOf(i)]);
+      for (let i = 0; i < world.bosses.length && i < bossModels.length; i += 1) {
+        portraitEntries.push([world.bosses[i]!.id, portraitOfModel(bossModels[i]!, bossControllers[i]!)]);
+      }
+      fighterPortraitUrls = new Map(portraitEntries);
 
       for (const m of models) {
+        sceneHandle.scene.add(m.group);
+      }
+      for (const m of bossModels) {
         sceneHandle.scene.add(m.group);
       }
       presenter = createMatchPresenter(models, controllers, world.fighters, {
@@ -1340,6 +1410,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         audio: getSharedAudioEngine(),
         localPlayerId,
         animLod: () => sceneHandle.getQuality() === 'low',
+        bossModels,
+        bossControllers,
+        initialBosses: world.bosses,
       });
 
       onProgress?.(78, 'loading.shaders');
@@ -1347,7 +1420,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       if (disposed) return;
 
       // Pre-compile all character, variant crimson, VFX, afterimage, ribbon & postprocessing shaders
-      vfx.warmup(models);
+      vfx.warmup([...models, ...bossModels]);
       const hiddenBase = new THREE.Vector3(0, -100, 0);
       const hiddenTip = new THREE.Vector3(0, -99, 0);
       vfx.pushBladeTrailSample(0, hiddenBase, hiddenTip);
@@ -1468,6 +1541,17 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
               prevPoses[i]!.facing = currPoses[i]!.facing;
             }
           }
+          for (let i = 0; i < world.bosses.length && i < bossCurrPoses.length; i += 1) {
+            const b = world.bosses[i]!;
+            bossCurrPoses[i]!.x = b.x;
+            bossCurrPoses[i]!.z = b.z;
+            bossCurrPoses[i]!.facing = b.facing;
+            if (Math.hypot(b.x - bossPrevPoses[i]!.x, b.z - bossPrevPoses[i]!.z) > 2.5) {
+              bossPrevPoses[i]!.x = bossCurrPoses[i]!.x;
+              bossPrevPoses[i]!.z = bossCurrPoses[i]!.z;
+              bossPrevPoses[i]!.facing = bossCurrPoses[i]!.facing;
+            }
+          }
           syncPhaseAndInput(world);
         } else {
           const _p0 = pNow();
@@ -1481,7 +1565,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         }
 
         const _p1 = pNow();
-        presenter?.update(world, prevPoses, currPoses, alpha, gameDt, sceneHandle.camera);
+        presenter?.update(world, prevPoses, currPoses, alpha, gameDt, sceneHandle.camera, bossPrevPoses, bossCurrPoses);
         pAdd('presenter.update(total)', _p1);
 
         if (matchEndWaitTimer > 0) {
@@ -1516,7 +1600,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
                 contribution: f.stats.contribution,
               })),
               localFighterId: localPlayerId,
-              winnerTeam: sc[0] === sc[1] ? null : sc[0] > sc[1] ? 0 : 1,
+              winnerTeam: isTlcMode
+                ? ((endWorld.winner as 0 | 1 | null) ?? (sc[0] === sc[1] ? null : sc[0] > sc[1] ? 0 : 1))
+                : (sc[0] === sc[1] ? null : sc[0] > sc[1] ? 0 : 1),
+              winReason: endWorld.winReason ?? (isTlcMode ? 'points' : null),
             });
           }
         }
@@ -1533,7 +1620,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         localPlayerId,
         (id) => {
           if (presenter) return presenter.getRenderPos(id);
-          const f = world.fighters.find((item) => item.id === id);
+          const f = findCombatTarget(world, id);
           return f ? { x: f.x, z: f.z } : { x: 0, z: 0 };
         },
         roundChangedForCam ? getRoundResetPose(world) : undefined
@@ -1544,12 +1631,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
       const activeTargetId =
         !isFreeCam && localPlayer.targetId !== null ? localPlayer.targetId : null;
-      const targetFighter =
-        activeTargetId !== null ? world.fighters.find((f) => f.id === activeTargetId) : undefined;
-      if (targetFighter && targetFighter.state !== 'dead' && targetFighter.state !== 'respawnHidden') {
+      const targetActor =
+        activeTargetId !== null ? findCombatTarget(world, activeTargetId) : undefined;
+      if (targetActor && isActorActive(targetActor)) {
         const tPos = presenter
-          ? presenter.getRenderPos(targetFighter.id)
-          : { x: targetFighter.x, z: targetFighter.z };
+          ? presenter.getRenderPos(targetActor.id)
+          : { x: targetActor.x, z: targetActor.z };
         markers.setTargetIndicator(true, tPos.x, tPos.z);
       } else {
         markers.setTargetIndicator(false, 0, 0);
@@ -1557,10 +1644,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
       input.refreshHover();
       const hoveredId = input.getHoveredTargetId();
-      const hoveredFighter =
-        hoveredId !== null ? world.fighters.find((f) => f.id === hoveredId) : undefined;
-      if (hoveredFighter && hoveredFighter.state !== 'dead' && hoveredFighter.state !== 'respawnHidden') {
-        const hBounds = getFighterPickBounds(hoveredFighter.id);
+      const hoveredActor =
+        hoveredId !== null ? findCombatTarget(world, hoveredId) : undefined;
+      if (hoveredActor && isActorActive(hoveredActor)) {
+        const hBounds = getFighterPickBounds(hoveredActor.id);
         markers.setHoverIndicator(true, hBounds.x, hBounds.z);
       } else {
         markers.setHoverIndicator(false, 0, 0);
@@ -1647,6 +1734,16 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         m.dispose();
       }
       models = [];
+      for (const c of bossControllers) {
+        c.dispose();
+      }
+      bossControllers = [];
+      for (const m of bossModels) {
+        m.group.removeFromParent();
+        m.rig.skeleton.dispose();
+        m.dispose();
+      }
+      bossModels = [];
       orbitCamera.dispose();
       sceneHandle.renderer.renderLists.dispose();
     },

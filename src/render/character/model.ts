@@ -409,9 +409,10 @@ function buildHeldWeapons(
       textures,
       1.0
     );
-    // Cung thủ's bow and Đại Phu's fan have bright team hues: recolor them with the team hue mask like the body.
+    // Cung thủ's bow, Đại Phu's fan, and Boss Lớn's greatsword carry bright team hues.
     if (cfg.id === 'cungThu') applyTeamColor(mat, 'cungThuBow', variant);
     if (cfg.id === 'daiPhu') applyTeamColor(mat, 'daiPhuFan', variant);
+    if (cfg.id === 'bossTo') applyTeamColor(mat, 'bossToWeapon', variant);
     mats.push(mat);
     const sc0 = wc.scale ?? [1, 1, 1];
     const geo = wc.gripSlim ? slimGripGeometry(src.geometry, wc.gripSlim, Math.max(sc0[0], sc0[2])) : src.geometry;

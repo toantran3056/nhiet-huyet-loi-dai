@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import type { NametagHitRect } from '../render/vfx/combatOverlay';
-import type { Command, FighterState, World } from '../sim/types';
+import type { CombatTarget, Command, World } from '../sim/types';
+import { isBossActive, isBossActor } from '../sim/boss';
+import { isFighterActive } from '../sim/entity';
 import { getCharacter } from '../sim/characters';
 import type { FighterPickBounds } from './presenter';
 import { HP_POTION_ACTION, actionForSlot, getHotbarStore, slotForKey } from './hotbar';
@@ -164,7 +166,7 @@ export interface ViewportRect {
 }
 
 export interface PickCandidateMetrics {
-  readonly fighter: FighterState;
+  readonly fighter: CombatTarget;
   readonly depth: number;
   readonly rayPerpDist: number;
 }
@@ -302,7 +304,7 @@ export function isPointInScreenRect(x: number, y: number, rect: ScreenRect): boo
  */
 export function selectBestPickCandidate(
   candidates: readonly PickCandidateMetrics[]
-): FighterState | null {
+): CombatTarget | null {
   if (candidates.length === 0) return null;
   let best = candidates[0]!;
   for (let i = 1; i < candidates.length; i += 1) {
@@ -328,18 +330,21 @@ export function selectBestPickCandidate(
  * Picks the next alive enemy fighter in ascending distance order (deterministic ID tie-break),
  * cycling from the player's currently selected target for Tab-key target switching.
  */
-export function selectNextEnemyTarget(world: World, playerId: number): FighterState | null {
+export function selectNextEnemyTarget(world: World, playerId: number): CombatTarget | null {
   const player = world.fighters.find((f) => f.id === playerId);
   if (!player || player.state === 'dead') return null;
 
-  const enemies = world.fighters.filter(
+  const enemies: CombatTarget[] = world.fighters.filter(
     (f) =>
       f.id !== playerId &&
       f.teamId !== player.teamId &&
-      f.state !== 'dead' &&
-      f.state !== 'respawnHidden' &&
-      f.hp > 0
+      isFighterActive(f)
   );
+  for (const b of world.bosses) {
+    if (b.teamId !== player.teamId && isBossActive(b)) {
+      enemies.push(b);
+    }
+  }
   if (enemies.length === 0) return null;
 
   enemies.sort((a, b) => {
@@ -461,7 +466,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     return !me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0;
   };
 
-  const pickOpponentAt = (clientX: number, clientY: number): FighterState | null => {
+  const pickOpponentAt = (clientX: number, clientY: number): CombatTarget | null => {
     const rayInfo = updateRayFromClient(clientX, clientY);
     if (!rayInfo) return null;
     const { ray, viewport } = rayInfo;
@@ -482,17 +487,8 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     const candidates: PickCandidateMetrics[] = [];
     const useCoarseReject = world.fighters.length > 10;
 
-    for (const f of world.fighters) {
-      if (
-        f.id === playerId ||
-        f.teamId === localTeamId ||
-        f.state === 'dead' ||
-        f.state === 'respawnHidden' ||
-        f.hp <= 0
-      ) {
-        continue;
-      }
-
+    const evaluateCandidate = (f: CombatTarget): void => {
+      const capScale = isBossActor(f) ? (f.kind === 'large' ? 2.0 : 1.5) : 1.0;
       let nametagHit = false;
       for (const nr of nametagRects) {
         if (nr.fighterId === f.id && isPointInScreenRect(clientX, clientY, nr)) {
@@ -503,20 +499,21 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
 
       if (useCoarseReject && !nametagHit) {
         const fx = f.x - ray.origin.x;
-        const fy = 1.0 - ray.origin.y;
+        const fy = 1.0 * capScale - ray.origin.y;
         const fz = f.z - ray.origin.z;
         const proj = Math.max(0, fx * ray.direction.x + fy * ray.direction.y + fz * ray.direction.z);
         const cx = ray.origin.x + ray.direction.x * proj - f.x;
-        const cy = ray.origin.y + ray.direction.y * proj - 1.0;
+        const cy = ray.origin.y + ray.direction.y * proj - 1.0 * capScale;
         const cz = ray.origin.z + ray.direction.z * proj - f.z;
-        if (cx * cx + cy * cy + cz * cz > 12.25) {
-          continue;
+        const rejectR = 3.5 * capScale;
+        if (cx * cx + cy * cy + cz * cz > rejectR * rejectR) {
+          return;
         }
       }
 
       const bounds = resolvePickBounds(f.id);
-      const yMin = bounds.yOffset + PICK_CAPSULE_SEGMENT_MIN_Y;
-      const yMax = bounds.yOffset + PICK_CAPSULE_SEGMENT_MAX_Y;
+      const yMin = isBossActor(f) ? bounds.minY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MIN_Y;
+      const yMax = isBossActor(f) ? bounds.maxY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MAX_Y;
 
       const capsuleHit = rayHitsVerticalCapsule(
         ray,
@@ -524,7 +521,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         bounds.z,
         yMin,
         yMax,
-        PICK_CAPSULE_RADIUS
+        PICK_CAPSULE_RADIUS * capScale
       );
 
       let screenHit = false;
@@ -536,7 +533,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       }
 
       if (!capsuleHit && !screenHit && !nametagHit) {
-        continue;
+        return;
       }
 
       const centerY = (bounds.minY + bounds.maxY) * 0.5;
@@ -555,6 +552,19 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       const rayPerpDist = Math.hypot(closestX - bounds.x, dySeg, closestZ - bounds.z);
 
       candidates.push({ fighter: f, depth, rayPerpDist });
+    };
+
+    for (const f of world.fighters) {
+      if (f.id === playerId || f.teamId === localTeamId || !isFighterActive(f)) {
+        continue;
+      }
+      evaluateCandidate(f);
+    }
+    for (const b of world.bosses) {
+      if (b.teamId === localTeamId || !isBossActive(b)) {
+        continue;
+      }
+      evaluateCandidate(b);
     }
 
     return selectBestPickCandidate(candidates);

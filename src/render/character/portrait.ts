@@ -87,9 +87,11 @@ export function renderCharacterPortrait(
   rim.position.set(-0.6, 2.2, -1.8);
   portraitScene.add(hemi, key, fill, rim);
 
-  const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 15);
-  cam.position.set(0.14, 1.54, 0.96);
-  cam.lookAt(0, 1.45, 0.04);
+  const sc = Math.max(1, model.group.scale.y || 1);
+  const camZ = sc > 1.2 ? 1.15 * sc : 0.96;
+  const cam = new THREE.PerspectiveCamera(32, 1, 0.1, 15 * sc);
+  cam.position.set(0.14 * sc, 1.54 * sc, camZ);
+  cam.lookAt(0, (sc > 1.2 ? 1.48 : 1.45) * sc, 0.04 * sc);
   cam.layers.enable(0);
 
   let dataUrl: string | null = null;

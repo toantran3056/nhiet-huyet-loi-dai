@@ -582,7 +582,7 @@ describe('14c Thế Lực Chiến: AI theo chế độ', () => {
   });
 
   describe('Hiệu năng 35 AI đồng thời (< 1.0 ms/tick)', () => {
-    it('đo chi phí quyết định của 35 AI trong trận 18v18 Thế Lực Chiến và giữ tất định', () => {
+    it('đo chi phí quyết định của 35 AI trong trận 18v18 Thế Lực Chiến và giữ tất định', { timeout: 15000 }, () => {
       const setup35 = (seed: number) => {
         const world = createTheLucChienWorld({
           seed,

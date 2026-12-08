@@ -1,9 +1,13 @@
+import { createInitialBoss } from '../sim/boss';
 import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
-import { DEFAULT_CONFIG, TLC_TEAM_SIZE, TLC_TIER_HP_MULT, resolveConfig } from '../sim/config';
+import { DEFAULT_CONFIG, TLC_BOSS_IDS, TLC_TEAM_SIZE, TLC_TIER_HP_MULT, resolveConfig } from '../sim/config';
 import { getSkill } from '../sim/skills';
 import type {
   ActiveCast,
   ArenaBounds,
+  BossKind,
+  BossPhaseState,
+  BossState,
   Command,
   FighterInit,
   FighterPhaseState,
@@ -15,6 +19,7 @@ import type {
   SimConfig,
   SimMatchMode,
   TeamId,
+  TlcWinReason,
 } from '../sim/types';
 import type { WorldSnapshot } from '../sim/world';
 
@@ -216,8 +221,8 @@ export interface WireFighterSparse {
   readonly rg?: readonly [number, number];
   /** Ninja Tốc Kích state [targetId (-1=null), elapsedTicks, gapTicks, active 0|1] (omitted when clear). */
   readonly tk?: readonly [number, number, number, 0 | 1];
-  /** Đại phu effects [suyNhuocTicks, suyNhuocHpCut, hoiXuanTicks] (omitted when all 0). */
-  readonly df?: readonly [number, number, number];
+  /** Đại phu effects + Boss Nhỏ buff [suyNhuocTicks, suyNhuocHpCut, hoiXuanTicks, bossBuffTicks?] (omitted when all 0). */
+  readonly df?: readonly [number, number, number] | readonly [number, number, number, number];
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
@@ -235,6 +240,27 @@ export type WireFighterEntry =
   | readonly [id: number, x: number, z: number, facing: number]
   | readonly [id: number, x: number, z: number, facing: number, sparse: WireFighterSparse];
 
+export interface WireBossSparse {
+  readonly k?: BossKind;
+  readonly tm?: TeamId;
+  readonly hp?: number;
+  readonly maxHp?: number;
+  readonly st?: BossPhaseState;
+  readonly tid?: number | null;
+  readonly at?: number;
+  readonly ad?: 1;
+  readonly rt?: number;
+  readonly hr?: number;
+  readonly sk?: readonly [0 | 1, number, number];
+  readonly ak?: readonly (readonly [number, number])[];
+  readonly df?: readonly [number, number, number, number];
+}
+
+export type WireBossEntry =
+  | readonly [id: number]
+  | readonly [id: number, x: number, z: number, facing: number]
+  | readonly [id: number, x: number, z: number, facing: number, sparse: WireBossSparse];
+
 export interface CompactWorldSnapshot {
   readonly t: number;
   readonly r?: number;
@@ -244,9 +270,11 @@ export interface CompactWorldSnapshot {
   readonly lrd?: 1;
   readonly sc?: readonly [number, number];
   readonly w?: number | null;
+  readonly wr?: TlcWinReason;
   readonly rng: number;
   readonly nhi?: number;
   readonly f: readonly WireFighterEntry[];
+  readonly b?: readonly WireBossEntry[];
   readonly ph?: readonly WirePendingHit[];
 }
 
@@ -530,8 +558,10 @@ export function compressSnapshot(
     if (f.tocKichTargetId !== null || f.tocKichElapsedTicks !== 0 || f.tocKichGapTicks !== 0 || f.tocKichActive) {
       sp.tk = [f.tocKichTargetId ?? -1, f.tocKichElapsedTicks, f.tocKichGapTicks, f.tocKichActive ? 1 : 0];
     }
-    if (f.suyNhuocTicks !== 0 || f.suyNhuocHpCut !== 0 || f.hoiXuanTicks !== 0) {
-      sp.df = [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks];
+    if (f.suyNhuocTicks !== 0 || f.suyNhuocHpCut !== 0 || f.hoiXuanTicks !== 0 || f.bossBuffTicks !== 0) {
+      sp.df = f.bossBuffTicks !== 0
+        ? [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks, f.bossBuffTicks]
+        : [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks];
     }
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep || f.stats.contribution) {
       sp.sk = f.stats.contribution
@@ -557,7 +587,45 @@ export function compressSnapshot(
   if (snap.lastRoundDraw) out.lrd = 1;
   if (snap.scores[0] !== 0 || snap.scores[1] !== 0) out.sc = [snap.scores[0], snap.scores[1]];
   if (snap.winner !== null) out.w = snap.winner;
+  if (snap.winReason !== null) out.wr = snap.winReason;
   if (snap.nextHitId !== 1) out.nhi = snap.nextHitId;
+  if (snap.bosses.length > 0) {
+    out.b = snap.bosses.map((b): WireBossEntry => {
+      const def = createInitialBoss(b.id, b.kind, b.teamId);
+      const sp: Record<string, unknown> = {};
+      if (b.id !== (b.kind === 'large' ? (b.teamId === 0 ? TLC_BOSS_IDS.leftLarge : TLC_BOSS_IDS.rightLarge) : (b.teamId === 0 ? TLC_BOSS_IDS.leftSmall : TLC_BOSS_IDS.rightSmall))) {
+        sp.k = b.kind;
+        sp.tm = b.teamId;
+      }
+      if (b.hp !== b.maxHp) sp.hp = b.hp;
+      if (b.maxHp !== def.maxHp) sp.maxHp = b.maxHp;
+      if (b.state !== 'idle') sp.st = b.state;
+      if (b.targetId !== null) sp.tid = b.targetId;
+      if (b.actionTick !== 0) sp.at = b.actionTick;
+      if (b.actionDealt) sp.ad = 1;
+      if (b.respawnTicks !== 0) sp.rt = b.respawnTicks;
+      if (b.hitReactTicks !== 0) sp.hr = b.hitReactTicks;
+      if (b.streakActive || b.streakElapsed !== 0 || b.streakGap !== 0) {
+        sp.sk = [b.streakActive ? 1 : 0, b.streakElapsed, b.streakGap];
+      }
+      if (b.attackers.length > 0) {
+        sp.ak = b.attackers.map((a) => [a.id, a.lastHitTick] as const);
+      }
+      if (b.rootTicks !== 0 || b.poisonTicks !== 0 || b.suyNhuocTicks !== 0 || b.suyNhuocHpCut !== 0) {
+        sp.df = [b.rootTicks, b.poisonTicks, b.suyNhuocTicks, b.suyNhuocHpCut];
+      }
+      const hasSp = Object.keys(sp).length > 0;
+      const nx = normNum(b.x);
+      const nz = normNum(b.z);
+      const nf = normNum(b.facing);
+      if (!hasSp && nx === def.x && nz === def.z && nf === def.facing) {
+        return [b.id] as const;
+      }
+      return hasSp
+        ? ([b.id, nx, nz, nf, sp as WireBossSparse] as const)
+        : ([b.id, nx, nz, nf] as const);
+    });
+  }
   if (snap.pendingHits.length > 0) {
     out.ph = snap.pendingHits.map((h) => {
       const base = [
@@ -740,7 +808,45 @@ export function decompressSnapshot(
       suyNhuocTicks: sp.df?.[0] ?? 0,
       suyNhuocHpCut: sp.df?.[1] ?? 0,
       hoiXuanTicks: sp.df?.[2] ?? 0,
+      bossBuffTicks: sp.df?.[3] ?? 0,
     };
+  });
+
+  const bossesList: BossState[] = (wire.b ?? []).map((entry) => {
+    const id = entry[0];
+    const sp: WireBossSparse = entry.length > 4 ? entry[4]! : {};
+    const inferredKind: BossKind = sp.k ?? (id === TLC_BOSS_IDS.leftLarge || id === TLC_BOSS_IDS.rightLarge ? 'large' : 'small');
+    const inferredTeam: TeamId = sp.tm ?? (id === TLC_BOSS_IDS.rightLarge || id === TLC_BOSS_IDS.rightSmall ? 1 : 0);
+    const b = createInitialBoss(id, inferredKind, inferredTeam);
+    if (entry.length >= 4) {
+      b.x = normNum(entry[1]!);
+      b.z = normNum(entry[2]!);
+      b.facing = normNum(entry[3]!);
+    }
+    const maxHp = sp.maxHp ?? b.maxHp;
+    b.maxHp = maxHp;
+    b.hp = sp.hp ?? maxHp;
+    b.state = sp.st ?? 'idle';
+    b.targetId = sp.tid ?? null;
+    b.actionTick = sp.at ?? 0;
+    b.actionDealt = sp.ad === 1;
+    b.respawnTicks = sp.rt ?? 0;
+    b.hitReactTicks = sp.hr ?? 0;
+    if (sp.sk) {
+      b.streakActive = sp.sk[0] === 1;
+      b.streakElapsed = sp.sk[1];
+      b.streakGap = sp.sk[2];
+    }
+    if (sp.ak) {
+      b.attackers = sp.ak.map((a) => ({ id: a[0], lastHitTick: a[1] }));
+    }
+    if (sp.df) {
+      b.rootTicks = sp.df[0];
+      b.poisonTicks = sp.df[1];
+      b.suyNhuocTicks = sp.df[2];
+      b.suyNhuocHpCut = sp.df[3];
+    }
+    return b;
   });
 
   const pendingHits: PendingHit[] = (wire.ph ?? []).map((arr) => ({
@@ -780,10 +886,12 @@ export function decompressSnapshot(
     lastRoundDraw: wire.lrd === 1,
     scores: wire.sc ? [wire.sc[0], wire.sc[1]] : [0, 0],
     winner: wire.w ?? null,
+    winReason: wire.wr ?? null,
     rngState: wire.rng >>> 0,
     nextHitId: wire.nhi ?? 1,
     config,
     fighters: fightersList as [FighterState, FighterState, ...FighterState[]],
+    bosses: bossesList,
     pendingHits,
   };
 }

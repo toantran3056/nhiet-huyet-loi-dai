@@ -98,6 +98,9 @@ export interface NametagSlotState {
   fighterId: number;
   name: string;
   isAlly: boolean;
+  teamId?: 0 | 1;
+  isBoss?: boolean;
+  alwaysShowHp?: boolean;
   isSelected: boolean;
   isHovered: boolean;
   hpRatio: number;
@@ -151,9 +154,13 @@ export interface CombatOverlayState {
 }
 
 export interface CombatOverlayHandle {
-  onTickEvents(events: readonly SimEvent[], world: World, getFighterPos: FighterPosResolver): void;
+  onTickEvents(
+    events: readonly SimEvent[],
+    world: Pick<World, 'fighters'> & { readonly config?: Pick<World['config'], 'mode'>; readonly bosses?: World['bosses'] },
+    getFighterPos: FighterPosResolver
+  ): void;
   syncNametags(
-    world: Pick<World, 'fighters'>,
+    world: Pick<World, 'fighters'> & { readonly bosses?: World['bosses'] },
     getFighterPos: FighterPosResolver,
     playerId?: number,
     hoveredFighterId?: number | null
@@ -195,6 +202,9 @@ function createEmptyNametagSlot(): NametagSlotState {
     fighterId: -1,
     name: '',
     isAlly: false,
+    teamId: 0,
+    isBoss: false,
+    alwaysShowHp: false,
     isSelected: false,
     isHovered: false,
     hpRatio: 1,
@@ -504,7 +514,7 @@ function setRoundBanner(
  */
 export function syncNametagPoolState(
   state: CombatOverlayState,
-  world: Pick<World, 'fighters'>,
+  world: Pick<World, 'fighters'> & { readonly bosses?: World['bosses'] },
   getFighterPos: FighterPosResolver,
   playerId: number = 0,
   hoveredFighterId: number | null = null
@@ -515,40 +525,92 @@ export function syncNametagPoolState(
     localPlayer !== undefined && localPlayer.state !== 'dead' && localPlayer.state !== 'respawnHidden' && localPlayer.hp > 0;
   const selectedTargetId = isLocalAlive ? (localPlayer.targetId ?? null) : null;
   const localPos = localPlayer ? getFighterPos(localPlayer.id) : null;
+  const bosses = world.bosses ?? [];
 
   for (let i = 0; i < state.nametags.length; i += 1) {
     const slot = state.nametags[i]!;
-    const f = world.fighters[i];
-    const hiddenToViewer = f?.state === 'respawnHidden' && f.teamId !== localTeamId;
-    if (!f || f.state === 'dead' || (f.hp <= 0 && f.state !== 'respawnHidden') || hiddenToViewer) {
+    if (i < world.fighters.length) {
+      const f = world.fighters[i]!;
+      const hiddenToViewer = f.state === 'respawnHidden' && f.teamId !== localTeamId;
+      if (f.state === 'dead' || (f.hp <= 0 && f.state !== 'respawnHidden') || hiddenToViewer) {
+        slot.active = false;
+        slot.isBoss = false;
+        slot.alwaysShowHp = false;
+        slot.isSelected = false;
+        slot.isHovered = false;
+        slot.visibleOnScreen = false;
+        continue;
+      }
+
+      const pos = getFighterPos(f.id);
+      const headTopY = pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y;
+      const isAlly = f.teamId === localTeamId;
+      const isSelected = !isAlly && selectedTargetId === f.id;
+      const isHovered = !isAlly && hoveredFighterId === f.id;
+
+      slot.active = true;
+      slot.fighterId = f.id;
+      slot.name = f.name;
+      slot.isAlly = isAlly;
+      slot.teamId = f.teamId;
+      slot.isBoss = false;
+      slot.alwaysShowHp = false;
+      slot.isSelected = isSelected;
+      slot.isHovered = isHovered;
+      slot.hpRatio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
+      slot.combo = f.combo;
+      slot.comboSeconds = f.comboTicks / 60;
+      // Status badges only on self and the selected target, to keep crowded TLC fights readable.
+      const showStatus = f.id === playerId || isSelected;
+      slot.suyNhuoc = showStatus && f.suyNhuocTicks > 0;
+      slot.hoiXuan = showStatus && f.hoiXuanTicks > 0;
+      slot.worldX = pos.x;
+      slot.worldY = headTopY + NAMETAG_HEAD_OFFSET_M;
+      slot.worldZ = pos.z;
+      slot.distToLocal = localPos ? Math.hypot(pos.x - localPos.x, pos.z - localPos.z) : Infinity;
+      continue;
+    }
+
+    const bi = i - world.fighters.length;
+    const b = bosses[bi];
+    if (!b || b.state === 'dead' || b.hp <= 0) {
       slot.active = false;
+      slot.isBoss = false;
+      slot.alwaysShowHp = false;
       slot.isSelected = false;
       slot.isHovered = false;
       slot.visibleOnScreen = false;
       continue;
     }
 
-    const pos = getFighterPos(f.id);
-    const headTopY = pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y;
-    const isAlly = f.teamId === localTeamId;
-    const isSelected = !isAlly && selectedTargetId === f.id;
-    const isHovered = !isAlly && hoveredFighterId === f.id;
-
+    let pos: { x: number; z: number; topY?: number } | null | undefined = null;
+    try {
+      pos = getFighterPos(b.id);
+    } catch {
+      pos = null;
+    }
+    const bx = pos?.x ?? b.x;
+    const bz = pos?.z ?? b.z;
+    const headTopY = pos?.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y * (b.kind === 'large' ? 2.0 : 1.5);
+    const isAlly = b.teamId === localTeamId;
     slot.active = true;
-    slot.fighterId = f.id;
-    slot.name = f.name;
+    slot.fighterId = b.id;
+    slot.name = b.name;
     slot.isAlly = isAlly;
-    slot.isSelected = isSelected;
-    slot.isHovered = isHovered;
-    slot.hpRatio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
-    slot.combo = f.combo;
-    slot.comboSeconds = f.comboTicks / 60;
-    slot.suyNhuoc = f.suyNhuocTicks > 0;
-    slot.hoiXuan = f.hoiXuanTicks > 0;
-    slot.worldX = pos.x;
+    slot.teamId = b.teamId;
+    slot.isBoss = true;
+    slot.alwaysShowHp = true;
+    slot.isSelected = !isAlly && selectedTargetId === b.id;
+    slot.isHovered = !isAlly && hoveredFighterId === b.id;
+    slot.hpRatio = Math.max(0, Math.min(1, b.hp / Math.max(1, b.maxHp)));
+    slot.combo = 0;
+    slot.comboSeconds = 0;
+    slot.suyNhuoc = b.suyNhuocTicks > 0;
+    slot.hoiXuan = false;
+    slot.worldX = bx;
     slot.worldY = headTopY + NAMETAG_HEAD_OFFSET_M;
-    slot.worldZ = pos.z;
-    slot.distToLocal = localPos ? Math.hypot(pos.x - localPos.x, pos.z - localPos.z) : Infinity;
+    slot.worldZ = bz;
+    slot.distToLocal = localPos ? Math.hypot(bx - localPos.x, bz - localPos.z) : Infinity;
   }
 }
 
@@ -558,7 +620,7 @@ export function syncNametagPoolState(
 export function feedCombatOverlayEvents(
   state: CombatOverlayState,
   events: readonly SimEvent[],
-  world: Pick<World, 'fighters'> & { readonly config?: Pick<World['config'], 'mode'> },
+  world: Pick<World, 'fighters'> & { readonly config?: Pick<World['config'], 'mode'>; readonly bosses?: World['bosses'] },
   getFighterPos: FighterPosResolver
 ): void {
   const localId = state.localPlayerId;
@@ -630,18 +692,49 @@ export function feedCombatOverlayEvents(
           state.lastReleaseText = `${ev.dmg} ×${ev.multiplier}`;
           applyPopupTypography(slot, baseReleaseSize, true, isTlc, 'release');
         } else {
+          const isCrit = ev.crit === true;
           slot.kind = 'damage';
           slot.duration = DAMAGE_POPUP_DURATION;
           slot.worldY = baseY;
-          slot.riseMeters = 0.55;
-          slot.color = ev.actor === localId ? '#ff6b2b' : '#f87171';
-          slot.critPrefix = '';
+          slot.riseMeters = isCrit ? 0.70 : 0.55;
+          slot.color = isCrit ? '#fde047' : ev.actor === localId ? '#ff6b2b' : '#f87171';
+          slot.critPrefix = isCrit ? t('combat.crit') : '';
           slot.badgeText = '';
           slot.text = String(ev.dmg);
-          applyPopupTypography(slot, BASE_DAMAGE_FONT_PX, true, isTlc, 'dark');
+          applyPopupTypography(slot, isCrit ? BASE_DAMAGE_FONT_PX * 1.25 : BASE_DAMAGE_FONT_PX, true, isTlc, 'dark');
         }
 
         stackPopupOnTarget(state, ev.targetId, slot, isTlc);
+        break;
+      }
+      case 'bossSkill': {
+        let pos: { x: number; z: number; topY?: number } | null | undefined = null;
+        try {
+          pos = getFighterPos(ev.bossId);
+        } catch {
+          pos = null;
+        }
+        const bx = pos?.x ?? ev.x;
+        const bz = pos?.z ?? ev.z;
+        const baseY = ev.bossKind === 'large' ? 2.45 : 2.15;
+        const slot = allocateSlot(state, POPUP_PRIORITY_RELEASE);
+        slot.active = true;
+        slot.age = 0;
+        slot.duration = PROC_POPUP_DURATION * 1.2;
+        slot.kind = 'proc';
+        slot.priority = POPUP_PRIORITY_RELEASE;
+        slot.targetId = ev.bossId;
+        slot.multiplier = 1;
+        slot.worldX = bx;
+        slot.worldY = baseY;
+        slot.worldZ = bz;
+        slot.riseMeters = 0.6;
+        slot.color = ev.skillId === 'longNham' ? '#fb923c' : '#7dd3fc';
+        slot.critPrefix = '';
+        slot.badgeText = '';
+        slot.text = t(ev.skillId === 'longNham' ? 'combat.longNham' : 'combat.bangPhien');
+        applyPopupTypography(slot, 30, true, isTlc, 'proc');
+        stackPopupOnTarget(state, ev.bossId, slot, isTlc);
         break;
       }
       case 'combo':
@@ -1414,10 +1507,14 @@ export function createCombatOverlay(
         const dist = camera.position.distanceTo(worldVec);
         projVec.copy(worldVec).project(camera);
 
-        const isPriority = tag.fighterId === state.localPlayerId || tag.isSelected || tag.isHovered;
+        const isPriority = tag.fighterId === state.localPlayerId || tag.isSelected || tag.isHovered || tag.isBoss === true;
         const exemptFromFarHide =
           isPriority || (tag.isAlly && tag.distToLocal <= NAMETAG_NEARBY_ALLY_DIST_M);
-        const tooFar = activeSlotsCount > 2 && dist > NAMETAG_FAR_HIDE_DIST_M && !exemptFromFarHide;
+        const maxBossDist = 62;
+        const tooFar =
+          tag.isBoss === true
+            ? dist > maxBossDist
+            : activeSlotsCount > 2 && dist > NAMETAG_FAR_HIDE_DIST_M && !exemptFromFarHide;
 
         if (
           tooFar ||
@@ -1468,15 +1565,38 @@ export function createCombatOverlay(
           dom.root.style.transform = transform;
         }
 
+        const showHp = tag.alwaysShowHp === true;
+        if (showHp) {
+          if (dom.hpBarEl.style.display !== 'block') {
+            dom.hpBarEl.style.display = 'block';
+          }
+          const hpWidth = `${(Math.max(0, Math.min(1, tag.hpRatio)) * 100).toFixed(1)}%`;
+          if (dom.hpFillEl.style.width !== hpWidth) {
+            dom.hpFillEl.style.width = hpWidth;
+          }
+          const teamGrad =
+            tag.teamId === 0
+              ? 'linear-gradient(90deg, #0284c7 0%, #38bdf8 100%)'
+              : 'linear-gradient(90deg, #ef4444 0%, #ff7a6b 100%)';
+          if (dom.hpFillEl.style.background !== teamGrad) {
+            dom.hpFillEl.style.background = teamGrad;
+          }
+        } else if (dom.hpBarEl.style.display !== 'none') {
+          dom.hpBarEl.style.display = 'none';
+        }
+
         // Everything below only changes on events (name/team/target/zoom/combo/status), not per frame.
         const hx = tag.hoiXuan ? 1 : 0;
         const sn = tag.suyNhuoc ? 1 : 0;
-        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}`;
+        const isBoss = tag.isBoss === true;
+        const teamFlag = tag.teamId ?? 0;
+        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}${isBoss ? 1 : 0}${teamFlag}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}`;
         if (staticKey === dom.lastStaticKey) continue;
         dom.lastStaticKey = staticKey;
 
         dom.root.dataset.fighterId = String(tag.fighterId);
         dom.root.dataset.ally = tag.isAlly ? 'true' : 'false';
+        dom.root.dataset.boss = isBoss ? 'true' : 'false';
         dom.root.dataset.hovered = tag.isHovered ? 'true' : 'false';
         dom.root.dataset.fontPx = String(fontSize);
 
@@ -1503,13 +1623,16 @@ export function createCombatOverlay(
         if (dom.nameEl.textContent !== tag.name) {
           dom.nameEl.textContent = tag.name;
         }
-        dom.nameEl.style.fontSize = `${fontSize}px`;
+        dom.nameEl.style.fontSize = `${isBoss ? fontSize + 2 : fontSize}px`;
         if (tag.isHovered) {
           dom.nameEl.style.color = NAMETAG_HOVER_TEXT_COLOR;
           dom.nameEl.style.textShadow = NAMETAG_HOVER_SHADOW;
         } else if (tag.isSelected) {
           dom.nameEl.style.color = NAMETAG_SELECTED_TEXT_COLOR;
           dom.nameEl.style.textShadow = NAMETAG_SELECTED_SHADOW;
+        } else if (isBoss) {
+          dom.nameEl.style.color = teamFlag === 0 ? '#7dd3fc' : '#fca5a5';
+          dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
         } else if (tag.isAlly) {
           dom.nameEl.style.color = NAMETAG_ALLY_TEXT_COLOR;
           dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
@@ -1518,11 +1641,7 @@ export function createCombatOverlay(
           dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
         }
         dom.nameEl.style.filter = 'none';
-        applyNametagSelectionStyle(dom, !tag.isAlly && tag.isSelected, tag.isAlly, !tag.isAlly && tag.isHovered);
-
-        if (dom.hpBarEl.style.display !== 'none') {
-          dom.hpBarEl.style.display = 'none';
-        }
+        applyNametagSelectionStyle(dom, !tag.isAlly && tag.isSelected, isBoss ? teamFlag === 0 : tag.isAlly, !tag.isAlly && tag.isHovered);
       }
 
       if (visibleNametagOrder.length > 1) {

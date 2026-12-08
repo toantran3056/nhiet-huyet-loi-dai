@@ -402,7 +402,11 @@ export function createScoreboardScreen(opts: ScoreboardScreenOptions): Scoreboar
       if (isTlc) {
         const modeEl = document.createElement('div');
         modeEl.className = styles.resultDifficulty ?? '';
-        modeEl.textContent = `${t('select.modeTheLucChien')} · 18v18`;
+        const reasonText = summary.winReason === 'bossLarge' ? ` · ${t('tlc.winReasonBossLarge')}` : '';
+        modeEl.textContent = `${t('select.modeTheLucChien')} · 18v18${reasonText}`;
+        if (summary.winReason) {
+          modeEl.dataset.winReason = summary.winReason;
+        }
         card.append(banner, scoreEl, modeEl, buildTheLucChienLeaderboard(summary), actions);
       } else {
         card.append(banner, scoreEl, buildScoreboardTable(summary), actions);

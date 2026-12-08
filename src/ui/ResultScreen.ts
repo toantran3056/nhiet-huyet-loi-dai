@@ -68,7 +68,11 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
       modeEl.dataset.testid = 'result-difficulty';
       const isTeamMode = summary.mode === 'team';
       if (isTlcMode) {
-        modeEl.textContent = `${t('select.modeTheLucChien')} · 18v18`;
+        const reasonText = summary.winReason === 'bossLarge' ? ` · ${t('tlc.winReasonBossLarge')}` : '';
+        modeEl.textContent = `${t('select.modeTheLucChien')} · 18v18${reasonText}`;
+        if (summary.winReason) {
+          modeEl.dataset.winReason = summary.winReason;
+        }
       } else if (isTeamMode) {
         modeEl.textContent = t('result.teamMode', { n: summary.teamSize ?? 5 });
       } else {

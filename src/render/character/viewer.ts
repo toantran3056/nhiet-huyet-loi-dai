@@ -64,6 +64,8 @@ const ANIM_LIST: readonly CharacterAnimName[] = [
   'thanChuong',
   'suyNhuoc',
   'giaiDoc',
+  'longNham',
+  'bangPhien',
 ];
 
 const ANIM_LABELS: Record<CharacterAnimName, string> = {
@@ -92,6 +94,8 @@ const ANIM_LABELS: Record<CharacterAnimName, string> = {
   thanChuong: 'Đại phu F1',
   suyNhuoc: 'Đại phu F2',
   giaiDoc: 'Đại phu F3',
+  longNham: 'Boss Lớn Long Nham (180t)',
+  bangPhien: 'Boss Nhỏ Băng Phiến (180t)',
 };
 
 function clamp(v: number, min: number, max: number): number {

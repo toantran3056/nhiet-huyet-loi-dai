@@ -72,6 +72,8 @@ export interface MatchResultSummary {
   readonly localFighterId?: number;
   /** Team that won the match (by round score), null on a tie. */
   readonly winnerTeam?: 0 | 1 | null;
+  /** Thế Lực Chiến victory reason ('bossLarge' or 'points'). */
+  readonly winReason?: 'bossLarge' | 'points' | null;
 }
 
 export type FlowEvent =

@@ -91,10 +91,23 @@ const PRESETS = {
     isDarkGripPixel: (r, g, b) => b > 40 && b >= r * 1.15,
     zClusterWindow: 0,
   },
+  bossto: {
+    input: 'docs/models-src/vkbossto.glb',
+    output: 'public/models/vk-boss-to.glb',
+    totalLength: 1.55, // 1.55 m baked -> 3.10 m rendered at Boss Lớn bodyScale 2.0
+    targetTris: 12000,
+    rotateY90: false,
+    rotateYNeg90: false, // broad crossguard & blade edge along +-X
+    handleThin: 0.85,
+    searchFracRange: [0.09, 0.22], // dark grip segment between pommel and wide crossguard
+    isDarkGripPixel: (r, g, b) => 0.299 * r + 0.587 * g + 0.114 * b < 68,
+    zClusterWindow: 0,
+  },
 };
 
 function inferPresetKey(inputPath, outputPath) {
   const s = `${inputPath} ${outputPath}`.toLowerCase();
+  if (s.includes('bossto') || s.includes('boss-to')) return 'bossto';
   if (s.includes('daiphu') || s.includes('fan')) return 'daiphu';
   if (s.includes('dao')) return 'dao';
   if (s.includes('cung') || s.includes('bow')) return 'cung';

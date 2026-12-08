@@ -162,6 +162,89 @@ export const TLC_WALLS: readonly ArenaWall[] = [
   },
 ];
 
+/** 15c: Thế Lực Chiến Boss constants (timings in 60Hz base ticks). */
+export const TLC_BOSS_ID_BASE = 100;
+export const TLC_BOSS_IDS = {
+  leftLarge: 100,
+  leftSmall: 101,
+  rightLarge: 102,
+  rightSmall: 103,
+} as const;
+
+export const BOSS_LARGE_MAX_HP = 120000;
+export const BOSS_LARGE_DMG = 600;
+export const BOSS_LARGE_CRIT = 1000;
+export const BOSS_LARGE_AOE_TOTAL = 3500;
+export const BOSS_LARGE_SCALE = 2.0;
+export const BOSS_LARGE_RADIUS = TLC_FIGHTER_RADIUS * BOSS_LARGE_SCALE; // 0.90m
+export const BOSS_LARGE_RANGE = 3.6;
+export const BOSS_LARGE_HOME_X = 54.0;
+
+export const BOSS_SMALL_MAX_HP = 18000;
+export const BOSS_SMALL_DMG = 400;
+export const BOSS_SMALL_CRIT = 750;
+export const BOSS_SMALL_AOE_TOTAL = 1500;
+export const BOSS_SMALL_AOE_RADIUS = 10;
+export const BOSS_SMALL_SCALE = 1.5;
+export const BOSS_SMALL_RADIUS = TLC_FIGHTER_RADIUS * BOSS_SMALL_SCALE; // 0.675m
+export const BOSS_SMALL_RANGE = 2.25;
+export const BOSS_SMALL_RESPAWN_TICKS = 2100; // 35s
+export const BOSS_SMALL_KILL_POINTS = 150;
+
+export const BOSS_MOVE_SPEED = 7.0;
+export const BOSS_NORMAL_DURATION = 180; // 3s
+export const BOSS_LARGE_NORMAL_HIT_TICK = 92;
+export const BOSS_SMALL_NORMAL_HIT_TICK = 74;
+export const BOSS_AOE_DURATION = 180; // 3s
+export const BOSS_LARGE_AOE_HIT_TICK = 106;
+export const BOSS_SMALL_AOE_HIT_TICK = 78;
+export const BOSS_CRIT_CHANCE = 0.25;
+export const BOSS_AOE_STREAK_TICKS = 480; // 8s continuous hits
+export const BOSS_AOE_MAX_GAP_TICKS = 120; // <= 2s max gap
+
+export const BOSS_BUFF_DAMAGE_WINDOW = 360; // 6s prior to Boss Nhỏ death
+export const BOSS_BUFF_DURATION_TICKS = 900; // 15s buff
+export const BOSS_BUFF_MAX_HP = 100;
+export const BOSS_BUFF_DMG_MULT = 1.05;
+export const BOSS_BUFF_DEF_MULT = 0.95;
+
+export const BOSS_LEFT_SMALL_ZONE: ArenaRect = {
+  minX: -37.5,
+  maxX: -17.5,
+  minZ: -12.5,
+  maxZ: 12.5,
+};
+export const BOSS_RIGHT_SMALL_ZONE: ArenaRect = {
+  minX: 17.5,
+  maxX: 37.5,
+  minZ: -12.5,
+  maxZ: 12.5,
+};
+export const BOSS_LEFT_LARGE_WALK_RECT: ArenaRect = {
+  minX: TLC_LEFT_WAIT_RECT.minX + BOSS_LARGE_RADIUS,
+  maxX: TLC_LEFT_WAIT_RECT.maxX - TLC_WALL_HALF_THICKNESS - BOSS_LARGE_RADIUS,
+  minZ: TLC_LEFT_WAIT_RECT.minZ + BOSS_LARGE_RADIUS,
+  maxZ: TLC_LEFT_WAIT_RECT.maxZ - BOSS_LARGE_RADIUS,
+};
+export const BOSS_RIGHT_LARGE_WALK_RECT: ArenaRect = {
+  minX: TLC_RIGHT_WAIT_RECT.minX + TLC_WALL_HALF_THICKNESS + BOSS_LARGE_RADIUS,
+  maxX: TLC_RIGHT_WAIT_RECT.maxX - BOSS_LARGE_RADIUS,
+  minZ: TLC_RIGHT_WAIT_RECT.minZ + BOSS_LARGE_RADIUS,
+  maxZ: TLC_RIGHT_WAIT_RECT.maxZ - BOSS_LARGE_RADIUS,
+};
+export const BOSS_LEFT_SMALL_WALK_RECT: ArenaRect = {
+  minX: BOSS_LEFT_SMALL_ZONE.minX + TLC_WALL_HALF_THICKNESS + BOSS_SMALL_RADIUS,
+  maxX: BOSS_LEFT_SMALL_ZONE.maxX - BOSS_SMALL_RADIUS,
+  minZ: BOSS_LEFT_SMALL_ZONE.minZ + BOSS_SMALL_RADIUS,
+  maxZ: BOSS_LEFT_SMALL_ZONE.maxZ - BOSS_SMALL_RADIUS,
+};
+export const BOSS_RIGHT_SMALL_WALK_RECT: ArenaRect = {
+  minX: BOSS_RIGHT_SMALL_ZONE.minX + BOSS_SMALL_RADIUS,
+  maxX: BOSS_RIGHT_SMALL_ZONE.maxX - TLC_WALL_HALF_THICKNESS - BOSS_SMALL_RADIUS,
+  minZ: BOSS_RIGHT_SMALL_ZONE.minZ + BOSS_SMALL_RADIUS,
+  maxZ: BOSS_RIGHT_SMALL_ZONE.maxZ - BOSS_SMALL_RADIUS,
+};
+
 /** Radius (m) of the medallion circle painted on the courtyard floor (see render/arena/courtyard). */
 export const MEDALLION_RADIUS = 11.8;
 /** Online pre-round warm-up length: 5 seconds. */

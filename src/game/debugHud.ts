@@ -97,6 +97,12 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.actor + 1} RESPAWN HIDDEN`;
     case 'respawn':
       return `[t:${ev.tick}] P${ev.actor + 1} RESPAWN`;
+    case 'bossKill':
+      return `[t:${ev.tick}] BOSS KILL ${ev.bossKind} team=${ev.teamId} +${ev.points}`;
+    case 'bossRespawn':
+      return `[t:${ev.tick}] BOSS RESPAWN ${ev.bossKind} team=${ev.teamId}`;
+    case 'bossSkill':
+      return `[t:${ev.tick}] BOSS SKILL ${ev.skillId} (${ev.x.toFixed(1)},${ev.z.toFixed(1)})`;
   }
 }
 

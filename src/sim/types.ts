@@ -189,8 +189,9 @@ export type SimEvent =
       readonly evaded: boolean;
       readonly hitIndex: number;
       readonly multiplier: number;
-      /** Set for proc-generated extra hits (e.g. 'nguTinh' side targets). */
+      /** Set for proc-generated extra hits (e.g. 'nguTinh' side targets, 'crit' on boss normal). */
       readonly proc?: string;
+      readonly crit?: boolean;
     }
   | {
       readonly type: 'proc';
@@ -296,9 +297,80 @@ export type SimEvent =
       readonly tick: number;
       readonly winnerTeam: TeamId | null;
       readonly scores: readonly [number, number];
+      readonly reason?: TlcWinReason;
+      readonly killerId?: number | null;
     }
   | { readonly type: 'respawnHidden'; readonly tick: number; readonly actor: number }
-  | { readonly type: 'respawn'; readonly tick: number; readonly actor: number };
+  | { readonly type: 'respawn'; readonly tick: number; readonly actor: number }
+  | {
+      readonly type: 'bossKill';
+      readonly tick: number;
+      readonly bossId: number;
+      readonly bossKind: BossKind;
+      readonly teamId: TeamId;
+      readonly killerId: number | null;
+      readonly killerTeam: TeamId;
+      readonly points: number;
+    }
+  | {
+      readonly type: 'bossRespawn';
+      readonly tick: number;
+      readonly bossId: number;
+      readonly bossKind: BossKind;
+      readonly teamId: TeamId;
+    }
+  | {
+      readonly type: 'bossSkill';
+      readonly tick: number;
+      readonly bossId: number;
+      readonly bossKind: BossKind;
+      readonly skillId: 'longNham' | 'bangPhien';
+      readonly x: number;
+      readonly z: number;
+    };
+
+export type BossKind = 'large' | 'small';
+export type BossPhaseState = 'idle' | 'move' | 'attack' | 'skill' | 'dead';
+export type TlcWinReason = 'bossLarge' | 'points';
+
+export interface BossAttackerRecord {
+  id: number;
+  lastHitTick: number;
+}
+
+export interface BossState {
+  id: number;
+  kind: BossKind;
+  teamId: TeamId;
+  characterId: 'bossTo' | 'bossNho';
+  name: string;
+  x: number;
+  z: number;
+  facing: number;
+  homeX: number;
+  homeZ: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  moveSpeed: number;
+  attackRange: number;
+  state: BossPhaseState;
+  targetId: number | null;
+  actionTick: number;
+  actionDealt: boolean;
+  respawnTicks: number;
+  hitReactTicks: number;
+  streakActive: boolean;
+  streakElapsed: number;
+  streakGap: number;
+  attackers: BossAttackerRecord[];
+  rootTicks: number;
+  poisonTicks: number;
+  suyNhuocTicks: number;
+  suyNhuocHpCut: number;
+}
+
+export type CombatTarget = FighterState | BossState;
 
 export type FighterPhaseState = 'idle' | 'move' | 'chase' | 'startup' | 'recovery' | 'dead' | 'respawnHidden';
 
@@ -382,6 +454,8 @@ export interface FighterState {
   suyNhuocHpCut: number;
   /** Đại phu passive Hồi Xuân Trận remaining ticks (>0 => +8% base dmg, +8% def, +50 maxHp). */
   hoiXuanTicks: number;
+  /** Boss Nhỏ defeat buff remaining ticks (>0 => +100 maxHp, +5% dmg, +5% def; 900 ticks). */
+  bossBuffTicks: number;
 }
 
 export interface FighterStats {
@@ -456,10 +530,12 @@ export interface World {
   lastRoundDraw: boolean;
   scores: [number, number];
   winner: number | null;
+  winReason: TlcWinReason | null;
   rngState: number;
   nextHitId: number;
   config: SimConfig;
   fighters: [FighterState, FighterState, ...FighterState[]];
+  bosses: BossState[];
   pendingHits: PendingHit[];
 }
 

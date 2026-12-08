@@ -105,8 +105,8 @@ async function main() {
     const { createAiController } = await vite.ssrLoadModule('/src/game/ai.ts');
     const { createWorld, step, hashWorld } = await vite.ssrLoadModule('/src/sim/world.ts');
 
-    // Heuristic human driver for team games (targets nearest enemy, casts, sometimes moves).
-    function createHumanDriver(seed) {
+    // Heuristic human driver for team games (targets nearest enemy or boss, casts, sometimes moves).
+    function createHumanDriver(seed, opts = {}) {
       const rnd = makeRng(seed);
       let n = 0;
       return {
@@ -119,12 +119,23 @@ async function main() {
           if (n % 20 !== 0) return cmds;
           let best = null;
           let bd = Infinity;
-          for (const f of world.fighters) {
-            if (f.teamId === me.teamId || f.state === 'dead' || f.state === 'respawnHidden') continue;
-            const d = Math.hypot(f.x - me.x, f.z - me.z);
-            if (d < bd) {
-              bd = d;
-              best = f;
+          if (opts.preferSmallBoss && Array.isArray(world.bosses)) {
+            const enemySmall = world.bosses.find(
+              (b) => b.teamId !== me.teamId && b.kind === 'small' && b.state !== 'dead' && b.hp > 0
+            );
+            if (enemySmall) {
+              best = enemySmall;
+              bd = Math.hypot(enemySmall.x - me.x, enemySmall.z - me.z);
+            }
+          }
+          if (!best) {
+            for (const f of world.fighters) {
+              if (f.teamId === me.teamId || f.state === 'dead' || f.state === 'respawnHidden') continue;
+              const d = Math.hypot(f.x - me.x, f.z - me.z);
+              if (d < bd) {
+                bd = d;
+                best = f;
+              }
             }
           }
           if (!best) return cmds;
@@ -132,8 +143,8 @@ async function main() {
           if (me.hp < me.maxHp * 0.4 && me.hpPotionCd === 0 && me.hpPotions > 0) {
             cmds.push({ actor: id, type: 'potion', kind: 'hp' });
           }
-          if (rnd() < 0.25) {
-            cmds.push({ actor: id, type: 'move', x: best.x + (rnd() - 0.5) * 3, z: best.z + (rnd() - 0.5) * 3 });
+          if (rnd() < 0.25 || (opts.preferSmallBoss && bd > 2.8)) {
+            cmds.push({ actor: id, type: 'move', x: best.x + (rnd() - 0.5) * 1.5, z: best.z + (rnd() - 0.5) * 1.5 });
           } else if (me.cast === null && me.queuedSkillId === null) {
             cmds.push({ actor: id, type: 'skill', skillId: 'phongLoi' });
           }
@@ -667,9 +678,9 @@ async function main() {
       let snapBytesCnt = 0;
 
       const players = [
-        { i: 0, nick: 'Xanh1', team: 0, char: 'thietThuong' },
-        { i: 1, nick: 'Xanh2', team: 0, char: 'kiemKhach' },
-        { i: 2, nick: 'Do1', team: 1, char: 'daoKhach' },
+        { i: 0, nick: 'Xanh1', team: 0, char: 'thietThuong', preferSmallBoss: false },
+        { i: 1, nick: 'Xanh2', team: 0, char: 'kiemKhach', preferSmallBoss: true },
+        { i: 2, nick: 'Do1', team: 1, char: 'daoKhach', preferSmallBoss: false },
       ].map((cfg) => ({
         ...cfg,
         token: undefined,
@@ -677,7 +688,7 @@ async function main() {
         link: null,
         match: null,
         matchGen: 0,
-        runner: createHumanDriver(900 + cfg.i),
+        runner: createHumanDriver(900 + cfg.i, { preferSmallBoss: cfg.preferSmallBoss }),
         retryAt: -1,
         attempt: 0,
         reconnects: 0,
@@ -740,6 +751,7 @@ async function main() {
       let readySent = false;
       let lossArmed = false;
       let blackoutDone = false;
+      let bossCombatSeen = false;
       let nextFrame = 0;
       const END = 48_000;
       while (sim.now < END) {
@@ -810,6 +822,12 @@ async function main() {
               );
             }
           }
+          if (!bossCombatSeen && roomId) {
+            const g = lobby.getGame(roomId);
+            if (g?.world?.bosses?.some((b) => b.hp < b.maxHp || b.targetId !== null || b.streakElapsed > 0)) {
+              bossCombatSeen = true;
+            }
+          }
         }
       }
 
@@ -833,6 +851,12 @@ async function main() {
               );
             }
           }
+          if (!bossCombatSeen && roomId) {
+            const g = lobby.getGame(roomId);
+            if (g?.world?.bosses?.some((b) => b.hp < b.maxHp || b.targetId !== null || b.streakElapsed > 0)) {
+              bossCombatSeen = true;
+            }
+          }
         }
       }
 
@@ -840,6 +864,7 @@ async function main() {
       const gs = game?.getStats();
       const srvTick = game?.world?.tick ?? 0;
       const fighterCount = game?.world?.fighters.length ?? 0;
+      const bossCount = game?.world?.bosses?.length ?? 0;
       let hashOk = true;
       let why = '';
       for (const p of players) {
@@ -869,13 +894,16 @@ async function main() {
       const pass =
         hashOk &&
         fighterCount === 36 &&
+        bossCount === 4 &&
+        bossCombatSeen &&
+        maxSnapBytes < 16384 &&
         srvTick >= 1500 &&
         unrec === 0 &&
         p0.reconnects >= 1 &&
         p0.matchGen >= 2;
       if (!pass) failed = true;
       rows.push({
-        name: `(f) TLC 18v18 80±30ms 1% loss + reconnect (36f, tick ${srvTick})`,
+        name: `(f) TLC 18v18 + 4 bosses 80±30ms 1% loss (tick ${srvTick})`,
         rtt: avgRtt,
         kep: '-',
         rbps: avgRb,
@@ -886,7 +914,7 @@ async function main() {
       });
       const avgSnap = snapBytesCnt > 0 ? Math.round(snapBytesSum / snapBytesCnt) : 0;
       extraLines.push(
-        `(f) TLC 18v18 snapshots: count=${snapBytesCnt}, avg=${avgSnap}B, max=${maxSnapBytes}B (<16384B); p0 reconnects=${p0.reconnects}, matches=${p0.matchGen}`
+        `(f) TLC 18v18+4boss snapshots: count=${snapBytesCnt}, avg=${avgSnap}B, max=${maxSnapBytes}B (<16384B); bossCombat=${bossCombatSeen}; p0 reconnects=${p0.reconnects}, matches=${p0.matchGen}`
       );
       lobby.dispose();
       for (const p of players) p.lc?.dispose();

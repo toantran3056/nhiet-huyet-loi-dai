@@ -1,3 +1,9 @@
+import {
+  isBossActive,
+  isBossActor,
+  isPointInSmallBossZone,
+  isPointInWaitZone,
+} from '../sim/boss';
 import { getCharacter } from '../sim/characters';
 import {
   TLC_GATE_PASS_HALF_Z,
@@ -8,8 +14,11 @@ import {
   TLC_RIGHT_WAIT_WALK_RECT,
   TLC_TIER_POINTS,
 } from '../sim/config';
+import { findCombatTarget, isActorActive } from '../sim/entity';
 import type {
   ArenaObstacle,
+  BossState,
+  CombatTarget,
   Command,
   FighterState,
   TeamId,
@@ -558,8 +567,8 @@ function pickTlcHardTravelDest(
   self: FighterState,
   activeEnemies: readonly FighterState[],
   allActiveAllies: readonly FighterState[],
-  obstacles: readonly ArenaObstacle[],
-  tick: number
+  world: World,
+  obstacles: readonly ArenaObstacle[]
 ): { x: number; z: number } {
   let bestEnemy: FighterState | null = null;
   let bestScore = -Infinity;
@@ -571,7 +580,12 @@ function pickTlcHardTravelDest(
     const dz = e.z - self.z;
     const d = Math.sqrt(dx * dx + dz * dz);
     const inMain = e.x >= TLC_MAIN_RECT.minX && e.x <= TLC_MAIN_RECT.maxX;
-    if (!inMain && d > 40.0 && tick < 900) {
+    if (!inMain && d > 40.0 && world.tick < 900) {
+      continue;
+    }
+
+    const enemyTeam: TeamId = self.teamId === 0 ? 1 : 0;
+    if (world.tick < world.config.tlcWaitTicks + 10800 && isPointInWaitZone(enemyTeam, e.x, e.z)) {
       continue;
     }
 
@@ -605,6 +619,113 @@ function pickTlcHardTravelDest(
     return clampSafeTlcPoint(bestEnemy.x, bestEnemy.z, obstacles);
   }
   return arenaCenterSpread(self.id);
+}
+
+const TLC_BOT_PUSH_WAIT_ZONE_TICKS = 10800; // 3 minutes (600 + 10800 = 11400 in standard match)
+const TLC_BOSS_NEARBY_ENEMY_RADIUS = 12.0;
+const TLC_SMALL_BOSS_ENGAGE_RADIUS = 18.0;
+const TLC_LARGE_BOSS_AVOID_STREAK_TICKS = 360;
+
+function isEnemyWaitZonePushBlocked(world: World): boolean {
+  return world.tick < world.config.tlcWaitTicks + TLC_BOT_PUSH_WAIT_ZONE_TICKS;
+}
+
+function hasEnemyFighterWithin(fighters: readonly FighterState[], self: FighterState, radius: number): boolean {
+  const rSq = radius * radius;
+  for (let i = 0; i < fighters.length; i += 1) {
+    const f = fighters[i]!;
+    if (f.teamId === self.teamId || !isTlcFighterActive(f)) continue;
+    const dx = f.x - self.x;
+    const dz = f.z - self.z;
+    if (dx * dx + dz * dz <= rSq) return true;
+  }
+  return false;
+}
+
+function findEnemyBoss(world: World, selfTeamId: TeamId, kind: 'large' | 'small'): BossState | null {
+  for (let i = 0; i < world.bosses.length; i += 1) {
+    const b = world.bosses[i]!;
+    if (b.teamId !== selfTeamId && b.kind === kind && isBossActive(b)) return b;
+  }
+  return null;
+}
+
+function isEnemyLargeBossDanger(world: World, selfTeamId: TeamId): boolean {
+  const b = findEnemyBoss(world, selfTeamId, 'large');
+  if (!b) return false;
+  return (b.streakActive && b.streakElapsed > TLC_LARGE_BOSS_AVOID_STREAK_TICKS) || b.state === 'skill';
+}
+
+function applyEnemyWaitGuard(
+  rawCmds: Command[],
+  world: World,
+  selfTeamId: TeamId,
+  allowEnemyWaitZone: boolean
+): Command[] {
+  if (allowEnemyWaitZone || rawCmds.length === 0) return rawCmds;
+  for (let i = 0; i < rawCmds.length; i += 1) {
+    const c = rawCmds[i]!;
+    if (c.type === 'move') {
+      const clamped = clampWaitDestIfNeeded(world, selfTeamId, c.x, c.z, false);
+      if (clamped !== null && (clamped.x !== c.x || clamped.z !== c.z)) {
+        rawCmds[i] = { actor: c.actor, type: 'move', x: clamped.x, z: clamped.z };
+      }
+    }
+  }
+  return rawCmds;
+}
+
+function clampWaitDestIfNeeded(
+  world: World,
+  selfTeamId: TeamId,
+  x: number,
+  z: number,
+  allowEnemyWaitZone: boolean
+): { x: number; z: number } | null {
+  if (allowEnemyWaitZone) return null;
+  const enemyTeam: TeamId = selfTeamId === 0 ? 1 : 0;
+  if (enemyTeam === 1 ? x < TLC_MAIN_RECT.maxX : x > TLC_MAIN_RECT.minX) return null;
+  if (!isPointInWaitZone(enemyTeam, x, z)) return null;
+  const clampedX = enemyTeam === 1 ? Math.min(x, TLC_MAIN_WALK_RECT.maxX) : Math.max(x, TLC_MAIN_WALK_RECT.minX);
+  return clampSafeTlcPoint(clampedX, z, world.config.obstacles);
+}
+
+function pickSecondaryBossTarget(
+  self: FighterState,
+  world: World,
+  difficulty: AiDifficulty
+): BossState | null {
+  if (world.bosses.length === 0) return null;
+
+  const enemyTeam: TeamId = self.teamId === 0 ? 1 : 0;
+  let candBoss: BossState | null = null;
+  if (
+    !isEnemyWaitZonePushBlocked(world) &&
+    (enemyTeam === 1 ? self.x >= TLC_MAIN_RECT.maxX : self.x <= TLC_MAIN_RECT.minX) &&
+    isPointInWaitZone(enemyTeam, self.x, self.z) &&
+    !(difficulty === 'easy' && isEnemyLargeBossDanger(world, self.teamId))
+  ) {
+    candBoss = findEnemyBoss(world, self.teamId, 'large');
+  }
+  if (!candBoss) {
+    const enemySmall = findEnemyBoss(world, self.teamId, 'small');
+    if (enemySmall) {
+      const dx = self.x - enemySmall.x;
+      const dz = self.z - enemySmall.z;
+      const inRangeOrZone =
+        isPointInSmallBossZone(enemyTeam, self.x, self.z) ||
+        dx * dx + dz * dz <= TLC_SMALL_BOSS_ENGAGE_RADIUS * TLC_SMALL_BOSS_ENGAGE_RADIUS;
+      const hardPush =
+        difficulty === 'hard' &&
+        world.tick >= world.config.tlcWaitTicks + 600 &&
+        (self.id + Math.floor(world.tick / 600)) % 4 === 0;
+      if (inRangeOrZone || hardPush) {
+        candBoss = enemySmall;
+      }
+    }
+  }
+  if (!candBoss) return null;
+  return hasEnemyFighterWithin(world.fighters, self, TLC_BOSS_NEARBY_ENEMY_RADIUS) ? null : candBoss;
 }
 
 export interface TlcHardPlanResult {
@@ -728,7 +849,7 @@ export function planTlcHardLocalDecision(params: {
     return {
       mode: 'travel',
       targetId: null,
-      travelDest: pickTlcHardTravelDest(self, enemies, allies, world.config.obstacles, world.tick),
+      travelDest: pickTlcHardTravelDest(self, enemies, allies, world, world.config.obstacles),
     };
   }
 
@@ -1396,7 +1517,39 @@ function toSelfView(f: FighterState, out: Mutable<AiSelfView>): AiSelfView {
   return out;
 }
 
-function toOpponentView(f: FighterState): AiOpponentView {
+function toOpponentView(f: CombatTarget): AiOpponentView {
+  if (isBossActor(f)) {
+    const isLarge = f.kind === 'large';
+    return {
+      id: f.id,
+      teamId: f.teamId,
+      characterId: f.characterId,
+      x: f.x,
+      z: f.z,
+      facing: f.facing,
+      hp: f.hp,
+      maxHp: f.maxHp,
+      mp: 300,
+      maxMp: 300,
+      state:
+        f.state === 'dead'
+          ? 'dead'
+          : f.state === 'attack'
+            ? 'startup'
+            : f.state === 'skill'
+              ? 'recovery'
+              : f.state === 'move'
+                ? 'move'
+                : 'idle',
+      combo: 0,
+      isPoisoned: f.poisonTicks > 0,
+      isRooted: f.rootTicks > 0,
+      cast:
+        f.state === 'skill'
+          ? { skillId: isLarge ? 'longNham' : 'bangPhien', tick: f.actionTick, committed: f.actionDealt }
+          : null,
+    };
+  }
   return {
     id: f.id,
     teamId: f.teamId,
@@ -1636,7 +1789,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     }
   };
 
-  const buildCombatObs = (self: FighterState, target: FighterState, world: World): AiObservation => {
+  const buildCombatObs = (self: FighterState, target: CombatTarget, world: World): AiObservation => {
     const selfView = toSelfView(self, selfViewScratch);
     const oppView = toOpponentView(target);
 
@@ -1716,6 +1869,30 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     }
 
     sampleObservedMotion(world);
+
+    const enemyTeam: TeamId = self.teamId === 0 ? 1 : 0;
+    const waitZoneBlocked = isEnemyWaitZonePushBlocked(world);
+    const easyDanger =
+      difficulty === 'easy' && !waitZoneBlocked && isEnemyLargeBossDanger(world, self.teamId);
+    const allowEnemyWaitZone = !waitZoneBlocked && !easyDanger;
+
+    if (
+      (enemyTeam === 1 ? self.x >= TLC_MAIN_RECT.maxX : self.x <= TLC_MAIN_RECT.minX) &&
+      (waitZoneBlocked || easyDanger) &&
+      isPointInWaitZone(enemyTeam, self.x, self.z)
+    ) {
+      cachedTargetId = null;
+      cachedMode = 'travel';
+      const safeOut = clampSafeTlcPoint(enemyTeam === 1 ? 30 : -30, 0, world.config.obstacles);
+      cachedTravelDest = safeOut;
+      const retreatCmds: Command[] = [];
+      const pot = evalPotionOnly(toSelfView(self, selfViewScratch), null, world);
+      if (pot) retreatCmds.push(pot);
+      issueTravelMove(self, world, safeOut, retreatCmds);
+      return applyEnemyWaitGuard(retreatCmds, world, self.teamId, allowEnemyWaitZone);
+    }
+
+    const innerCommands = (): Command[] => {
 
     const singleTickDrop = prevFrameHp > 0 ? prevFrameHp - self.hp : 0;
     if (self.hp > modePeakHp) modePeakHp = self.hp;
@@ -1896,18 +2073,40 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     }
 
     // --- Validate cached target + chase leash against endless conga-line pursuits ---
-    let resolvedTarget: FighterState | null = null;
+    let resolvedTarget: CombatTarget | null = null;
     if (cachedTargetId !== null) {
-      const cand = findFighterFast(world.fighters, cachedTargetId);
-      if (cand && cand.teamId !== self.teamId && isTlcFighterActive(cand)) {
-        resolvedTarget = cand;
+      const cand = findCombatTarget(world, cachedTargetId);
+      if (cand && cand.teamId !== self.teamId && isActorActive(cand)) {
+        if (isBossActor(cand)) {
+          const enemyNear = isStaggeredRecalcTick
+            ? hasEnemyFighterWithin(world.fighters, self, TLC_BOSS_NEARBY_ENEMY_RADIUS)
+            : false;
+          const largeInvalid =
+            cand.kind === 'large' &&
+            (waitZoneBlocked || easyDanger || !isPointInWaitZone(enemyTeam, self.x, self.z));
+          if (!enemyNear && !largeInvalid) {
+            resolvedTarget = cand;
+          } else {
+            cachedTargetId = null;
+            if (cachedMode === 'combat') cachedMode = null;
+          }
+        } else if (
+          waitZoneBlocked &&
+          (enemyTeam === 1 ? cand.x >= TLC_MAIN_RECT.maxX : cand.x <= TLC_MAIN_RECT.minX) &&
+          isPointInWaitZone(enemyTeam, cand.x, cand.z)
+        ) {
+          cachedTargetId = null;
+          if (cachedMode === 'combat') cachedMode = null;
+        } else {
+          resolvedTarget = cand;
+        }
       } else {
         cachedTargetId = null;
         if (cachedMode === 'combat') cachedMode = null;
       }
     }
 
-    if (resolvedTarget !== null && difficulty !== 'easy') {
+    if (resolvedTarget !== null && !isBossActor(resolvedTarget) && difficulty !== 'easy') {
       const selfRange = getCharacter(self.characterId).attackRange ?? 2.5;
       const distToTarget = Math.hypot(resolvedTarget.x - self.x, resolvedTarget.z - self.z);
       if (chaseTargetId !== resolvedTarget.id || self.cast !== null || distToTarget <= selfRange + 0.6) {
@@ -2017,6 +2216,31 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         cachedMode = resolvedTarget ? 'combat' : 'travel';
         cachedTravelDest = resolvedTarget ? null : arenaCenterSpread(self.id);
       }
+
+      // Secondary Boss Nhỏ / Boss Lớn targeting (skipped immediately when a fighter target is within 12m)
+      const nearSq = TLC_BOSS_NEARBY_ENEMY_RADIUS * TLC_BOSS_NEARBY_ENEMY_RADIUS;
+      const hasNearFighterTarget =
+        resolvedTarget !== null &&
+        !isBossActor(resolvedTarget) &&
+        (resolvedTarget.x - self.x) ** 2 + (resolvedTarget.z - self.z) ** 2 <= nearSq;
+      const bossCand = hasNearFighterTarget ? null : pickSecondaryBossTarget(self, world, difficulty);
+      if (bossCand !== null) {
+        if (bossCand.id !== cachedTargetId) targetSwitchedTick = world.tick;
+        cachedTargetId = bossCand.id;
+        resolvedTarget = bossCand;
+        cachedMode = 'combat';
+        cachedTravelDest = null;
+      } else if (
+        resolvedTarget !== null &&
+        !isBossActor(resolvedTarget) &&
+        waitZoneBlocked &&
+        isPointInWaitZone(enemyTeam, resolvedTarget.x, resolvedTarget.z)
+      ) {
+        cachedTargetId = null;
+        resolvedTarget = null;
+        cachedMode = 'travel';
+        cachedTravelDest = arenaCenterSpread(self.id);
+      }
     }
 
     // --- Travel / Gate Exit (no local combat target or need to pass through gate) ---
@@ -2024,7 +2248,8 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       const cmds: Command[] = [];
       const pot = evalPotionOnly(toSelfView(self, selfViewScratch), null, world);
       if (pot) cmds.push(pot);
-      const dest = cachedTravelDest ?? arenaCenterSpread(self.id);
+      const rawDest = cachedTravelDest ?? arenaCenterSpread(self.id);
+      const dest = clampWaitDestIfNeeded(world, self.teamId, rawDest.x, rawDest.z, allowEnemyWaitZone) ?? rawDest;
       issueTravelMove(self, world, dest, cmds);
       return cmds;
     }
@@ -2052,7 +2277,9 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         world
       );
       if (pot) cmds.push(pot);
-      issueTravelMove(self, world, gateWp ?? { x: resolvedTarget.x, z: resolvedTarget.z }, cmds);
+      const rawPt = gateWp ?? resolvedTarget;
+      const movePt = clampWaitDestIfNeeded(world, self.teamId, rawPt.x, rawPt.z, allowEnemyWaitZone) ?? rawPt;
+      issueTravelMove(self, world, movePt, cmds);
       return cmds;
     }
 
@@ -2098,14 +2325,17 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       }
     }
 
-    if (
-      stoppedFleeJustNow &&
-      self.state === 'move' &&
-      !cmds.some((c) => c.type === 'move' || c.type === 'skill')
-    ) {
-      cmds.push({ actor: self.id, type: 'move', x: self.x, z: self.z });
-    }
-    return cmds;
+      if (
+        stoppedFleeJustNow &&
+        self.state === 'move' &&
+        !cmds.some((c) => c.type === 'move' || c.type === 'skill')
+      ) {
+        cmds.push({ actor: self.id, type: 'move', x: self.x, z: self.z });
+      }
+      return cmds;
+    };
+
+    return applyEnemyWaitGuard(innerCommands(), world, self.teamId, allowEnemyWaitZone);
   };
 
   return { nextCommands };

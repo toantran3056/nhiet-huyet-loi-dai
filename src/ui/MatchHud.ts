@@ -101,6 +101,7 @@ interface FighterHudEls {
   readonly hpMainFill: HTMLDivElement;
   readonly hpTrailFill: HTMLDivElement;
   readonly hpText: HTMLSpanElement;
+  readonly mpWrap: HTMLDivElement;
   readonly mpMainFill: HTMLDivElement;
   readonly mpText: HTMLSpanElement;
   readonly rageWrap: HTMLDivElement | null;
@@ -230,6 +231,7 @@ function createFighterHudCard(
     hpMainFill,
     hpTrailFill,
     hpText,
+    mpWrap,
     mpMainFill,
     mpText,
     rageWrap,
@@ -509,9 +511,22 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     p2GemsWrap.replaceChildren(...p2Nodes);
   };
 
+  interface HudCardActor {
+    readonly id: number;
+    readonly name: string;
+    readonly teamId: 0 | 1;
+    readonly hp: number;
+    readonly maxHp: number;
+    readonly mp: number;
+    readonly maxMp: number;
+    readonly rageHits: number;
+    readonly rageTicks: number;
+    readonly kepBank: FighterState['kepBank'];
+  }
+
   const updateFighterCard = (
     card: FighterHudEls,
-    f: FighterState,
+    f: HudCardActor,
     world: World,
     dt: number
   ): void => {
@@ -1087,20 +1102,33 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     onTickEvents(events: readonly SimEvent[], world: World): void {
       if (world.config.mode !== 'theLucChien') return;
       for (const ev of events) {
-        if (ev.type !== 'death' || ev.killerId === null) continue;
-        const killer = world.fighters.find((f) => f.id === ev.killerId);
-        const victim = world.fighters.find((f) => f.id === ev.actor);
-        if (!killer || !victim) continue;
-        const pts = TLC_TIER_POINTS[victim.tier] ?? 5;
-        killFeedEntries.unshift({
-          text: t('tlc.killFeed', { killer: killer.name, victim: victim.name, pts }),
-          killerTeamId: killer.teamId,
-          age: 0,
-        });
-        if (killFeedEntries.length > 5) {
-          killFeedEntries.length = 5;
+        if (ev.type === 'death' && ev.killerId !== null) {
+          const killer = world.fighters.find((f) => f.id === ev.killerId);
+          const victim = world.fighters.find((f) => f.id === ev.actor);
+          if (!killer || !victim) continue;
+          const pts = TLC_TIER_POINTS[victim.tier] ?? 5;
+          killFeedEntries.unshift({
+            text: t('tlc.killFeed', { killer: killer.name, victim: victim.name, pts }),
+            killerTeamId: killer.teamId,
+            age: 0,
+          });
+          if (killFeedEntries.length > 5) {
+            killFeedEntries.length = 5;
+          }
+          killFeedDirty = true;
+        } else if (ev.type === 'bossKill' && ev.bossKind === 'small') {
+          const killer = ev.killerId !== null ? world.fighters.find((f) => f.id === ev.killerId) : undefined;
+          const killerName = killer?.name ?? (ev.killerTeam === 0 ? t('tlc.teamBlue') : t('tlc.teamRed'));
+          killFeedEntries.unshift({
+            text: t('tlc.killFeedBoss', { killer: killerName, pts: ev.points }),
+            killerTeamId: ev.killerTeam,
+            age: 0,
+          });
+          if (killFeedEntries.length > 5) {
+            killFeedEntries.length = 5;
+          }
+          killFeedDirty = true;
         }
-        killFeedDirty = true;
       }
     },
     setFighterPortraits(map: ReadonlyMap<number, string | null>): void {
@@ -1152,7 +1180,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       }
       const selectedTarget =
         p0.targetId !== null ? world.fighters.find((f) => f.id === p0.targetId) : undefined;
-      // Target card: only while an alive enemy is selected; shows that fighter's real name / character / team / HP.
+      const selectedBoss =
+        !selectedTarget && p0.targetId !== null ? world.bosses.find((b) => b.id === p0.targetId) : undefined;
+      // Target card: only while an alive enemy fighter or boss is selected; shows name / role / team / HP.
       const targetCardFighter =
         selectedTarget &&
         selectedTarget.teamId !== p0.teamId &&
@@ -1160,6 +1190,13 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         selectedTarget.state !== 'respawnHidden' &&
         selectedTarget.hp > 0
           ? selectedTarget
+          : undefined;
+      const targetCardBoss =
+        selectedBoss &&
+        selectedBoss.teamId !== p0.teamId &&
+        selectedBoss.state !== 'dead' &&
+        selectedBoss.hp > 0
+          ? selectedBoss
           : undefined;
 
       updateFighterCard(p1Hud, p0, world, dt);
@@ -1179,7 +1216,42 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           setClass(p2Hud.portraitBox, `${styles.portraitBox ?? ''} ${red ? (styles.portraitCrimson ?? '') : ''}`);
           applyPortraitToBox(p2Hud.portraitBox, url);
         }
+        setStyle(p2Hud.mpWrap, 'display', '');
         updateFighterCard(p2Hud, targetCardFighter, world, dt);
+      } else if (targetCardBoss) {
+        setStyle(p2Hud.root, 'visibility', 'visible');
+        setData(p2Hud.root, 'targetId', String(targetCardBoss.id));
+        const red = targetCardBoss.teamId === 1;
+        setText(p2Hud.nameEl, targetCardBoss.name);
+        if (p2Hud.subEl) {
+          const bossLabel = targetCardBoss.kind === 'large' ? t('char.bossTo') : t('char.bossNho');
+          setText(p2Hud.subEl, `${bossLabel} · ${t(red ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}`);
+          setStyle(p2Hud.subEl, 'color', red ? '#ff9a8c' : '#8fd3ff');
+        }
+        if (shownTargetPortraitId !== targetCardBoss.id) {
+          shownTargetPortraitId = targetCardBoss.id;
+          const url = fighterPortraits.get(targetCardBoss.id) ?? cachedPortraitUrls[1];
+          setClass(p2Hud.portraitBox, `${styles.portraitBox ?? ''} ${red ? (styles.portraitCrimson ?? '') : ''}`);
+          applyPortraitToBox(p2Hud.portraitBox, url);
+        }
+        setStyle(p2Hud.mpWrap, 'display', 'none');
+        updateFighterCard(
+          p2Hud,
+          {
+            id: targetCardBoss.id,
+            name: targetCardBoss.name,
+            teamId: targetCardBoss.teamId,
+            hp: targetCardBoss.hp,
+            maxHp: targetCardBoss.maxHp,
+            mp: 0,
+            maxMp: 1,
+            rageHits: 0,
+            rageTicks: 0,
+            kepBank: null,
+          },
+          world,
+          dt
+        );
       } else {
         setStyle(p2Hud.root, 'visibility', 'hidden');
         setData(p2Hud.root, 'targetId', '');

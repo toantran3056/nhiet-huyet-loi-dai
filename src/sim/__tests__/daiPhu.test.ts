@@ -536,13 +536,17 @@ describe('15b Đại Phu (daiPhu)', () => {
       { id: 1, teamId: 0, x: 2, z: 0, characterId: 'thietThuong' },
       { id: 2, teamId: 1, x: 2, z: 0, characterId: 'ninja' },
     ]);
+    w.fighters[0]!.hoiXuanTicks = 200;
     w.fighters[1]!.hoiXuanTicks = 200;
     w.fighters[2]!.suyNhuocTicks = 400;
+    w.fighters[0]!.targetId = 2;
     syncNametagPoolState(state, w, (id) => {
       const f = w.fighters[id]!;
       return { x: f.x, z: f.z, topY: 1.8 };
     }, 0);
-    expect(state.nametags[1]!.hoiXuan).toBe(true);
+    // Status badges only on self and the selected target.
+    expect(state.nametags[0]!.hoiXuan).toBe(true);
+    expect(state.nametags[1]!.hoiXuan).toBe(false);
     expect(state.nametags[2]!.suyNhuoc).toBe(true);
 
     feedCombatOverlayEvents(

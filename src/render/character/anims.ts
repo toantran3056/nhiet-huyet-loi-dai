@@ -50,7 +50,9 @@ export type CharacterAnimName =
   | 'thienMaQuangHuyet'
   | 'thanChuong'
   | 'suyNhuoc'
-  | 'giaiDoc';
+  | 'giaiDoc'
+  | 'longNham'
+  | 'bangPhien';
 
 /** Skill animations of the 9n/11a/15b characters: mocap arms are kept (weapon follows the mocap hand when armed). */
 export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
@@ -70,6 +72,8 @@ export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
   'thanChuong',
   'suyNhuoc',
   'giaiDoc',
+  'longNham',
+  'bangPhien',
 ];
 
 export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
@@ -98,6 +102,8 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   thanChuong: THAN_CHUONG_SKILL.duration,
   suyNhuoc: SUY_NHUOC_SKILL.duration,
   giaiDoc: GIAI_DOC_SKILL.duration,
+  longNham: 180,
+  bangPhien: 180,
 };
 
 /**
@@ -3213,6 +3219,8 @@ function createAllCharacterClips(
     thanChuong: normalClip.clone(),
     suyNhuoc: normalClip.clone(),
     giaiDoc: normalClip.clone(),
+    longNham: normalClip.clone(),
+    bangPhien: normalClip.clone(),
     thienMaQuangHuyet: buildClipFromKeyframes(
       'thienMaQuangHuyet',
       ANIM_TICK_LENGTHS.thienMaQuangHuyet,

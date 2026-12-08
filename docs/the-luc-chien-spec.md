@@ -58,3 +58,35 @@ Thời gian ghi theo BASE (60 nhịp = 1s).
 - Sim deterministic, state mới vào clone/hash/wire; server dùng chung sim.
 - 36 nhân vật cùng lúc: phải giữ FPS chấp nhận được (LOD/giảm hiệu ứng phụ ở xa, pool) và sim/rollback đủ nhanh cho online.
 - Chế độ Lôi đài hiện có KHÔNG được đổi hành vi.
+
+## Boss (15c)
+Chỉ xuất hiện ở chế độ **Thế Lực Chiến** (offline + online); Lôi đài không có boss. Mỗi phe sở hữu 1 **Boss Lớn** + 1 **Boss Nhỏ** (id `100..103`, không tính vào 18 đấu sĩ/phe và không vào bảng xếp hạng).
+
+### Luật chung
+- **Thực thể sim tất định**: hành vi boss nằm hoàn toàn trong sim step (`world.bosses`), không đi qua AI controller client/server; state đầy đủ nằm trong `cloneWorld`, `snapshotWorld`, `hashWorld` và giao thức wire để rollback/tái kết nối khớp hệt server.
+- **Kích thước & hình ảnh**: Boss Lớn **×2** nhân vật thường (bán kính `0.90m`, tầm đánh `3.6m`); Boss Nhỏ **×1.5** (bán kính `0.675m`, tầm đánh `2.25m`). Tên trên đầu `"Boss Lớn"` / `"Boss Nhỏ"` theo màu phe, **thanh máu luôn hiện** và hào quang phe dưới chân theo cỡ.
+- **Phe & sát thương**: chỉ đối phương gây sát thương được cho boss và boss chỉ đánh đối phương. Sát thương lên boss tuân theo luật hiện có (Nộ, Đại phu Suy Nhược, hiệu ứng vũ khí/kẹp/xả); boss không có Nộ, không né (`0%`), không chịu trạng thái đặc biệt ngoài sát thương và Suy Nhược/Trúng Độc/Khóa Chân.
+- **Đánh thường**: cận chiến, 1 mục tiêu, chu kỳ **180 nhịp (3s)**, **25% chí mạng** theo RNG sim (gây giá trị crit thay cho dame thường).
+- **Kích hoạt Skill AoE**: nếu boss bị đánh liên tục **480 nhịp (8s)** (tính gộp nhiều đối phương, đòn bị né/phản không tính) với khoảng cách giữa 2 lần trúng liên tiếp **≤ 120 nhịp (2s)**, boss tung skill AoE (clip **180 nhịp / 3s**, gây sát thương ở khoảnh khắc chạm) rồi đặt lại bộ đếm chuỗi về `0`. Khoảng trống **≥ 121 nhịp** làm đứt chuỗi.
+
+### Boss Lớn
+- **Chỉ số**: HP **120000**, đánh thường **600**, chí mạng **1000**, không hồi sinh.
+- **Vị trí & di chuyển**: đứng phía sau điểm tập trung X trong khu hồi sinh phe mình (`x = -54.0, z = 0` với Xanh; `x = +54.0, z = 0` với Đỏ) để không chắn lối ra cổng. Không bao giờ rời khu hồi sinh (`x ∈ [-57.5, -37.5]` / `[37.5, 57.5]`, `z ∈ [-12.5, 12.5]`).
+- **Tập tính**: không chủ động tấn công; chỉ đánh trả đối phương **đã gây sát thương cho nó** và **đang ở trong khu hồi sinh**, đuổi trong khu rồi quay về chỗ đứng khi hết mục tiêu.
+- **Skill Long Nham**: gây tổng **3500** sát thương chia đều cho số đối phương đang có mặt trong khu hồi sinh đó (`3500 / N`, tối thiểu 1 người; không có ai thì không gây sát thương).
+- **Điều kiện thắng**: hạ được Boss Lớn phe nào thì **phe đó thua ngay lập tức**, trận kết thúc với lý do `"Hạ Boss Lớn"` trên màn kết quả.
+
+### Boss Nhỏ
+- **Chỉ số**: HP **18000**, đánh thường **400**, chí mạng **750**.
+- **Khu hoạt động**: hình chữ nhật sâu **20m** × rộng **25m** bắt đầu từ mép cổng ra bản đồ chính — Xanh `x ∈ [-37.5, -17.5], z ∈ [-12.5, 12.5]` (chỗ đứng tâm `(-27.5, 0)`); Đỏ `x ∈ [17.5, 37.5], z ∈ [-12.5, 12.5]` (chỗ đứng tâm `(+27.5, 0)`). Không bao giờ ra khỏi khu này.
+- **Tập tính**: chủ động tấn công đối phương lọt vào khu hoạt động (ưu tiên kẻ gần nhất / đang đánh nó), đuổi trong khu; đối phương ra khỏi khu thì bỏ đuổi và quay về tâm khu.
+- **Skill Băng Phiến**: gây tổng **1500** sát thương chia đều cho số đối phương trong bán kính **10m** quanh Boss Nhỏ (`1500 / N`).
+- **Hồi sinh & thưởng**:
+  - Hồi sinh đầy máu tại chỗ đứng sau **2100 nhịp (35s)**.
+  - Mọi đối phương đã gây sát thương cho nó trong **360 nhịp (6s)** trước lúc chết nhận buff **900 nhịp (15s)**: `+100` HP tối đa (và `+100` HP hiện tại), `+5%` sát thương, `+5%` phòng thủ (hạ lại lúc còn buff sẽ làm mới thời gian, không cộng dồn).
+  - Phe hạ được **+150 điểm**, cộng **+150 cống hiến** cho nhân vật ra đòn cuối trên bảng xếp hạng và hiện kill feed `"X hạ Boss Nhỏ +150"`.
+
+### AI bot với Boss
+- Coi Boss Nhỏ địch là mục tiêu phụ khi không có đối thủ trong **12m** và đang ở gần khu của nó; bot **Khó/Siêu khó** đôi khi chủ động đi hạ Boss Nhỏ địch.
+- Chỉ nhắm Boss Lớn địch khi đang ở trong khu hồi sinh địch và không có đối thủ trong **12m**; không bot nào đẩy vào khu hồi sinh địch trước **phút thứ 3** (`tlcWaitTicks + 10800` nhịp).
+- Bot **Dễ** tránh ở trong khu hồi sinh địch khi Boss Lớn địch sắp tung Long Nham (chuỗi bị đánh `> 360` nhịp hoặc đang tung skill).

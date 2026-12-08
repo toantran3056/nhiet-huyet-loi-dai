@@ -244,6 +244,10 @@ export interface VfxSystemHandle {
   triggerLightning(x: number, z: number, includeScreenFlash?: boolean): void;
   triggerGroundCracks(x: number, z: number, scale?: number): void;
   triggerKepRelease(x: number, z: number): void;
+  /** Boss Lớn Long Nham AoE eruption in the respawn zone. */
+  triggerLongNham(x: number, z: number): void;
+  /** Boss Nhỏ Băng Phiến 10m frost burst AoE. */
+  triggerBangPhien(x: number, z: number, radius?: number): void;
   triggerReleaseLastHitFlash(x: number, z: number): void;
   triggerSlam66(x: number, z: number): void;
   triggerLandingDust(x: number, z: number, count?: number): void;
@@ -264,7 +268,8 @@ export interface VfxSystemHandle {
     teamId: TeamId,
     tier: FighterTier,
     opacityScale: number,
-    active: boolean
+    active: boolean,
+    scale?: number
   ): void;
   triggerDeathDissolve(x: number, z: number): void;
   triggerFootstep(x: number, z: number, facingRad: number): void;
@@ -1371,6 +1376,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
     teamId: TeamId;
     tier: FighterTier;
     opacityScale: number;
+    scale: number;
     clock: number;
     seed: number;
   }
@@ -1384,6 +1390,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       teamId: 0,
       tier: 'normal',
       opacityScale: 1,
+      scale: 1,
       clock: 0,
       seed: 0,
     });
@@ -1917,6 +1924,171 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       crack.seed = rand() * Math.PI * 2;
       crack.intensity = 1.15;
     },
+    triggerLongNham(x: number, z: number): void {
+      const crack = allocGroundCrack();
+      crack.active = true;
+      crack.age = 0;
+      crack.duration = 1.45;
+      crack.x = x;
+      crack.z = z;
+      crack.scale = 8.2;
+      crack.yaw = rand() * Math.PI * 2;
+      crack.seed = rand() * Math.PI * 2;
+      crack.intensity = 1.45;
+
+      for (const [ox, oz] of [[-4.2, -4.5], [4.2, 4.5], [-4.0, 4.8], [4.0, -4.8]] as const) {
+        const c = allocGroundCrack();
+        c.active = true;
+        c.age = 0;
+        c.duration = 1.25;
+        c.x = x + ox;
+        c.z = z + oz;
+        c.scale = 4.2;
+        c.yaw = rand() * Math.PI * 2;
+        c.seed = rand() * Math.PI * 2;
+        c.intensity = 1.25;
+      }
+
+      const shock = allocRing();
+      shock.active = true;
+      shock.age = 0;
+      shock.duration = 0.72;
+      shock.x = x;
+      shock.y = 0.08;
+      shock.z = z;
+      shock.scaleStart = 1.2;
+      shock.scaleEnd = 12.0;
+      shock.kind = 2;
+      shock.billboard = false;
+      shock.trackWeaponBone = null;
+      shock.r = 2.95;
+      shock.g = 0.85;
+      shock.b = 0.22;
+      shock.intensity = 1.4;
+      shock.seed = rand() * 6.28;
+
+      const magmaPillar = allocPillar();
+      magmaPillar.active = true;
+      magmaPillar.age = 0;
+      magmaPillar.duration = 0.82;
+      magmaPillar.x = x;
+      magmaPillar.y = 0.04;
+      magmaPillar.z = z;
+      magmaPillar.radiusStart = 0.9;
+      magmaPillar.radiusEnd = 3.2;
+      magmaPillar.heightStart = 7.0;
+      magmaPillar.heightEnd = 9.5;
+      magmaPillar.kind = 1;
+      magmaPillar.r = 2.95;
+      magmaPillar.g = 0.92;
+      magmaPillar.b = 0.18;
+      magmaPillar.intensity = 1.35;
+      magmaPillar.seed = rand() * 6.28;
+
+      for (let i = 0; i < 48; i += 1) {
+        const ang = rand() * Math.PI * 2;
+        const rad = 1.0 + rand() * 8.5;
+        const spd = 2.5 + rand() * 5.0;
+        spawnParticle({
+          x: x + Math.cos(ang) * rad,
+          y: 0.25 + rand() * 0.8,
+          z: z + Math.sin(ang) * rad,
+          vx: Math.cos(ang) * spd * 0.55,
+          vy: 4.5 + rand() * 6.5,
+          vz: Math.sin(ang) * spd * 0.55,
+          gravity: 5.5,
+          drag: 1.6,
+          duration: 0.75 + rand() * 0.55,
+          sizeStart: 0.42 + rand() * 0.25,
+          sizeEnd: 0.08,
+          r: 2.9,
+          g: i % 3 === 0 ? 1.85 : 0.78,
+          b: 0.15,
+          alphaMax: 0.95,
+          kind: 1,
+        });
+      }
+      screenFlashAge = 0;
+      screenFlashActive = true;
+    },
+    triggerBangPhien(x: number, z: number, radius = 10): void {
+      const outer = allocRing();
+      outer.active = true;
+      outer.age = 0;
+      outer.duration = 0.65;
+      outer.x = x;
+      outer.y = 0.08;
+      outer.z = z;
+      outer.scaleStart = 1.0;
+      outer.scaleEnd = radius;
+      outer.kind = 2;
+      outer.billboard = false;
+      outer.trackWeaponBone = null;
+      outer.r = 0.75;
+      outer.g = 2.25;
+      outer.b = 2.95;
+      outer.intensity = 1.45;
+      outer.seed = rand() * 6.28;
+
+      const inner = allocRing();
+      inner.active = true;
+      inner.age = 0;
+      inner.duration = 0.50;
+      inner.x = x;
+      inner.y = 0.35;
+      inner.z = z;
+      inner.scaleStart = 0.6;
+      inner.scaleEnd = radius * 0.72;
+      inner.kind = 0;
+      inner.billboard = false;
+      inner.trackWeaponBone = null;
+      inner.r = 1.85;
+      inner.g = 2.65;
+      inner.b = 2.95;
+      inner.intensity = 1.25;
+      inner.seed = rand() * 6.28;
+
+      const frostPillar = allocPillar();
+      frostPillar.active = true;
+      frostPillar.age = 0;
+      frostPillar.duration = 0.68;
+      frostPillar.x = x;
+      frostPillar.y = 0.04;
+      frostPillar.z = z;
+      frostPillar.radiusStart = 0.75;
+      frostPillar.radiusEnd = 2.4;
+      frostPillar.heightStart = 5.2;
+      frostPillar.heightEnd = 7.4;
+      frostPillar.kind = 0;
+      frostPillar.r = 1.15;
+      frostPillar.g = 2.35;
+      frostPillar.b = 2.95;
+      frostPillar.intensity = 1.25;
+      frostPillar.seed = rand() * 6.28;
+
+      for (let i = 0; i < 48; i += 1) {
+        const ang = rand() * Math.PI * 2;
+        const spd = 4.0 + rand() * 9.5;
+        spawnParticle({
+          x: x + Math.cos(ang) * (0.4 + rand() * 1.2),
+          y: 0.3 + rand() * 1.4,
+          z: z + Math.sin(ang) * (0.4 + rand() * 1.2),
+          vx: Math.cos(ang) * spd,
+          vy: 1.5 + rand() * 4.2,
+          vz: Math.sin(ang) * spd,
+          gravity: 3.2,
+          drag: 1.8,
+          duration: 0.70 + rand() * 0.45,
+          sizeStart: 0.35 + rand() * 0.22,
+          sizeEnd: 0.06,
+          r: 1.15,
+          g: 2.35,
+          b: 2.95,
+          alphaMax: 0.92,
+          kind: 2,
+        });
+      }
+    },
     triggerKepRelease(x: number, z: number): void {
       // 1. Bagua (Bát Quái) ground seal
       const bagua = allocBagua();
@@ -2390,7 +2562,8 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       teamId: TeamId,
       tier: FighterTier,
       opacityScale: number,
-      active: boolean
+      active: boolean,
+      scale = 1
     ): void {
       let match: TeamAuraActorSlot | undefined;
       let free: TeamAuraActorSlot | undefined;
@@ -2421,6 +2594,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       slot.teamId = teamId;
       slot.tier = tier;
       slot.opacityScale = clampedOpacity;
+      slot.scale = scale;
       if (activating) {
         slot.clock = 0;
         slot.seed = (fighterId + 1) * 1.37;
@@ -3332,8 +3506,9 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const phaseParam = isPulsing ? s.clock : 0;
         const colBoost = isPulsing ? 0.90 + 0.34 * pulseWave : 1.0;
 
+        const auraScale = s.scale;
         // 0: Soft dusty ground disc / ring under feet
-        const gScale = spec.groundScale * pulseScale;
+        const gScale = spec.groundScale * pulseScale * auraScale;
         _pos.set(s.x, 0.028, s.z);
         _scale.set(gScale, gScale, gScale);
         _mat4.compose(_pos, _horizRot, _scale);
@@ -3348,9 +3523,9 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         teamAuraOut += 1;
 
         // 1: Soft dusty halo shroud around torso
-        const bScaleX = spec.bodyScaleX * pulseScale;
-        const bScaleY = spec.bodyScaleY * pulseScale;
-        _pos.set(s.x, 0.92, s.z);
+        const bScaleX = spec.bodyScaleX * pulseScale * auraScale;
+        const bScaleY = spec.bodyScaleY * pulseScale * auraScale;
+        _pos.set(s.x, 0.92 * auraScale, s.z);
         _scale.set(bScaleX, bScaleY, 1);
         _mat4.compose(_pos, camQuat, _scale);
         teamAuraInst.setMatrixAt(teamAuraOut, _mat4);
@@ -3369,9 +3544,9 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         // 2: Rising flame sparks (ONLY Hard / SuperHard / Human, gated by secondaryFx and camera LOD distance)
         if (isPulsing && spec.emberCount > 0) {
           const camDist = camera
-            ? Math.hypot(camera.position.x - s.x, camera.position.y - 0.9, camera.position.z - s.z)
+            ? Math.hypot(camera.position.x - s.x, camera.position.y - 0.9 * auraScale, camera.position.z - s.z)
             : 0;
-          if (camDist <= TEAM_AURA_PARTICLE_LOD_DIST) {
+          if (camDist <= TEAM_AURA_PARTICLE_LOD_DIST * auraScale) {
             const emberR = isBlue ? 0.72 : 2.55;
             const emberG = isBlue ? 1.65 : 0.85;
             const emberB = isBlue ? 2.65 : 0.26;
@@ -3379,9 +3554,9 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
               const cycleDur = 0.82 + (k % 3) * 0.20;
               const phase = (s.clock / cycleDur + k / spec.emberCount) % 1;
               const ang = s.seed + (k / spec.emberCount) * Math.PI * 2 + s.clock * (1.45 + (k % 2) * 0.45);
-              const rad = spec.groundScale * (0.38 + 0.22 * Math.sin(k * 1.9 + phase * Math.PI));
-              const py = 0.14 + phase * spec.emberRiseHeight;
-              const emberScale = (0.20 + 0.08 * (k % 2)) * (0.68 + 0.55 * Math.sin(phase * Math.PI));
+              const rad = spec.groundScale * auraScale * (0.38 + 0.22 * Math.sin(k * 1.9 + phase * Math.PI));
+              const py = 0.14 + phase * spec.emberRiseHeight * auraScale;
+              const emberScale = (0.20 + 0.08 * (k % 2)) * (0.68 + 0.55 * Math.sin(phase * Math.PI)) * auraScale;
               _pos.set(s.x + Math.cos(ang) * rad, py, s.z + Math.sin(ang) * rad);
               _scale.set(emberScale, emberScale, emberScale);
               _mat4.compose(_pos, camQuat, _scale);

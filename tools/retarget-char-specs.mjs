@@ -114,6 +114,30 @@ export const CHAR_CLIP_SPECS = {
       { file: 'F3skill.fbx', name: 'giaiDoc', warp: { totalTicks: 84, knots: [[0, 0], [46, 1.82], [84, 3.2667]] } },
     ],
   },
+  bossto: {
+    dir: 'bossto',
+    prefix: 'bossTo',
+    files: [
+      { file: 'idle.fbx', ...IDLE },
+      { file: 'run.fbx', ...RUN },
+      // Normal attack: 180 ticks (3.0s), peak greatsword swing contact at tick 92 (source 0.67s / 1.2667s)
+      { file: 'danhthuong.fbx', name: 'normal', warp: { totalTicks: 180, knots: [[0, 0], [92, 0.67], [180, 1.2667]] } },
+      // Long Nham AoE: 180 ticks (3.0s), leap smash landing impact at tick 106 (source 0.98s / 1.70s)
+      { file: 'longnham.fbx', name: 'longNham', warp: { totalTicks: 180, knots: [[0, 0], [106, 0.98], [180, 1.70]] } },
+    ],
+  },
+  bossnho: {
+    dir: 'bossnho',
+    prefix: 'bossNho',
+    files: [
+      { file: 'idle.fbx', ...IDLE },
+      { file: 'run.fbx', ...RUN },
+      // Normal attack: 180 ticks (3.0s), peak strike contact at tick 74 (source 0.67s / 1.6333s)
+      { file: 'danhthuong.fbx', name: 'normal', warp: { totalTicks: 180, knots: [[0, 0], [74, 0.67], [180, 1.6333]] } },
+      // Bang Phien AoE: 180 ticks (3.0s), jump slam impact at tick 78 (source 1.35s / 3.10s)
+      { file: 'bangphien.fbx', name: 'bangPhien', warp: { totalTicks: 180, knots: [[0, 0], [78, 1.35], [180, 3.10]] } },
+    ],
+  },
   shared: {
     dir: '.',
     prefix: '',

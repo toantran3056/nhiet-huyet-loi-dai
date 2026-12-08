@@ -136,6 +136,34 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
       DEATH_CLIP,
     ],
   },
+  bossTo: {
+    id: 'bossTo',
+    bodyUrl: assetUrl('/models/boss-to.glb'),
+    bodyScale: 2.0,
+    spear: false,
+    weapons: [{ url: assetUrl('/models/vk-boss-to.glb'), hand: 'R', gripRadius: 0.015, scale: [1, 1, 1], gripSlim: [-0.07, 0.06] }],
+    anims: [
+      ['idle', clip('bossTo', 'idle')],
+      ['run', clip('bossTo', 'run')],
+      ['normal', clip('bossTo', 'normal')],
+      ['longNham', clip('bossTo', 'longNham')],
+      DEATH_CLIP,
+    ],
+  },
+  bossNho: {
+    id: 'bossNho',
+    bodyUrl: assetUrl('/models/boss-nho.glb'),
+    bodyScale: 1.5,
+    spear: false,
+    weapons: [],
+    anims: [
+      ['idle', clip('bossNho', 'idle')],
+      ['run', clip('bossNho', 'run')],
+      ['normal', clip('bossNho', 'normal')],
+      ['bangPhien', clip('bossNho', 'bangPhien')],
+      DEATH_CLIP,
+    ],
+  },
 };
 
 export function getCharacterModelConfig(characterId: string | undefined): CharacterModelConfig {

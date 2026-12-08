@@ -1,7 +1,9 @@
+import { findBoss, isBossActive, isBossActor } from './boss';
 import { getCharacter } from './characters';
 import { HOI_XUAN_MAX_HP_BONUS } from './skills';
 import {
   TLC_CLOSED_RECTS,
+  TLC_FIGHTER_RADIUS,
   TLC_OPEN_RECTS,
   TLC_RALLY_X,
   TLC_TIER_HP_MULT,
@@ -13,6 +15,7 @@ import type {
   ArenaObstacle,
   ArenaRect,
   ArenaWall,
+  CombatTarget,
   FighterInit,
   FighterState,
   FighterTier,
@@ -658,6 +661,7 @@ export function createFighter(
     suyNhuocTicks: 0,
     suyNhuocHpCut: 0,
     hoiXuanTicks: 0,
+    bossBuffTicks: 0,
   };
 }
 
@@ -695,6 +699,10 @@ export function resetFighterForRound(
     fighter.maxHp = Math.max(1, fighter.maxHp - HOI_XUAN_MAX_HP_BONUS);
   }
   fighter.hoiXuanTicks = 0;
+  if (fighter.bossBuffTicks > 0) {
+    fighter.maxHp = Math.max(1, fighter.maxHp - 100);
+  }
+  fighter.bossBuffTicks = 0;
   fighter.hp = fighter.maxHp;
   fighter.mp = fighter.maxMp;
   fighter.state = 'idle';
@@ -728,9 +736,24 @@ export function findFighter(world: World, id: number): FighterState | undefined 
   return undefined;
 }
 
-/** Find nearest alive active enemy fighter (deterministic distance + id tie-break). */
-export function findNearestEnemy(world: World, actor: FighterState): FighterState | null {
-  let best: FighterState | null = null;
+/** Find a fighter or boss combat target by numeric id. */
+export function findCombatTarget(world: World, id: number): CombatTarget | undefined {
+  return findFighter(world, id) ?? findBoss(world, id);
+}
+
+/** True when a fighter or boss is alive and active in combat. */
+export function isActorActive(actor: CombatTarget): boolean {
+  return isBossActor(actor) ? isBossActive(actor) : isFighterActive(actor);
+}
+
+/** Extra body radius above standard TLC fighter radius for large/small bosses. */
+export function bossExtraRadius(target: CombatTarget): number {
+  return isBossActor(target) ? Math.max(0, target.radius - TLC_FIGHTER_RADIUS) : 0;
+}
+
+/** Find nearest alive active enemy fighter or boss (deterministic distance + id tie-break). */
+export function findNearestEnemy(world: World, actor: FighterState): CombatTarget | null {
+  let best: CombatTarget | null = null;
   let bestDist = Infinity;
   for (let i = 0; i < world.fighters.length; i += 1) {
     const f = world.fighters[i]!;
@@ -740,6 +763,17 @@ export function findNearestEnemy(world: World, actor: FighterState): FighterStat
     const d = dist2d(f.x - actor.x, f.z - actor.z);
     if (d < bestDist - 1e-9 || (Math.abs(d - bestDist) <= 1e-9 && (!best || f.id < best.id))) {
       best = f;
+      bestDist = d;
+    }
+  }
+  for (let i = 0; i < world.bosses.length; i += 1) {
+    const b = world.bosses[i]!;
+    if (b.teamId === actor.teamId || !isBossActive(b)) {
+      continue;
+    }
+    const d = Math.max(0, dist2d(b.x - actor.x, b.z - actor.z) - Math.max(0, b.radius - TLC_FIGHTER_RADIUS));
+    if (d < bestDist - 1e-9 || (Math.abs(d - bestDist) <= 1e-9 && (!best || b.id < best.id))) {
+      best = b;
       bestDist = d;
     }
   }
@@ -817,9 +851,9 @@ export function stepTowards(
   return moved < maxStep * 0.01;
 }
 
-/** Advance a fighter toward a target coordinate inside generalized ArenaBounds with wall sliding. */
+/** Advance a fighter or boss toward a target coordinate inside generalized ArenaBounds with wall sliding. */
 export function stepTowardsInBounds(
-  fighter: FighterState,
+  fighter: { x: number; z: number; facing: number },
   targetX: number,
   targetZ: number,
   maxStep: number,

@@ -7,7 +7,9 @@ import { createVisualActionClock } from './visualActionClock';
 import { getSecondaryFxEnabled } from './fxSettings';
 import { pAdd, pNow } from './perfProbe';
 import { getBodyLodThresholds, pickLodLevel } from '../render/character/lod';
-import type { FighterState, SimEvent, World } from '../sim/types';
+import { isBossActive, isBossActor } from '../sim/boss';
+import { findCombatTarget, isActorActive } from '../sim/entity';
+import type { BossState, FighterState, SimEvent, World } from '../sim/types';
 import {
   ANIM_TICK_LENGTHS,
   isKiemPhapDashing,
@@ -44,6 +46,9 @@ export interface MatchPresenterOptions {
   readonly localPlayerId?: number;
   /** When it returns true (Thấp quality), remote fighters animate at half rate to save CPU. */
   readonly animLod?: () => boolean;
+  readonly bossModels?: readonly CharacterModelHandle[];
+  readonly bossControllers?: readonly CharacterAnimController[];
+  readonly initialBosses?: readonly BossState[];
 }
 
 interface MaterialEmissiveSnapshot {
@@ -122,7 +127,9 @@ export interface MatchPresenterHandle {
     currPoses: readonly FighterPoseSample[],
     alpha: number,
     deltaSeconds: number,
-    camera?: THREE.Camera
+    camera?: THREE.Camera,
+    prevBossPoses?: readonly FighterPoseSample[],
+    currBossPoses?: readonly FighterPoseSample[]
   ): void;
   getRenderPos(fighterId: number): { readonly x: number; readonly z: number };
   /** Like getRenderPos but includes the visual-only skill offset (Cung thủ backflip, Kiếm khách lunge): where the model really is. */
@@ -417,25 +424,28 @@ export function createMatchPresenter(
   };
   ensureSceneAttachment();
 
-  const makeVisual = (idx: number): FighterVisualState => {
-    const f = initialFighters[idx]!;
-    const model = models[idx]!;
+  const makeVisualFrom = (
+    idx: number,
+    actor: { readonly id: number; readonly x: number; readonly z: number; readonly facing: number },
+    model: CharacterModelHandle,
+    controller: CharacterAnimController
+  ): FighterVisualState => {
     const headMat = model.weapon.headMaterial;
     const bodyMaterials = collectStandardMaterials(model.group, headMat);
     return {
       idx,
-      id: f.id,
+      id: actor.id,
       model,
-      controller: controllers[idx]!,
+      controller,
       materials: bodyMaterials,
       weaponHeadSnap: {
         material: headMat,
         baseColorHex: headMat.emissive.getHex(),
         baseIntensity: headMat.emissiveIntensity,
       },
-      renderX: f.x,
-      renderZ: f.z,
-      renderFacing: f.facing,
+      renderX: actor.x,
+      renderZ: actor.z,
+      renderFacing: actor.facing,
       smoothErrX: 0,
       smoothErrZ: 0,
       smoothErrTimer: 0,
@@ -488,19 +498,32 @@ export function createMatchPresenter(
   };
 
   const visuals: FighterVisualState[] = [];
+  const bossVisuals: FighterVisualState[] = [];
   const visualById = new Map<number, FighterVisualState>();
   const count = Math.min(models.length, controllers.length, initialFighters.length);
   for (let i = 0; i < count; i += 1) {
-    const vis = makeVisual(i);
+    const vis = makeVisualFrom(i, initialFighters[i]!, models[i]!, controllers[i]!);
     visuals.push(vis);
     visualById.set(vis.id, vis);
+  }
+
+  const initBosses = options.initialBosses ?? [];
+  const bossModels = options.bossModels ?? [];
+  const bossControllers = options.bossControllers ?? [];
+  const bossCount = Math.min(initBosses.length, bossModels.length, bossControllers.length);
+  for (let i = 0; i < bossCount; i += 1) {
+    const vis = makeVisualFrom(count + i, initBosses[i]!, bossModels[i]!, bossControllers[i]!);
+    bossVisuals.push(vis);
+    visualById.set(vis.id, vis);
+    vis.model.group.position.set(vis.renderX, 0, vis.renderZ);
+    vis.model.group.rotation.y = vis.renderFacing;
   }
 
   // Scratch vectors (zero per-frame allocations)
   const _bladeBaseLocal = new THREE.Vector3();
   const _weaponHeadLocal = new THREE.Vector3();
   const _bladeBaseWorld = new THREE.Vector3();
-  const slotCap = Math.max(10, count);
+  const slotCap = Math.max(10, count + bossCount);
   // Kiếm khách F1 VFX state per visual slot: smoothed blade-tip velocity (swing direction), blade mid point, Bạo Kiếm proc flag.
   const swordVel = Array.from({ length: slotCap }, () => new THREE.Vector3());
   const swordMid = Array.from({ length: slotCap }, () => new THREE.Vector3());
@@ -579,9 +602,9 @@ export function createMatchPresenter(
     preserveWhiteFlash: boolean
   ): { dirX: number; dirZ: number } => {
     const targetVis = findVisual(targetId);
-    const targetFighter = world.fighters.find((f) => f.id === targetId);
-    const atkFighter = world.fighters.find((f) => f.id === actorId);
-    if (!targetVis || !targetFighter) return { dirX: 0, dirZ: 1 };
+    const targetActor = findCombatTarget(world, targetId);
+    const atkActor = findCombatTarget(world, actorId);
+    if (!targetVis || !targetActor) return { dirX: 0, dirZ: 1 };
 
     if (
       !preserveWhiteFlash ||
@@ -594,24 +617,27 @@ export function createMatchPresenter(
       targetVis.flashIntensity = flashIntensity;
     }
 
-    let dirX = -Math.sin(targetFighter.facing);
-    let dirZ = -Math.cos(targetFighter.facing);
-    if (atkFighter) {
-      const dx = targetFighter.x - atkFighter.x;
-      const dz = targetFighter.z - atkFighter.z;
+    let dirX = -Math.sin(targetActor.facing);
+    let dirZ = -Math.cos(targetActor.facing);
+    if (atkActor) {
+      const dx = targetActor.x - atkActor.x;
+      const dz = targetActor.z - atkActor.z;
       const d = Math.hypot(dx, dz);
       if (d > 1e-5) {
         dirX = dx / d;
         dirZ = dz / d;
       }
-      targetVis.knockbackDirX = dirX;
-      targetVis.knockbackDirZ = dirZ;
-      targetVis.knockbackTimer = HIT_KNOCKBACK_SECONDS;
+      if (!isBossActor(targetActor)) {
+        targetVis.knockbackDirX = dirX;
+        targetVis.knockbackDirZ = dirZ;
+        targetVis.knockbackTimer = HIT_KNOCKBACK_SECONDS;
+      }
     }
     if (
-      targetFighter.state !== 'dead' &&
-      targetFighter.cast === null &&
-      targetFighter.state === 'idle' &&
+      !isBossActor(targetActor) &&
+      targetActor.state !== 'dead' &&
+      targetActor.cast === null &&
+      targetActor.state === 'idle' &&
       !targetVis.inVictory
     ) {
       targetVis.controller.play('hit', 0);
@@ -681,7 +707,7 @@ export function createMatchPresenter(
               const tv = findVisual(ev.targetId);
               if (tv) {
                 // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
-                _fxChest.set(tv.renderX, 1.2, tv.renderZ);
+                _fxChest.set(tv.renderX, 1.2 * tv.model.group.scale.y, tv.renderZ);
                 skillFx.spawnBeam(_fxFrom, _fxChest, 0.35, ev.skillId === 'thanChuong' ? 0x2dd4bf : 0xffb35c);
               }
             } else if (cv && ev.skillId === 'suyNhuoc') {
@@ -709,25 +735,34 @@ export function createMatchPresenter(
               v.inVictory = false;
               resetSkillVfxTracking(v);
               const caster = world.fighters.find((item) => item.id === ev.actor);
-              if (caster && ev.skillId === 'thienMaQuangHuyet' && v.idx < thienMaCastStacks.length) {
-                thienMaCastStacks[v.idx] = caster.nhietDan;
+              if (caster) {
+                if (ev.skillId === 'thienMaQuangHuyet' && v.idx < thienMaCastStacks.length) {
+                  thienMaCastStacks[v.idx] = caster.nhietDan;
+                }
+                const target = findCombatTarget(world, ev.targetId);
+                if (target) {
+                  v.controller.setSkillTarget(
+                    Math.hypot(target.x - caster.x, target.z - caster.z)
+                  );
+                }
+                v.controller.play(skillToAnim(caster, ev.skillId, caster?.cast?.variant ?? 0), 0);
+                if (ev.skillId === 'baoDoc') {
+                  const skill = getSkillFor(caster, ev.skillId);
+                  const radius = skill?.effect?.type === 'poison' ? skill.effect.radius : 2.8;
+                  const durationSec = (skill?.duration ?? ANIM_TICK_LENGTHS.baoDoc) / SIM_TICK_RATE;
+                  vfx.triggerBaoDocMist(caster.x, caster.z, radius, durationSec);
+                }
+                audio.playSfx(ev.skillId === 'phongLoi' || ev.skillId === 'thienMaQuangHuyet' ? 'attack_voice' : 'whoosh_light');
+              } else {
+                const animName: CharacterAnimName =
+                  ev.skillId === 'longNham'
+                    ? 'longNham'
+                    : ev.skillId === 'bangPhien'
+                      ? 'bangPhien'
+                      : 'normal';
+                v.controller.play(animName, 0);
+                audio.playSfx(animName === 'normal' ? 'whoosh_light' : 'attack_voice');
               }
-              const target = world.fighters.find((item) => item.id === ev.targetId);
-              if (caster && target) {
-                v.controller.setSkillTarget(
-                  Math.hypot(target.x - caster.x, target.z - caster.z)
-                );
-              }
-              v.controller.play(skillToAnim(caster, ev.skillId, caster?.cast?.variant ?? 0), 0);
-              if (ev.skillId === 'baoDoc') {
-                const skill = caster ? getSkillFor(caster, ev.skillId) : getSkill(ev.skillId);
-                const radius = skill?.effect?.type === 'poison' ? skill.effect.radius : 2.8;
-                // `vfx.update` receives game-speed-scaled dt (match.ts: gameDt = renderDt * gameSpeed),
-                // so durationTicks / SIM_TICK_RATE matches the exact wall-clock duration of the animation.
-                const durationSec = (skill?.duration ?? ANIM_TICK_LENGTHS.baoDoc) / SIM_TICK_RATE;
-                vfx.triggerBaoDocMist(caster ? caster.x : v.renderX, caster ? caster.z : v.renderZ, radius, durationSec);
-              }
-              audio.playSfx(ev.skillId === 'phongLoi' || ev.skillId === 'thienMaQuangHuyet' ? 'attack_voice' : 'whoosh_light');
             }
             break;
           }
@@ -800,9 +835,9 @@ export function createMatchPresenter(
               false
             );
             const targetVis = findVisual(ev.targetId);
-            const targetFighter = world.fighters.find((f) => f.id === ev.targetId);
-            const tx = targetVis ? targetVis.renderX : targetFighter?.x ?? 0;
-            const tz = targetVis ? targetVis.renderZ : targetFighter?.z ?? 0;
+            const targetActor = findCombatTarget(world, ev.targetId);
+            const tx = targetVis ? targetVis.renderX : targetActor?.x ?? 0;
+            const tz = targetVis ? targetVis.renderZ : targetActor?.z ?? 0;
             vfx.triggerKepRelease(tx, tz);
             vfx.triggerLightning(tx, tz, true);
             audio.playSfx('kep_release');
@@ -836,10 +871,11 @@ export function createMatchPresenter(
                   true
                 );
             const targetVis = findVisual(ev.targetId);
-            const targetFighter = world.fighters.find((f) => f.id === ev.targetId);
-            const tx = targetVis ? targetVis.renderX : targetFighter?.x ?? 0;
-            const tz = targetVis ? targetVis.renderZ : targetFighter?.z ?? 0;
-            vfx.triggerHit(tx, 1.16, tz, dirX, dirZ, isReleaseLastHit);
+            const targetActor = findCombatTarget(world, ev.targetId);
+            const tx = targetVis ? targetVis.renderX : targetActor?.x ?? 0;
+            const tz = targetVis ? targetVis.renderZ : targetActor?.z ?? 0;
+            const ty = targetVis ? 1.16 * targetVis.model.group.scale.y : 1.16;
+            vfx.triggerHit(tx, ty, tz, dirX, dirZ, isReleaseLastHit);
             if (ev.skillId === 'phongLoi') {
               vfx.triggerHitFire(tx, 1.16, tz, dirX, dirZ);
               if (ev.tick - lastFireSfxTick >= 6) {
@@ -945,9 +981,8 @@ export function createMatchPresenter(
             }
             if (
               targetVis &&
-              targetFighter &&
-              targetFighter.hp > 0 &&
-              targetFighter.state !== 'dead' &&
+              targetActor &&
+              isActorActive(targetActor) &&
               targetVis.hurtVoiceCd <= 0
             ) {
               audio.playSfx('hurt_voice');
@@ -1066,6 +1101,49 @@ export function createMatchPresenter(
             vfx.setFighterTocKich(ev.actor, 0, 0, 0, false);
             break;
           }
+          case 'bossSkill': {
+            if (ev.skillId === 'longNham') {
+              vfx.triggerLongNham(ev.x, ev.z);
+              audio.playSfx('slam');
+              audio.playSfx('fx_fire');
+            } else {
+              vfx.triggerBangPhien(ev.x, ev.z, 10);
+              audio.playSfx('fx_lightning');
+            }
+            break;
+          }
+          case 'bossKill': {
+            vfx.setFighterTeamAura(ev.bossId, 0, 0, ev.teamId, 'hard', 0, false);
+            const v = findVisual(ev.bossId);
+            const b = world.bosses.find((item) => item.id === ev.bossId);
+            vfx.triggerDeathDissolve(b ? b.x : v ? v.renderX : 0, b ? b.z : v ? v.renderZ : 0);
+            if (v) {
+              v.inVictory = false;
+              v.controller.play('death', 0);
+            }
+            audio.playSfx('death_voice');
+            break;
+          }
+          case 'bossRespawn': {
+            const v = findVisual(ev.bossId);
+            const b = world.bosses.find((item) => item.id === ev.bossId);
+            if (v && b) {
+              v.deadSeconds = 0;
+              v.deadAlpha = 1;
+              for (const snap of v.materials) {
+                snap.material.transparent = false;
+                snap.material.opacity = 1;
+              }
+              v.weaponHeadSnap.material.transparent = false;
+              v.weaponHeadSnap.material.opacity = 1;
+              v.model.group.visible = true;
+              v.renderX = b.x;
+              v.renderZ = b.z;
+              v.renderFacing = b.facing;
+              v.controller.play('idle', 0);
+            }
+            break;
+          }
           case 'death': {
             const v = findVisual(ev.actor);
             const f = world.fighters.find((item) => item.id === ev.actor);
@@ -1178,7 +1256,9 @@ export function createMatchPresenter(
       currPoses: readonly FighterPoseSample[],
       alpha: number,
       deltaSeconds: number,
-      camera?: THREE.Camera
+      camera?: THREE.Camera,
+      prevBossPoses?: readonly FighterPoseSample[],
+      currBossPoses?: readonly FighterPoseSample[]
     ): void {
       ensureSceneAttachment();
       frameSerial += 1;
@@ -1239,7 +1319,7 @@ export function createMatchPresenter(
         // Smooth facing: face target when casting, else follow sim movement facing
         let desiredFacing = curr.facing;
         if (f.cast !== null) {
-          const target = world.fighters.find((item) => item.id === f.cast!.targetId);
+          const target = findCombatTarget(world, f.cast!.targetId);
           if (target) {
             const dx = target.x - f.x;
             const dz = target.z - f.z;
@@ -1378,7 +1458,7 @@ export function createMatchPresenter(
           const clipLen = v.controller.getTickLength(skillAnim);
           const animTick = castDur !== clipLen ? (skillTick * clipLen) / castDur : skillTick;
           if (v.controller.currentAnim !== skillAnim) {
-            const target = world.fighters.find((item) => item.id === f.cast!.targetId);
+            const target = findCombatTarget(world, f.cast!.targetId);
             if (target) {
               v.controller.setSkillTarget(Math.hypot(target.x - f.x, target.z - f.z));
             }
@@ -1417,7 +1497,7 @@ export function createMatchPresenter(
             f.cast !== null &&
             f.state !== 'dead';
           if (!exactOff && tgtZ > 0 && f.cast !== null) {
-            const tf = world.fighters.find((item) => item.id === f.cast!.targetId);
+            const tf = findCombatTarget(world, f.cast!.targetId);
             if (tf) tgtZ = Math.min(tgtZ, Math.max(0, Math.hypot(tf.x - f.x, tf.z - f.z) - VISUAL_LUNGE_MIN_GAP));
           }
           const maxStep = 10 * Math.max(dt, 1 / 60);
@@ -1734,10 +1814,91 @@ export function createMatchPresenter(
           }
         }
       }
+      // Sync TLC Bosses
+      for (let i = 0; i < bossVisuals.length; i += 1) {
+        const v = bossVisuals[i]!;
+        const b = world.bosses[i];
+        if (!b) continue;
+        const pPrev = prevBossPoses?.[i];
+        const pCurr = currBossPoses?.[i];
+        const bx = pPrev && pCurr ? pPrev.x + (pCurr.x - pPrev.x) * alpha : b.x;
+        const bz = pPrev && pCurr ? pPrev.z + (pCurr.z - pPrev.z) * alpha : b.z;
+        const bf = pCurr ? pCurr.facing : b.facing;
+
+        v.renderX = bx;
+        v.renderZ = bz;
+        v.renderFacing += shortestAngleDiff(v.renderFacing, bf) * turnAlpha;
+        v.model.group.position.set(bx, 0, bz);
+        v.model.group.rotation.y = v.renderFacing;
+
+        const isDead = b.state === 'dead' || !isBossActive(b);
+        v.deadSeconds = isDead ? v.deadSeconds + dt : 0;
+        const deadFade = deadFadeAlpha(v.deadSeconds);
+        if (deadFade !== v.deadAlpha) {
+          v.deadAlpha = deadFade;
+          for (const snap of v.materials) {
+            snap.material.transparent = deadFade < 1;
+            snap.material.opacity = deadFade;
+          }
+          v.weaponHeadSnap.material.transparent = deadFade < 1;
+          v.weaponHeadSnap.material.opacity = deadFade;
+          v.model.group.visible = deadFade > 0;
+        }
+
+        const isHovered = hoveredTargetId === b.id && !isDead;
+        let flash01 = 0;
+        if (v.flashTimer > 0) {
+          v.flashTimer = Math.max(0, v.flashTimer - dt);
+          flash01 = v.flashDuration > 0 ? v.flashTimer / v.flashDuration : 0;
+          applyFlashToMaterials(v.materials, flash01, v.flashColorHex, v.flashIntensity);
+        } else if (isHovered) {
+          applyHoverGlowToMaterials(v.materials, HOVER_GLOW_COLOR, HOVER_GLOW_INTENSITY);
+        } else {
+          applyFlashToMaterials(v.materials, 0);
+        }
+        applyFlashToSingleMaterial(
+          v.weaponHeadSnap,
+          flash01 > 0.001 ? flash01 : isHovered ? 1 : 0,
+          flash01 > 0.001 ? v.flashColorHex : HOVER_GLOW_COLOR,
+          flash01 > 0.001 ? v.flashIntensity : isHovered ? HOVER_GLOW_INTENSITY : 0
+        );
+
+        if (isDead) {
+          if (v.controller.currentAnim !== 'death') v.controller.play('death', 0);
+          v.controller.update(dt);
+        } else if (b.state === 'skill') {
+          const animName: CharacterAnimName = b.kind === 'large' ? 'longNham' : 'bangPhien';
+          const tickAt = b.actionTick + alpha;
+          if (v.controller.currentAnim !== animName) v.controller.play(animName, tickAt);
+          else v.controller.setTick(tickAt);
+        } else if (b.state === 'attack') {
+          const tickAt = b.actionTick + alpha;
+          if (v.controller.currentAnim !== 'normal') v.controller.play('normal', tickAt);
+          else v.controller.setTick(tickAt);
+        } else if (b.state === 'move') {
+          if (v.controller.currentAnim !== 'run') v.controller.play('run');
+          v.controller.update(dt);
+        } else {
+          if (v.controller.currentAnim !== 'idle') v.controller.play('idle');
+          v.controller.update(dt);
+        }
+
+        vfx.setFighterTeamAura(
+          b.id,
+          bx,
+          bz,
+          b.teamId,
+          b.kind === 'large' ? 'superHard' : 'hard',
+          1,
+          !isDead && isTlcMode,
+          b.kind === 'large' ? 2.0 : 1.5
+        );
+      }
+
       const _ps = pNow();
       skillFx.update(dt, (id) => {
         const v = findVisual(id);
-        return v ? _fxChest.set(v.renderX, 1.2, v.renderZ) : null;
+        return v ? _fxChest.set(v.renderX, 1.2 * v.model.group.scale.y, v.renderZ) : null;
       });
       pAdd('skillFx.update', _ps);
       const _pv = pNow();
@@ -1811,16 +1972,19 @@ export function createMatchPresenter(
       const footRY = _bonePos.y;
       const footMinY = Math.min(footLY, footRY);
 
+      const sc = Math.max(1, v.model.group.scale.y);
+      const padXZ = BODY_BONE_PAD_XZ * sc;
+      const minHalfXZ = BODY_MIN_HALF_XZ * sc;
       const bounds: FighterPickBounds = {
         x: centerX,
         z: centerZ,
-        yOffset: Math.max(0, footMinY - 0.12),
-        minX: Math.min(minX - BODY_BONE_PAD_XZ, centerX - BODY_MIN_HALF_XZ),
-        maxX: Math.max(maxX + BODY_BONE_PAD_XZ, centerX + BODY_MIN_HALF_XZ),
-        minY: Math.max(0, Math.min(minY - 0.08, footMinY - 0.08)),
-        maxY: Math.max(maxY + 0.22, headY + 0.60),
-        minZ: Math.min(minZ - BODY_BONE_PAD_XZ, centerZ - BODY_MIN_HALF_XZ),
-        maxZ: Math.max(maxZ + BODY_BONE_PAD_XZ, centerZ + BODY_MIN_HALF_XZ),
+        yOffset: Math.max(0, footMinY - 0.12 * sc),
+        minX: Math.min(minX - padXZ, centerX - minHalfXZ),
+        maxX: Math.max(maxX + padXZ, centerX + minHalfXZ),
+        minY: Math.max(0, Math.min(minY - 0.08 * sc, footMinY - 0.08 * sc)),
+        maxY: Math.max(maxY + 0.22 * sc, headY + 0.60 * sc),
+        minZ: Math.min(minZ - padXZ, centerZ - minHalfXZ),
+        maxZ: Math.max(maxZ + padXZ, centerZ + minHalfXZ),
       };
       pickCache.set(fighterId, { frame: frameSerial, bounds });
       return bounds;
@@ -1868,6 +2032,12 @@ export function createMatchPresenter(
         vfx.dispose();
       }
       for (const v of visuals) {
+        applyFlashToMaterials(v.materials, 0);
+        applyFlashToSingleMaterial(v.weaponHeadSnap, 0, HIT_FLASH_COLOR, 0);
+        v.controller.dispose();
+        v.model.dispose();
+      }
+      for (const v of bossVisuals) {
         applyFlashToMaterials(v.materials, 0);
         applyFlashToSingleMaterial(v.weaponHeadSnap, 0, HIT_FLASH_COLOR, 0);
         v.controller.dispose();

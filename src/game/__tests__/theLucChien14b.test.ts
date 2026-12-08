@@ -581,8 +581,11 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     expect(body.querySelector('[data-testid="nametag-pool"]')!.children).toHaveLength(36);
     overlayDom.dispose();
 
-    // 2. Không chọn được mục tiêu respawnHidden
+    // 2. Không chọn được mục tiêu respawnHidden (chỉ có boss active nếu còn boss, và null khi không có boss)
+    expect(selectNextEnemyTarget(world, 0)?.id).not.toBe(2);
+    const savedBosses = world.bosses.splice(0, world.bosses.length);
     expect(selectNextEnemyTarget(world, 0)).toBeNull();
+    world.bosses.push(...savedBosses);
     const scene = new THREE.Scene();
     const models = world.fighters.map((f) => makeFakeCharacterModel(f.characterId, f.teamId === 0 ? 'azure' : 'crimson'));
     const ctrls = models.map((m) => createCharacterAnimController(m));

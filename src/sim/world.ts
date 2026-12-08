@@ -1,3 +1,5 @@
+import { cloneBoss, createTlcBosses } from './boss';
+import { stepBosses } from './bossStep';
 import { getCharacter, listAllCharacters } from './characters';
 import {
   advanceCast,
@@ -34,6 +36,7 @@ import type {
   ActiveCast,
   ArenaBounds,
   ArenaObstacle,
+  BossState,
   Command,
   FighterInit,
   FighterState,
@@ -46,6 +49,7 @@ import type {
   TeamId,
   TlcRosterPlayerInput,
   TlcRosterSlot,
+  TlcWinReason,
   World,
 } from './types';
 
@@ -101,10 +105,12 @@ export function createWorld(opts: CreateWorldOptions): World {
     lastRoundDraw: false,
     scores: [0, 0],
     winner: null,
+    winReason: null,
     rngState: initRngState(opts.seed),
     nextHitId: 1,
     config,
     fighters,
+    bosses: config.mode === 'theLucChien' ? createTlcBosses() : [],
     pendingHits: [],
   };
 }
@@ -466,26 +472,31 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
 
   updateHoiXuanAura(world);
 
+  stepBosses(world, events);
+
   resolvePendingHits(world, events);
 
   if (world.config.mode === 'theLucChien') {
-    world.phaseTicksLeft -= 1;
-    if (world.phaseTicksLeft <= 0) {
-      const winnerTeam: TeamId | null =
-        world.scores[0] > world.scores[1]
-          ? 0
-          : world.scores[1] > world.scores[0]
-            ? 1
-            : null;
-      world.winner = winnerTeam;
-      world.phase = 'matchEnd';
-      world.phaseTicksLeft = 0;
-      events.push({
-        type: 'tlcEnd',
-        tick: world.tick,
-        winnerTeam,
-        scores: [world.scores[0], world.scores[1]],
-      });
+    if (world.phase === 'fighting') {
+      world.phaseTicksLeft -= 1;
+      if (world.phaseTicksLeft <= 0) {
+        const winnerTeam: TeamId | null =
+          world.scores[0] > world.scores[1]
+            ? 0
+            : world.scores[1] > world.scores[0]
+              ? 1
+              : null;
+        world.winner = winnerTeam;
+        world.winReason = 'points';
+        world.phase = 'matchEnd';
+        world.phaseTicksLeft = 0;
+        events.push({
+          type: 'tlcEnd',
+          tick: world.tick,
+          winnerTeam,
+          scores: [world.scores[0], world.scores[1]],
+        });
+      }
     }
     world.tick += 1;
     return events;
@@ -581,10 +592,12 @@ export interface WorldSnapshot {
   readonly lastRoundDraw: boolean;
   readonly scores: readonly [number, number];
   readonly winner: number | null;
+  readonly winReason: TlcWinReason | null;
   readonly rngState: number;
   readonly nextHitId: number;
   readonly config: SimConfig;
   readonly fighters: readonly [FighterState, FighterState, ...FighterState[]];
+  readonly bosses: readonly BossState[];
   readonly pendingHits: readonly PendingHit[];
 }
 
@@ -676,6 +689,7 @@ function cloneFighter(f: FighterState): FighterState {
     suyNhuocTicks: f.suyNhuocTicks,
     suyNhuocHpCut: f.suyNhuocHpCut,
     hoiXuanTicks: f.hoiXuanTicks,
+    bossBuffTicks: f.bossBuffTicks,
   };
 }
 
@@ -788,10 +802,12 @@ export function snapshotWorld(world: World): WorldSnapshot {
     lastRoundDraw: world.lastRoundDraw,
     scores: [world.scores[0], world.scores[1]],
     winner: world.winner,
+    winReason: world.winReason,
     rngState: world.rngState >>> 0,
     nextHitId: world.nextHitId,
     config: cloneConfig(world.config),
     fighters: [f0, f1, ...extra],
+    bosses: world.bosses.map(cloneBoss),
     pendingHits: world.pendingHits.map(clonePendingHit),
   };
 }
@@ -816,10 +832,12 @@ export function restoreWorld(snap: WorldSnapshot): World {
     lastRoundDraw: snap.lastRoundDraw,
     scores: [snap.scores[0], snap.scores[1]],
     winner: snap.winner,
+    winReason: snap.winReason,
     rngState: snap.rngState >>> 0,
     nextHitId: snap.nextHitId,
     config: cloneConfig(snap.config),
     fighters: [f0, f1, ...extra],
+    bosses: snap.bosses.map(cloneBoss),
     pendingHits: snap.pendingHits.map(clonePendingHit),
   };
 }
@@ -894,6 +912,7 @@ export function hashWorld(world: World): number {
   h = fnvMixU32(h, world.scores[0]);
   h = fnvMixU32(h, world.scores[1]);
   h = fnvMixNullableF64(h, world.winner);
+  h = fnvMixNullableStr(h, world.winReason);
   h = fnvMixU32(h, world.rngState >>> 0);
   h = fnvMixU32(h, world.nextHitId);
 
@@ -1030,6 +1049,44 @@ export function hashWorld(world: World): number {
     h = fnvMixU32(h, f.suyNhuocTicks);
     h = fnvMixF64(h, f.suyNhuocHpCut);
     h = fnvMixU32(h, f.hoiXuanTicks);
+    h = fnvMixU32(h, f.bossBuffTicks);
+  }
+
+  h = fnvMixU32(h, world.bosses.length);
+  for (const b of world.bosses) {
+    h = fnvMixF64(h, b.id);
+    h = fnvMixStr(h, b.kind);
+    h = fnvMixU32(h, b.teamId);
+    h = fnvMixStr(h, b.characterId);
+    h = fnvMixStr(h, b.name);
+    h = fnvMixF64(h, b.x);
+    h = fnvMixF64(h, b.z);
+    h = fnvMixF64(h, b.facing);
+    h = fnvMixF64(h, b.homeX);
+    h = fnvMixF64(h, b.homeZ);
+    h = fnvMixF64(h, b.hp);
+    h = fnvMixF64(h, b.maxHp);
+    h = fnvMixF64(h, b.radius);
+    h = fnvMixF64(h, b.moveSpeed);
+    h = fnvMixF64(h, b.attackRange);
+    h = fnvMixStr(h, b.state);
+    h = fnvMixNullableF64(h, b.targetId);
+    h = fnvMixU32(h, b.actionTick);
+    h = fnvMixBool(h, b.actionDealt);
+    h = fnvMixU32(h, b.respawnTicks);
+    h = fnvMixU32(h, b.hitReactTicks);
+    h = fnvMixBool(h, b.streakActive);
+    h = fnvMixU32(h, b.streakElapsed);
+    h = fnvMixU32(h, b.streakGap);
+    h = fnvMixU32(h, b.attackers.length);
+    for (const a of b.attackers) {
+      h = fnvMixF64(h, a.id);
+      h = fnvMixU32(h, a.lastHitTick);
+    }
+    h = fnvMixU32(h, b.rootTicks);
+    h = fnvMixU32(h, b.poisonTicks);
+    h = fnvMixU32(h, b.suyNhuocTicks);
+    h = fnvMixF64(h, b.suyNhuocHpCut);
   }
 
   h = fnvMixU32(h, world.pendingHits.length);
