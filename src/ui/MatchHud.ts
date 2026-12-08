@@ -526,7 +526,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     setText(card.mpText, `${t('hud.mp')}: ${f.mp}/${f.maxMp}`);
 
     if (card.rageWrap && card.rageMainFill && card.rageText) {
-      const isRaging = f.rageTicks > 0 && f.state !== 'dead';
+      const isRaging = f.rageTicks > 0;
       if (isRaging) {
         const ragePct = Math.max(0, Math.min(100, (f.rageTicks / RAGE_DURATION_TICKS) * 100));
         const sec = (Math.ceil((f.rageTicks / SIM_TICK_RATE) * 10) / 10).toFixed(1);

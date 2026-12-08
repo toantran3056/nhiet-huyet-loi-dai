@@ -25,7 +25,7 @@ function makeSeededRng(seed: number): () => number {
 function outerHillHeight(x: number, z: number, mode: 'loiDai' | 'theLucChien' = 'loiDai'): number {
   const boxDist =
     mode === 'theLucChien'
-      ? Math.max(Math.max(0, Math.abs(x) - 50.5), Math.max(0, Math.abs(z) - 25.5))
+      ? Math.max(Math.max(0, Math.abs(x) - 62.0), Math.max(0, Math.abs(z) - 27.0))
       : Math.max(0, Math.max(Math.abs(x), Math.abs(z)) - 22.5);
   if (boxDist <= 0) return -0.06;
   const t = Math.min(1, boxDist / 55);
@@ -129,7 +129,7 @@ void main() {
     const z = Math.sin(angle) * radius;
 
     if (isTlc) {
-      if (Math.abs(x) < 53.5 && Math.abs(z) < 28.5) continue;
+      if (Math.abs(x) < 64.5 && Math.abs(z) < 29.5) continue;
     } else {
       // Keep North Hall & South Gate approaches visually clear
       if (Math.abs(x) < 13.5 && z < -18 && z > -37) continue;
@@ -202,12 +202,12 @@ void main() {
   // 4. Distant Misty Town Pavilion Silhouettes (InstancedMesh)
   const pavCoords: Array<{ x: number; z: number; ry: number; s: number }> = isTlc
     ? [
-        { x: -64, z: -26, ry: 0.25, s: 1.2 },
-        { x: -68, z: 0, ry: Math.PI / 2, s: 1.15 },
-        { x: -64, z: 24, ry: -0.2, s: 1.2 },
-        { x: 64, z: -26, ry: -0.22, s: 1.2 },
-        { x: 68, z: 4, ry: -Math.PI / 2, s: 1.15 },
-        { x: 64, z: 26, ry: 0.3, s: 1.2 },
+        { x: -74, z: -26, ry: 0.25, s: 1.2 },
+        { x: -76, z: 0, ry: Math.PI / 2, s: 1.15 },
+        { x: -74, z: 24, ry: -0.2, s: 1.2 },
+        { x: 74, z: -26, ry: -0.22, s: 1.2 },
+        { x: 76, z: 4, ry: -Math.PI / 2, s: 1.15 },
+        { x: 74, z: 26, ry: 0.3, s: 1.2 },
         { x: -28, z: -42, ry: 0.1, s: 1.25 },
         { x: 28, z: -43, ry: -0.1, s: 1.25 },
         { x: -56, z: -40, ry: 0.4, s: 1.3 },

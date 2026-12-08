@@ -29,7 +29,7 @@ import {
 } from '../net';
 import { DEFAULT_GAME_SPEED, SIM_TICK_RATE, WARMUP_TICKS, getGameSpeed, setGameSpeed } from '../sim/config';
 import { pAdd, pNow, perf } from './perfProbe';
-import { buildTheLucChienRoster, createTheLucChienWorld, createWorld, hashWorld, snapshot, step } from '../sim';
+import { buildTheLucChienRoster, createTheLucChienWorld, createWorld, hashWorld, isGateOpen, snapshot, step } from '../sim';
 import { setForcedProcs } from '../sim/procs';
 import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable } from '../sim/characters';
 import type {
@@ -515,9 +515,6 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   const localTeamId: TeamId = localMeta?.teamId ?? (isTlcMode ? config.playerTeam : 0);
 
   sceneHandle.setArenaMode(isTlcMode ? 'theLucChien' : 'loiDai');
-  if (isTlcMode) {
-    sceneHandle.setTlcGatesOpen(false, true);
-  }
 
   const playerVariant: CharacterVariant =
     online || isTlcMode
@@ -571,8 +568,14 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   let offlineWorld: World | null = null;
   if (!online) {
     if (isTlcMode) {
-      const waitTicksParam = Number(searchParams.get('tlcWaitTicks'));
-      const matchTicksParam = Number(searchParams.get('tlcMatchTicks'));
+      const waitTicksRaw = searchParams.get('tlcWaitTicks');
+      const matchTicksRaw = searchParams.get('tlcMatchTicks');
+      const waitTicksParam =
+        waitTicksRaw !== null && waitTicksRaw.trim() !== '' ? Number(waitTicksRaw) : NaN;
+      const matchTicksParam =
+        matchTicksRaw !== null && matchTicksRaw.trim() !== '' ? Number(matchTicksRaw) : NaN;
+      const hasWaitOverride = Number.isFinite(waitTicksParam) && waitTicksParam >= 0;
+      const hasMatchOverride = Number.isFinite(matchTicksParam) && matchTicksParam > 0;
       const tlcRoster: TlcRosterSlot[] = participants.map((p, idx) => ({
         id: p.init.id ?? idx,
         teamId: p.init.teamId ?? 0,
@@ -589,15 +592,11 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       offlineWorld = createTheLucChienWorld({
         seed: config.seed,
         roster: tlcRoster,
-        ...(Number.isFinite(waitTicksParam) || Number.isFinite(matchTicksParam)
+        ...(hasWaitOverride || hasMatchOverride
           ? {
               config: {
-                ...(Number.isFinite(waitTicksParam) && waitTicksParam >= 0
-                  ? { tlcWaitTicks: Math.round(waitTicksParam) }
-                  : {}),
-                ...(Number.isFinite(matchTicksParam) && matchTicksParam > 0
-                  ? { tlcMatchTicks: Math.round(matchTicksParam) }
-                  : {}),
+                ...(hasWaitOverride ? { tlcWaitTicks: Math.round(waitTicksParam) } : {}),
+                ...(hasMatchOverride ? { tlcMatchTicks: Math.round(matchTicksParam) } : {}),
               },
             }
           : {}),
@@ -631,6 +630,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     online ? (online.client.confirmedWorld ?? getWorld()) : offlineWorld!;
 
   const initWorld = getWorld();
+  let lastVisualGateOpen = isTlcMode ? isGateOpen(initWorld) : true;
+  if (isTlcMode) {
+    sceneHandle.setTlcGatesOpen(lastVisualGateOpen, true);
+  }
   const initLocalFighter =
     initWorld.fighters.find((f) => f.id === localPlayerId) ?? initWorld.fighters[0];
 
@@ -678,11 +681,11 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     pitchDeg: initWorld.config.warmupTicks > 0 ? WARMUP_PITCH_DEG : initWorld.config.countdownTicks > 0 ? 46 : initialPitchDeg,
     distance: initWorld.config.warmupTicks > 0 ? WARMUP_DISTANCE : initWorld.config.countdownTicks > 0 ? 20.5 : initialDistance,
     target: { x: initLocalFighter.x, y: CAMERA_LIMITS.lowTargetY, z: initLocalFighter.z },
-    maxDistance: isTlcMode ? 52 : CAMERA_LIMITS.maxDistance,
+    maxDistance: isTlcMode ? 56 : CAMERA_LIMITS.maxDistance,
     dragThresholdPx: RIGHT_CLICK_MAX_MOVE_PX,
     colliders: isTlcMode ? TLC_CAMERA_COLLIDERS : ARENA_CAMERA_COLLIDERS,
     freeBounds: isTlcMode
-      ? { minX: -48, maxX: 48, minZ: -23, maxZ: 23 }
+      ? { minX: -58, maxX: 58, minZ: -23, maxZ: 23 }
       : CAMERA_LIMITS.freeBounds,
   });
 
@@ -1061,10 +1064,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   };
 
   const syncPhaseAndInput = (w: World): void => {
+    const gateOpenNow = isGateOpen(w);
+    if (isTlcMode && gateOpenNow !== lastVisualGateOpen) {
+      lastVisualGateOpen = gateOpenNow;
+      sceneHandle.setTlcGatesOpen(gateOpenNow);
+    }
     if ((prevPhase === 'warmup' || prevPhase === 'tlcWait') && w.phase === 'fighting') {
-      if (prevPhase === 'tlcWait') {
-        sceneHandle.setTlcGatesOpen(true);
-      }
       fightBannerTimer = prevPhase === 'tlcWait' ? 0.85 : 0.65;
       uiAudio?.playCountdownStep(true);
       input.setDisabled(scriptRunner !== null || paused);

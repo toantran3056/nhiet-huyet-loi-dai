@@ -591,7 +591,7 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
     const orbitCam = createOrbitCamera(cam, body as unknown as HTMLElement, {
       colliders: [],
-      freeBounds: { minX: -48, maxX: 48, minZ: -23, maxZ: 23 },
+      freeBounds: { minX: -58, maxX: 58, minZ: -23, maxZ: 23 },
     });
     expect(DEFAULT_MATCH_CONFIG.playerTeam).toBe(0);
     const p0 = world.fighters[0]!;
@@ -601,14 +601,14 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     expect(syncMatchCamera(orbitCam, world, 0, () => ({ x: p0.x, z: p0.z }))).toBe(true);
     expect(orbitCam.isFreeMode()).toBe(true);
 
-    // Sang respawnHidden tại điểm tập trung (-42.5, 0)
+    // Sang respawnHidden tại điểm tập trung (-47.5, 0)
     p0.state = 'respawnHidden';
-    p0.x = -42.5;
+    p0.x = -47.5;
     p0.z = 0;
     p0.respawnTicks = 240;
     expect(syncMatchCamera(orbitCam, world, 0, () => ({ x: p0.x, z: p0.z }))).toBe(false);
     expect(orbitCam.isFreeMode()).toBe(false);
-    expect(orbitCam.getPose().target.x).toBeCloseTo(-42.5, 2);
+    expect(orbitCam.getPose().target.x).toBeCloseTo(-47.5, 2);
     expect(orbitCam.getPose().target.z).toBeCloseTo(0, 2);
 
     // 4. Input không cho chọn/ra lệnh khi bản thân đang respawnHidden
@@ -636,13 +636,19 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     const arena = createTheLucChienArena(textures, new THREE.Vector3(1, 2, 1));
     const floor = arena.group.getObjectByName('tlc-courtyard-floor') as THREE.Mesh;
     const box = new THREE.Box3().setFromObject(floor);
-    expect(box.min.x).toBeLessThanOrEqual(-47.5);
-    expect(box.max.x).toBeGreaterThanOrEqual(47.5);
+    expect(box.min.x).toBeLessThanOrEqual(-57.5);
+    expect(box.max.x).toBeGreaterThanOrEqual(57.5);
     expect(box.min.z).toBeLessThanOrEqual(-22.5);
     expect(box.max.z).toBeGreaterThanOrEqual(22.5);
 
-    expect(arena.group.getObjectByName('tlc-rally-x-blue')).toBeTruthy();
-    expect(arena.group.getObjectByName('tlc-rally-x-red')).toBeTruthy();
+    const blueRally = arena.group.getObjectByName('tlc-rally-x-blue') as THREE.Mesh;
+    const redRally = arena.group.getObjectByName('tlc-rally-x-red') as THREE.Mesh;
+    expect(blueRally).toBeTruthy();
+    expect(redRally).toBeTruthy();
+    const blueBox = new THREE.Box3().setFromObject(blueRally);
+    expect((blueBox.min.x + blueBox.max.x) * 0.5).toBeCloseTo(-47.5, 1);
+    const redBox = new THREE.Box3().setFromObject(redRally);
+    expect((redBox.min.x + redBox.max.x) * 0.5).toBeCloseTo(47.5, 1);
 
     const wnLeaf = arena.group.getObjectByName('tlc-gate-west-north')!;
     const enLeaf = arena.group.getObjectByName('tlc-gate-east-north')!;
@@ -660,10 +666,10 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     arena.setGatesOpen(true);
     arena.update(0.5, 0.5);
     expect(Math.abs(wnLeaf.rotation.y)).toBeGreaterThan(0.3);
-    expect(Math.abs(wnLeaf.rotation.y)).toBeLessThan(1.5);
+    expect(Math.abs(wnLeaf.rotation.y)).toBeLessThan(1.62);
     arena.update(1.5, 1.0);
-    expect(wnLeaf.rotation.y).toBeCloseTo(1.5, 2);
-    expect(enLeaf.rotation.y).toBeCloseTo(-1.5, 2);
+    expect(wnLeaf.rotation.y).toBeCloseTo(1.62, 2);
+    expect(enLeaf.rotation.y).toBeCloseTo(-1.62, 2);
 
     arena.dispose();
   });

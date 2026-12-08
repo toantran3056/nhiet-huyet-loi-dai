@@ -395,7 +395,7 @@ export function compressConfigOverrides(cfg: SimConfig): CompactConfigOverrides 
   if (cfg.mode === 'theLucChien' && cfg.obstacles.length > 0) {
     out.obstacles = cfg.obstacles;
   }
-  if (cfg.mode === 'theLucChien' && cfg.arenaHalfSize !== 47.5) {
+  if (cfg.mode === 'theLucChien' && cfg.arenaHalfSize !== 57.5) {
     out.arenaHalfSize = cfg.arenaHalfSize;
   } else if (cfg.mode === 'loiDai' && cfg.arenaHalfSize !== DEFAULT_CONFIG.arenaHalfSize) {
     out.arenaHalfSize = cfg.arenaHalfSize;

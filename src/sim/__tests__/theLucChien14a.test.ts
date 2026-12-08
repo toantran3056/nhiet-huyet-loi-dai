@@ -5,18 +5,27 @@ import {
   DEFAULT_CONFIG,
   MAX_FIGHTERS,
   RAGE_CHANCE_BONUS,
+  TLC_CLOSED_RECTS,
+  TLC_FIGHTER_RADIUS,
   TLC_GATE_HALF_WIDTH,
+  TLC_GATE_PASS_HALF_Z,
   TLC_LEFT_WAIT_RECT,
+  TLC_LEFT_WAIT_WALK_RECT,
   TLC_MAIN_RECT,
+  TLC_MAIN_WALK_RECT,
   TLC_MATCH_TICKS,
   TLC_MAX_FIGHTERS,
+  TLC_OPEN_RECTS,
   TLC_RALLY_X,
   TLC_RESPAWN_DEAD_TICKS,
   TLC_RESPAWN_HIDDEN_TICKS,
   TLC_RIGHT_WAIT_RECT,
+  TLC_RIGHT_WAIT_WALK_RECT,
   TLC_SUPER_HARD_CHANCE_BONUS,
   TLC_TIER_POINTS,
   TLC_WAIT_TICKS,
+  TLC_WALL_CLEARANCE,
+  TLC_WALL_HALF_THICKNESS,
 } from '../config';
 import {
   buildTheLucChienRoster,
@@ -428,7 +437,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
   });
 
   describe('Vòng chết -> 240 nằm -> 240 vô hình bất khả xâm phạm -> hồi sinh đầy máu tại X', () => {
-    it('chết tại chỗ 240 nhịp, vô hình bất động/bất khả xâm phạm tại X 240 nhịp, hồi đầy máu/MP, Nộ 0 và giữ Nhiệt đan', () => {
+    it('chết tại chỗ 240 nhịp, vô hình tại X 240 nhịp, giữ nguyên & đếm lùi Nộ khi chết/vô hình, giữ Nhiệt đan', () => {
       setForcedProcs(['nguTinh']);
       const w = createWorld({
         seed: 11,
@@ -437,11 +446,11 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
           { id: 0, teamId: 0, x: 5, z: 0, characterId: 'thietThuong', maxHp: 5000, hp: 5000 },
           // Victim: Đao khách at (6.5, 0) with 25 HP, Nhiệt đan=4, Rage active (50*0.7=35 > 25)
           { id: 1, teamId: 1, x: 6.5, z: 0, characterId: 'daoKhach', hp: 25 },
-          // Extra team-1 target next to rally point (+42.5, 0) to test Ngũ Tinh & Bạo Độc AoE while fighter 1 is respawnHidden
-          { id: 2, teamId: 1, x: 42.5, z: 1.0, characterId: 'thietThuong', maxHp: 5000, hp: 5000 },
-          // Team-0 attackers standing right next to team 1 rally point (+42.5, 0)
-          { id: 3, teamId: 0, x: 41.5, z: 0, characterId: 'thietThuong' },
-          { id: 4, teamId: 0, x: 42.5, z: -1.0, characterId: 'ninja' },
+          // Extra team-1 target next to rally point (+47.5, 0) to test Ngũ Tinh & Bạo Độc AoE while fighter 1 is respawnHidden
+          { id: 2, teamId: 1, x: 47.5, z: 1.0, characterId: 'thietThuong', maxHp: 5000, hp: 5000 },
+          // Team-0 attackers standing right next to team 1 rally point (+47.5, 0)
+          { id: 3, teamId: 0, x: 46.5, z: 0, characterId: 'thietThuong' },
+          { id: 4, teamId: 0, x: 47.5, z: -1.0, characterId: 'ninja' },
         ],
       });
       w.fighters[1]!.nhietDan = 4;
@@ -460,10 +469,15 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       const deathEv = killEv.find((e) => e.type === 'death' && e.actor === 1);
       expect(deathEv).toBeDefined();
       const tDeath = deathEv!.tick;
+      const rageAfterKillLoop = w.fighters[1]!.rageTicks;
+      const ticksRemainingToRespawn =
+        tDeath + TLC_RESPAWN_DEAD_TICKS + TLC_RESPAWN_HIDDEN_TICKS - w.tick;
       expect(w.fighters[1]!.state).toBe('dead');
       expect(w.fighters[1]!.hp).toBe(0);
-      expect(w.fighters[1]!.rageTicks).toBe(0);
-      expect(w.fighters[1]!.rageHits).toBe(0);
+      // 14e: Nộ in TLC does NOT reset on death and does not emit premature rageEnd
+      expect(rageAfterKillLoop).toBeGreaterThan(550);
+      expect(w.fighters[1]!.rageHits).toBe(25);
+      expect(killEv.some((e) => e.type === 'rageEnd' && e.actor === 1)).toBe(false);
       expect(w.fighters[1]!.x).toBe(6.5);
 
       // Advance to T_death + 239 (1 tick before respawnHidden)
@@ -474,8 +488,10 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       expect(preHiddenEv.some((e) => e.type === 'respawnHidden')).toBe(false);
       expect(w.fighters[1]!.state).toBe('dead');
       expect(w.fighters[1]!.x).toBe(6.5); // Still lying at death position
+      // Rage kept counting down every tick while lying dead
+      expect(w.fighters[1]!.rageTicks).toBe(rageAfterKillLoop - untilJustBeforeHidden);
 
-      // Tick T_death + 240: enters respawnHidden at team 1 rally point (+42.5, 0)
+      // Tick T_death + 240: enters respawnHidden at team 1 rally point (+47.5, 0)
       const hiddenStartEv = step(w, []);
       expect(hiddenStartEv).toContainEqual({
         type: 'respawnHidden',
@@ -519,7 +535,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       expect(w.fighters[1]!.z).toBe(0);
       expect(w.fighters[1]!.poisonTicks).toBe(0);
 
-      // Tick T_death + 480: respawns with full HP/MP, Rage=0, Nhiệt đan preserved, at X
+      // Tick T_death + 480: respawns with full HP/MP, RageHits & remaining RageTicks preserved, Nhiệt đan preserved, at X
       const respawnEv = step(w, []);
       expect(respawnEv).toContainEqual({
         type: 'respawn',
@@ -529,13 +545,43 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       expect(w.fighters[1]!.state).toBe('idle');
       expect(w.fighters[1]!.hp).toBe(w.fighters[1]!.maxHp);
       expect(w.fighters[1]!.mp).toBe(w.fighters[1]!.maxMp);
-      expect(w.fighters[1]!.rageHits).toBe(0);
-      expect(w.fighters[1]!.rageTicks).toBe(0);
+      // Wait: tickTlcRespawn & tickFighterTimers both run every tick (continuous 1-per-tick countdown across dead + hidden + respawn)
+      expect(w.fighters[1]!.rageHits).toBe(25);
+      expect(w.fighters[1]!.rageTicks).toBe(600 - w.tick);
+      void ticksRemainingToRespawn;
       expect(w.fighters[1]!.nhietDan).toBe(4);
       expect(w.fighters[1]!.x).toBe(TLC_RALLY_X);
       expect(w.fighters[1]!.z).toBe(0);
 
-      // Can now be targeted and move normally
+      // Verify Rage also finishes cleanly while dead if short remaining duration expires before respawn
+      const wShortRage = createWorld({
+        seed: 12,
+        config: { mode: 'theLucChien', tlcWaitTicks: 0 },
+        fighters: [
+          { id: 0, teamId: 0, x: 5, z: 0, characterId: 'thietThuong', maxHp: 5000, hp: 5000 },
+          { id: 1, teamId: 1, x: 6.5, z: 0, characterId: 'thietThuong', hp: 25 },
+        ],
+      });
+      wShortRage.fighters[1]!.rageHits = 12;
+      wShortRage.fighters[1]!.rageTicks = 100;
+      const shortEv = run(wShortRage, 150, (t) =>
+        t === 0
+          ? [
+              { actor: 0, type: 'target', targetId: 1, autoAttack: false },
+              { actor: 0, type: 'skill', skillId: 'normal' },
+            ]
+          : [],
+      );
+      expect(wShortRage.fighters[1]!.state).toBe('dead');
+      expect(wShortRage.fighters[1]!.rageTicks).toBe(0);
+      expect(wShortRage.fighters[1]!.rageHits).toBe(12);
+      expect(shortEv.some((e) => e.type === 'rageEnd' && e.actor === 1)).toBe(true);
+      run(wShortRage, 400);
+      expect(wShortRage.fighters[1]!.state).toBe('idle');
+      expect(wShortRage.fighters[1]!.rageHits).toBe(12);
+      expect(wShortRage.fighters[1]!.rageTicks).toBe(0);
+
+      // Can now be targeted and move normally on w
       step(w, [
         { actor: 3, type: 'target', targetId: 1, autoAttack: false },
         { actor: 1, type: 'move', x: 40, z: 0 },
@@ -968,6 +1014,94 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       expect(totalDeaths).toBeGreaterThan(0);
       expect(totalRespawns).toBeGreaterThan(0);
       expect(msPerStep).toBeLessThan(1.0);
+    });
+  });
+
+  describe('14e: Khu chờ 20x25, đồng hồ không cộng dồn countdown/warmup, tường dày mặt trong', () => {
+    it('khu chờ đúng 20x25, điểm X ở (±47.5, 0), countdownTicks/warmupTicks không cộng dồn vào 600+32400', () => {
+      expect(TLC_LEFT_WAIT_RECT).toEqual({ minX: -57.5, maxX: -37.5, minZ: -12.5, maxZ: 12.5 });
+      expect(TLC_RIGHT_WAIT_RECT).toEqual({ minX: 37.5, maxX: 57.5, minZ: -12.5, maxZ: 12.5 });
+      expect(TLC_RALLY_X).toBe(47.5);
+      expect(TLC_WALL_HALF_THICKNESS).toBe(0.66);
+      expect(TLC_FIGHTER_RADIUS).toBe(0.45);
+      expect(TLC_WALL_CLEARANCE).toBeCloseTo(TLC_WALL_HALF_THICKNESS + TLC_FIGHTER_RADIUS, 9);
+
+      const w = createWorld({
+        seed: 77,
+        config: { mode: 'theLucChien', countdownTicks: 180, warmupTicks: 900 },
+        fighters: [
+          { id: 0, teamId: 0, x: -TLC_RALLY_X, z: 0 },
+          { id: 1, teamId: 1, x: TLC_RALLY_X, z: 0 },
+        ],
+      });
+      expect(w.config.countdownTicks).toBe(0);
+      expect(w.config.warmupTicks).toBe(0);
+      expect(w.config.tlcWaitTicks).toBe(TLC_WAIT_TICKS);
+      expect(w.config.tlcMatchTicks).toBe(TLC_MATCH_TICKS);
+      expect(w.phase).toBe('tlcWait');
+      expect(w.phaseTicksLeft).toBe(600);
+      expect(TLC_WAIT_TICKS + TLC_MATCH_TICKS).toBe(33000);
+    });
+
+    it('mọi kiểu di chuyển/lướt giữ khoảng cách >= nửa độ dày tường + bán kính nhân vật từ tâm tường', () => {
+      const w = createWorld({
+        seed: 88,
+        config: { mode: 'theLucChien', tlcWaitTicks: 0 },
+        fighters: [
+          // 0: main court near North wall & divider wall
+          { id: 0, teamId: 0, x: -34, z: -18, characterId: 'thietThuong' },
+          // 1: left wait zone near South & West outer walls
+          { id: 1, teamId: 0, x: -53, z: -8, characterId: 'thietThuong' },
+          // 2: right wait zone Quyền sư testing dashes straight against divider wall
+          { id: 2, teamId: 1, x: 40, z: 8, characterId: 'quyenSu' },
+          // 3: enemy target across East divider wall
+          { id: 3, teamId: 0, x: 34, z: 8, characterId: 'thietThuong', maxHp: 5000, hp: 5000 },
+          // 4: standing at South wall to test walking & sliding along gate pier
+          { id: 4, teamId: 0, x: -37.5, z: 0, characterId: 'ninja' },
+        ],
+      });
+
+      const minCenterWallClear = TLC_WALL_HALF_THICKNESS + TLC_FIGHTER_RADIUS; // 1.11m
+      const mainWallCenterZ = TLC_MAIN_RECT.maxZ + TLC_WALL_HALF_THICKNESS; // 23.16
+      const waitWallCenterX = TLC_RIGHT_WAIT_RECT.maxX + TLC_WALL_HALF_THICKNESS; // 58.16
+      const waitWallCenterZ = TLC_RIGHT_WAIT_RECT.maxZ + TLC_WALL_HALF_THICKNESS; // 13.16
+
+      // 1. Walk straight into Main North wall (-34, -30) and Wait West/North outer corner (-65, -20)
+      run(w, 120, (t) =>
+        t === 0
+          ? [
+              { actor: 0, type: 'move', x: -39, z: -30 },
+              { actor: 1, type: 'move', x: -65, z: -20 },
+              { actor: 2, type: 'target', targetId: 3, autoAttack: false },
+              { actor: 2, type: 'skill', skillId: 'luot' },
+              { actor: 4, type: 'move', x: -37.5, z: 10 },
+            ]
+          : [],
+      );
+
+      // Fighter 0 stops >= 1.11m from both Main North wall center (-23.16) and Divider center (-37.5)
+      expect(mainWallCenterZ - Math.abs(w.fighters[0]!.z)).toBeGreaterThanOrEqual(minCenterWallClear - 1e-6);
+      expect(Math.abs(w.fighters[0]!.x - -37.5)).toBeGreaterThanOrEqual(minCenterWallClear - 1e-6);
+      expect(w.fighters[0]!.x).toBeGreaterThanOrEqual(TLC_MAIN_WALK_RECT.minX - 1e-6);
+
+      // Fighter 1 in Wait Zone stays >= 1.11m from outer Wait wall centers (-58.16 and -13.16)
+      expect(waitWallCenterX - Math.abs(w.fighters[1]!.x)).toBeGreaterThanOrEqual(minCenterWallClear - 1e-6);
+      expect(waitWallCenterZ - Math.abs(w.fighters[1]!.z)).toBeGreaterThanOrEqual(minCenterWallClear - 1e-6);
+      expect(w.fighters[1]!.x).toBeGreaterThanOrEqual(TLC_LEFT_WAIT_WALK_RECT.minX - 1e-6);
+
+      // Fighter 2 dashing across East divider jamb never enters wall body (x >= 37.5 + 1.11 = 38.61)
+      expect(w.fighters[2]!.x - 37.5).toBeGreaterThanOrEqual(minCenterWallClear - 1e-6);
+      expect(w.fighters[2]!.x).toBeGreaterThanOrEqual(TLC_RIGHT_WAIT_WALK_RECT.minX - 1e-6);
+
+      // Fighter 4 inside open gate corridor (-37.5, 0) commanded toward (-37.5, 10) slides out around jamb
+      // and NEVER stands inside the gate pier stone body (|x + 37.5| >= 1.11 whenever |z| > 3.05)
+      const f4 = w.fighters[4]!;
+      const f4DividerDist = Math.abs(f4.x - -37.5);
+      expect(
+        f4DividerDist >= minCenterWallClear - 1e-6 || Math.abs(f4.z) <= TLC_GATE_PASS_HALF_Z + 1e-6,
+      ).toBe(true);
+      expect(TLC_OPEN_RECTS.length).toBe(5);
+      expect(TLC_CLOSED_RECTS.length).toBe(3);
     });
   });
 });

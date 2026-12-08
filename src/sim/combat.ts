@@ -125,8 +125,7 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
     fighter.combo = 0;
     fighter.comboTicks = 0;
     fighter.hitReactTicks = 0;
-    fighter.rageHits = 0;
-    fighter.rageTicks = 0;
+    // TLC 14e: Nộ count & timer persist across death/respawn (ticked down cleanly by tickFighterTimers)
     fighter.hp = fighter.maxHp;
     fighter.mp = fighter.maxMp;
     fighter.hpPotions = world.config.hpPotionsPerRound;
@@ -1188,11 +1187,13 @@ function applyDamageAndCheckDeath(
       actor: victim.id,
       killerId: attackerId,
     });
-    if (victim.rageTicks > 0) {
-      victim.rageTicks = 0;
-      events.push({ type: 'rageEnd', tick: world.tick, actor: victim.id });
+    if (world.config.mode !== 'theLucChien') {
+      if (victim.rageTicks > 0) {
+        victim.rageTicks = 0;
+        events.push({ type: 'rageEnd', tick: world.tick, actor: victim.id });
+      }
+      victim.rageHits = 0;
     }
-    victim.rageHits = 0;
     clearKepBanksOnDeath(world, victim.id, events);
     for (const other of world.fighters) {
       if (other.targetId === victim.id) {

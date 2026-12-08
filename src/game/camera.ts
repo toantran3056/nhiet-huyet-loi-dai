@@ -113,22 +113,22 @@ export const ARENA_CAMERA_COLLIDERS: readonly CameraCollider[] = [
 
 /**
  * Simplified camera colliders matching Thế Lực Chiến outer perimeter walls (5.5m high)
- * and gatehouse wing walls + roofs (interior 75x45 + two 10x15 wait zones stay completely open).
+ * and gatehouse wing walls + roofs (interior 75x45 + two 20x25 wait zones stay completely open).
  */
 export const TLC_CAMERA_COLLIDERS: readonly CameraCollider[] = [
-  { kind: 'box', minX: -39.0, maxX: 39.0, minY: 0, maxY: 6.8, minZ: -24.0, maxZ: -22.2 },
-  { kind: 'box', minX: -39.0, maxX: 39.0, minY: 0, maxY: 6.8, minZ: 22.2, maxZ: 24.0 },
-  { kind: 'box', minX: -49.0, maxX: -47.2, minY: 0, maxY: 6.8, minZ: -9.0, maxZ: 9.0 },
-  { kind: 'box', minX: 47.2, maxX: 49.0, minY: 0, maxY: 6.8, minZ: -9.0, maxZ: 9.0 },
-  { kind: 'box', minX: -48.6, maxX: -37.2, minY: 0, maxY: 6.8, minZ: -9.0, maxZ: -7.2 },
-  { kind: 'box', minX: -48.6, maxX: -37.2, minY: 0, maxY: 6.8, minZ: 7.2, maxZ: 9.0 },
-  { kind: 'box', minX: 37.2, maxX: 48.6, minY: 0, maxY: 6.8, minZ: -9.0, maxZ: -7.2 },
-  { kind: 'box', minX: 37.2, maxX: 48.6, minY: 0, maxY: 6.8, minZ: 7.2, maxZ: 9.0 },
+  { kind: 'box', minX: -39.0, maxX: 39.0, minY: 0, maxY: 6.8, minZ: -24.0, maxZ: -22.3 },
+  { kind: 'box', minX: -39.0, maxX: 39.0, minY: 0, maxY: 6.8, minZ: 22.3, maxZ: 24.0 },
+  { kind: 'box', minX: -59.0, maxX: -57.3, minY: 0, maxY: 6.8, minZ: -14.0, maxZ: 14.0 },
+  { kind: 'box', minX: 57.3, maxX: 59.0, minY: 0, maxY: 6.8, minZ: -14.0, maxZ: 14.0 },
+  { kind: 'box', minX: -58.8, maxX: -37.2, minY: 0, maxY: 6.8, minZ: -14.0, maxZ: -12.3 },
+  { kind: 'box', minX: -58.8, maxX: -37.2, minY: 0, maxY: 6.8, minZ: 12.3, maxZ: 14.0 },
+  { kind: 'box', minX: 37.2, maxX: 58.8, minY: 0, maxY: 6.8, minZ: -14.0, maxZ: -12.3 },
+  { kind: 'box', minX: 37.2, maxX: 58.8, minY: 0, maxY: 6.8, minZ: 12.3, maxZ: 14.0 },
   // Divider wing walls & gatehouses at x = +-37.5
-  { kind: 'box', minX: -38.4, maxX: -36.6, minY: 0, maxY: 6.8, minZ: -23.0, maxZ: -3.6 },
-  { kind: 'box', minX: -38.4, maxX: -36.6, minY: 0, maxY: 6.8, minZ: 3.6, maxZ: 23.0 },
-  { kind: 'box', minX: 36.6, maxX: 38.4, minY: 0, maxY: 6.8, minZ: -23.0, maxZ: -3.6 },
-  { kind: 'box', minX: 36.6, maxX: 38.4, minY: 0, maxY: 6.8, minZ: 3.6, maxZ: 23.0 },
+  { kind: 'box', minX: -38.4, maxX: -36.6, minY: 0, maxY: 6.8, minZ: -23.0, maxZ: -3.5 },
+  { kind: 'box', minX: -38.4, maxX: -36.6, minY: 0, maxY: 6.8, minZ: 3.5, maxZ: 23.0 },
+  { kind: 'box', minX: 36.6, maxX: 38.4, minY: 0, maxY: 6.8, minZ: -23.0, maxZ: -3.5 },
+  { kind: 'box', minX: 36.6, maxX: 38.4, minY: 0, maxY: 6.8, minZ: 3.5, maxZ: 23.0 },
   { kind: 'box', minX: -39.2, maxX: -35.8, minY: 5.0, maxY: 8.8, minZ: -5.4, maxZ: 5.4 },
   { kind: 'box', minX: 35.8, maxX: 39.2, minY: 5.0, maxY: 8.8, minZ: -5.4, maxZ: 5.4 },
 ];

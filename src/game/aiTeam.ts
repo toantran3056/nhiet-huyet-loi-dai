@@ -1,5 +1,11 @@
 import { getCharacter } from '../sim/characters';
-import { TLC_LEFT_WAIT_RECT, TLC_MAIN_RECT, TLC_RIGHT_WAIT_RECT } from '../sim/config';
+import {
+  TLC_LEFT_GATE_CORRIDOR_RECT,
+  TLC_LEFT_WAIT_WALK_RECT,
+  TLC_MAIN_WALK_RECT,
+  TLC_RIGHT_GATE_CORRIDOR_RECT,
+  TLC_RIGHT_WAIT_WALK_RECT,
+} from '../sim/config';
 import { BAO_DOC_SKILL } from '../sim/skills';
 import type { ArenaObstacle, ArenaRect, FighterPhaseState, TeamId } from '../sim/types';
 import { getOpponentProfile } from './aiKnowledge';
@@ -120,31 +126,39 @@ export function clampSafeArenaPoint(
   return pushOutsideObstacles(x, z, -limit, limit, -limit, limit, obstacles);
 }
 
-const TLC_SAFE_MARGIN = 0.6;
+const TLC_SAFE_INSET = 0.15;
+
+function insetTlcRect(r: ArenaRect, insetX: number, insetZ: number): ArenaRect {
+  return {
+    minX: r.minX + insetX,
+    maxX: r.maxX - insetX,
+    minZ: r.minZ + insetZ,
+    maxZ: r.maxZ - insetZ,
+  };
+}
 
 function pickTlcSafeRect(x: number, z: number): ArenaRect {
-  if (x < TLC_MAIN_RECT.minX && Math.abs(z) <= TLC_LEFT_WAIT_RECT.maxZ) {
-    return {
-      minX: TLC_LEFT_WAIT_RECT.minX + TLC_SAFE_MARGIN,
-      maxX: TLC_LEFT_WAIT_RECT.maxX - 0.3,
-      minZ: TLC_LEFT_WAIT_RECT.minZ + TLC_SAFE_MARGIN,
-      maxZ: TLC_LEFT_WAIT_RECT.maxZ - TLC_SAFE_MARGIN,
-    };
+  if (
+    Math.abs(z) <= TLC_LEFT_GATE_CORRIDOR_RECT.maxZ &&
+    x >= TLC_LEFT_GATE_CORRIDOR_RECT.minX - 0.1 &&
+    x <= TLC_LEFT_GATE_CORRIDOR_RECT.maxX + 0.1
+  ) {
+    return TLC_LEFT_GATE_CORRIDOR_RECT;
   }
-  if (x > TLC_MAIN_RECT.maxX && Math.abs(z) <= TLC_RIGHT_WAIT_RECT.maxZ) {
-    return {
-      minX: TLC_RIGHT_WAIT_RECT.minX + 0.3,
-      maxX: TLC_RIGHT_WAIT_RECT.maxX - TLC_SAFE_MARGIN,
-      minZ: TLC_RIGHT_WAIT_RECT.minZ + TLC_SAFE_MARGIN,
-      maxZ: TLC_RIGHT_WAIT_RECT.maxZ - TLC_SAFE_MARGIN,
-    };
+  if (
+    Math.abs(z) <= TLC_RIGHT_GATE_CORRIDOR_RECT.maxZ &&
+    x >= TLC_RIGHT_GATE_CORRIDOR_RECT.minX - 0.1 &&
+    x <= TLC_RIGHT_GATE_CORRIDOR_RECT.maxX + 0.1
+  ) {
+    return TLC_RIGHT_GATE_CORRIDOR_RECT;
   }
-  return {
-    minX: TLC_MAIN_RECT.minX + TLC_SAFE_MARGIN,
-    maxX: TLC_MAIN_RECT.maxX - TLC_SAFE_MARGIN,
-    minZ: TLC_MAIN_RECT.minZ + TLC_SAFE_MARGIN,
-    maxZ: TLC_MAIN_RECT.maxZ - TLC_SAFE_MARGIN,
-  };
+  if (x <= TLC_LEFT_WAIT_WALK_RECT.maxX + 0.25 && Math.abs(z) <= TLC_LEFT_WAIT_WALK_RECT.maxZ + 0.3) {
+    return insetTlcRect(TLC_LEFT_WAIT_WALK_RECT, TLC_SAFE_INSET, TLC_SAFE_INSET);
+  }
+  if (x >= TLC_RIGHT_WAIT_WALK_RECT.minX - 0.25 && Math.abs(z) <= TLC_RIGHT_WAIT_WALK_RECT.maxZ + 0.3) {
+    return insetTlcRect(TLC_RIGHT_WAIT_WALK_RECT, TLC_SAFE_INSET, TLC_SAFE_INSET);
+  }
+  return insetTlcRect(TLC_MAIN_WALK_RECT, TLC_SAFE_INSET, TLC_SAFE_INSET);
 }
 
 /** Clamps a point inside playable Thế Lực Chiến bounds (main hall + waiting rooms) and outside obstacles. */

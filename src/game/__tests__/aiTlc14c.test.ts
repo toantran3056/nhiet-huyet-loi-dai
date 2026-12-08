@@ -4,6 +4,8 @@ import { TLC_MAIN_RECT, TLC_RALLY_X } from '../../sim/config';
 import type { Command, SimEvent } from '../../sim/types';
 import { createAiController, extractAiObservation } from '../ai';
 import {
+  TLC_CHASE_MAX_TICKS,
+  TLC_EASY_MAX_FLEE_TICKS,
   TLC_MAX_AI_PER_TARGET,
   chooseTlcEasyTargetId,
   chooseTlcNormalTargetId,
@@ -658,6 +660,183 @@ describe('14c Thế Lực Chiến: AI theo chế độ', () => {
       expect(totalHits).toBeGreaterThan(0);
       expect(snapshot(runA.world)).toBe(snapshot(runB.world));
       expect(msPerTick).toBeLessThan(1.0);
+    });
+  });
+
+  describe('14e: Chống đuổi chuỗi dài (dây xích đuổi, điểm ưu tiên, dừng bỏ chạy ~3s, Cung thủ bắn tầm xa)', () => {
+    it('dây xích đuổi: máy Thường và Khó bỏ mục tiêu chạy xa quá ~3s hoặc rời nhóm quá ~12m để chọn mục tiêu đang đánh gần hơn', () => {
+      for (const diff of ['normal', 'hard'] as const) {
+        const w = createWorld({
+          seed: 501,
+          config: { mode: 'theLucChien', tlcWaitTicks: 0 },
+          fighters: [
+            // Pursuer AI at (-5, 0) + ally anchor at (-6, 2)
+            { id: 0, teamId: 0, x: -5, z: 0, characterId: 'thietThuong', tier: diff },
+            { id: 1, teamId: 0, x: -6, z: 2, characterId: 'thietThuong', tier: diff },
+            // Enemy 2: Easy runner nearby at tick 0 -> starts moving away rightward continuously
+            { id: 2, teamId: 1, x: -1, z: 0, characterId: 'quyenSu', tier: 'easy', maxHp: 5000, hp: 5000 },
+            // Enemy 3: Engaged stationary enemy standing near (-3, -4)
+            { id: 3, teamId: 1, x: -3, z: -4, characterId: 'quyenSu', tier: 'normal', maxHp: 5000, hp: 5000 },
+          ],
+        });
+        const ai = createAiController(diff, 601, 0);
+        let switchedToEngaged = false;
+        for (let t = 0; t < TLC_CHASE_MAX_TICKS + 40; t += 1) {
+          const runnerCmds: Command[] = t % 10 === 0 ? [{ actor: 2, type: 'move', x: 35, z: 0 }] : [];
+          const cmds = [...ai.nextCommands(w), ...runnerCmds];
+          const chosen = getTargetCommandId(cmds);
+          if (t > 60 && chosen === 3) {
+            switchedToEngaged = true;
+            break;
+          }
+          step(w, cmds);
+          if (w.fighters[0]!.targetId === 3 && t > 60) {
+            switchedToEngaged = true;
+            break;
+          }
+        }
+        expect(switchedToEngaged).toBe(true);
+      }
+    });
+
+    it('ưu tiên mục tiêu đứng đánh hơn kẻ đang chạy xa và Khó không nối đuôi theo kẻ đang đuổi ở xa', () => {
+      const w = createWorld({
+        seed: 502,
+        config: { mode: 'theLucChien', tlcWaitTicks: 0 },
+        fighters: [
+          { id: 0, teamId: 0, x: 0, z: 0, characterId: 'thietThuong', tier: 'hard' },
+          // Distant ally far outside squad radius (being chased by enemy 2)
+          { id: 1, teamId: 0, x: 20, z: 0, characterId: 'quyenSu', tier: 'easy' },
+          // Enemy 2: chasing far ally 1 at (8.5, 0) while moving right
+          { id: 2, teamId: 1, x: 8.5, z: 0, characterId: 'quyenSu', tier: 'normal' },
+          // Enemy 3: standing/fighting near squad at (4.5, 0)
+          { id: 3, teamId: 1, x: 4.5, z: 0, characterId: 'quyenSu', tier: 'normal' },
+        ],
+      });
+      w.fighters[2]!.targetId = 1;
+      w.fighters[2]!.state = 'chase';
+
+      const velMap = new Map([
+        [2, { vx: 6.5, vz: 0, lastX: 8.5, lastZ: 0 }],
+        [3, { vx: 0, vz: 0, lastX: 4.5, lastZ: 0 }],
+      ]);
+      const squad = findLocalHardSquad(w.fighters[0]!, w.fighters);
+      const squadIds = new Set(squad.map((m) => m.id));
+      const allies = w.fighters.filter((f) => f.teamId === 0);
+
+      const scoreRunnerChaser = scoreTlcHardEnemy(w.fighters[2]!, squad, squadIds, allies, { velMap, tick: 10 });
+      const scoreEngaged = scoreTlcHardEnemy(w.fighters[3]!, squad, squadIds, allies, { velMap, tick: 10 });
+      expect(scoreEngaged.score).toBeGreaterThan(scoreRunnerChaser.score + 200);
+
+      const plan = planTlcHardLocalDecision({
+        self: w.fighters[0]!,
+        world: w,
+        prevTargetId: null,
+        targetSwitchedTick: -100,
+        velMap,
+      });
+      expect(plan.targetId).toBe(3);
+
+      // Normal AI also prefers closer stationary enemy 4 over a fleeing Easy enemy 5 at 11m
+      const wNormal = createWorld({
+        seed: 503,
+        config: { mode: 'theLucChien', tlcWaitTicks: 0 },
+        fighters: [
+          { id: 0, teamId: 0, x: 0, z: 0, characterId: 'thietThuong', tier: 'normal' },
+          { id: 4, teamId: 1, x: 4.0, z: 0, characterId: 'quyenSu', tier: 'normal' },
+          { id: 5, teamId: 1, x: 11.0, z: 0, characterId: 'quyenSu', tier: 'easy' },
+        ],
+      });
+      const normVel = new Map([
+        [4, { vx: 0, vz: 0, lastX: 4, lastZ: 0 }],
+        [5, { vx: 7.0, vz: 0, lastX: 11, lastZ: 0 }],
+      ]);
+      expect(
+        chooseTlcNormalTargetId(wNormal.fighters[0]!, wNormal.fighters, null, 20, -100, { velMap: normVel })
+      ).toBe(4);
+    });
+
+    it('dễ chạy về nhóm đồng đội đông nhất và dừng chạy sau ~3s (~180 nhịp) để đứng lại đánh trả', () => {
+      // 1. Chooses densest ally group (4 allies vs 1 lone ally)
+      const wDense = createWorld({
+        seed: 504,
+        config: { mode: 'theLucChien', tlcWaitTicks: 0 },
+        fighters: [
+          { id: 0, teamId: 0, x: 0, z: 0, characterId: 'thietThuong', tier: 'easy' },
+          // Small group of 1+1 at (-8, -8)
+          { id: 1, teamId: 0, x: -8, z: -8, characterId: 'quyenSu', tier: 'normal' },
+          { id: 2, teamId: 0, x: -9, z: -8, characterId: 'quyenSu', tier: 'normal' },
+          // Larger group of 4 allies at (-12, 6)
+          { id: 3, teamId: 0, x: -12, z: 6, characterId: 'quyenSu', tier: 'hard' },
+          { id: 4, teamId: 0, x: -13, z: 6, characterId: 'thietThuong', tier: 'normal' },
+          { id: 5, teamId: 0, x: -12, z: 7, characterId: 'daoKhach', tier: 'normal' },
+          { id: 6, teamId: 0, x: -11, z: 6, characterId: 'kiemKhach', tier: 'normal' },
+          // Threat at (4, 0)
+          { id: 7, teamId: 1, x: 4, z: 0, characterId: 'quyenSu', tier: 'hard' },
+        ],
+      });
+      const fleeDense = evaluateTlcEasyFlee(wDense.fighters[0]!, wDense.fighters, false, 0, []);
+      expect(fleeDense.shouldFlee).toBe(true);
+      expect(Math.hypot(fleeDense.fleeDest!.x - -12, fleeDense.fleeDest!.z - 6.25)).toBeLessThan(3);
+
+      // 2. Stops fleeing after TLC_EASY_MAX_FLEE_TICKS (180 ticks = 3s) even if Hard threat stays nearby, and attacks back
+      const wCap = createWorld({
+        seed: 505,
+        config: { mode: 'theLucChien', tlcWaitTicks: 0 },
+        fighters: [
+          { id: 0, teamId: 0, x: 0, z: 0, characterId: 'thietThuong', tier: 'easy', maxHp: 5000, hp: 5000 },
+          { id: 1, teamId: 1, x: 4, z: 0, characterId: 'quyenSu', tier: 'hard', maxHp: 5000, hp: 5000 },
+        ],
+      });
+      const easyAi = createAiController('easy', 701, 0);
+      let attackedAfterStop = false;
+      let xAtStop = 0;
+      for (let t = 0; t < TLC_EASY_MAX_FLEE_TICKS + 120; t += 1) {
+        const easyCmds = easyAi.nextCommands(wCap);
+        // Keep Hard threat aggressively closing within 6m (<= 2m once Easy stops at 3s so Easy doesn't have to chase a retreating target)
+        const targetDist = t < TLC_EASY_MAX_FLEE_TICKS ? 3.5 : 1.8;
+        const cmds: Command[] = [
+          ...easyCmds,
+          { actor: 1, type: 'move', x: wCap.fighters[0]!.x + targetDist, z: wCap.fighters[0]!.z },
+        ];
+        if (t === TLC_EASY_MAX_FLEE_TICKS) xAtStop = wCap.fighters[0]!.x;
+        if (t > TLC_EASY_MAX_FLEE_TICKS && easyCmds.some((c) => c.type === 'skill')) {
+          attackedAfterStop = true;
+        }
+        step(wCap, cmds);
+      }
+      expect(attackedAfterStop).toBe(true);
+      // Stopped sprinting away west once the 3s cap fired (stood ground near xAtStop)
+      expect(wCap.fighters[0]!.x).toBeGreaterThanOrEqual(xAtStop - 1.5);
+    });
+
+    it('Cung thủ bắn mục tiêu đang chạy trong tầm (<= 11m) thay vì đuổi theo', () => {
+      const wArcher = createWorld({
+        seed: 506,
+        config: { mode: 'theLucChien', tlcWaitTicks: 0 },
+        fighters: [
+          { id: 0, teamId: 0, x: 0, z: 0, characterId: 'cungThu', tier: 'normal' },
+          // Runner inside Cung thủ 11m attack range (at x=7.5, moving right)
+          { id: 1, teamId: 1, x: 7.5, z: 0, characterId: 'quyenSu', tier: 'easy', maxHp: 5000, hp: 5000 },
+        ],
+      });
+      const velMap = new Map([[1, { vx: 7.0, vz: 0, lastX: 7.5, lastZ: 0 }]]);
+      expect(chooseTlcNormalTargetId(wArcher.fighters[0]!, wArcher.fighters, 1, 30, 0, { velMap })).toBe(1);
+
+      const archerAi = createAiController('normal', 801, 0);
+      let firedSkill = false;
+      for (let t = 0; t < 25; t += 1) {
+        const cmds = archerAi.nextCommands(wArcher);
+        if (cmds.some((c) => c.type === 'skill' && c.skillId === 'lienTien')) {
+          firedSkill = true;
+        }
+        // Keep runner fleeing gently inside ~9m range
+        const stepCmds: Command[] = [...cmds, ...(t % 4 === 0 ? [{ actor: 1, type: 'move' as const, x: 9.5, z: 0 }] : [])];
+        step(wArcher, stepCmds);
+      }
+      expect(firedSkill).toBe(true);
+      // Archer stayed in position shooting rather than sprinting across the map
+      expect(Math.abs(wArcher.fighters[0]!.x)).toBeLessThan(1.0);
     });
   });
 });

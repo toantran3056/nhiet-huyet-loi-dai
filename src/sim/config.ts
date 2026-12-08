@@ -49,17 +49,73 @@ export const TLC_TIER_POINTS: Readonly<Record<FighterTier, number>> = {
   easy: 3,
 };
 
-export const TLC_MAIN_RECT: ArenaRect = { minX: -37.5, maxX: 37.5, minZ: -22.5, maxZ: 22.5 };
-export const TLC_LEFT_WAIT_RECT: ArenaRect = { minX: -47.5, maxX: -37.5, minZ: -7.5, maxZ: 7.5 };
-export const TLC_RIGHT_WAIT_RECT: ArenaRect = { minX: 37.5, maxX: 47.5, minZ: -7.5, maxZ: 7.5 };
-export const TLC_GATE_HALF_WIDTH = 3.5;
-export const TLC_RALLY_X = 42.5;
+export const TLC_FIGHTER_RADIUS = 0.45;
+/** Half-thickness (m) of fortress stone wall plinth base (1.32m wall plinth width / 2). */
+export const TLC_WALL_HALF_THICKNESS = 0.66;
+/** Required center clearance (m) from any wall centerline to fighter center: half wall thickness + fighter radius. */
+export const TLC_WALL_CLEARANCE = TLC_WALL_HALF_THICKNESS + TLC_FIGHTER_RADIUS;
 
-export const TLC_RECTS: readonly ArenaRect[] = [
-  TLC_LEFT_WAIT_RECT,
-  TLC_MAIN_RECT,
-  TLC_RIGHT_WAIT_RECT,
+export const TLC_MAIN_RECT: ArenaRect = { minX: -37.5, maxX: 37.5, minZ: -22.5, maxZ: 22.5 };
+export const TLC_LEFT_WAIT_RECT: ArenaRect = { minX: -57.5, maxX: -37.5, minZ: -12.5, maxZ: 12.5 };
+export const TLC_RIGHT_WAIT_RECT: ArenaRect = { minX: 37.5, maxX: 57.5, minZ: -12.5, maxZ: 12.5 };
+export const TLC_GATE_HALF_WIDTH = 3.5;
+/** Passable Z half-width through open gate piers (3.5m pier inner face - fighter radius). */
+export const TLC_GATE_PASS_HALF_Z = TLC_GATE_HALF_WIDTH - TLC_FIGHTER_RADIUS;
+export const TLC_RALLY_X = 47.5;
+
+/**
+ * Walkable rectangles accounting for wall inner face thickness and fighter body radius:
+ * - Outer perimeter walls sit immediately outside the spec boundary (center at edge + 0.66m),
+ *   putting their inner faces on the spec edge and walkable margin at edge - 0.45m.
+ * - Divider walls & gate piers sit on x = +-37.5 with half-thickness 0.66m, keeping fighters
+ *   >= 0.66m + 0.45m = 1.11m away from +-37.5 except through the open gate corridor.
+ */
+export const TLC_LEFT_WAIT_WALK_RECT: ArenaRect = {
+  minX: TLC_LEFT_WAIT_RECT.minX + TLC_FIGHTER_RADIUS,
+  maxX: TLC_LEFT_WAIT_RECT.maxX - TLC_WALL_CLEARANCE,
+  minZ: TLC_LEFT_WAIT_RECT.minZ + TLC_FIGHTER_RADIUS,
+  maxZ: TLC_LEFT_WAIT_RECT.maxZ - TLC_FIGHTER_RADIUS,
+};
+export const TLC_MAIN_WALK_RECT: ArenaRect = {
+  minX: TLC_MAIN_RECT.minX + TLC_WALL_CLEARANCE,
+  maxX: TLC_MAIN_RECT.maxX - TLC_WALL_CLEARANCE,
+  minZ: TLC_MAIN_RECT.minZ + TLC_FIGHTER_RADIUS,
+  maxZ: TLC_MAIN_RECT.maxZ - TLC_FIGHTER_RADIUS,
+};
+export const TLC_RIGHT_WAIT_WALK_RECT: ArenaRect = {
+  minX: TLC_RIGHT_WAIT_RECT.minX + TLC_WALL_CLEARANCE,
+  maxX: TLC_RIGHT_WAIT_RECT.maxX - TLC_FIGHTER_RADIUS,
+  minZ: TLC_RIGHT_WAIT_RECT.minZ + TLC_FIGHTER_RADIUS,
+  maxZ: TLC_RIGHT_WAIT_RECT.maxZ - TLC_FIGHTER_RADIUS,
+};
+export const TLC_LEFT_GATE_CORRIDOR_RECT: ArenaRect = {
+  minX: TLC_LEFT_WAIT_WALK_RECT.maxX,
+  maxX: TLC_MAIN_WALK_RECT.minX,
+  minZ: -TLC_GATE_PASS_HALF_Z,
+  maxZ: TLC_GATE_PASS_HALF_Z,
+};
+export const TLC_RIGHT_GATE_CORRIDOR_RECT: ArenaRect = {
+  minX: TLC_MAIN_WALK_RECT.maxX,
+  maxX: TLC_RIGHT_WAIT_WALK_RECT.minX,
+  minZ: -TLC_GATE_PASS_HALF_Z,
+  maxZ: TLC_GATE_PASS_HALF_Z,
+};
+
+export const TLC_CLOSED_RECTS: readonly ArenaRect[] = [
+  TLC_LEFT_WAIT_WALK_RECT,
+  TLC_MAIN_WALK_RECT,
+  TLC_RIGHT_WAIT_WALK_RECT,
 ];
+
+export const TLC_OPEN_RECTS: readonly ArenaRect[] = [
+  TLC_LEFT_WAIT_WALK_RECT,
+  TLC_LEFT_GATE_CORRIDOR_RECT,
+  TLC_MAIN_WALK_RECT,
+  TLC_RIGHT_GATE_CORRIDOR_RECT,
+  TLC_RIGHT_WAIT_WALK_RECT,
+];
+
+export const TLC_RECTS: readonly ArenaRect[] = TLC_OPEN_RECTS;
 
 export const TLC_WALLS: readonly ArenaWall[] = [
   {
@@ -67,16 +123,16 @@ export const TLC_WALLS: readonly ArenaWall[] = [
     pos: -37.5,
     min: -22.5,
     max: 22.5,
-    gateMin: -TLC_GATE_HALF_WIDTH,
-    gateMax: TLC_GATE_HALF_WIDTH,
+    gateMin: -TLC_GATE_PASS_HALF_Z,
+    gateMax: TLC_GATE_PASS_HALF_Z,
   },
   {
     axis: 'x',
     pos: 37.5,
     min: -22.5,
     max: 22.5,
-    gateMin: -TLC_GATE_HALF_WIDTH,
-    gateMax: TLC_GATE_HALF_WIDTH,
+    gateMin: -TLC_GATE_PASS_HALF_Z,
+    gateMax: TLC_GATE_PASS_HALF_Z,
   },
 ];
 
@@ -186,7 +242,7 @@ export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
     tickRate: partial.tickRate ?? DEFAULT_CONFIG.tickRate,
     maxMp: partial.maxMp ?? DEFAULT_CONFIG.maxMp,
     moveSpeed: partial.moveSpeed ?? DEFAULT_CONFIG.moveSpeed,
-    arenaHalfSize: partial.arenaHalfSize ?? (isTlc ? 47.5 : DEFAULT_CONFIG.arenaHalfSize),
+    arenaHalfSize: partial.arenaHalfSize ?? (isTlc ? 57.5 : DEFAULT_CONFIG.arenaHalfSize),
     ...(partial.arenaBounds !== undefined
       ? {
           arenaBounds: {
@@ -207,8 +263,8 @@ export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
     hitReactTicks: partial.hitReactTicks ?? DEFAULT_CONFIG.hitReactTicks,
     kepWindowTicks: partial.kepWindowTicks ?? DEFAULT_CONFIG.kepWindowTicks,
     kepBankExpireTicks: partial.kepBankExpireTicks ?? DEFAULT_CONFIG.kepBankExpireTicks,
-    countdownTicks: partial.countdownTicks ?? (isTlc ? 0 : DEFAULT_CONFIG.countdownTicks),
-    warmupTicks: partial.warmupTicks ?? DEFAULT_CONFIG.warmupTicks,
+    countdownTicks: isTlc ? 0 : (partial.countdownTicks ?? DEFAULT_CONFIG.countdownTicks),
+    warmupTicks: isTlc ? 0 : (partial.warmupTicks ?? DEFAULT_CONFIG.warmupTicks),
     tlcWaitTicks: partial.tlcWaitTicks ?? DEFAULT_CONFIG.tlcWaitTicks,
     tlcMatchTicks: partial.tlcMatchTicks ?? DEFAULT_CONFIG.tlcMatchTicks,
     roundEndWaitTicks: partial.roundEndWaitTicks ?? DEFAULT_CONFIG.roundEndWaitTicks,

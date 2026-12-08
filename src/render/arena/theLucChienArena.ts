@@ -5,6 +5,7 @@ import {
   TLC_MAIN_RECT,
   TLC_RALLY_X,
   TLC_RIGHT_WAIT_RECT,
+  TLC_WALL_HALF_THICKNESS,
 } from '../../sim/config';
 import { PALETTE } from '../palette';
 import {
@@ -44,7 +45,7 @@ interface TlcWallSegment {
   pillarCount: number;
 }
 
-const GATE_OPEN_ANGLE = 1.50; // ~86 deg swing into main courtyard sides
+const GATE_OPEN_ANGLE = 1.62; // ~93 deg swing cleanly past z = +-3.5 portal lines into main courtyard sides
 const GATE_ANIM_SECONDS = 1.05;
 
 function buildTiledFloorRect(
@@ -145,8 +146,8 @@ function createGateLeafGeometries(): {
 
 /**
  * Builds the 3D Snow Citadel fortress for Thế Lực Chiến:
- * - Main battlefield 75m x 45m + two 10m x 15m wait zones, unified grey stone tile pavement
- * - Team-colored rally X markers at (-42.5, 0) blue and (+42.5, 0) red
+ * - Main battlefield 75m x 45m + two 20m x 25m wait zones, unified grey stone tile pavement
+ * - Team-colored rally X markers at (-47.5, 0) blue and (+47.5, 0) red
  * - Double-height (~5.5m wall / ~7m roof ridge) Snow Citadel walls + 8 watchtowers
  * - Two 7m wide x 5m tall fortress gates with animated wood-and-iron double doors
  * All static meshes are batched/instanced by material to keep draw calls near Lôi Đài budgets.
@@ -162,25 +163,25 @@ export function createTheLucChienArena(
   const materials: THREE.Material[] = [];
 
   // =========================================================================
-  // 1. Grey Stone Tiled Pavement (Main 75x45m + Left/Right 10x15m Wait Zones)
+  // 1. Grey Stone Tiled Pavement (Main 75x45m + Left/Right 20x25m Wait Zones)
   // =========================================================================
   const floorMain = buildTiledFloorRect(
-    TLC_MAIN_RECT.minX - 0.3,
-    TLC_MAIN_RECT.maxX + 0.3,
-    TLC_MAIN_RECT.minZ - 0.3,
-    TLC_MAIN_RECT.maxZ + 0.3
+    TLC_MAIN_RECT.minX - TLC_WALL_HALF_THICKNESS,
+    TLC_MAIN_RECT.maxX + TLC_WALL_HALF_THICKNESS,
+    TLC_MAIN_RECT.minZ - TLC_WALL_HALF_THICKNESS,
+    TLC_MAIN_RECT.maxZ + TLC_WALL_HALF_THICKNESS
   );
   const floorLeftWait = buildTiledFloorRect(
-    TLC_LEFT_WAIT_RECT.minX - 0.3,
+    TLC_LEFT_WAIT_RECT.minX - TLC_WALL_HALF_THICKNESS,
     TLC_LEFT_WAIT_RECT.maxX + 0.1,
-    TLC_LEFT_WAIT_RECT.minZ - 0.3,
-    TLC_LEFT_WAIT_RECT.maxZ + 0.3
+    TLC_LEFT_WAIT_RECT.minZ - TLC_WALL_HALF_THICKNESS,
+    TLC_LEFT_WAIT_RECT.maxZ + TLC_WALL_HALF_THICKNESS
   );
   const floorRightWait = buildTiledFloorRect(
     TLC_RIGHT_WAIT_RECT.minX - 0.1,
-    TLC_RIGHT_WAIT_RECT.maxX + 0.3,
-    TLC_RIGHT_WAIT_RECT.minZ - 0.3,
-    TLC_RIGHT_WAIT_RECT.maxZ + 0.3
+    TLC_RIGHT_WAIT_RECT.maxX + TLC_WALL_HALF_THICKNESS,
+    TLC_RIGHT_WAIT_RECT.minZ - TLC_WALL_HALF_THICKNESS,
+    TLC_RIGHT_WAIT_RECT.maxZ + TLC_WALL_HALF_THICKNESS
   );
   const floorGeo = mergeNormalized([floorMain, floorLeftWait, floorRightWait]);
   floorMain.dispose();
@@ -233,7 +234,7 @@ uniform sampler2D uMedallionMap;`
   floorMesh.name = 'tlc-courtyard-floor';
   group.add(floorMesh);
 
-  // Team Rally Point X Markers at (-42.5, 0) Blue & (+42.5, 0) Red
+  // Team Rally Point X Markers at (-47.5, 0) Blue & (+47.5, 0) Red
   const blueXGeo = buildRallyCrossGeometry(-TLC_RALLY_X, 0);
   const blueXMat = createSurfaceMaterial('courtyard', {
     color: 0x3b82f6,
@@ -280,31 +281,32 @@ uniform sampler2D uMedallionMap;`
   const eaveMatrices: THREE.Matrix4[] = [];
   const dummy = new THREE.Object3D();
 
-  // Outer wall centers sit 0.55m outside sim boundary so fighters move right up to sim bounds cleanly
-  const mainWallX = 38.05;
-  const mainWallZ = 23.05;
-  const waitWallX = 48.05;
-  const waitWallZ = 8.05;
-  const gateX = 37.5;
+  // Outer wall centers sit strictly at courtyard inner edge + TLC_WALL_HALF_THICKNESS (0.66m)
+  // so inner wall plinth faces align with spec borders; divider walls center at +-37.5.
+  const gateX = TLC_MAIN_RECT.maxX; // 37.5
+  const mainWallX = gateX;
+  const mainWallZ = TLC_MAIN_RECT.maxZ + TLC_WALL_HALF_THICKNESS; // 23.16 -> inner face at +-22.5
+  const waitWallX = TLC_RIGHT_WAIT_RECT.maxX + TLC_WALL_HALF_THICKNESS; // 58.16 -> inner face at +-57.5
+  const waitWallZ = TLC_RIGHT_WAIT_RECT.maxZ + TLC_WALL_HALF_THICKNESS; // 13.16 -> inner face at +-12.5
 
   const segments: TlcWallSegment[] = [
-    // Main courtyard North & South fortress walls (76.1m each)
+    // Main courtyard North & South fortress walls
     { x1: -mainWallX, z1: -mainWallZ, x2: mainWallX, z2: -mainWallZ, pillarCount: 14 },
     { x1: -mainWallX, z1: mainWallZ, x2: mainWallX, z2: mainWallZ, pillarCount: 14 },
     // West divider wings at x = -37.5 (leaving [-3.5, 3.5] open for West Gate)
-    { x1: -gateX, z1: -mainWallZ + 0.3, x2: -gateX, z2: -4.25, pillarCount: 4 },
-    { x1: -gateX, z1: 4.25, x2: -gateX, z2: mainWallZ - 0.3, pillarCount: 4 },
+    { x1: -gateX, z1: -mainWallZ + 0.3, x2: -gateX, z2: -4.2, pillarCount: 4 },
+    { x1: -gateX, z1: 4.2, x2: -gateX, z2: mainWallZ - 0.3, pillarCount: 4 },
     // East divider wings at x = +37.5 (leaving [-3.5, 3.5] open for East Gate)
-    { x1: gateX, z1: -mainWallZ + 0.3, x2: gateX, z2: -4.25, pillarCount: 4 },
-    { x1: gateX, z1: 4.25, x2: gateX, z2: mainWallZ - 0.3, pillarCount: 4 },
-    // Left Wait Zone enclosure ([-48.05, -37.5] x [-8.05, 8.05])
-    { x1: -waitWallX, z1: -waitWallZ, x2: -gateX + 0.3, z2: -waitWallZ, pillarCount: 3 },
-    { x1: -waitWallX, z1: waitWallZ, x2: -gateX + 0.3, z2: waitWallZ, pillarCount: 3 },
-    { x1: -waitWallX, z1: -waitWallZ, x2: -waitWallX, z2: waitWallZ, pillarCount: 4 },
-    // Right Wait Zone enclosure ([37.5, 48.05] x [-8.05, 8.05])
-    { x1: gateX - 0.3, z1: -waitWallZ, x2: waitWallX, z2: -waitWallZ, pillarCount: 3 },
-    { x1: gateX - 0.3, z1: waitWallZ, x2: waitWallX, z2: waitWallZ, pillarCount: 3 },
-    { x1: waitWallX, z1: -waitWallZ, x2: waitWallX, z2: waitWallZ, pillarCount: 4 },
+    { x1: gateX, z1: -mainWallZ + 0.3, x2: gateX, z2: -4.2, pillarCount: 4 },
+    { x1: gateX, z1: 4.2, x2: gateX, z2: mainWallZ - 0.3, pillarCount: 4 },
+    // Left Wait Zone enclosure ([-58.16, -37.5] x [-13.16, 13.16], 20m x 25m inner walkable zone)
+    { x1: -waitWallX, z1: -waitWallZ, x2: -gateX + 0.3, z2: -waitWallZ, pillarCount: 5 },
+    { x1: -waitWallX, z1: waitWallZ, x2: -gateX + 0.3, z2: waitWallZ, pillarCount: 5 },
+    { x1: -waitWallX, z1: -waitWallZ, x2: -waitWallX, z2: waitWallZ, pillarCount: 6 },
+    // Right Wait Zone enclosure ([37.5, 58.16] x [-13.16, 13.16], 20m x 25m inner walkable zone)
+    { x1: gateX - 0.3, z1: -waitWallZ, x2: waitWallX, z2: -waitWallZ, pillarCount: 5 },
+    { x1: gateX - 0.3, z1: waitWallZ, x2: waitWallX, z2: waitWallZ, pillarCount: 5 },
+    { x1: waitWallX, z1: -waitWallZ, x2: waitWallX, z2: waitWallZ, pillarCount: 6 },
   ];
 
   // Wall heights: 2x Lôi Đài (Lôi Đài wall top = 2.75m, roof ridge = 3.60m -> TLC wall top = 5.50m, ridge = 6.95m)
@@ -385,43 +387,48 @@ uniform sampler2D uMedallionMap;`
     }
   }
 
-  // 8 Corner Watchtowers (double-height Snow Citadel corner pavilions)
+  // 8 Corner Watchtowers positioned so tower podiums stay flush with inner wall corners (never protrude inside)
+  const TOWER_BASE_HALF = 1.8;
+  const mainTowerX = gateX - TLC_WALL_HALF_THICKNESS + TOWER_BASE_HALF;
+  const mainTowerZ = TLC_MAIN_RECT.maxZ + TOWER_BASE_HALF;
+  const waitTowerX = TLC_RIGHT_WAIT_RECT.maxX + TOWER_BASE_HALF;
+  const waitTowerZ = TLC_RIGHT_WAIT_RECT.maxZ + TOWER_BASE_HALF;
   const cornerCoords: Array<[number, number]> = [
-    [-mainWallX, -mainWallZ],
-    [mainWallX, -mainWallZ],
-    [-mainWallX, mainWallZ],
-    [mainWallX, mainWallZ],
-    [-waitWallX, -waitWallZ],
-    [-waitWallX, waitWallZ],
-    [waitWallX, -waitWallZ],
-    [waitWallX, waitWallZ],
+    [-mainTowerX, -mainTowerZ],
+    [mainTowerX, -mainTowerZ],
+    [-mainTowerX, mainTowerZ],
+    [mainTowerX, mainTowerZ],
+    [-waitTowerX, -waitTowerZ],
+    [-waitTowerX, waitTowerZ],
+    [waitTowerX, -waitTowerZ],
+    [waitTowerX, waitTowerZ],
   ];
 
   for (const [kx, kz] of cornerCoords) {
-    const base1 = createBeveledBoxGeometry(4.2, 0.65, 4.2, 0.06, 1);
+    const base1 = createBeveledBoxGeometry(3.6, 0.65, 3.6, 0.06, 1);
     applyBoxSideUVs(base1, 2.0, false);
     applyVertexAO(base1, (_x, y) => (y < -0.2 ? 0.72 : 0.96));
     transformGeometry(base1, { x: kx, y: 0.325, z: kz });
     stoneGeos.push(base1);
 
-    const base2 = createBeveledBoxGeometry(3.6, 0.5, 3.6, 0.05, 1);
+    const base2 = createBeveledBoxGeometry(3.1, 0.5, 3.1, 0.05, 1);
     applyBoxSideUVs(base2, 2.0, false);
     applyVertexAO(base2, (_x, y) => (y < -0.15 ? 0.76 : 0.98));
     transformGeometry(base2, { x: kx, y: 0.9, z: kz });
     stoneGeos.push(base2);
 
-    const core = createBeveledBoxGeometry(2.75, 4.75, 2.75, 0.04, 1);
+    const core = createBeveledBoxGeometry(2.45, 4.75, 2.45, 0.04, 1);
     applyBoxSideUVs(core, 2.8, true);
     applyVertexAO(core, (_x, y) => (y < -1.9 ? 0.78 : y > 1.9 ? 0.80 : 1.0));
     transformGeometry(core, { x: kx, y: 1.15 + 2.375, z: kz });
     plasterGeos.push(core);
 
-    const collar = createBeveledBoxGeometry(3.35, 0.34, 3.35, 0.04, 1);
+    const collar = createBeveledBoxGeometry(2.95, 0.34, 2.95, 0.04, 1);
     applyBoxSideUVs(collar, 2.0, false);
     transformGeometry(collar, { x: kx, y: 5.85, z: kz });
     woodGeos.push(collar);
 
-    const colOff = 1.48;
+    const colOff = 1.28;
     for (const [sx, sz] of [
       [-1, -1],
       [1, -1],
@@ -442,8 +449,8 @@ uniform sampler2D uMedallionMap;`
     }
 
     const towerRoof = createCurvedHipRoofParts({
-      width: 4.8,
-      depth: 4.8,
+      width: 4.4,
+      depth: 4.4,
       height: 1.85,
       eaveLift: 0.62,
       cornerFlare: 0.38,
@@ -476,36 +483,36 @@ uniform sampler2D uMedallionMap;`
   for (const side of [-1, 1]) {
     const gx = side * gateX;
 
-    // Massive stone archway flanking piers outside z = ±3.5 (leaving clear 7.0m opening!)
+    // Massive stone archway flanking piers outside z = ±3.5, matching 1.32m wall thickness cleanly
     for (const zSide of [-1, 1]) {
-      const pierZ = zSide * 4.25;
-      const pierBase = createBeveledBoxGeometry(1.9, 1.05, 1.45, 0.06, 1);
+      const pierZ = zSide * 4.2;
+      const pierBase = createBeveledBoxGeometry(TLC_WALL_HALF_THICKNESS * 2, 1.05, 1.4, 0.06, 1);
       applyBoxSideUVs(pierBase, 1.6, false);
       applyVertexAO(pierBase, (_x, y) => (y < -0.35 ? 0.72 : 0.98));
       transformGeometry(pierBase, { x: gx, y: 0.525, z: pierZ });
       stoneGeos.push(pierBase);
 
-      const pierCore = createBeveledBoxGeometry(1.55, 4.15, 1.22, 0.04, 1);
+      const pierCore = createBeveledBoxGeometry(1.04, 4.15, 1.18, 0.04, 1);
       applyBoxSideUVs(pierCore, 2.4, true);
       applyVertexAO(pierCore, (_x, y) => (y < -1.5 ? 0.78 : y > 1.5 ? 0.84 : 1.0));
       transformGeometry(pierCore, { x: gx, y: 1.05 + 2.075, z: pierZ });
       plasterGeos.push(pierCore);
 
-      // Pair of thick crimson gate pillars flanking both faces of each pier
-      for (const xFace of [-0.72, 0.72]) {
+      // Pair of thick crimson gate pillars flanking both faces within +-0.66m wall envelope
+      for (const xFace of [-0.46, 0.46]) {
         const px = gx + xFace;
         const pz = zSide * 3.85;
-        const drum = new THREE.CylinderGeometry(0.32, 0.38, 0.45, 10);
+        const drum = new THREE.CylinderGeometry(0.18, 0.2, 0.45, 10);
         transformGeometry(drum, { x: px, y: 0.225, z: pz });
         stoneGeos.push(drum);
 
         dummy.position.set(px, 0.42, pz);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1.06, 1.04, 1.06);
+        dummy.scale.set(0.58, 1.04, 0.58);
         dummy.updateMatrix();
         plinthMatrices.push(dummy.matrix.clone());
 
-        const col = new THREE.CylinderGeometry(0.24, 0.27, 4.95, 12);
+        const col = new THREE.CylinderGeometry(0.16, 0.18, 4.95, 12);
         transformGeometry(col, { x: px, y: 0.62 + 2.475, z: pz });
         crimsonGeos.push(col);
 

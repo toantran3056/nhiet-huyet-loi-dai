@@ -14,11 +14,22 @@ export {
   TLC_SUPER_HARD_DMG_MULT,
   TLC_SUPER_HARD_CHANCE_BONUS,
   TLC_TIER_POINTS,
+  TLC_FIGHTER_RADIUS,
+  TLC_WALL_HALF_THICKNESS,
+  TLC_WALL_CLEARANCE,
   TLC_MAIN_RECT,
   TLC_LEFT_WAIT_RECT,
   TLC_RIGHT_WAIT_RECT,
   TLC_GATE_HALF_WIDTH,
+  TLC_GATE_PASS_HALF_Z,
   TLC_RALLY_X,
+  TLC_LEFT_WAIT_WALK_RECT,
+  TLC_MAIN_WALK_RECT,
+  TLC_RIGHT_WAIT_WALK_RECT,
+  TLC_LEFT_GATE_CORRIDOR_RECT,
+  TLC_RIGHT_GATE_CORRIDOR_RECT,
+  TLC_CLOSED_RECTS,
+  TLC_OPEN_RECTS,
   TLC_RECTS,
   TLC_WALLS,
   ARENA_PROP_POSITIONS,
@@ -44,6 +55,7 @@ export {
   hashWorld,
 } from './world';
 export type { CreateWorldOptions, CreateTheLucChienWorldOptions, WorldSnapshot } from './world';
+export { isGateOpen } from './combat';
 export {
   deterministicAtan2,
   isFighterActive,

@@ -1,7 +1,8 @@
 import { getCharacter } from './characters';
 import {
+  TLC_CLOSED_RECTS,
+  TLC_OPEN_RECTS,
   TLC_RALLY_X,
-  TLC_RECTS,
   TLC_SUPER_HARD_HP_MULT,
   TLC_WALLS,
   WARMUP_ZONES,
@@ -92,7 +93,7 @@ export function getArenaBounds(config: SimConfig, gateOpen: boolean): ArenaBound
   }
   if (config.mode === 'theLucChien') {
     return {
-      rects: TLC_RECTS,
+      rects: gateOpen ? TLC_OPEN_RECTS : TLC_CLOSED_RECTS,
       walls: TLC_WALLS,
       gateOpen,
     };
@@ -314,7 +315,7 @@ export function resolvePositionInBounds(
   fallbackFromZ = z,
 ): { x: number; z: number } {
   let pos = clampToArenaBounds(x, z, bounds);
-  if (bounds.walls.length > 0 && isPointInBounds(fallbackFromX, fallbackFromZ, bounds)) {
+  if ((bounds.walls.length > 0 || bounds.rects.length > 1) && isPointInBounds(fallbackFromX, fallbackFromZ, bounds)) {
     const traced = traceSegmentInBounds(fallbackFromX, fallbackFromZ, pos.x, pos.z, bounds);
     pos = { x: traced.x, z: traced.z };
   } else {
@@ -363,7 +364,7 @@ export function resolvePositionInBounds(
           }
         }
         const clamped = clampToArenaBounds(candX, candZ, bounds);
-        if (bounds.walls.length > 0 && isPointInBounds(fallbackFromX, fallbackFromZ, bounds)) {
+        if ((bounds.walls.length > 0 || bounds.rects.length > 1) && isPointInBounds(fallbackFromX, fallbackFromZ, bounds)) {
           const traced = traceSegmentInBounds(fallbackFromX, fallbackFromZ, clamped.x, clamped.z, bounds);
           pos = { x: traced.x, z: traced.z };
         } else {
@@ -496,8 +497,8 @@ export function facingToward(
   return normalizeZero(deterministicAtan2(dx, dz));
 }
 
-const TLC_COL_OFFSETS = [-2.4, 0, 2.4] as const;
-const TLC_ROW_OFFSETS = [-5, -3, -1, 1, 3, 5] as const;
+const TLC_COL_OFFSETS = [-3.2, 0, 3.2] as const;
+const TLC_ROW_OFFSETS = [-7.5, -4.5, -1.5, 1.5, 4.5, 7.5] as const;
 
 /** Deterministic spawn position around team rally point X in Thế Lực Chiến (3x6 grid, >= 2m apart). */
 export function computeTlcSpawn(

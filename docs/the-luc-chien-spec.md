@@ -5,9 +5,9 @@ Thời gian ghi theo BASE (60 nhịp = 1s).
 ## Bản đồ
 - Hệ toạ độ: tâm khu chính tại (0,0). Trục X = chiều dài.
 - **Khu chính** 75m (X) × 45m (Z): x ∈ [-37.5, 37.5], z ∈ [-22.5, 22.5].
-- **Khu chờ** mỗi bên 10m (X) × 15m (Z), nối vào giữa cạnh ngắn: trái x ∈ [-47.5, -37.5], phải x ∈ [37.5, 47.5], z ∈ [-7.5, 7.5].
+- **Khu chờ** mỗi bên 20m (X) × 25m (Z) (14e: nới từ 10×15), nối vào giữa cạnh ngắn: trái x ∈ [-57.5, -37.5], phải x ∈ [37.5, 57.5], z ∈ [-12.5, 12.5].
 - **Cổng thành** ở cạnh khu chính tiếp giáp khu chờ: rộng 7m (z ∈ [-3.5, 3.5]) tại x = ±37.5, cao 5m. Phần tường còn lại của cạnh đó chặn (khu chờ chỉ thông ra khu chính qua cổng).
-- **Điểm tập trung X**: tâm khu chờ, (±42.5, 0). Phe 0 bên trái, phe 1 bên phải.
+- **Điểm tập trung X**: tâm khu chờ, (±47.5, 0). Phe 0 bên trái, phe 1 bên phải.
 - Tường thành bao toàn bộ viền đen (khu chính + 2 khu chờ), cao gấp đôi tường lôi đài hiện tại. Mặt sàn toàn bộ lát gạch xám. Cổng thành thiết kế đẹp (cổng gỗ/sắt có vòm, cột, mái), đóng lúc vào trận, mở (hai cánh) khi bắt đầu.
 
 ## Nhịp trận
@@ -18,7 +18,8 @@ Thời gian ghi theo BASE (60 nhịp = 1s).
 ## Chết & hồi sinh
 - Bị hạ: **4s** đầu camera đứng tại chỗ chết để xem (nhân vật nằm đó, không điều khiển).
 - Tiếp **4s**: nhân vật xuất hiện đứng yên tại điểm X phe mình ở trạng thái **vô hình** (đồng đội thấy mờ, đối thủ không thấy), không di chuyển/không ra chiêu, không bị chọn làm mục tiêu, không nhận sát thương/hiệu ứng.
-- Sau đó: hồi đầy máu/mana, Nộ = 0, trở lại tham chiến tại điểm X. Nhiệt đan giữ như luật hiện tại.
+- Sau đó: hồi đầy máu/mana, trở lại tham chiến tại điểm X.
+- **Nộ trong Thế Lực Chiến (14e)**: KHÔNG reset khi chết — bộ đếm Nộ giữ nguyên; nếu đang Nộ thì trạng thái Nộ vẫn tiếp tục đếm lùi trong lúc chết/chờ hồi sinh. Nhiệt đan giữ như luật hiện tại.
 
 ## Tính điểm
 - Hạ **người chơi** hoặc **máy siêu khó**: 25 điểm. Máy **khó**: 15. Máy **thường**: 5. Máy **dễ**: 3.
