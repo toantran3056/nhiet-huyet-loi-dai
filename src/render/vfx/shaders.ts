@@ -429,13 +429,20 @@ void main() {
     float trailWave = smoothstep(0.16, 0.0, abs(r - waveR * 0.70)) * 0.55;
     float radialStreak = 0.82 + 0.18 * sin(ang * 12.0);
     alpha = (wave + trailWave) * radialStreak * (1.0 - smoothstep(0.45, 1.0, prog));
-  } else {
+  } else if (kind < 3.5) {
     // 3: Healing emerald lotus aura ring
     float ringR = mix(0.42, 0.90, prog);
     float ring = smoothstep(0.14, 0.0, abs(r - ringR));
     float innerGlow = smoothstep(0.80, 0.12, r) * 0.45;
     float petalMod = 0.80 + 0.20 * sin(ang * 6.0 + prog * 4.0);
     alpha = (ring * petalMod + innerGlow) * sin(prog * 3.14159);
+  } else {
+    // 4: Thin 2m blade slash wave ring (Đao khách F1 splash)
+    float waveR = mix(0.32, 0.96, pow(prog, 0.55));
+    float width = mix(0.055, 0.024, prog);
+    float ring = smoothstep(width, 0.0, abs(r - waveR));
+    float sheen = 0.72 + 0.28 * sin(ang * 4.0 + prog * 6.0);
+    alpha = ring * sheen * (1.0 - smoothstep(0.35, 1.0, prog)) * 0.78;
   }
 
   alpha = clamp(alpha * intensity, 0.0, 1.0);

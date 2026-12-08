@@ -233,6 +233,8 @@ export interface VfxSystemHandle {
   triggerSwordFlash(intensity: number, gold: boolean): void;
   /** Đao khách F1: light gold blade slash arc + sparks. */
   triggerDaoSlash(x: number, y: number, z: number, dirX: number, dirZ: number, hitIndex: number, procGold: boolean): void;
+  /** Đao khách F1 splash: thin 2m horizontal slash wave ring around caster when splash hits land. */
+  triggerDaoSplashRing(x: number, z: number, radius?: number, procGold?: boolean): void;
   /** Đao khách F2: gold->blood-red vertical crescent + surging ground energy spike chain (up to 9m) + gated secondary FX. */
   triggerThienMaQuangHuyet(fromX: number, fromZ: number, toX: number, toZ: number, nhietDan: number): void;
   /** Đao khách Phản đòn: brief gold-crimson counter ring & sparks. */
@@ -2491,6 +2493,25 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         _pos.set(x, y, z);
         sword.sparks(_pos, hitIndex >= 2 ? 10 : 6, true);
       }
+    },
+    triggerDaoSplashRing(x, z, radius = 2, procGold = false): void {
+      const r = allocRing();
+      r.active = true;
+      r.age = 0;
+      r.duration = 0.28;
+      r.x = x;
+      r.y = 0.08;
+      r.z = z;
+      r.scaleStart = Math.max(0.4, radius * 0.35);
+      r.scaleEnd = radius / 0.96;
+      r.kind = 4;
+      r.billboard = false;
+      r.trackWeaponBone = null;
+      r.r = procGold ? 2.85 : 2.35;
+      r.g = procGold ? 1.85 : 1.45;
+      r.b = procGold ? 0.55 : 0.42;
+      r.intensity = procGold ? 1.15 : 0.95;
+      r.seed = rand() * Math.PI * 2;
     },
     triggerThienMaQuangHuyet(fromX, fromZ, toX, toZ, nhietDan): void {
       const dx = toX - fromX;

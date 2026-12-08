@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { getSharedAudioEngine, type AudioEngineHandle, type SfxKind } from '../audio';
 import { SIM_TICK_RATE } from '../sim/config';
 import { NGU_TINH_MAX_TARGETS, NGU_TINH_RADIUS, SPEAR_FLIGHT_TICKS } from '../sim/procs';
-import { getSkill, getSkillFor, kepWindowOf } from '../sim/skills';
+import { DAO_PHAP_SPLASH_PROC, DAO_PHAP_SPLASH_RADIUS, getSkill, getSkillFor, kepWindowOf } from '../sim/skills';
 import { createVisualActionClock } from './visualActionClock';
 import { getSecondaryFxEnabled } from './fxSettings';
 import { pAdd, pNow } from './perfProbe';
@@ -632,6 +632,8 @@ export function createMatchPresenter(
 
       const localFighter = world.fighters.find((f) => f.id === localPlayerId);
       const localTeam = localFighter?.teamId ?? 0;
+      let daoSplashKeys: Set<string> | null = null;
+      let daoMainHitKeys: Set<string> | null = null;
 
       for (const ev of events) {
         switch (ev.type) {
@@ -875,6 +877,8 @@ export function createMatchPresenter(
             } else if (ev.skillId === 'chuong') {
               vfx.triggerGroundCracks(tx, tz, 1.0 + 0.75 * Math.min(1.6, Math.max(0, ev.dmg / 250 - 1)));
             }
+            let isDaoSplash = false;
+            let daoSplashFirst = false;
             if (ev.skillId === 'kiemPhap') {
               const cv = findVisual(ev.actor);
               const si = cv ? cv.idx : -1;
@@ -899,7 +903,23 @@ export function createMatchPresenter(
               const cv = findVisual(ev.actor);
               const si = cv ? cv.idx : -1;
               const isProc = si >= 0 && daoProc[si] === true;
-              vfx.triggerDaoSlash(tx - dirX * 0.15, 1.15, tz - dirZ * 0.15, dirX, dirZ, ev.hitIndex, isProc);
+              const daoKey = `${ev.tick}:${ev.actor}`;
+              if (ev.proc === DAO_PHAP_SPLASH_PROC) {
+                isDaoSplash = true;
+                if (!daoSplashKeys) daoSplashKeys = new Set();
+                if (!daoSplashKeys.has(daoKey)) {
+                  daoSplashKeys.add(daoKey);
+                  daoSplashFirst = true;
+                  const casterFighter = world.fighters.find((f) => f.id === ev.actor);
+                  const cx = cv ? cv.renderX : casterFighter?.x ?? 0;
+                  const cz = cv ? cv.renderZ : casterFighter?.z ?? 0;
+                  vfx.triggerDaoSplashRing(cx, cz, DAO_PHAP_SPLASH_RADIUS, isProc);
+                }
+              } else {
+                if (!daoMainHitKeys) daoMainHitKeys = new Set();
+                daoMainHitKeys.add(daoKey);
+                vfx.triggerDaoSlash(tx - dirX * 0.15, 1.15, tz - dirZ * 0.15, dirX, dirZ, ev.hitIndex, isProc);
+              }
             } else if (ev.skillId === 'thienMaQuangHuyet') {
               const cv = findVisual(ev.actor);
               const casterFighter = world.fighters.find((f) => f.id === ev.actor);
@@ -909,7 +929,13 @@ export function createMatchPresenter(
               vfx.triggerThienMaQuangHuyet(cx, cz, tx, tz, stacks);
               audio.playSfx('slam');
             }
-            audio.playSfx(ev.proc || (ev.hitIndex === 5 && ev.multiplier > 1) ? 'hit_crit' : 'hit');
+            if (!isDaoSplash || (daoSplashFirst && !daoMainHitKeys?.has(`${ev.tick}:${ev.actor}`))) {
+              audio.playSfx(
+                (ev.proc && !isDaoSplash) || (ev.hitIndex === 5 && ev.multiplier > 1)
+                  ? 'hit_crit'
+                  : 'hit'
+              );
+            }
             if (
               targetVis &&
               targetFighter &&

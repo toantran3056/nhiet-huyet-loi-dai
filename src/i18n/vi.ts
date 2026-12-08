@@ -108,7 +108,7 @@ export const vi: Record<string, string> = {
   'skilldesc.luotNinja': 'Lướt tới địch trong 7m. Hồi chiêu 8 giây.',
   'skilldesc.quyenLien': 'Hai đòn đấm, tổng 150 → 400 sát thương theo combo; trượt vẫn cộng combo.',
   'skilldesc.chuong': 'Chưởng tầm 5m, 250 sát thương; xả combo tăng tới +240%, mốc 3–5 giảm né địch còn 10%; 35% Chân Vũ Tuyệt Kích (+200%).',
-  'skilldesc.daoPhap': 'Chém 3 nhát tổng 250 sát thương (70/80/100); trúng địch không kẹp cộng +1 Nhiệt đan.',
+  'skilldesc.daoPhap': 'Chém 3 nhát tổng 250 sát thương (70/80/100), lan 60% lên mọi địch quanh 2m (xả kẹp áp dụng tối đa 3 mục tiêu); trúng địch không kẹp cộng +1 Nhiệt đan mỗi mục tiêu.',
   'skilldesc.thienMaQuangHuyet': 'Phi thân bổ mạnh tầm 9m gây 550 (+17.5%/Nhiệt đan) sát thương, tiêu hao toàn bộ Nhiệt đan. Hồi chiêu 6 giây.',
   'skilldesc.hpPotion': 'Hồi 200 máu. Hồi chiêu ngắn, không giới hạn số lượng.',
   'hud.hotbarReset': 'Mặc định',
@@ -215,7 +215,7 @@ export const vi: Record<string, string> = {
   'charinfo.quyenSu.pass': 'Nổ Chưởng: quyền 35%, chưởng 35% (65% ở mốc 4–5) nổ thêm 100%; Chưởng 35% Chân Vũ Tuyệt Kích (+200%). Liên kích hết sau 4s.',
   'charinfo.daoKhach.weapon': 'Đại Đao',
   'charinfo.daoKhach.desc': 'Võ giả nặng đao 1200 máu, tích Nhiệt đan rồi nhảy cao giáng Thiên Mã Quang Huyết và phản lại đòn địch.',
-  'charinfo.daoKhach.f1': 'F1 Đao Pháp (1,62s): chém 3 nhát (70/80/100), kẹp được; trúng không kẹp +1 Nhiệt đan (tối đa 6, giữ qua hiệp/chết).',
+  'charinfo.daoKhach.f1': 'F1 Đao Pháp (1,62s): chém 3 nhát (70/80/100), kẹp được; lan 60% lên mọi địch quanh 2m (xả kẹp tối đa 3 mục tiêu kể cả chính); trúng không kẹp +1 Nhiệt đan mỗi địch trúng (tối đa 6, giữ qua hiệp/chết).',
   'charinfo.daoKhach.f2': 'F2 Thiên Mã Quang Huyết (tầm 9m, hồi 6s): xả hết Nhiệt đan gây 550 × (1 + 17.5%×N).',
   'charinfo.daoKhach.pass': 'Phản Đòn: 30% phản toàn bộ sát thương & Bạo Độc/Khóa Chân về kẻ đánh (không mất máu). Bạo kích 15%+45%, Phá giáp 30%+30%, Chân vũ 5%+125%.',
 

@@ -42,6 +42,10 @@ import {
   CHUONG_REDUCED_DODGE_CHANCE,
   COMBO_EXPIRE_TICKS,
   COMBO_MAX,
+  DAO_PHAP_SPLASH_KEP_MAX_TARGETS,
+  DAO_PHAP_SPLASH_MULT,
+  DAO_PHAP_SPLASH_PROC,
+  DAO_PHAP_SPLASH_RADIUS,
   NHIET_DAN_MAX,
   QUYEN_LIEN_DAMAGE,
   NINJA_STORED_TICKS,
@@ -1379,18 +1383,24 @@ function resolveHutMauOnHit(
   tryTriggerHutMau(world, target, attacker, hit.attackerId, events);
 }
 
-/** Apply one hit (evade roll, Phản đòn reflect roll, damage, Hút Máu, stats, death handling). Returns true if hit landed non-evaded & non-reflected. */
-function dealHit(
+interface DealHitOutcome {
+  readonly landed: boolean;
+  readonly evaded: boolean;
+  readonly targetActive: boolean;
+}
+
+/** Apply one hit (evade roll, Phản đòn reflect roll, damage, Hút Máu, stats, death handling). */
+function dealHitOutcome(
   world: World,
   hit: PendingHit,
   events: SimEvent[],
   proc?: string,
   isReflected = false,
-): boolean {
-  if (world.phase === 'tlcWait') return false;
+): DealHitOutcome {
+  if (world.phase === 'tlcWait') return { landed: false, evaded: false, targetActive: false };
   const target = findFighter(world, hit.targetId);
   if (!target || !isFighterActive(target)) {
-    return false;
+    return { landed: false, evaded: false, targetActive: false };
   }
 
   let evaded = false;
@@ -1428,7 +1438,7 @@ function dealHit(
       recordNinjaTocKichStrike(world, findFighter(world, hit.attackerId), target, events);
     }
     if (!isReflected && hit.multiplier > 1 && hit.baseDamage > 0) {
-      return dealHit(
+      const carry = dealHitOutcome(
         world,
         {
           id: hit.id,
@@ -1448,8 +1458,9 @@ function dealHit(
         proc,
         false,
       );
+      return { landed: carry.landed, evaded: true, targetActive: true };
     }
-    return false;
+    return { landed: false, evaded: true, targetActive: true };
   }
 
   const attacker = findFighter(world, hit.attackerId);
@@ -1488,7 +1499,7 @@ function dealHit(
       attackerId: hit.attackerId,
       dmg,
     });
-    dealHit(
+    dealHitOutcome(
       world,
       {
         id: hit.id,
@@ -1509,7 +1520,7 @@ function dealHit(
     if (!hit.noDodge && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
       recordNinjaTocKichStrike(world, attacker, target, events);
     }
-    return false;
+    return { landed: false, evaded: false, targetActive: true };
   }
 
   if (!isReflected) {
@@ -1538,14 +1549,15 @@ function dealHit(
     resolveHutMauOnHit(world, hit, proc, events);
   }
 
-  return !evaded && !isReflected;
+  return { landed: !evaded && !isReflected, evaded: false, targetActive: true };
 }
 
-function markNguTinhCastOutcome(
+const DAO_ND_PREFIX = 'daoNd:';
+
+function forEachRemainingCastHit(
   world: World,
   hit: PendingHit,
-  targetId: number,
-  dodged: boolean,
+  fn: (p: PendingHit) => void,
 ): void {
   for (const p of world.pendingHits) {
     if (
@@ -1555,13 +1567,100 @@ function markNguTinhCastOutcome(
       p.attackerId === hit.attackerId &&
       p.skillId === hit.skillId
     ) {
-      if (dodged) {
-        p.nguTinhDodgedIds = p.nguTinhDodgedIds ? [...p.nguTinhDodgedIds, targetId] : [targetId];
-      } else {
-        p.nguTinhPassedIds = p.nguTinhPassedIds ? [...p.nguTinhPassedIds, targetId] : [targetId];
-      }
+      fn(p);
     }
   }
+}
+
+function markNguTinhCastOutcome(
+  world: World,
+  hit: PendingHit,
+  targetId: number,
+  dodged: boolean,
+): void {
+  forEachRemainingCastHit(world, hit, (p) => {
+    if (dodged) {
+      p.nguTinhDodgedIds = p.nguTinhDodgedIds ? [...p.nguTinhDodgedIds, targetId] : [targetId];
+    } else {
+      p.nguTinhPassedIds = p.nguTinhPassedIds ? [...p.nguTinhPassedIds, targetId] : [targetId];
+    }
+  });
+}
+
+function collectSplashCandidates(
+  world: World,
+  attacker: FighterState,
+  excludeTargetId: number,
+  radius: number,
+): FighterState[] {
+  const candidates: { f: FighterState; d: number }[] = [];
+  for (const f of world.fighters) {
+    if (f.id === attacker.id || f.id === excludeTargetId) continue;
+    if (f.teamId === attacker.teamId || !isFighterActive(f)) continue;
+    const d = distanceBetween(attacker, f);
+    if (d <= radius + RANGE_EPSILON) candidates.push({ f, d });
+  }
+  candidates.sort((a, b) => (Math.abs(a.d - b.d) > 1e-9 ? a.d - b.d : a.f.id - b.f.id));
+  return candidates.map((c) => c.f);
+}
+
+interface SplashCastDodgeResult {
+  readonly skip: boolean;
+  readonly multiplier: number;
+  readonly bonus: number;
+  readonly noDodge: boolean | undefined;
+}
+
+function resolveSplashCastDodge(
+  world: World,
+  hit: PendingHit,
+  target: FighterState,
+  castDodgeRewardDamage: number,
+  sideHitMult: number,
+  sideHitBonus: number,
+  sideBaseDamage: number,
+  proc: string,
+  events: SimEvent[],
+): SplashCastDodgeResult {
+  const sideDodge = getCharacter(target.characterId).dodge;
+  if (sideDodge?.mode !== 'cast') {
+    return { skip: false, multiplier: sideHitMult, bonus: sideHitBonus, noDodge: hit.noDodge };
+  }
+  const alreadyDodged = hit.nguTinhDodgedIds?.includes(target.id) ?? false;
+  const alreadyPassed = hit.nguTinhPassedIds?.includes(target.id) ?? false;
+  let dodged = alreadyDodged;
+  if (!alreadyDodged && !alreadyPassed) {
+    dodged = rollDodge(world, target, hit.dodgeChance);
+    markNguTinhCastOutcome(world, hit, target.id, dodged);
+    if (dodged) {
+      applyDodgeReward(target, castDodgeRewardDamage);
+      events.push({
+        type: 'hit',
+        tick: world.tick,
+        actor: hit.attackerId,
+        targetId: target.id,
+        skillId: hit.skillId,
+        dmg: 0,
+        evaded: true,
+        hitIndex: hit.hitIndex,
+        multiplier: sideHitMult,
+        proc,
+      });
+    }
+  }
+  if (!dodged) {
+    return { skip: false, multiplier: sideHitMult, bonus: sideHitBonus, noDodge: hit.noDodge };
+  }
+  if (sideHitMult <= 1 || sideBaseDamage <= 0) {
+    return { skip: true, multiplier: sideHitMult, bonus: sideHitBonus, noDodge: hit.noDodge };
+  }
+  return { skip: false, multiplier: sideHitMult - 1, bonus: 0, noDodge: true };
+}
+
+function markHutMauSideExcluded(world: World, hit: PendingHit, targetId: number): void {
+  forEachRemainingCastHit(world, hit, (p) => {
+    p.hutMauSideExcluded = p.hutMauSideExcluded ? [...p.hutMauSideExcluded, targetId] : [targetId];
+  });
 }
 
 /** Ngũ Tinh Thương: on every hit of the cast, up to 4 other nearby enemies each take exactly the main hit's damage (same base, multiplier and bonus). */
@@ -1570,58 +1669,25 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
   if (!attacker || !isFighterActive(attacker)) return;
   const castSkill = getSkillFor(attacker, hit.skillId);
   const castBaseDamage = castSkill ? skillBaseTotal(castSkill, 0) : hit.baseDamage;
-  const candidates: { f: FighterState; d: number }[] = [];
-  for (const f of world.fighters) {
-    if (f.id === attacker.id || f.id === hit.targetId) continue;
-    if (f.teamId === attacker.teamId || !isFighterActive(f)) continue;
-    const d = distanceBetween(attacker, f);
-    if (d <= NGU_TINH_RADIUS + RANGE_EPSILON) candidates.push({ f, d });
-  }
-  candidates.sort((a, b) => (Math.abs(a.d - b.d) > 1e-9 ? a.d - b.d : a.f.id - b.f.id));
-  candidates.slice(0, NGU_TINH_MAX_TARGETS).forEach(({ f }) => {
+  const candidates = collectSplashCandidates(world, attacker, hit.targetId, NGU_TINH_RADIUS);
+  candidates.slice(0, NGU_TINH_MAX_TARGETS).forEach((f) => {
     const sideNeedsHutMau =
       getCharacter(f.characterId).lifesteal !== undefined &&
       !(hit.hutMauSideExcluded?.includes(f.id));
-    const sideDodge = getCharacter(f.characterId).dodge;
+    const dodgeRes = resolveSplashCastDodge(
+      world,
+      hit,
+      f,
+      castBaseDamage,
+      hit.multiplier,
+      hit.bonus,
+      hit.baseDamage,
+      'nguTinh',
+      events,
+    );
+    if (dodgeRes.skip) return;
 
-    let sideHitMult = hit.multiplier;
-    let sideHitBonus = hit.bonus;
-    let sideNoDodge = hit.noDodge;
-
-    if (sideDodge?.mode === 'cast') {
-      const alreadyDodged = hit.nguTinhDodgedIds?.includes(f.id) ?? false;
-      const alreadyPassed = hit.nguTinhPassedIds?.includes(f.id) ?? false;
-      let dodged = alreadyDodged;
-      if (!alreadyDodged && !alreadyPassed) {
-        dodged = rollDodge(world, f, hit.dodgeChance);
-        markNguTinhCastOutcome(world, hit, f.id, dodged);
-        if (dodged) {
-          applyDodgeReward(f, castBaseDamage);
-          events.push({
-            type: 'hit',
-            tick: world.tick,
-            actor: hit.attackerId,
-            targetId: f.id,
-            skillId: hit.skillId,
-            dmg: 0,
-            evaded: true,
-            hitIndex: hit.hitIndex,
-            multiplier: hit.multiplier,
-            proc: 'nguTinh',
-          });
-        }
-      }
-      if (dodged) {
-        if (hit.multiplier <= 1 || hit.baseDamage <= 0) {
-          return;
-        }
-        sideHitMult = hit.multiplier - 1;
-        sideHitBonus = 0;
-        sideNoDodge = true;
-      }
-    }
-
-    const landed = dealHit(
+    const outcome = dealHitOutcome(
       world,
       {
         id: world.nextHitId++,
@@ -1631,29 +1697,95 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
         hitIndex: hit.hitIndex,
         triggerTick: world.tick,
         baseDamage: hit.baseDamage,
-        multiplier: sideHitMult,
-        bonus: sideHitBonus,
+        multiplier: dodgeRes.multiplier,
+        bonus: dodgeRes.bonus,
         procs: [],
-        ...(sideNoDodge ? { noDodge: true } : {}),
+        ...(dodgeRes.noDodge ? { noDodge: true } : {}),
         ...(sideNeedsHutMau ? { hutMauGroupId: world.nextHitId } : {}),
       },
       events,
       'nguTinh',
     );
-    if (landed && sideNeedsHutMau) {
-      for (const p of world.pendingHits) {
-        if (
-          p !== hit &&
-          p.id > hit.id &&
-          p.triggerTick >= world.tick &&
-          p.attackerId === hit.attackerId &&
-          p.skillId === hit.skillId
-        ) {
-          p.hutMauSideExcluded = p.hutMauSideExcluded ? [...p.hutMauSideExcluded, f.id] : [f.id];
-        }
-      }
+    if (outcome.landed && sideNeedsHutMau) {
+      markHutMauSideExcluded(world, hit, f.id);
     }
   });
+}
+
+/** Đao Pháp F1 2m splash: hits all other alive enemies within 2m of Đao khách at 60% base + procs; kẹp release multiplier applies to at most 2 nearest splash targets; non-kẹp grants +1 Nhiệt đan once per landed splash target per cast. */
+function resolveDaoPhapSplash(world: World, hit: PendingHit, events: SimEvent[]): void {
+  const attacker = findFighter(world, hit.attackerId);
+  if (!attacker) return;
+  const castSkill = getSkillFor(attacker, hit.skillId);
+  const castSplashBase = Math.round(
+    (castSkill ? skillBaseTotal(castSkill, 0) : hit.baseDamage) * DAO_PHAP_SPLASH_MULT,
+  );
+  const candidates = collectSplashCandidates(world, attacker, hit.targetId, DAO_PHAP_SPLASH_RADIUS);
+  if (candidates.length === 0) return;
+
+  const splashBase = hit.baseDamage * DAO_PHAP_SPLASH_MULT;
+  const splashBonus = hit.bonus * DAO_PHAP_SPLASH_MULT;
+  const isKepRelease = hit.multiplier > 1;
+  const canGrantNdBase = hit.multiplier === 1 && !hit.noDodge;
+
+  for (let idx = 0; idx < candidates.length; idx += 1) {
+    const f = candidates[idx]!;
+    if (!isFighterActive(f)) continue;
+
+    const sideNeedsHutMau =
+      getCharacter(f.characterId).lifesteal !== undefined &&
+      !(hit.hutMauSideExcluded?.includes(f.id));
+    const rawSideMult = isKepRelease && idx < DAO_PHAP_SPLASH_KEP_MAX_TARGETS ? hit.multiplier : 1;
+    const dodgeRes = resolveSplashCastDodge(
+      world,
+      hit,
+      f,
+      castSplashBase,
+      rawSideMult,
+      splashBonus,
+      splashBase,
+      DAO_PHAP_SPLASH_PROC,
+      events,
+    );
+    if (dodgeRes.skip) continue;
+
+    const ndToken = `${DAO_ND_PREFIX}${f.id}`;
+    const grantNdForTarget = canGrantNdBase && !hit.procs.includes(ndToken);
+
+    const outcome = dealHitOutcome(
+      world,
+      {
+        id: world.nextHitId++,
+        attackerId: hit.attackerId,
+        targetId: f.id,
+        skillId: hit.skillId,
+        hitIndex: hit.hitIndex,
+        triggerTick: world.tick,
+        baseDamage: splashBase,
+        multiplier: dodgeRes.multiplier,
+        bonus: dodgeRes.bonus,
+        procs: [],
+        ...(dodgeRes.noDodge ? { noDodge: true } : {}),
+        ...(sideNeedsHutMau ? { hutMauGroupId: world.nextHitId } : {}),
+      },
+      events,
+      DAO_PHAP_SPLASH_PROC,
+    );
+
+    if (grantNdForTarget && !outcome.evaded) {
+      forEachRemainingCastHit(world, hit, (p) => {
+        if (!p.procs.includes(ndToken)) p.procs.push(ndToken);
+      });
+      if (attacker.nhietDan < NHIET_DAN_MAX) {
+        attacker.nhietDan += 1;
+        events.push({ type: 'nhietDan', tick: world.tick, actor: attacker.id, count: attacker.nhietDan });
+      }
+    }
+
+    if (outcome.landed && sideNeedsHutMau) {
+      markHutMauSideExcluded(world, hit, f.id);
+    }
+  }
 }
 
 /** Resolve all pending hits scheduled for the current tick (rolling evade at impact) and drop hits onto dead targets. */
@@ -1666,7 +1798,18 @@ export function resolvePendingHits(world: World, events: SimEvent[]): void {
       continue;
     }
     if (!hit.nguTinhOnly) {
-      dealHit(world, hit, events, hit.proc);
+      const attacker = findFighter(world, hit.attackerId);
+      const attackerWasActive = attacker !== undefined && isFighterActive(attacker);
+      const outcome = dealHitOutcome(world, hit, events, hit.proc);
+      if (
+        hit.skillId === 'daoPhap' &&
+        attackerWasActive &&
+        !hit.noDodge &&
+        outcome.targetActive &&
+        !outcome.evaded
+      ) {
+        resolveDaoPhapSplash(world, hit, events);
+      }
     }
     if (hit.procs.includes('nguTinh')) {
       resolveNguTinh(world, hit, events);

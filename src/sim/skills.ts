@@ -131,6 +131,10 @@ export const NHIET_DAN_MAX = 6;
 export const THIEN_MA_BASE_DAMAGE = 550;
 export const THIEN_MA_NHIET_DAN_BONUS_PCT = 0.175;
 export const PHAN_DON_CHANCE = 0.3;
+export const DAO_PHAP_SPLASH_RADIUS = 2;
+export const DAO_PHAP_SPLASH_MULT = 0.6;
+export const DAO_PHAP_SPLASH_KEP_MAX_TARGETS = 2;
+export const DAO_PHAP_SPLASH_PROC = 'daoLan';
 
 /** Đao khách F1 Đao Pháp: 250 base total over 3 hits scaled ×0.9 (14h: 97 ticks ≈ 1.62s, commit 23, kẹp 13), kẹp-able. */
 export const DAO_PHAP_SKILL: SkillDef = {
