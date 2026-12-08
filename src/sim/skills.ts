@@ -167,15 +167,17 @@ export const THIEN_MA_QUANG_HUYET_SKILL: SkillDef = {
 };
 
 export const THAN_CHUONG_BASE_DAMAGE = 200;
-export const SUY_NHUOC_RADIUS = 3;
+export const SUY_NHUOC_RADIUS = 4;
 export const SUY_NHUOC_DMG_MULT = 0.95;
 export const SUY_NHUOC_VULN_MULT = 1.05;
 export const SUY_NHUOC_MAX_HP_RATIO = 0.05;
 export const SUY_NHUOC_DURATION = T(8);
 export const SUY_NHUOC_COOLDOWN = T(15);
-export const GIAI_DOC_RADIUS = 5;
+export const GIAI_DOC_RADIUS = 4;
 export const GIAI_DOC_COOLDOWN = T(12);
-export const HOI_XUAN_RADIUS = 6;
+export const HOI_XUAN_RADIUS = 4;
+/** Max allies one Đại phu buffs at a time (nearest first; never itself). */
+export const HOI_XUAN_MAX_TARGETS = 6;
 export const HOI_XUAN_DMG_MULT = 1.08;
 export const HOI_XUAN_DEF_MULT = 0.92;
 export const HOI_XUAN_MAX_HP_BONUS = 50;

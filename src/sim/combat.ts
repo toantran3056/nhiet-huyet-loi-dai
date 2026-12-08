@@ -63,6 +63,7 @@ import {
   HOI_XUAN_DMG_MULT,
   HOI_XUAN_LINGER_TICKS,
   HOI_XUAN_MAX_HP_BONUS,
+  HOI_XUAN_MAX_TARGETS,
   HOI_XUAN_RADIUS,
   NHIET_DAN_MAX,
   QUYEN_LIEN_DAMAGE,
@@ -589,9 +590,9 @@ function resolveGiaiDoc(
 }
 
 /**
- * Đại phu passive Hồi Xuân Trận: active allies (incl. self) within 6m of any alive active Đại phu
- * refresh a 240-tick buff (+8% base damage, +8% base defense, +50 maxHp; +50 current hp on first entry).
- * Non-stacking across multiple Đại phu; turns off automatically when emitting Đại phu dies.
+ * Đại phu passive Hồi Xuân Trận: each alive active Đại phu buffs up to HOI_XUAN_MAX_TARGETS nearest active allies
+ * (never itself) within HOI_XUAN_RADIUS, refreshing a 240-tick buff (+8% base damage, +8% base defense, +50 maxHp;
+ * +50 current hp on first entry). Non-stacking: emitters (id order) pick only allies not yet covered this tick.
  */
 export function updateHoiXuanAura(world: World): void {
   const emitters: FighterState[] = [];
@@ -602,22 +603,25 @@ export function updateHoiXuanAura(world: World): void {
   }
   if (emitters.length === 0) return;
 
-  for (const ally of world.fighters) {
-    if (!isFighterActive(ally)) continue;
-    let covered = false;
-    for (const em of emitters) {
-      if (em.teamId !== ally.teamId) continue;
-      if (em.id === ally.id || distanceBetween(em, ally) <= HOI_XUAN_RADIUS + RANGE_EPSILON) {
-        covered = true;
-        break;
+  const covered = new Set<number>();
+  const radius = HOI_XUAN_RADIUS + RANGE_EPSILON;
+  for (const em of emitters) {
+    const inRange: { f: FighterState; d: number }[] = [];
+    for (const ally of world.fighters) {
+      if (ally.id === em.id || ally.teamId !== em.teamId || covered.has(ally.id) || !isFighterActive(ally)) continue;
+      const d = distanceBetween(em, ally);
+      if (d <= radius) inRange.push({ f: ally, d });
+    }
+    inRange.sort((x, y) => x.d - y.d || x.f.id - y.f.id);
+    for (let i = 0; i < inRange.length && i < HOI_XUAN_MAX_TARGETS; i += 1) {
+      const ally = inRange[i]!.f;
+      covered.add(ally.id);
+      if (ally.hoiXuanTicks === 0) {
+        ally.maxHp += HOI_XUAN_MAX_HP_BONUS;
+        ally.hp = Math.min(ally.maxHp, ally.hp + HOI_XUAN_MAX_HP_BONUS);
       }
+      ally.hoiXuanTicks = HOI_XUAN_LINGER_TICKS;
     }
-    if (!covered) continue;
-    if (ally.hoiXuanTicks === 0) {
-      ally.maxHp += HOI_XUAN_MAX_HP_BONUS;
-      ally.hp = Math.min(ally.maxHp, ally.hp + HOI_XUAN_MAX_HP_BONUS);
-    }
-    ally.hoiXuanTicks = HOI_XUAN_LINGER_TICKS;
   }
 }
 

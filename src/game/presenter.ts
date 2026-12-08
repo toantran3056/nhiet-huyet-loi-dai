@@ -1785,7 +1785,8 @@ export function createMatchPresenter(
             f.poisonTicks > 0 && aliveVis,
             f.suyNhuocTicks > 0 && aliveVis,
             f.hoiXuanTicks > 0 && aliveVis,
-            f.characterId === 'daiPhu' && aliveVis && f.hp > 0
+            // Aura area only for the local player's own Đại phu.
+            f.characterId === 'daiPhu' && f.id === localPlayerId && aliveVis && f.hp > 0
           );
           vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && aliveVis && f.hp > 0);
           vfx.setFighterTocKich(

@@ -727,7 +727,7 @@ export function createAiController(
       case 'daiPhu':
         if (ready('giaiDoc') && (daiPhuCtx?.allyPoisonedIn5m ?? false)) {
           pick = 'giaiDoc';
-        } else if (ready('suyNhuoc') && dist <= 3.0 && (daiPhuCtx?.enemiesIn3m ?? 1) >= 1) {
+        } else if (ready('suyNhuoc') && dist <= SUY_NHUOC_RADIUS && (daiPhuCtx?.enemiesIn3m ?? 1) >= 1) {
           pick = 'suyNhuoc';
         } else {
           pick = 'thanChuong';

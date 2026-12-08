@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { createFireballFx } from './fireballs';
 import { syncSharedVfxIntensityUniform } from './shaders';
+import { HOI_XUAN_RADIUS } from '../../sim/skills';
 import {
   getSecondaryFxEnabled,
   getVfxIntensity,
@@ -98,14 +99,16 @@ export function createSkillFx(): SkillFxHandle {
       hoiXuanAuraFill: THREE.Mesh;
     }
   >();
-  const auraRimGeo = new THREE.RingGeometry(5.82, 6.0, 64);
+  const auraRimGeo = new THREE.RingGeometry(HOI_XUAN_RADIUS - 0.14, HOI_XUAN_RADIUS, 64);
   auraRimGeo.rotateX(-Math.PI / 2);
-  const auraFillGeo = new THREE.RingGeometry(0.35, 5.82, 64);
+  const auraFillGeo = new THREE.RingGeometry(0.35, HOI_XUAN_RADIUS - 0.14, 64);
+  // Hồi Xuân buff marker on allies: thin, faint ring.
+  const hoiXuanBuffGeo = new THREE.RingGeometry(0.86, 0.9, 48);
   auraFillGeo.rotateX(-Math.PI / 2);
   const rootMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.8 * intensity, side: THREE.DoubleSide, depthWrite: false });
   const poisonMat = new THREE.MeshBasicMaterial({ color: 0x84cc16, transparent: true, opacity: 0.7 * intensity, side: THREE.DoubleSide, depthWrite: false });
   const suyNhuocMat = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.72 * intensity, side: THREE.DoubleSide, depthWrite: false });
-  const hoiXuanBuffMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.65 * intensity, side: THREE.DoubleSide, depthWrite: false });
+  const hoiXuanBuffMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.28 * intensity, side: THREE.DoubleSide, depthWrite: false });
   const hoiXuanAuraRimMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.45 * intensity, side: THREE.DoubleSide, depthWrite: false });
   const hoiXuanAuraFillMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.1 * intensity, side: THREE.DoubleSide, depthWrite: false });
   const unsubIntensity = onVfxIntensityChange((next) => {
@@ -114,7 +117,7 @@ export function createSkillFx(): SkillFxHandle {
     rootMat.opacity = 0.8 * next;
     poisonMat.opacity = 0.7 * next;
     suyNhuocMat.opacity = 0.72 * next;
-    hoiXuanBuffMat.opacity = 0.65 * next;
+    hoiXuanBuffMat.opacity = 0.28 * next;
     hoiXuanAuraRimMat.opacity = 0.45 * next;
     hoiXuanAuraFillMat.opacity = 0.1 * next;
     for (const tm of timed) {
@@ -212,7 +215,7 @@ export function createSkillFx(): SkillFxHandle {
           root: new THREE.Mesh(ringGeo, rootMat),
           poison: new THREE.Mesh(ringGeo, poisonMat),
           suyNhuoc: new THREE.Mesh(ringGeo, suyNhuocMat),
-          hoiXuanBuff: new THREE.Mesh(ringGeo, hoiXuanBuffMat),
+          hoiXuanBuff: new THREE.Mesh(hoiXuanBuffGeo, hoiXuanBuffMat),
           hoiXuanAuraRim: new THREE.Mesh(auraRimGeo, hoiXuanAuraRimMat),
           hoiXuanAuraFill: new THREE.Mesh(auraFillGeo, hoiXuanAuraFillMat),
         };
@@ -222,7 +225,6 @@ export function createSkillFx(): SkillFxHandle {
         r.suyNhuoc.position.y = 0.06;
         r.suyNhuoc.scale.setScalar(1.05);
         r.hoiXuanBuff.position.y = 0.035;
-        r.hoiXuanBuff.scale.setScalar(1.16);
         r.hoiXuanAuraRim.position.y = 0.025;
         r.hoiXuanAuraFill.position.y = 0.02;
         group.add(r.root, r.poison, r.suyNhuoc, r.hoiXuanBuff, r.hoiXuanAuraRim, r.hoiXuanAuraFill);
@@ -289,6 +291,7 @@ export function createSkillFx(): SkillFxHandle {
       ringGeo.dispose();
       auraRimGeo.dispose();
       auraFillGeo.dispose();
+      hoiXuanBuffGeo.dispose();
       rootMat.dispose();
       poisonMat.dispose();
       suyNhuocMat.dispose();

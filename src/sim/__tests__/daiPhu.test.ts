@@ -108,19 +108,18 @@ describe('15b Đại Phu (daiPhu)', () => {
     expect(GIAI_DOC_SKILL.cooldown).toBe(720);
   });
 
-  it('F1 Thần Chưởng deals 200 base at 5m range (accounting for passive +8% when alive) and supports kẹp stacking', () => {
+  it('F1 Thần Chưởng deals 200 base at 5m range (no self Hồi Xuân) and supports kẹp stacking', () => {
     setForcedProcs([]);
     // Put enemy at 4.5m -> inside 5m chưởng range, outside 1.3m melee.
     const w = mkDuel(1, 'daiPhu', 'thietThuong', 4.5);
     w.fighters[1]!.hp = 5000;
     w.fighters[1]!.maxHp = 5000;
 
-    // Clear self hoiXuan first after casting or verify exact +8% self aura:
-    // Cast at tick 0 -> Đại Phu itself is in Hồi Xuân Trận (+8% base damage): Math.round(200 * 1.08) = 216.
+    // Đại Phu never buffs itself with Hồi Xuân Trận: plain 200.
     const ev = run(w, 60, (tick) => (tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'thanChuong' }] : []));
     const h = hits(ev);
     expect(h).toHaveLength(1);
-    expect(h[0]!.dmg).toBe(Math.round(THAN_CHUONG_BASE_DAMAGE * 1.08));
+    expect(h[0]!.dmg).toBe(THAN_CHUONG_BASE_DAMAGE);
 
     // Verify kẹp builds bank and releases ×2 cleanly inside [commitTick-14 .. commitTick-1]
     const wKep = mkDuel(2, 'daiPhu', 'thietThuong', 4.5);
@@ -137,8 +136,8 @@ describe('15b Đại Phu (daiPhu)', () => {
     const relHit = hits(evKep);
     expect(relHit).toHaveLength(1);
     expect(relHit[0]!.multiplier).toBe(2);
-    // 200 * 1.08 = 216 -> ×2 kẹp = 432
-    expect(relHit[0]!.dmg).toBe(Math.round(200 * 1.08 * 2));
+    // 200 ×2 kẹp = 400 (no self Hồi Xuân)
+    expect(relHit[0]!.dmg).toBe(200 * 2);
   });
 
   it('Procs Chân Vũ (20%, ×4 = +300%), Bạo Kích (35%, +30%), together ×4.3 (+330%), plus Nộ +5pp', () => {
@@ -194,13 +193,13 @@ describe('15b Đại Phu (daiPhu)', () => {
     setForcedProcs([]);
   });
 
-  it('F2 Suy Nhược: hits only enemies in 3m at commit, -5% dmg/def/maxHp, expires at 480 keeping hp, refresh does not stack, cd 900', () => {
+  it('F2 Suy Nhược: hits only enemies in 4m at commit, -5% dmg/def/maxHp, expires at 480 keeping hp, refresh does not stack, cd 900', () => {
     setForcedProcs([]);
     const w = mkCustom(5, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daiPhu' },
-      { id: 1, teamId: 0, x: 1.5, z: 0, characterId: 'thietThuong' }, // ally inside 3m -> NOT debuffed
-      { id: 2, teamId: 1, x: 2.5, z: 0, characterId: 'thietThuong' }, // enemy inside 3m -> debuffed!
-      { id: 3, teamId: 1, x: 3.4, z: 0, characterId: 'cungThu' }, // enemy outside 3m -> NOT debuffed
+      { id: 1, teamId: 0, x: 1.5, z: 0, characterId: 'thietThuong' }, // ally inside 4m -> NOT debuffed
+      { id: 2, teamId: 1, x: 2.5, z: 0, characterId: 'thietThuong' }, // enemy inside 4m -> debuffed!
+      { id: 3, teamId: 1, x: 4.4, z: 0, characterId: 'cungThu' }, // enemy outside 4m -> NOT debuffed
     ]);
     const ev = run(w, 60, (tick) =>
       tick === 0
@@ -272,11 +271,11 @@ describe('15b Đại Phu (daiPhu)', () => {
     expect(f2Target.hp).toBe(700);
   });
 
-  it('F3 Giải Độc: cleanses poison from allies + self within 5m (never enemies), cd 720 survives death & TLC respawn', () => {
+  it('F3 Giải Độc: cleanses poison from allies + self within 4m (never enemies), cd 720 survives death & TLC respawn', () => {
     const w = mkCustom(9, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daiPhu' },
-      { id: 1, teamId: 0, x: 4.5, z: 0, characterId: 'thietThuong' }, // poisoned ally in 5m -> cleansed
-      { id: 2, teamId: 0, x: 5.5, z: 0, characterId: 'kiemKhach' }, // poisoned ally > 5m -> untouched
+      { id: 1, teamId: 0, x: 3.5, z: 0, characterId: 'thietThuong' }, // poisoned ally in 4m -> cleansed
+      { id: 2, teamId: 0, x: 4.5, z: 0, characterId: 'kiemKhach' }, // poisoned ally > 4m -> untouched
       { id: 3, teamId: 1, x: 2.0, z: 0, characterId: 'ninja' }, // poisoned enemy in 5m -> untouched
     ]);
     // Apply Bạo Độc manually (like poison active state: -250 maxHp)
@@ -291,7 +290,7 @@ describe('15b Đại Phu (daiPhu)', () => {
     const ev = run(w, 60, (tick) => (tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'giaiDoc' }] : []));
     expect(ev.filter((e) => e.type === 'cleanse').map((e) => (e as Extract<SimEvent, { type: 'cleanse' }>).targetId)).toEqual([0, 1]);
     expect(w.fighters[0]!.poisonTicks).toBe(0);
-    expect(w.fighters[0]!.maxHp).toBe(900 + HOI_XUAN_MAX_HP_BONUS); // 900 restored + self passive +50
+    expect(w.fighters[0]!.maxHp).toBe(900); // 900 restored, no self passive
     expect(w.fighters[1]!.poisonTicks).toBe(0);
     expect(w.fighters[1]!.maxHp).toBe(1000 + HOI_XUAN_MAX_HP_BONUS); // 1000 restored + aura +50
     expect(w.fighters[2]!.poisonTicks).toBeGreaterThan(400);
@@ -333,12 +332,12 @@ describe('15b Đại Phu (daiPhu)', () => {
 
   it('Passive Hồi Xuân Trận: +8% base dmg, +8% def, +50 maxHp/+50 hp first entry, 240t linger, non-stacking, turns off on death', () => {
     setForcedProcs([]);
-    // 1. In 6m vs out of 6m + non-stacking across 2 Đại Phu:
+    // 1. In 4m vs out of 4m + non-stacking across 2 Đại Phu (each buffs the other, never itself):
     const w = mkCustom(11, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daiPhu' },
       { id: 1, teamId: 0, x: -1.0, z: 0, characterId: 'daiPhu' }, // second Đại Phu on team 0 -> MUST NOT stack!
-      { id: 2, teamId: 0, x: 4.5, z: 0, characterId: 'kiemKhach' }, // ally inside 6m of BOTH (4.5m and 5.5m)
-      { id: 3, teamId: 0, x: 6.5, z: 0, characterId: 'cungThu' }, // ally outside 6m of BOTH (6.5m and 7.5m)
+      { id: 2, teamId: 0, x: 2.5, z: 0, characterId: 'kiemKhach' }, // ally inside 4m of BOTH (2.5m and 3.5m)
+      { id: 3, teamId: 0, x: 6.5, z: 0, characterId: 'cungThu' }, // ally outside 4m of BOTH (6.5m and 7.5m)
       { id: 4, teamId: 1, x: 20, z: 0, characterId: 'thietThuong' }, // far enemy
     ]);
     w.fighters[2]!.hp = 700; // below 900 max
@@ -358,7 +357,7 @@ describe('15b Đại Phu (daiPhu)', () => {
     expect(w.fighters[2]!.maxHp).toBe(950);
     expect(w.fighters[2]!.hp).toBe(750);
 
-    // Move ally 2 far outside (> 6m from both Dai Phu); also verify re-entering BEFORE 240 expires doesn't double-heal:
+    // Move ally 2 far outside (> 4m from both Dai Phu); also verify re-entering BEFORE 240 expires doesn't double-heal:
     run(w, 100, (t) => (t === 0 ? [{ actor: 2, type: 'move', x: 15, z: 0 }] : []));
     expect(w.fighters[2]!.x).toBeGreaterThan(6.5);
     const ticksLeftAfterLeave = w.fighters[2]!.hoiXuanTicks;
@@ -398,7 +397,7 @@ describe('15b Đại Phu (daiPhu)', () => {
     // 3. Verify exact +8% base damage and +8% defense (0.92x taken):
     const dmgWorld = mkCustom(13, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daiPhu' },
-      { id: 1, teamId: 0, x: 4.0, z: 0, characterId: 'cungThu' }, // attacker gets +8% dmg
+      { id: 1, teamId: 0, x: 3.5, z: 0, characterId: 'cungThu' }, // attacker gets +8% dmg
       { id: 2, teamId: 1, x: 10.0, z: 0, characterId: 'thietThuong' }, // outside range of Dai Phu
     ]);
     const hBuffedAtk = hits(
@@ -408,10 +407,13 @@ describe('15b Đại Phu (daiPhu)', () => {
 
     const defWorld = mkCustom(14, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daiPhu' },
-      { id: 1, teamId: 1, x: 4.0, z: 0, characterId: 'cungThu' }, // enemy attacker NOT buffed
+      { id: 1, teamId: 1, x: 6.0, z: 0, characterId: 'cungThu' }, // enemy attacker NOT buffed
+      { id: 2, teamId: 0, x: 2.0, z: 0, characterId: 'thietThuong' }, // buffed ally target (+8% def)
     ]);
     const hBuffedDef = hits(
-      run(defWorld, 50, (t) => (t === 0 ? [{ actor: 1, type: 'skill', skillId: 'normal' }] : []))
+      run(defWorld, 50, (t) =>
+        t === 0 ? [{ actor: 1, type: 'target', targetId: 2 }, { actor: 1, type: 'skill', skillId: 'normal' }] : []
+      )
     );
     expect(hBuffedDef[0]!.dmg).toBe(Math.round(50 * 0.92)); // 46
   });
@@ -516,7 +518,7 @@ describe('15b Đại Phu (daiPhu)', () => {
     expect(dp.x).toBeGreaterThan(-7.5); // moved closer to allies toward Hồi Xuân Trận zone
   });
 
-  it('VFX & CombatOverlay: 6m translucent passive aura (tracks vfxIntensity), 3m/5m AoE rings, Suy Nhược/Giải Độc/Proc popups', () => {
+  it('VFX & CombatOverlay: 4m translucent passive aura (tracks vfxIntensity), 3m/5m AoE rings, Suy Nhược/Giải Độc/Proc popups', () => {
     expect(PROC_COLORS.daiChanVu).toBeTruthy();
     expect(PROC_COLORS.daiBaoKich).toBeTruthy();
 
@@ -564,6 +566,31 @@ describe('15b Đại Phu (daiPhu)', () => {
     const activeTexts = state.slots.filter((s) => s.active).map((s) => s.text);
     expect(activeTexts).toContain('Giải Độc');
     expect(activeTexts).toContain('Suy Nhược');
-    expect(HOI_XUAN_RADIUS).toBe(6);
+    expect(HOI_XUAN_RADIUS).toBe(4);
+    expect(SUY_NHUOC_RADIUS).toBe(4);
+    expect(GIAI_DOC_RADIUS).toBe(4);
+  });
+
+  it('Hồi Xuân Trận (15e): 4m, at most 6 nearest allies per Đại Phu, never itself', () => {
+    const allies: FighterInit[] = [];
+    // 8 allies inside 4m at increasing distance; ids 1..8
+    for (let k = 1; k <= 8; k += 1) allies.push({ id: k, teamId: 0, x: 0.4 * k, z: 0, characterId: 'kiemKhach' });
+    const w = mkCustom(77, [
+      { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daiPhu' },
+      allies[0]!,
+      ...allies.slice(1),
+      { id: 9, teamId: 1, x: 30, z: 0, characterId: 'ninja' },
+    ]);
+    step(w, []);
+    expect(w.fighters[0]!.hoiXuanTicks).toBe(0); // never buffs itself
+    const buffed = w.fighters.filter((f) => f.hoiXuanTicks > 0).map((f) => f.id);
+    expect(buffed).toEqual([1, 2, 3, 4, 5, 6]); // 6 nearest
+    // Ally just outside 4m is not buffed
+    const w2 = mkCustom(78, [
+      { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daiPhu' },
+      { id: 1, teamId: 0, x: 4.2, z: 0, characterId: 'kiemKhach' },
+    ]);
+    step(w2, []);
+    expect(w2.fighters[1]!.hoiXuanTicks).toBe(0);
   });
 });
