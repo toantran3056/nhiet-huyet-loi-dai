@@ -368,7 +368,8 @@ export function selectNextEnemyTarget(world: World, playerId: number): FighterSt
  * - Hover over enemy -> updates CSS sword/pointer cursor and notifies hover visual highlight
  * - Left click ground (`y = 0`) -> `move`
  * - Left mouse hold & drag -> `move` every 6 ticks if cursor target shifted > 0.3m
- * - `Tab` -> cycle target to next nearest alive enemy
+ * - `Tab` -> cycle target to next nearest alive enemy (Lôi đài) or toggle scoreboard (TLC, handled by HUD)
+ * - `Q` -> cycle target to next nearest alive enemy in Thế Lực Chiến
  * - `F1` -> `skill phongLoi`, `1` -> HP potion (MP potion key `2` temporarily hidden)
  * - `preventDefault` on `F1`–`F10` and `Tab` so browser shortcuts/focus don't hijack gameplay
  */
@@ -712,12 +713,14 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
-    if (/^F([1-9]|10)$/.test(e.key) || e.key === 'Tab') {
+    const isTabKey = e.key === 'Tab' || e.code === 'Tab';
+    if (/^F([1-9]|10)$/.test(e.key) || isTabKey) {
       e.preventDefault();
     }
     if (disabled || e.repeat) return;
 
     const world = getWorld();
+    const isTlc = world.config.mode === 'theLucChien';
     const me = world.fighters.find((f) => f.id === playerId);
     if (!me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0) {
       repeat = null;
@@ -728,7 +731,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       return;
     }
 
-    if (e.key === 'Tab') {
+    const isQKey = e.code === 'KeyQ' || e.key === 'q' || e.key === 'Q';
+    const isTargetSwitchKey = isTlc ? isQKey : isTabKey;
+    if (isTargetSwitchKey) {
       const nextTarget = selectNextEnemyTarget(world, playerId);
       if (nextTarget) {
         pendingCommands.push({
@@ -738,7 +743,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
           autoAttack: false,
         });
       }
-    } else {
+    } else if (!isTabKey) {
       const slot = slotForKey(e);
       if (!slot) return;
       const action = actionForSlot(getHotbarStore().get(me.characterId), slot);

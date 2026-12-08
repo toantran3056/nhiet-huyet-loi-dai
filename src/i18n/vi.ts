@@ -49,6 +49,8 @@ export const vi: Record<string, string> = {
     'Chuột trái: Chạy · Bấm địch: Chọn, bấm lần nữa: Đánh · Chuột phải: Chọn địch / Xoay camera · F1–F10, 1–0: Chiêu (bấm ô để xếp lại) · Esc: Tạm dừng',
   'hud.controlsShortTeam':
     'Chuột trái: Chọn địch, bấm lần nữa: Đánh · Chuột phải: Chọn địch · Tab: Đổi mục tiêu · F1–F10, 1–0: Chiêu (bấm ô để xếp lại) · Esc: Tạm dừng',
+  'hud.controlsShortTlc':
+    'Chuột trái: Chạy / Chọn · Chuột phải: Chọn / Xoay camera · Q: Đổi mục tiêu · Tab: Bảng xếp hạng · F1–F10, 1–0: Chiêu · Esc: Tạm dừng',
   'nametag.player': 'Thiết Thương',
   'nametag.opponent': 'Đối Thủ',
   'nametag.dummy': 'Người Nộm',
@@ -291,6 +293,8 @@ export const vi: Record<string, string> = {
   'tlc.tier.hard': 'Khó',
   'tlc.tier.normal': 'Thường',
   'tlc.tier.easy': 'Dễ',
+  'tlc.liveTitle': 'Bảng Xếp Hạng · Thế Lực Chiến',
+  'tlc.liveHint': 'Nhấn Tab để đóng',
   'roundSummary.winBlue': 'Hiệp {round} · Đội Xanh thắng',
   'roundSummary.winRed': 'Hiệp {round} · Đội Đỏ thắng',
   'roundSummary.draw': 'Hiệp {round} · Hòa – đánh lại',

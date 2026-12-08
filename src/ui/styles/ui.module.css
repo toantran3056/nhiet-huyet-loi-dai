@@ -2280,3 +2280,104 @@
   line-height: 1.45;
   color: var(--ink-primary);
 }
+
+/* ==================== THẾ LỰC CHIẾN LIVE TAB SCOREBOARD (14g) ==================== */
+.tlcTabBackdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 48;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0.9rem;
+  background: rgba(14, 9, 6, 0.42);
+  pointer-events: none;
+}
+
+.tlcTabCard {
+  width: min(56rem, 94vw);
+  max-height: 88vh;
+  padding: 0.8rem 1.1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  pointer-events: none;
+}
+
+.tlcTabTopBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+
+.tlcTabTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  font-weight: 900;
+  color: var(--lacquer-crimson-dark);
+}
+
+.tlcTabHint {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.tlcTabScores {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1.15rem;
+  padding: 0.34rem 0.9rem;
+  border-radius: 999px;
+  background: rgba(255, 250, 240, 0.82);
+  border: 1.5px solid rgba(207, 160, 69, 0.7);
+}
+
+.tlcTabScoreBlue {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 900;
+  color: #1d4ed8;
+  font-variant-numeric: tabular-nums;
+}
+
+.tlcTabScoreRed {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 900;
+  color: #b91c1c;
+  font-variant-numeric: tabular-nums;
+}
+
+.tlcTabTimer {
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 800;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tlcTabWrap {
+  width: 100%;
+  max-height: 70vh;
+  overflow-y: auto;
+  border-radius: 8px;
+  border: 1px solid rgba(184, 134, 45, 0.5);
+}
+
+.tlcTabTable th,
+.tlcTabTable td {
+  padding: 0.17rem 0.5rem;
+  font-size: 0.73rem;
+  line-height: 1.22;
+}
+
+.tlcTabTable thead th {
+  position: sticky;
+  top: 0;
+  background: #f5e6c8;
+  z-index: 2;
+}

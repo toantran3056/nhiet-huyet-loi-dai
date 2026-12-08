@@ -48,7 +48,12 @@ import {
   scoreTeamEnemy,
   type TeamTargetPlan,
 } from './aiTeam';
-import { createTlcAiBrain } from './aiTlc';
+import {
+  TLC_ALLY_SEPARATION_RADIUS,
+  createTlcAiBrain,
+  createTlcBotPersonality,
+  type TlcBotPersonality,
+} from './aiTlc';
 import type { AiDifficulty } from './flow';
 
 export {
@@ -342,6 +347,24 @@ interface CombatExecOpts {
   readonly skipTargetSelection?: boolean;
   readonly clampPoint?: PointClampFn;
   readonly maxBaoDocNeighbors?: number;
+  readonly tlcPersonality?: TlcBotPersonality;
+}
+
+function hasAnyAliveEnemy(enemies: readonly AiOpponentView[]): boolean {
+  for (let i = 0; i < enemies.length; i += 1) {
+    const e = enemies[i]!;
+    if (e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0) return true;
+  }
+  return false;
+}
+
+function countAliveEnemies(enemies: readonly AiOpponentView[]): number {
+  let count = 0;
+  for (let i = 0; i < enemies.length; i += 1) {
+    const e = enemies[i]!;
+    if (e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0) count += 1;
+  }
+  return count;
 }
 
 function minDistanceToAliveAllies(
@@ -639,6 +662,8 @@ export function createAiController(
   let cachedTeamPlan: TeamTargetPlan | null = null;
   let duoFocusTargetId: number | null = null;
   let duoFocusTick = -TEAM_RECALC_TICKS;
+  let lastTlcCombatSepTick = -100;
+  let tlcRepositionedSinceAttack = false;
 
   let kepAttempts = 0;
   let releaseCasts = 0;
@@ -735,12 +760,17 @@ export function createAiController(
   const sampleReaction = (): number =>
     rng.nextInt(cfg.reactionDelayTicks[0], cfg.reactionDelayTicks[1]);
 
-  const resetRoundState = (obs: AiObservation): void => {
+  const resetRoundState = (obs: AiObservation, tlcPersonality?: TlcBotPersonality): void => {
     if (lastRound !== -1 && obs.round !== lastRound) {
       releaseDefenseTicksLeft = 0;
     }
     lastRound = obs.round;
-    actionWaitTicks = sampleReaction();
+    const baseWait = sampleReaction();
+    actionWaitTicks = tlcPersonality
+      ? Math.min(20, baseWait + tlcPersonality.reactionDelayOffset)
+      : baseWait;
+    lastTlcCombatSepTick = -100;
+    tlcRepositionedSinceAttack = false;
     prevSelfHp = obs.self.hp;
     prevHpPotionCd = obs.self.hpPotionCd;
     potionWaitTicks = null;
@@ -872,36 +902,52 @@ export function createAiController(
     return null;
   };
 
-  const pickKepMoveDest = (obs: AiObservation, clampPoint?: PointClampFn): { x: number; z: number } => {
+  const pickKepMoveDest = (
+    obs: AiObservation,
+    clampPoint?: PointClampFn,
+    tlcPersonality?: TlcBotPersonality
+  ): { x: number; z: number } => {
+    const scale = tlcPersonality ? tlcPersonality.preferredRangeScale : 1;
     if (cfg.movementStyle === 'edge_sidestep') {
-      const radius = rng.nextRange(cfg.preferredRange[0], cfg.preferredRange[1]);
-      const lateral = (rng.chance(0.5) ? 1 : -1) * rng.nextRange(0.45, 0.95);
-      return pickDirectionalPoint(obs, radius, lateral, clampPoint);
+      const radius = clamp(rng.nextRange(cfg.preferredRange[0], cfg.preferredRange[1]) * scale, 1.35, 3.2);
+      const sign = tlcPersonality ? tlcPersonality.flankSign : (rng.chance(0.5) ? 1 : -1);
+      const mag = tlcPersonality
+        ? clamp(tlcPersonality.flankAngleRad + rng.nextRange(0.1, 0.35), 0.35, 1.05)
+        : rng.nextRange(0.45, 0.95);
+      return pickDirectionalPoint(obs, radius, sign * mag, clampPoint);
     }
-    const radius = rng.nextRange(1.4, 2.55);
-    const angleOff = rng.nextRange(-0.9, 0.9);
+    const radius = clamp(rng.nextRange(1.4, 2.55) * scale, 1.25, 2.8);
+    const angleOff = tlcPersonality
+      ? tlcPersonality.flankSign * tlcPersonality.flankAngleRad + rng.nextRange(-0.3, 0.3)
+      : rng.nextRange(-0.9, 0.9);
     return pickDirectionalPoint(obs, radius, angleOff, clampPoint);
   };
 
   const pickRepositionDest = (
     obs: AiObservation,
     dist: number,
-    clampPoint?: PointClampFn
+    clampPoint?: PointClampFn,
+    tlcPersonality?: TlcBotPersonality
   ): { x: number; z: number } => {
+    const scale = tlcPersonality ? tlcPersonality.preferredRangeScale : 1;
+    const flankBias = tlcPersonality ? tlcPersonality.flankSign * tlcPersonality.flankAngleRad : 0;
     if (cfg.movementStyle === 'close_stroll') {
-      const r = rng.nextRange(1.6, 3.2);
-      const a = rng.nextRange(-1.4, 1.4);
+      const r = clamp(rng.nextRange(1.6, 3.2) * scale, 1.3, 3.5);
+      const a = tlcPersonality ? flankBias + rng.nextRange(-0.55, 0.55) : rng.nextRange(-1.4, 1.4);
       return pickDirectionalPoint(obs, r, a, clampPoint);
     }
     if (cfg.movementStyle === 'approach_retreat') {
-      const retreat = dist < 2.5 && rng.chance(0.6);
-      const r = retreat ? rng.nextRange(2.8, 3.8) : rng.nextRange(1.6, 2.5);
-      const a = rng.nextRange(-1.1, 1.1);
+      const retreat = dist < 2.5 && rng.chance(tlcPersonality ? 0.65 - tlcPersonality.boldness * 0.25 : 0.6);
+      const r = clamp((retreat ? rng.nextRange(2.8, 3.8) : rng.nextRange(1.6, 2.5)) * scale, 1.3, 4.0);
+      const a = tlcPersonality ? flankBias + rng.nextRange(-0.45, 0.45) : rng.nextRange(-1.1, 1.1);
       return pickDirectionalPoint(obs, r, a, clampPoint);
     }
-    const r = rng.nextRange(cfg.preferredRange[0], cfg.preferredRange[1]);
-    const a = (rng.chance(0.5) ? 1 : -1) * rng.nextRange(0.28, 0.72);
-    return pickDirectionalPoint(obs, r, a, clampPoint);
+    const r = clamp(rng.nextRange(cfg.preferredRange[0], cfg.preferredRange[1]) * scale, 1.35, 3.4);
+    const sign = tlcPersonality ? tlcPersonality.flankSign : (rng.chance(0.5) ? 1 : -1);
+    const mag = tlcPersonality
+      ? clamp(tlcPersonality.flankAngleRad + rng.nextRange(-0.1, 0.25), 0.22, 0.85)
+      : rng.nextRange(0.28, 0.72);
+    return pickDirectionalPoint(obs, r, sign * mag, clampPoint);
   };
 
   // ============================================================================
@@ -1068,13 +1114,25 @@ export function createAiController(
     return bank.count >= maxStackCap;
   };
 
-  const pickHardKepMoveDest = (obs: AiObservation, clampPoint?: PointClampFn): { x: number; z: number } => {
+  const pickHardKepMoveDest = (
+    obs: AiObservation,
+    clampPoint?: PointClampFn,
+    tlcPersonality?: TlcBotPersonality
+  ): { x: number; z: number } => {
     const selfCharId = obs.self.characterId ?? DEFAULT_CHARACTER_ID;
     const playbook = getCharacterPlaybook(selfCharId);
-    const radius = rng.nextRange(playbook.preferredRange[0], playbook.preferredRange[1]);
+    const scale = tlcPersonality ? tlcPersonality.preferredRangeScale : 1;
+    const baseRadius = rng.nextRange(playbook.preferredRange[0], playbook.preferredRange[1]);
+    const radius =
+      playbook.positioningBias === 'kite'
+        ? clamp(baseRadius * scale, 7.6, 10.5)
+        : clamp(baseRadius * scale, 1.0, playbook.preferredRange[1] + 0.35);
 
     if (playbook.positioningBias === 'flank_behind') {
-      return pickFlankBehindPoint(obs, radius, rng.nextRange(-0.55, 0.55), clampPoint);
+      const off = tlcPersonality
+        ? tlcPersonality.flankSign * tlcPersonality.flankAngleRad + rng.nextRange(-0.2, 0.2)
+        : rng.nextRange(-0.55, 0.55);
+      return pickFlankBehindPoint(obs, radius, off, clampPoint);
     }
     if (playbook.positioningBias === 'kite') {
       return pickKiteDestination(obs, obs.opponent, radius, 10.6, clampPoint);
@@ -1093,21 +1151,33 @@ export function createAiController(
       });
     }
 
-    const lateral = (rng.chance(0.5) ? 1 : -1) * rng.nextRange(0.45, 0.95);
+    const sign = tlcPersonality ? tlcPersonality.flankSign : (rng.chance(0.5) ? 1 : -1);
+    const lateral = tlcPersonality
+      ? sign * clamp(tlcPersonality.flankAngleRad + rng.nextRange(0.1, 0.35), 0.35, 1.05)
+      : sign * rng.nextRange(0.45, 0.95);
     return pickDirectionalPoint(obs, radius, lateral, clampPoint);
   };
 
   const pickHardRepositionDest = (
     obs: AiObservation,
     dist: number,
-    clampPoint?: PointClampFn
+    clampPoint?: PointClampFn,
+    tlcPersonality?: TlcBotPersonality
   ): { x: number; z: number } => {
     const selfCharId = obs.self.characterId ?? DEFAULT_CHARACTER_ID;
     const playbook = getCharacterPlaybook(selfCharId);
-    const r = rng.nextRange(playbook.preferredRange[0], playbook.preferredRange[1]);
+    const scale = tlcPersonality ? tlcPersonality.preferredRangeScale : 1;
+    const baseR = rng.nextRange(playbook.preferredRange[0], playbook.preferredRange[1]);
+    const r =
+      playbook.positioningBias === 'kite'
+        ? clamp(baseR * scale, 7.6, 10.5)
+        : clamp(baseR * scale, 1.0, playbook.preferredRange[1] + 0.35);
 
     if (playbook.positioningBias === 'flank_behind') {
-      return pickFlankBehindPoint(obs, r, rng.nextRange(-0.6, 0.6), clampPoint);
+      const off = tlcPersonality
+        ? tlcPersonality.flankSign * tlcPersonality.flankAngleRad + rng.nextRange(-0.2, 0.2)
+        : rng.nextRange(-0.6, 0.6);
+      return pickFlankBehindPoint(obs, r, off, clampPoint);
     }
     if (playbook.positioningBias === 'kite') {
       return pickKiteDestination(obs, obs.opponent, r, 10.6, clampPoint);
@@ -1126,9 +1196,14 @@ export function createAiController(
       });
     }
     if (playbook.positioningBias === 'hit_and_run' && dist < 2.2) {
-      return pickDirectionalPoint(obs, rng.nextRange(2.3, 3.1), (rng.chance(0.5) ? 1 : -1) * 0.65, clampPoint);
+      const sign = tlcPersonality ? tlcPersonality.flankSign : (rng.chance(0.5) ? 1 : -1);
+      const a = tlcPersonality ? sign * clamp(tlcPersonality.flankAngleRad + 0.2, 0.4, 0.9) : sign * 0.65;
+      return pickDirectionalPoint(obs, clamp(rng.nextRange(2.3, 3.1) * scale, 2.0, 3.4), a, clampPoint);
     }
-    const a = (rng.chance(0.5) ? 1 : -1) * rng.nextRange(0.28, 0.72);
+    const sign = tlcPersonality ? tlcPersonality.flankSign : (rng.chance(0.5) ? 1 : -1);
+    const a = tlcPersonality
+      ? sign * clamp(tlcPersonality.flankAngleRad + rng.nextRange(-0.1, 0.25), 0.22, 0.85)
+      : sign * rng.nextRange(0.28, 0.72);
     return pickDirectionalPoint(obs, r, a, clampPoint);
   };
 
@@ -1137,9 +1212,8 @@ export function createAiController(
 
   const hardNextCommandsFromObs = (rawObs: AiObservation, execOpts?: CombatExecOpts): Command[] => {
     const clampPoint = execOpts?.clampPoint;
-    const anyEnemyAlive = rawObs.enemies.some(
-      (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0
-    );
+    const tlcPers = execOpts?.tlcPersonality;
+    const anyEnemyAlive = hasAnyAliveEnemy(rawObs.enemies);
     if (
       rawObs.phase !== 'fighting' ||
       rawObs.self.state === 'dead' ||
@@ -1154,7 +1228,7 @@ export function createAiController(
 
     if (!wasFighting || rawObs.round !== lastRound) {
       wasFighting = true;
-      resetRoundState(rawObs);
+      resetRoundState(rawObs, tlcPers);
     }
 
     let obs = rawObs;
@@ -1168,7 +1242,7 @@ export function createAiController(
       selfCharId === 'ninja' &&
       rawObs.self.cast === null &&
       getSelfCooldown(rawObs, BAO_DOC_SKILL.id) === 0 &&
-      rawObs.enemies.filter((e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0).length >= 2;
+      countAliveEnemies(rawObs.enemies) >= 2;
     const baoDocSpot = baoDocReady
       ? findBestBaoDocSpot({
           self: rawObs.self,
@@ -1304,7 +1378,7 @@ export function createAiController(
               ? clampPoint(bx, bz)
               : clampSafeArenaPoint(bx, bz, obs.arenaHalfSize, obs.obstacles);
           } else {
-            dest = pickHardKepMoveDest(obs, clampPoint);
+            dest = pickHardKepMoveDest(obs, clampPoint, tlcPers);
           }
           cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
           plannedKepMoveTick = null;
@@ -1465,9 +1539,26 @@ export function createAiController(
       }
 
       if (dist > 2.2) {
-        const approach = pickDirectionalPoint(obs, 1.05, rng.nextRange(-0.25, 0.25), clampPoint);
+        const approachAngle = tlcPers
+          ? tlcPers.flankSign * tlcPers.flankAngleRad * 0.6 + rng.nextRange(-0.15, 0.15)
+          : rng.nextRange(-0.25, 0.25);
+        const approach = pickDirectionalPoint(obs, 1.05, approachAngle, clampPoint);
         cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
         actionWaitTicks = Math.min(4, sampleReaction());
+        return cmds;
+      }
+
+      if (
+        tlcPers &&
+        obs.allies.length > 0 &&
+        self.state !== 'move' &&
+        obs.tick - lastTlcCombatSepTick >= 20 &&
+        minDistanceToAliveAllies(self.x, self.z, obs.allies) < TLC_ALLY_SEPARATION_RADIUS
+      ) {
+        lastTlcCombatSepTick = obs.tick;
+        const spreadPt = pickHardRepositionDest(obs, dist, clampPoint, tlcPers);
+        cmds.push({ actor: self.id, type: 'move', x: spreadPt.x, z: spreadPt.z });
+        actionWaitTicks = Math.max(4, Math.floor(sampleReaction() * 0.6));
         return cmds;
       }
 
@@ -1550,9 +1641,27 @@ export function createAiController(
       }
 
       if (dist > 2.0) {
-        const approach = pickDirectionalPoint(obs, 1.05, rng.nextRange(-0.25, 0.25), clampPoint);
+        const approachAngle = tlcPers
+          ? tlcPers.flankSign * tlcPers.flankAngleRad * 0.6 + rng.nextRange(-0.15, 0.15)
+          : rng.nextRange(-0.25, 0.25);
+        const approach = pickDirectionalPoint(obs, 1.05, approachAngle, clampPoint);
         cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
         actionWaitTicks = Math.min(4, sampleReaction());
+        return cmds;
+      }
+
+      if (
+        tlcPers &&
+        obs.allies.length > 0 &&
+        !wantRelease &&
+        self.state !== 'move' &&
+        obs.tick - lastTlcCombatSepTick >= 20 &&
+        minDistanceToAliveAllies(self.x, self.z, obs.allies) < TLC_ALLY_SEPARATION_RADIUS
+      ) {
+        lastTlcCombatSepTick = obs.tick;
+        const spreadPt = pickHardRepositionDest(obs, dist, clampPoint, tlcPers);
+        cmds.push({ actor: self.id, type: 'move', x: spreadPt.x, z: spreadPt.z });
+        actionWaitTicks = Math.max(4, Math.floor(sampleReaction() * 0.6));
         return cmds;
       }
 
@@ -1650,9 +1759,26 @@ export function createAiController(
       }
 
       if (dist > 1.75) {
-        const approach = pickDirectionalPoint(obs, 1.05, rng.nextRange(-0.35, 0.35), clampPoint);
+        const approachAngle = tlcPers
+          ? tlcPers.flankSign * tlcPers.flankAngleRad * 0.7 + rng.nextRange(-0.2, 0.2)
+          : rng.nextRange(-0.35, 0.35);
+        const approach = pickDirectionalPoint(obs, 1.05, approachAngle, clampPoint);
         cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
         actionWaitTicks = Math.min(4, sampleReaction());
+        return cmds;
+      }
+
+      if (
+        tlcPers &&
+        obs.allies.length > 0 &&
+        self.state !== 'move' &&
+        obs.tick - lastTlcCombatSepTick >= 20 &&
+        minDistanceToAliveAllies(self.x, self.z, obs.allies) < TLC_ALLY_SEPARATION_RADIUS
+      ) {
+        lastTlcCombatSepTick = obs.tick;
+        const spreadPt = pickHardRepositionDest(obs, dist, clampPoint, tlcPers);
+        cmds.push({ actor: self.id, type: 'move', x: spreadPt.x, z: spreadPt.z });
+        actionWaitTicks = Math.max(4, Math.floor(sampleReaction() * 0.6));
         return cmds;
       }
 
@@ -1672,7 +1798,8 @@ export function createAiController(
       }
 
       if (dist > 1.85) {
-        const flank = pickFlankBehindPoint(obs, 1.0, 0, clampPoint);
+        const flankOff = tlcPers ? tlcPers.flankSign * tlcPers.flankAngleRad * 0.8 : 0;
+        const flank = pickFlankBehindPoint(obs, 1.0, flankOff, clampPoint);
         cmds.push({ actor: self.id, type: 'move', x: flank.x, z: flank.z });
         actionWaitTicks = Math.min(4, sampleReaction());
         return cmds;
@@ -1692,8 +1819,16 @@ export function createAiController(
       }
 
       // Otherwise flank behind slightly between cycles or weave kẹp Kiếm Pháp
-      if (obs.allies.length > 0 && minDistanceToAliveAllies(self.x, self.z, obs.allies) < 1.25 && self.state !== 'move') {
-        const spreadPt = pickFlankBehindPoint(obs, 1.15, sidestepSign * 0.65, clampPoint);
+      if (
+        obs.allies.length > 0 &&
+        (!tlcPers || obs.tick - lastTlcCombatSepTick >= 20) &&
+        minDistanceToAliveAllies(self.x, self.z, obs.allies) < (tlcPers ? TLC_ALLY_SEPARATION_RADIUS : 1.25) &&
+        self.state !== 'move'
+      ) {
+        if (tlcPers) lastTlcCombatSepTick = obs.tick;
+        const sign = tlcPers ? tlcPers.flankSign : sidestepSign;
+        const mag = tlcPers ? tlcPers.flankAngleRad + 0.25 : 0.65;
+        const spreadPt = pickFlankBehindPoint(obs, 1.15, sign * mag, clampPoint);
         cmds.push({ actor: self.id, type: 'move', x: spreadPt.x, z: spreadPt.z });
         actionWaitTicks = 4;
         return cmds;
@@ -1774,7 +1909,7 @@ export function createAiController(
         return cmds;
       }
       if (dist > thietRange - 0.1) {
-        const approach = pickHardRepositionDest(obs, dist, clampPoint);
+        const approach = pickHardRepositionDest(obs, dist, clampPoint, tlcPers);
         cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
         actionWaitTicks = Math.min(self.phongLoiCd, sampleReaction());
         return cmds;
@@ -1795,7 +1930,7 @@ export function createAiController(
         cmds.push({ actor: self.id, type: 'skill', skillId: phongLoiSkill.id });
         return cmds;
       }
-      const dest = pickHardRepositionDest(obs, dist, clampPoint);
+      const dest = pickHardRepositionDest(obs, dist, clampPoint, tlcPers);
       cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
       actionWaitTicks = sampleReaction();
       return cmds;
@@ -1804,18 +1939,23 @@ export function createAiController(
     if (
       obs.allies.length > 0 &&
       !wantReleaseNow &&
-      minDistanceToAliveAllies(self.x, self.z, obs.allies) < 1.35 &&
+      (!tlcPers || obs.tick - lastTlcCombatSepTick >= 20) &&
+      minDistanceToAliveAllies(self.x, self.z, obs.allies) < (tlcPers ? TLC_ALLY_SEPARATION_RADIUS : 1.35) &&
       self.state !== 'move'
     ) {
-      const dest = pickHardRepositionDest(obs, dist, clampPoint);
+      if (tlcPers) lastTlcCombatSepTick = obs.tick;
+      const dest = pickHardRepositionDest(obs, dist, clampPoint, tlcPers);
       cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
       actionWaitTicks = Math.max(4, Math.floor(sampleReaction() * 0.6));
       return cmds;
     }
 
     if (phongLoiReady) {
-      if (rng.chance(cfg.repositionChance)) {
-        const dest = pickHardRepositionDest(obs, dist, clampPoint);
+      const repoChance = tlcPers
+        ? clamp(cfg.repositionChance + (0.5 - tlcPers.boldness) * 0.14, 0.04, 0.35)
+        : cfg.repositionChance;
+      if (rng.chance(repoChance)) {
+        const dest = pickHardRepositionDest(obs, dist, clampPoint, tlcPers);
         cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
         actionWaitTicks = sampleReaction();
         return cmds;
@@ -1838,7 +1978,7 @@ export function createAiController(
         return cmds;
       }
       if (rng.chance(cfg.repositionChance)) {
-        const dest = pickHardRepositionDest(obs, dist, clampPoint);
+        const dest = pickHardRepositionDest(obs, dist, clampPoint, tlcPers);
         cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
         actionWaitTicks = sampleReaction();
         return cmds;
@@ -1855,9 +1995,8 @@ export function createAiController(
 
   const standardNextCommandsFromObs = (rawObs: AiObservation, execOpts?: CombatExecOpts): Command[] => {
     const clampPoint = execOpts?.clampPoint;
-    const anyEnemyAlive = rawObs.enemies.some(
-      (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0
-    );
+    const tlcPers = execOpts?.tlcPersonality;
+    const anyEnemyAlive = hasAnyAliveEnemy(rawObs.enemies);
     if (
       rawObs.phase !== 'fighting' ||
       rawObs.self.state === 'dead' ||
@@ -1890,7 +2029,7 @@ export function createAiController(
 
     if (!wasFighting || obs.round !== lastRound) {
       wasFighting = true;
-      resetRoundState(obs);
+      resetRoundState(obs, tlcPers);
     }
 
     const { self, opponent } = obs;
@@ -1962,7 +2101,7 @@ export function createAiController(
             kepAttempts += 1;
             castKepAttemptRecorded = true;
           }
-          const dest = pickKepMoveDest(obs, clampPoint);
+          const dest = pickKepMoveDest(obs, clampPoint, tlcPers);
           cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
           plannedKepMoveTick = null;
           actionWaitTicks = sampleReaction();
@@ -2115,10 +2254,11 @@ export function createAiController(
         cmds.push({ actor: self.id, type: 'skill', skillId: phongLoiSkill.id });
         return cmds;
       }
-      const targetDist = rng.nextRange(cfg.preferredRange[0], cfg.preferredRange[1]);
-      const dest = pickDirectionalPoint(obs, targetDist, rng.nextRange(-0.35, 0.35), clampPoint);
+      const targetDist = clamp(rng.nextRange(cfg.preferredRange[0], cfg.preferredRange[1]) * (tlcPers ? tlcPers.preferredRangeScale : 1), 1.35, 2.5);
+      const approachOff = tlcPers ? tlcPers.flankSign * tlcPers.flankAngleRad * 0.4 + rng.nextRange(-0.15, 0.15) : rng.nextRange(-0.35, 0.35);
+      const dest = pickDirectionalPoint(obs, targetDist, approachOff, clampPoint);
       cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
-      actionWaitTicks = sampleReaction();
+      actionWaitTicks = tlcPers ? Math.min(20, sampleReaction()) : sampleReaction();
       return cmds;
     }
 
@@ -2128,7 +2268,7 @@ export function createAiController(
       self.phongLoiCd > 8 &&
       rng.chance(0.45)
     ) {
-      const dest = pickRepositionDest(obs, dist, clampPoint);
+      const dest = pickRepositionDest(obs, dist, clampPoint, tlcPers);
       cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
       actionWaitTicks = sampleReaction();
       return cmds;
@@ -2137,11 +2277,16 @@ export function createAiController(
     if (
       obs.allies.length > 0 &&
       !wantReleaseNow &&
-      minDistanceToAliveAllies(self.x, self.z, obs.allies) < 1.35 &&
+      (!tlcPers || obs.tick - lastTlcCombatSepTick >= 20) &&
+      minDistanceToAliveAllies(self.x, self.z, obs.allies) < (tlcPers ? TLC_ALLY_SEPARATION_RADIUS : 1.35) &&
       self.state !== 'move'
     ) {
-      const spreadRadius = rng.nextRange(cfg.preferredRange[0], cfg.preferredRange[1]);
-      const spreadAngle = (self.id % 2 === 0 ? 1 : -1) * rng.nextRange(0.75, 1.35);
+      if (tlcPers) lastTlcCombatSepTick = obs.tick;
+      const scale = tlcPers ? tlcPers.preferredRangeScale : 1;
+      const spreadRadius = clamp(rng.nextRange(cfg.preferredRange[0], cfg.preferredRange[1]) * scale, 1.35, 3.4);
+      const spreadAngle = tlcPers
+        ? tlcPers.flankSign * (tlcPers.flankAngleRad + 0.55)
+        : (self.id % 2 === 0 ? 1 : -1) * rng.nextRange(0.75, 1.35);
       const dest = pickDirectionalPoint(obs, spreadRadius, spreadAngle, clampPoint);
       cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
       actionWaitTicks = Math.max(4, Math.floor(sampleReaction() * 0.6));
@@ -2156,10 +2301,11 @@ export function createAiController(
     }
 
     if (phongLoiReady) {
-      if (rng.chance(cfg.repositionChance)) {
-        const dest = pickRepositionDest(obs, dist, clampPoint);
+      if ((!tlcPers || !tlcRepositionedSinceAttack) && rng.chance(cfg.repositionChance)) {
+        if (tlcPers) tlcRepositionedSinceAttack = true;
+        const dest = pickRepositionDest(obs, dist, clampPoint, tlcPers);
         cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
-        actionWaitTicks = sampleReaction();
+        actionWaitTicks = tlcPers ? Math.floor(sampleReaction() * 0.7) : sampleReaction();
         return cmds;
       }
       const weaveNormal =
@@ -2170,11 +2316,13 @@ export function createAiController(
             : self.kepBank === null && rng.chance(0.28);
 
       if (weaveNormal) {
+        tlcRepositionedSinceAttack = false;
         cmds.push({ actor: self.id, type: 'skill', skillId: normalSkill.id });
         actionWaitTicks = sampleReaction();
         return cmds;
       }
 
+      tlcRepositionedSinceAttack = false;
       intendedKepNextCast = canStartKepCast(obs);
       cmds.push({ actor: self.id, type: 'skill', skillId: phongLoiSkill.id });
       return cmds;
@@ -2182,14 +2330,16 @@ export function createAiController(
 
     if (hasMpForSkill === false || self.phongLoiCd > 10) {
       if (rng.chance(cfg.normalAttackRatio)) {
+        tlcRepositionedSinceAttack = false;
         cmds.push({ actor: self.id, type: 'skill', skillId: normalSkill.id });
         actionWaitTicks = sampleReaction();
         return cmds;
       }
-      if (rng.chance(cfg.repositionChance)) {
-        const dest = pickRepositionDest(obs, dist, clampPoint);
+      if ((!tlcPers || !tlcRepositionedSinceAttack) && rng.chance(cfg.repositionChance)) {
+        if (tlcPers) tlcRepositionedSinceAttack = true;
+        const dest = pickRepositionDest(obs, dist, clampPoint, tlcPers);
         cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
-        actionWaitTicks = sampleReaction();
+        actionWaitTicks = tlcPers ? Math.floor(sampleReaction() * 0.7) : sampleReaction();
         return cmds;
       }
     }
@@ -2205,7 +2355,11 @@ export function createAiController(
     return standardNextCommandsFromObs(rawObs);
   };
 
-  const tlcSimpleCharacterCommands = (obs: AiObservation, allowKep: boolean): Command[] => {
+  const tlcSimpleCharacterCommands = (
+    obs: AiObservation,
+    allowKep: boolean,
+    tlcPersonality?: TlcBotPersonality
+  ): Command[] => {
     const { self, opponent } = obs;
     const cmds: Command[] = [];
     const potCmd = evaluatePotion(obs);
@@ -2221,10 +2375,14 @@ export function createAiController(
       if (allowKep) {
         const sk = getSkillFor({ characterId: self.characterId ?? DEFAULT_CHARACTER_ID }, self.cast.skillId);
         if (sk && sk.canKep && !self.cast.committed) {
-          if (self.cast.tick === 0) simplePlannedKep = rng.chance(0.35);
+          if (self.cast.tick === 0) {
+            const kepProb = tlcPersonality ? clamp(0.35 + (tlcPersonality.boldness - 0.5) * 0.25, 0.15, 0.55) : 0.35;
+            simplePlannedKep = rng.chance(kepProb);
+          }
           if (simplePlannedKep && self.cast.tick === Math.max(0, sk.commitTick - 6)) {
             simplePlannedKep = false;
-            const safePt = clampSafeTlcPoint(self.x + 0.05, self.z, obs.obstacles);
+            const flankZ = tlcPersonality ? tlcPersonality.flankSign * 0.6 : 0;
+            const safePt = clampSafeTlcPoint(self.x + 0.05, self.z + flankZ, obs.obstacles);
             cmds.push({ actor: self.id, type: 'move', x: safePt.x, z: safePt.z });
           }
         }
@@ -2236,13 +2394,39 @@ export function createAiController(
       simpleWait -= 1;
       return cmds;
     }
-    simpleWait = rng.nextInt(cfg.reactionDelayTicks[0], cfg.reactionDelayTicks[1]);
+    const baseDelay = rng.nextInt(cfg.reactionDelayTicks[0], cfg.reactionDelayTicks[1]);
+    simpleWait = tlcPersonality
+      ? Math.max(1, baseDelay + Math.round((1 - tlcPersonality.boldness) * 4) - 2)
+      : baseDelay;
 
     if (self.state === 'chase') {
       return cmds;
     }
 
     const dist = Math.hypot(opponent.x - self.x, opponent.z - self.z);
+    if (
+      tlcPersonality &&
+      obs.allies.length > 0 &&
+      self.state !== 'move' &&
+      obs.tick - lastTlcCombatSepTick >= 20 &&
+      minDistanceToAliveAllies(self.x, self.z, obs.allies) < TLC_ALLY_SEPARATION_RADIUS
+    ) {
+      lastTlcCombatSepTick = obs.tick;
+      const charRange = getCharacter(self.characterId ?? DEFAULT_CHARACTER_ID).attackRange ?? 2.2;
+      const desDist =
+        charRange >= 8
+          ? clamp(8.5 * tlcPersonality.preferredRangeScale, 7.2, 10.2)
+          : clamp(1.35 * tlcPersonality.preferredRangeScale, 1.15, charRange - 0.05);
+      const sepPt = pickDirectionalPoint(
+        obs,
+        desDist,
+        tlcPersonality.flankSign * (tlcPersonality.flankAngleRad + 0.35),
+        tlcClampFn
+      );
+      cmds.push({ actor: self.id, type: 'move', x: sepPt.x, z: sepPt.z });
+      return cmds;
+    }
+
     const { pick, ready } = chooseSimpleSkillForCharacter(self, dist, opponent.isPoisoned ?? false);
     if (pick && ready(pick)) {
       cmds.push({ actor: self.id, type: 'skill', skillId: pick });
@@ -2252,15 +2436,20 @@ export function createAiController(
     return cmds;
   };
 
+  const tlcPersonality = createTlcBotPersonality(seed, actorId);
+  // Stagger first action slightly per bot while staying <= 12 ticks (preserves 25-tick Cung Thủ test)
+  simpleWait = Math.min(12, tlcPersonality.reactionDelayOffset);
   const tlcClampFn: PointClampFn = (x, z) => clampSafeTlcPoint(x, z);
   const tlcHardOpts: CombatExecOpts = {
     skipTargetSelection: true,
     clampPoint: tlcClampFn,
     maxBaoDocNeighbors: 5,
+    tlcPersonality,
   };
   const tlcStandardOpts: CombatExecOpts = {
     skipTargetSelection: true,
     clampPoint: tlcClampFn,
+    tlcPersonality,
   };
   const dummyOppForPotion: AiOpponentView = {
     id: -1,
@@ -2279,12 +2468,14 @@ export function createAiController(
   const tlcBrain = createTlcAiBrain({
     difficulty,
     actorId,
+    seed,
+    personality: tlcPersonality,
     execCombat(obs) {
       if (difficulty === 'hard') {
         return hardNextCommandsFromObs(obs, tlcHardOpts);
       }
       if ((obs.self.characterId ?? DEFAULT_CHARACTER_ID) !== DEFAULT_CHARACTER_ID) {
-        return tlcSimpleCharacterCommands(obs, difficulty === 'normal');
+        return tlcSimpleCharacterCommands(obs, difficulty === 'normal', tlcPersonality);
       }
       return standardNextCommandsFromObs(obs, tlcStandardOpts);
     },
@@ -2320,8 +2511,10 @@ export function createAiController(
       trackedCastPrevTick = -1;
       plannedKepMoveTick = null;
       plannedNormalCancelTick = null;
-      simpleWait = 0;
+      simpleWait = Math.min(12, tlcPersonality.reactionDelayOffset);
       simplePlannedKep = false;
+      lastTlcCombatSepTick = -100;
+      tlcRepositionedSinceAttack = false;
       cachedTeamPlan = null;
       duoFocusTargetId = null;
     },

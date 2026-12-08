@@ -13,8 +13,17 @@ import {
   swapSlots,
 } from '../game/hotbar';
 import type { FighterState, SimEvent, World } from '../sim/types';
+import {
+  compareTlcLeaderboardStats,
+  createTlcLeaderboardHead,
+  createTlcLeaderboardRowDom,
+  syncTlcLeaderboardRowDom,
+  type TlcLeaderboardRowData,
+  type TlcLeaderboardRowDom,
+} from './ScoreboardScreen';
 import styles from './styles/ui.module.css';
 import {
+  attachCloudCorners,
   createHpPotionSvg,
   createKepBoltSvg,
   createLockSvg,
@@ -71,6 +80,7 @@ export interface MatchHudHandle {
   setPortraits(playerUrl: string | null, opponentUrl: string | null): void;
   /** Face portrait per fighter id; the target card shows the selected target's own portrait. */
   setFighterPortraits(map: ReadonlyMap<number, string | null>): void;
+  setPaused?(paused: boolean): void;
   onTickEvents(events: readonly SimEvent[], world: World): void;
   update(
     world: World,
@@ -270,6 +280,21 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let tlcWaitEl: HTMLDivElement | null = null;
   let tlcRespawnEl: HTMLDivElement | null = null;
   let tlcKillFeedEl: HTMLDivElement | null = null;
+  let tlcTabBackdrop: HTMLDivElement | null = null;
+  let tlcTabBlueEl: HTMLSpanElement | null = null;
+  let tlcTabTimerEl: HTMLSpanElement | null = null;
+  let tlcTabRedEl: HTMLSpanElement | null = null;
+  let tlcTabTbody: HTMLTableSectionElement | null = null;
+  const tlcTabRows = new Map<number, TlcLeaderboardRowDom>();
+  const tlcTabRowDataScratch: Array<{ row: TlcLeaderboardRowData; dom: TlcLeaderboardRowDom }> = [];
+  let tlcTabOrderedIds: number[] = [];
+  let tlcTabOpen = false;
+  let tlcTabPaused = false;
+  let tlcTabAccumDt = 0;
+  let tlcTabLastRefreshMs = -Infinity;
+  let tlcTabForceRefresh = false;
+  let tlcTabRefreshCount = 0;
+  let lastWorldRef: World | null = null;
   interface KillFeedEntry {
     readonly text: string;
     readonly killerTeamId: 0 | 1;
@@ -606,6 +631,172 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     }
   };
 
+  const ensureTlcTabDom = (): void => {
+    if (tlcTabBackdrop || !root) return;
+    tlcTabBackdrop = document.createElement('div');
+    setClass(tlcTabBackdrop, styles.tlcTabBackdrop ?? '');
+    setData(tlcTabBackdrop, 'testid', 'tlc-tab-scoreboard');
+    setData(tlcTabBackdrop, 'visible', 'false');
+    setData(tlcTabBackdrop, 'refreshCount', '0');
+    setStyle(tlcTabBackdrop, 'display', 'none');
+
+    const card = document.createElement('div');
+    setClass(card, `${styles.scrollCard ?? ''} ${styles.tlcTabCard ?? ''}`);
+    attachCloudCorners(card);
+
+    const topBar = document.createElement('div');
+    setClass(topBar, styles.tlcTabTopBar ?? '');
+    const titleEl = document.createElement('h2');
+    setClass(titleEl, styles.tlcTabTitle ?? '');
+    setText(titleEl, t('tlc.liveTitle'));
+    const hintEl = document.createElement('span');
+    setClass(hintEl, styles.tlcTabHint ?? '');
+    setText(hintEl, t('tlc.liveHint'));
+    topBar.append(titleEl, hintEl);
+
+    const scoresBar = document.createElement('div');
+    setClass(scoresBar, styles.tlcTabScores ?? '');
+    setData(scoresBar, 'testid', 'tlc-tab-scores');
+    tlcTabBlueEl = document.createElement('span');
+    setClass(tlcTabBlueEl, styles.tlcTabScoreBlue ?? '');
+    setData(tlcTabBlueEl, 'testid', 'tlc-tab-score-blue');
+    setText(tlcTabBlueEl, `${t('tlc.teamBlue')}: 0`);
+    tlcTabTimerEl = document.createElement('span');
+    setClass(tlcTabTimerEl, styles.tlcTabTimer ?? '');
+    setData(tlcTabTimerEl, 'testid', 'tlc-tab-timer');
+    setText(tlcTabTimerEl, '09:00');
+    tlcTabRedEl = document.createElement('span');
+    setClass(tlcTabRedEl, styles.tlcTabScoreRed ?? '');
+    setData(tlcTabRedEl, 'testid', 'tlc-tab-score-red');
+    setText(tlcTabRedEl, `${t('tlc.teamRed')}: 0`);
+    scoresBar.append(tlcTabBlueEl, tlcTabTimerEl, tlcTabRedEl);
+
+    const wrap = document.createElement('div');
+    setClass(wrap, styles.tlcTabWrap ?? '');
+    const table = document.createElement('table');
+    setClass(table, `${styles.statsTable ?? ''} ${styles.scoreTable ?? ''} ${styles.tlcTabTable ?? ''}`);
+    setData(table, 'testid', 'tlc-tab-table');
+    tlcTabTbody = document.createElement('tbody');
+    setData(tlcTabTbody, 'testid', 'tlc-tab-tbody');
+    table.append(createTlcLeaderboardHead(), tlcTabTbody);
+    wrap.appendChild(table);
+
+    card.append(topBar, scoresBar, wrap);
+    tlcTabBackdrop.appendChild(card);
+    root.appendChild(tlcTabBackdrop);
+  };
+
+  const ensureTlcTabRows = (world: World): void => {
+    ensureTlcTabDom();
+    if (!tlcTabTbody) return;
+    let added = false;
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      const f = world.fighters[i]!;
+      if (!tlcTabRows.has(f.id)) {
+        const dom = createTlcLeaderboardRowDom(f.id, 'tlc-tab-row-');
+        tlcTabRows.set(f.id, dom);
+        added = true;
+      }
+    }
+    if (added && tlcTabTbody.children.length === 0) {
+      const initNodes: HTMLTableRowElement[] = [];
+      for (let i = 0; i < world.fighters.length; i += 1) {
+        const f = world.fighters[i]!;
+        initNodes.push(tlcTabRows.get(f.id)!.tr);
+        tlcTabOrderedIds.push(f.id);
+      }
+      tlcTabTbody.replaceChildren(...initNodes);
+    }
+  };
+
+  const formatTlcClock = (world: World): string => {
+    const tickRate = Math.max(1, world.config.tickRate);
+    if (world.phase === 'tlcWait') {
+      const totalFightSec = Math.floor(world.config.tlcMatchTicks / tickRate);
+      const mm = String(Math.floor(totalFightSec / 60)).padStart(2, '0');
+      const ss = String(totalFightSec % 60).padStart(2, '0');
+      return `${mm}:${ss}`;
+    }
+    const remSec = world.phase === 'fighting' ? Math.max(0, Math.ceil(world.phaseTicksLeft / tickRate)) : 0;
+    const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
+    const ss = String(remSec % 60).padStart(2, '0');
+    return `${mm}:${ss}`;
+  };
+
+  const refreshTlcTabScoreboard = (world: World): void => {
+    ensureTlcTabRows(world);
+    if (!tlcTabTbody || !tlcTabBlueEl || !tlcTabRedEl || !tlcTabTimerEl || !tlcTabBackdrop) return;
+
+    const localId = opts.localPlayerId ?? 0;
+    setText(tlcTabBlueEl, `${t('tlc.teamBlue')}: ${world.scores[0]}`);
+    setText(tlcTabRedEl, `${t('tlc.teamRed')}: ${world.scores[1]}`);
+    const clock = formatTlcClock(world);
+    if (world.phase === 'tlcWait') {
+      const waitSec = Math.max(1, Math.ceil(world.phaseTicksLeft / Math.max(1, world.config.tickRate)));
+      setText(tlcTabTimerEl, `${clock} · ${t('tlc.waitCountdown', { sec: waitSec })}`);
+    } else {
+      setText(tlcTabTimerEl, clock);
+    }
+
+    tlcTabRowDataScratch.length = 0;
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      const f = world.fighters[i]!;
+      const dom = tlcTabRows.get(f.id)!;
+      const row: TlcLeaderboardRowData = {
+        id: f.id,
+        name: f.name,
+        teamId: f.teamId,
+        characterId: f.characterId,
+        tier: f.tier,
+        kills: f.stats.kills,
+        deaths: f.stats.deaths,
+        damage: f.stats.damage,
+        contribution: f.stats.contribution,
+      };
+      syncTlcLeaderboardRowDom(dom, row, localId);
+      tlcTabRowDataScratch.push({ row, dom });
+    }
+    tlcTabRowDataScratch.sort((a, b) => compareTlcLeaderboardStats(a.row, b.row));
+
+    let orderChanged = tlcTabOrderedIds.length !== tlcTabRowDataScratch.length;
+    if (!orderChanged) {
+      for (let i = 0; i < tlcTabRowDataScratch.length; i += 1) {
+        if (tlcTabOrderedIds[i] !== tlcTabRowDataScratch[i]!.row.id) {
+          orderChanged = true;
+          break;
+        }
+      }
+    }
+    if (orderChanged) {
+      tlcTabOrderedIds = tlcTabRowDataScratch.map((item) => item.row.id);
+      tlcTabTbody.replaceChildren(...tlcTabRowDataScratch.map((item) => item.dom.tr));
+    }
+
+    tlcTabRefreshCount += 1;
+    setData(tlcTabBackdrop, 'refreshCount', String(tlcTabRefreshCount));
+  };
+
+  const setTlcTabOpen = (open: boolean): void => {
+    if (open) ensureTlcTabDom();
+    tlcTabOpen = open;
+    if (!tlcTabBackdrop) return;
+    if (open) {
+      setStyle(tlcTabBackdrop, 'display', 'flex');
+      setData(tlcTabBackdrop, 'visible', 'true');
+      tlcTabForceRefresh = true;
+      tlcTabAccumDt = 0;
+      if (lastWorldRef) {
+        refreshTlcTabScoreboard(lastWorldRef);
+        tlcTabForceRefresh = false;
+        tlcTabLastRefreshMs = typeof performance !== 'undefined' ? performance.now() : 0;
+      }
+    } else {
+      setStyle(tlcTabBackdrop, 'display', 'none');
+      setData(tlcTabBackdrop, 'visible', 'false');
+      tlcTabForceRefresh = false;
+    }
+  };
+
   return {
     mount(container: HTMLElement): void {
       if (root) return;
@@ -687,9 +878,13 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         controlsHintEl = document.createElement('div');
         setClass(controlsHintEl, styles.controlsHintPill ?? '');
         setData(controlsHintEl, 'testid', 'hud-controls-hint');
-        controlsHintEl.textContent = t(
-          opts.mode === 'team' ? 'hud.controlsShortTeam' : 'hud.controlsShort'
-        );
+        const hintKey =
+          opts.mode === 'theLucChien'
+            ? 'hud.controlsShortTlc'
+            : opts.mode === 'team'
+              ? 'hud.controlsShortTeam'
+              : 'hud.controlsShort';
+        controlsHintEl.textContent = t(hintKey);
         bottomArea.appendChild(controlsHintEl);
       }
 
@@ -764,6 +959,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
       hotbarKeyHandler = (e: KeyboardEvent): void => {
         if (e.key === 'Escape' && pickedSlot !== null) pickedSlot = null;
+        const isTlcMode = opts.mode === 'theLucChien' || lastWorldRef?.config.mode === 'theLucChien';
+        if (isTlcMode && (e.key === 'Tab' || e.code === 'Tab')) {
+          e.preventDefault();
+          if (e.repeat || tlcTabPaused || lastWorldRef?.phase === 'matchEnd') return;
+          setTlcTabOpen(!tlcTabOpen);
+        }
       };
       window.addEventListener('keydown', hotbarKeyHandler);
 
@@ -836,7 +1037,16 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       bottomArea.appendChild(nhietDanEl);
       bottomArea.appendChild(skillBarWrap);
       root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, freeCamHintEl, tlcRespawnEl, tlcKillFeedEl, bottomArea);
+      if (opts.mode === 'theLucChien') {
+        ensureTlcTabDom();
+      }
       container.appendChild(root);
+    },
+    setPaused(paused: boolean): void {
+      tlcTabPaused = paused;
+      if (paused && tlcTabOpen) {
+        setTlcTabOpen(false);
+      }
     },
     onTickEvents(events: readonly SimEvent[], world: World): void {
       if (world.config.mode !== 'theLucChien') return;
@@ -874,11 +1084,32 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       spectatedFighterId: number | null = null
     ): void {
       if (!root || !p1Hud || !p2Hud) return;
+      lastWorldRef = world;
       const dt = Math.max(0, deltaSeconds);
       const localId = opts.localPlayerId ?? 0;
       const p0 = world.fighters.find((f) => f.id === localId) ?? world.fighters[0];
       const isTeam = opts.mode === 'team' || world.fighters.length > 2;
       const isTlc = world.config.mode === 'theLucChien' || opts.mode === 'theLucChien';
+      if (isTlc) {
+        ensureTlcTabRows(world);
+        if (controlsHintEl && opts.mode !== 'theLucChien') {
+          setText(controlsHintEl, t('hud.controlsShortTlc'));
+        }
+        if (world.phase === 'matchEnd' && tlcTabOpen) {
+          setTlcTabOpen(false);
+        } else if (tlcTabOpen) {
+          tlcTabAccumDt += dt;
+          const nowMs = typeof performance !== 'undefined' ? performance.now() : 0;
+          const elapsedRealMs =
+            tlcTabLastRefreshMs === -Infinity ? Infinity : nowMs - tlcTabLastRefreshMs;
+          if (tlcTabForceRefresh || tlcTabAccumDt >= 0.25 || elapsedRealMs >= 250) {
+            refreshTlcTabScoreboard(world);
+            tlcTabAccumDt = 0;
+            tlcTabLastRefreshMs = nowMs;
+            tlcTabForceRefresh = false;
+          }
+        }
+      }
       const selectedTarget =
         p0.targetId !== null ? world.fighters.find((f) => f.id === p0.targetId) : undefined;
       // Target card: only while an alive enemy is selected; shows that fighter's real name / character / team / HP.
@@ -1108,6 +1339,21 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tlcWaitEl = null;
       tlcRespawnEl = null;
       tlcKillFeedEl = null;
+      tlcTabBackdrop = null;
+      tlcTabBlueEl = null;
+      tlcTabTimerEl = null;
+      tlcTabRedEl = null;
+      tlcTabTbody = null;
+      tlcTabRows.clear();
+      tlcTabRowDataScratch.length = 0;
+      tlcTabOrderedIds = [];
+      tlcTabOpen = false;
+      tlcTabPaused = false;
+      tlcTabAccumDt = 0;
+      tlcTabLastRefreshMs = -Infinity;
+      tlcTabForceRefresh = false;
+      tlcTabRefreshCount = 0;
+      lastWorldRef = null;
       killFeedEntries.length = 0;
       killFeedDirty = false;
       roundLabelEl = null;

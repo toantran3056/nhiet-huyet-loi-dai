@@ -16,11 +16,13 @@ import type {
   World,
 } from '../sim/types';
 import { getOpponentProfile } from './aiKnowledge';
+import { createAiRng } from './aiRng';
 import { clampSafeTlcPoint } from './aiTeam';
 import type { AiAllyView, AiObservation, AiOpponentView, AiSelfView } from './ai';
 import type { AiDifficulty } from './flow';
 
 export const TLC_RECALC_INTERVAL = 8;
+export const TLC_ALLY_SEPARATION_RADIUS = 1.6;
 export const TLC_HARD_SQUAD_RADIUS = 10.0;
 export const TLC_HARD_LOCAL_ENEMY_RADIUS = 14.0;
 export const TLC_HARD_HOLD_RANGE = 16.5;
@@ -49,6 +51,142 @@ export interface TlcObservedVel {
   vz: number;
   lastX: number;
   lastZ: number;
+}
+
+/**
+ * Deterministic per-bot personality profile in Thế Lực Chiến keyed by `(seed, actorId)`.
+ * Never touches `world` RNG; modulates reaction delay, decision phase, combat range,
+ * chase leash, flee threshold/spread, flank preference, boldness, and target tie-breaking.
+ */
+export interface TlcBotPersonality {
+  readonly seed: number;
+  readonly actorId: number;
+  readonly reactionDelayOffset: number;
+  readonly decisionIntervalTicks: number;
+  readonly decisionPhaseTicks: number;
+  readonly fleeTriggerRadius: number;
+  readonly fleeHpThreshold: number;
+  readonly fightBackTargetHpRatio: number;
+  readonly tacticalRetreatHpFraction: number;
+  readonly fightBackSelfHpFraction: number;
+  readonly preferredRangeScale: number;
+  readonly chaseMaxTicks: number;
+  readonly chaseMaxAnchorDist: number;
+  readonly maxFleeTicks: number;
+  readonly reengageCooldownTicks: number;
+  readonly boldness: number;
+  readonly flankSign: 1 | -1;
+  readonly flankAngleRad: number;
+  readonly fleeSpreadAngleRad: number;
+  readonly modeSwitchHoldTicks: number;
+  readonly targetTieSeed: number;
+}
+
+/** Creates an isolated deterministic personality for one Thế Lực Chiến bot. */
+export function createTlcBotPersonality(seed: number, actorId: number): TlcBotPersonality {
+  const pRng = createAiRng((seed ^ 0x517cc1b7) >>> 0, actorId);
+  const boldness = pRng.nextFloat();
+  const decisionIntervalTicks = pRng.nextInt(6, 11);
+  const decisionPhaseTicks = pRng.nextInt(0, decisionIntervalTicks - 1);
+  const flankSign: 1 | -1 = pRng.chance(0.5) ? 1 : -1;
+
+  // Bold bots trigger flee slightly closer/lower-HP and hold slightly tighter preferred range
+  const fleeTriggerRadius = Number((5.3 + (1 - boldness) * 1.3 + pRng.nextRange(-0.15, 0.15)).toFixed(3));
+  const fleeHpThreshold = Number((0.46 + (1 - boldness) * 0.28 + pRng.nextRange(-0.04, 0.04)).toFixed(3));
+  const tacticalRetreatHpFraction = Number((0.18 + (1 - boldness) * 0.14 + pRng.nextRange(-0.02, 0.02)).toFixed(3));
+  const fightBackSelfHpFraction = Number((tacticalRetreatHpFraction + 0.16 + boldness * 0.08).toFixed(3));
+  const preferredRangeScale = Number((0.86 + (1 - boldness) * 0.24 + pRng.nextRange(-0.03, 0.06)).toFixed(3));
+  const chaseMaxTicks = Math.round(145 + boldness * 52 + pRng.nextRange(-5, 12));
+  const chaseMaxAnchorDist = Number((9.6 + boldness * 4.2 + pRng.nextRange(-0.2, 0.5)).toFixed(2));
+  const maxFleeTicks = pRng.nextInt(132, 170);
+  const reengageCooldownTicks = pRng.nextInt(150, 215);
+
+  const rawTie = Math.imul((seed ^ 0x9e3779b9) >>> 0, (actorId + 31) >>> 0) ^ (actorId * 0x85ebca6b);
+
+  return {
+    seed,
+    actorId,
+    reactionDelayOffset: pRng.nextInt(0, 12),
+    decisionIntervalTicks,
+    decisionPhaseTicks,
+    fleeTriggerRadius,
+    fleeHpThreshold,
+    fightBackTargetHpRatio: Number((0.19 + boldness * 0.13).toFixed(3)),
+    tacticalRetreatHpFraction,
+    fightBackSelfHpFraction,
+    preferredRangeScale,
+    chaseMaxTicks,
+    chaseMaxAnchorDist,
+    maxFleeTicks,
+    reengageCooldownTicks,
+    boldness: Number(boldness.toFixed(4)),
+    flankSign,
+    flankAngleRad: Number(pRng.nextRange(0.24, 0.68).toFixed(3)),
+    fleeSpreadAngleRad: Number(pRng.nextRange(-0.68, 0.68).toFixed(3)),
+    modeSwitchHoldTicks: pRng.nextInt(30, 70),
+    targetTieSeed: rawTie >>> 0,
+  };
+}
+
+/** Deterministic zero-allocation tie-break noise in [-1, 1] per `(seed, entityId)`. */
+export function tieBreakNoise(seed: number, entityId: number): number {
+  let h = (seed ^ Math.imul((entityId + 1) >>> 0, 0x45d9f3b)) >>> 0;
+  h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0;
+  h ^= h >>> 16;
+  return (h / 0xffffffff) * 2 - 1;
+}
+
+function rotateVec2(x: number, z: number, angleRad: number): { x: number; z: number } {
+  if (Math.abs(angleRad) <= 1e-5) return { x, z };
+  const c = Math.cos(angleRad);
+  const s = Math.sin(angleRad);
+  return { x: x * c - z * s, z: x * s + z * c };
+}
+
+/**
+ * Computes gentle crowd-separation push away from active teammates closer than `radius` (default 1.6m).
+ * Uses zero heap allocations and guarantees anti-symmetric repulsion even on exact position overlap.
+ */
+export function computeAllySeparation(
+  self: FighterState,
+  fighters: readonly FighterState[],
+  out: { x: number; z: number },
+  radius = TLC_ALLY_SEPARATION_RADIUS
+): number {
+  let pushX = 0;
+  let pushZ = 0;
+  const rSq = radius * radius;
+  for (let i = 0; i < fighters.length; i += 1) {
+    const f = fighters[i]!;
+    if (f.id === self.id || f.teamId !== self.teamId || !isTlcFighterActive(f)) continue;
+    const dx = self.x - f.x;
+    const dz = self.z - f.z;
+    const dSq = dx * dx + dz * dz;
+    if (dSq >= rSq) continue;
+    if (dSq <= 1e-6) {
+      const lo = Math.min(self.id, f.id) + 1;
+      const sign = self.id < f.id ? -1 : 1;
+      const angle = ((lo * 1.6180339) % 1) * Math.PI * 2;
+      pushX += Math.cos(angle) * sign * radius;
+      pushZ += Math.sin(angle) * sign * radius;
+    } else {
+      const d = Math.sqrt(dSq);
+      const weight = ((radius - d) / radius) * 1.25;
+      pushX += (dx / d) * weight;
+      pushZ += (dz / d) * weight;
+    }
+  }
+  const len = Math.hypot(pushX, pushZ);
+  if (len <= 1e-5) {
+    out.x = 0;
+    out.z = 0;
+    return 0;
+  }
+  // Cap push step to ~1.55m so movement nudges remain smooth
+  const capped = Math.min(1.55, Math.max(0.65, len));
+  out.x = (pushX / len) * capped;
+  out.z = (pushZ / len) * capped;
+  return len;
 }
 
 const GATE_WALL_X = TLC_MAIN_RECT.maxX; // 37.5 divider wall center
@@ -251,6 +389,7 @@ export interface TlcHardScoreOpts {
   readonly abandonedUntil?: ReadonlyMap<number, number>;
   readonly tick?: number;
   readonly self?: FighterState;
+  readonly personality?: TlcBotPersonality;
 }
 
 export function scoreTlcHardEnemy(
@@ -374,7 +513,10 @@ export function scoreTlcHardEnemy(
 
   const allyAttackBonus = Math.min(2, nonSquadAttackers) * 85;
   const tierScore = (TLC_TIER_POINTS[enemy.tier] ?? 5) * 4;
-  const distPenalty = minSquadDist * 28;
+  const pers = opts.personality;
+  const distScale = pers ? 1.0 + (0.5 - pers.boldness) * 0.24 : 1.0;
+  const distPenalty = minSquadDist * 28 * distScale;
+  const tieNoise = pers ? tieBreakNoise(pers.targetTieSeed, enemy.id) * 18 : 0;
 
   return {
     enemyId: enemy.id,
@@ -385,7 +527,8 @@ export function scoreTlcHardEnemy(
       allyAttackBonus +
       assistBonus +
       tierScore +
-      engagedBonus -
+      engagedBonus +
+      tieNoise -
       retreatPenalty -
       chasingOtherPenalty -
       abandonedPenalty -
@@ -469,13 +612,14 @@ export function planTlcHardLocalDecision(params: {
   readonly targetSwitchedTick: number;
   readonly velMap?: ReadonlyMap<number, TlcObservedVel>;
   readonly abandonedUntil?: ReadonlyMap<number, number>;
+  readonly personality?: TlcBotPersonality;
   readonly squadScratch?: FighterState[];
   readonly candidatesScratch?: FighterState[];
   readonly visitedScratch?: Set<number>;
   readonly alliesScratch?: FighterState[];
   readonly enemiesScratch?: FighterState[];
 }): TlcHardPlanResult {
-  const { self, world, prevTargetId, targetSwitchedTick, velMap, abandonedUntil } = params;
+  const { self, world, prevTargetId, targetSwitchedTick, velMap, abandonedUntil, personality } = params;
   const fighters = world.fighters;
 
   const allies = params.alliesScratch ?? [];
@@ -546,6 +690,7 @@ export function planTlcHardLocalDecision(params: {
           abandonedUntil,
           tick: world.tick,
           self,
+          personality,
         }),
       });
     }
@@ -572,7 +717,12 @@ export function planTlcHardLocalDecision(params: {
       const curEval = localEvals.find((x) => x.enemy.id === prevTargetId);
       if (curEval) {
         const isAbandoned = abandonedUntil !== undefined && (abandonedUntil.get(prevTargetId) ?? -1) > world.tick;
-        const holdWindow = world.tick >= targetSwitchedTick && world.tick - targetSwitchedTick < TLC_HARD_MIN_HOLD_TICKS;
+        const holdWindow =
+          world.tick >= targetSwitchedTick &&
+          world.tick - targetSwitchedTick <
+            (personality
+              ? Math.max(20, Math.round(TLC_HARD_MIN_HOLD_TICKS * (0.85 + (1 - personality.boldness) * 0.3)))
+              : TLC_HARD_MIN_HOLD_TICKS);
         const dx = curEval.enemy.x - self.x;
         const dz = curEval.enemy.z - self.z;
         const curDist = Math.sqrt(dx * dx + dz * dz);
@@ -735,6 +885,7 @@ export function planTlcHardLocalDecision(params: {
 export interface TlcNormalTargetOpts {
   readonly velMap?: ReadonlyMap<number, TlcObservedVel>;
   readonly abandonedUntil?: ReadonlyMap<number, number>;
+  readonly personality?: TlcBotPersonality;
 }
 
 /**
@@ -763,6 +914,7 @@ export function chooseTlcNormalTargetId(
 
   const velMap = opts?.velMap;
   const abandonedUntil = opts?.abandonedUntil;
+  const personality = opts?.personality;
   const selfRange = getCharacter(self.characterId).attackRange ?? 2.5;
   const isRanged = selfRange >= 8.0;
 
@@ -808,7 +960,9 @@ export function chooseTlcNormalTargetId(
     // Penalize runners outside attack range and reward stationary/engaged fighters so brawls don't scatter
     const engagedAdj = (speed < 1.2 || f.cast !== null) ? -1.5 : 0;
     const retreatPenalty = runningOutOfRange ? away * 2.2 : 0;
-    const effD = d + engagedAdj + retreatPenalty;
+    // Keep tie-break noise bounded <= +-0.20m so Easy-priority margin (5.0m) stays invariant
+    const tieNoise = personality ? tieBreakNoise(personality.targetTieSeed, f.id) * 0.2 : 0;
+    const effD = d + engagedAdj + retreatPenalty + tieNoise;
 
     if (f.tier === 'easy' && d2 <= easyRSq && effD <= TLC_NORMAL_EASY_RADIUS) {
       if (effD < nearestEasyEffD - 1e-6 || (Math.abs(effD - nearestEasyEffD) <= 1e-6 && (!nearestEasy || f.id < nearestEasy.id))) {
@@ -856,13 +1010,17 @@ export interface TlcEasyFleeState {
   readonly fleeCooldownTicks: number;
 }
 
-function isFinishingTarget(self: FighterState, threat: FighterState): boolean {
+function isFinishingTarget(
+  self: FighterState,
+  threat: FighterState,
+  finishingRatio = TLC_EASY_FINISHING_RATIO
+): boolean {
   if (threat.id !== self.targetId && (self.cast === null || self.cast.targetId !== threat.id)) {
     return false;
   }
   return (
     threat.hp <= TLC_EASY_FINISHING_HP ||
-    threat.hp / Math.max(1, threat.maxHp) <= TLC_EASY_FINISHING_RATIO
+    threat.hp / Math.max(1, threat.maxHp) <= finishingRatio
   );
 }
 
@@ -897,7 +1055,8 @@ export function evaluateTlcEasyFlee(
   prevHoldTicks: number,
   obstacles: readonly ArenaObstacle[],
   prevContinuousFleeTicks = 0,
-  prevFleeCooldownTicks = 0
+  prevFleeCooldownTicks = 0,
+  personality?: TlcBotPersonality
 ): TlcEasyFleeState {
   if (prevFleeCooldownTicks > 0) {
     return {
@@ -909,8 +1068,22 @@ export function evaluateTlcEasyFlee(
     };
   }
 
-  const enterRSq = TLC_EASY_FLEE_RADIUS * TLC_EASY_FLEE_RADIUS;
-  const exitRSq = TLC_EASY_FLEE_EXIT_RADIUS * TLC_EASY_FLEE_EXIT_RADIUS;
+  const baseEnterR = personality ? personality.fleeTriggerRadius : TLC_EASY_FLEE_RADIUS;
+  const selfHpFrac = self.hp / Math.max(1, self.maxHp);
+  const hpAdjust =
+    personality && selfHpFrac <= personality.fleeHpThreshold
+      ? 0.7
+      : personality
+        ? -(personality.boldness - 0.5) * 0.5
+        : 0;
+  const enterR = Math.max(4.8, baseEnterR + hpAdjust);
+  const exitR = enterR + (TLC_EASY_FLEE_EXIT_RADIUS - TLC_EASY_FLEE_RADIUS);
+  const enterRSq = enterR * enterR;
+  const exitRSq = exitR * exitR;
+  const finishingRatio = personality ? personality.fightBackTargetHpRatio : TLC_EASY_FINISHING_RATIO;
+  const maxFlee = personality ? personality.maxFleeTicks : TLC_EASY_MAX_FLEE_TICKS;
+  const reengageCd = personality ? personality.reengageCooldownTicks : TLC_EASY_REENGAGE_TICKS;
+  const minHold = personality ? personality.modeSwitchHoldTicks : TLC_EASY_FLEE_HOLD_TICKS;
 
   let hasEnterThreat = false;
   let nearestThreatD2 = Infinity;
@@ -921,7 +1094,7 @@ export function evaluateTlcEasyFlee(
     const f = fighters[i]!;
     if (f.teamId === self.teamId || !isTlcFighterActive(f)) continue;
     if (f.tier !== 'hard' && f.tier !== 'superHard' && f.tier !== 'human') continue;
-    if (isFinishingTarget(self, f)) continue;
+    if (isFinishingTarget(self, f, finishingRatio)) continue;
 
     const dx = self.x - f.x;
     const dz = self.z - f.z;
@@ -948,7 +1121,7 @@ export function evaluateTlcEasyFlee(
 
   if (hasEnterThreat) {
     shouldFlee = true;
-    fleeHoldTicks = TLC_EASY_FLEE_HOLD_TICKS;
+    fleeHoldTicks = minHold;
   } else if (wasFleeing && (fleeHoldTicks > 0 || nearestThreatD2 <= exitRSq)) {
     shouldFlee = true;
   } else {
@@ -967,15 +1140,15 @@ export function evaluateTlcEasyFlee(
 
   const nextContinuousFleeTicks = prevContinuousFleeTicks + 1;
   const corneredAfterMinHold =
-    wasFleeing && prevContinuousFleeTicks >= TLC_EASY_FLEE_HOLD_TICKS && isNearArenaCorner(self.x, self.z);
-  if (nextContinuousFleeTicks > TLC_EASY_MAX_FLEE_TICKS || corneredAfterMinHold) {
-    // Max ~3s flee or backed into corner -> stop running and fight back (with cooldown hysteresis)
+    wasFleeing && prevContinuousFleeTicks >= minHold && isNearArenaCorner(self.x, self.z);
+  if (nextContinuousFleeTicks > maxFlee || corneredAfterMinHold) {
+    // Max flee duration or backed into corner -> stop running and fight back (with cooldown hysteresis)
     return {
       shouldFlee: false,
       fleeHoldTicks: 0,
       fleeDest: null,
       continuousFleeTicks: 0,
-      fleeCooldownTicks: TLC_EASY_REENGAGE_TICKS,
+      fleeCooldownTicks: reengageCd,
     };
   }
 
@@ -986,6 +1159,11 @@ export function evaluateTlcEasyFlee(
   } else {
     awayX = self.teamId === 0 ? -1 : 1;
     awayZ = 0;
+  }
+  if (personality) {
+    const fanned = rotateVec2(awayX, awayZ, personality.fleeSpreadAngleRad);
+    awayX = fanned.x;
+    awayZ = fanned.z;
   }
 
   // Prefer the densest safe ally group centroid (largest cluster of teammates, avoiding straight-through threats)
@@ -1043,10 +1221,14 @@ export function evaluateTlcEasyFlee(
   }
 
   if (bestAllyCluster !== null) {
+    const fanAngle = personality ? personality.fleeSpreadAngleRad * 4.5 : 0;
+    const fanRadius = personality ? 1.5 : 0;
+    const tx = bestAllyCluster.x + Math.cos(fanAngle) * fanRadius;
+    const tz = bestAllyCluster.z + Math.sin(fanAngle) * fanRadius;
     return {
       shouldFlee: true,
       fleeHoldTicks,
-      fleeDest: clampSafeTlcPoint(bestAllyCluster.x, bestAllyCluster.z, obstacles),
+      fleeDest: clampSafeTlcPoint(tx, tz, obstacles),
       continuousFleeTicks: nextContinuousFleeTicks,
       fleeCooldownTicks: 0,
     };
@@ -1054,7 +1236,7 @@ export function evaluateTlcEasyFlee(
 
   // Otherwise flee toward own waiting-room rally point if path is not directly blocked by the threat
   const rallyX = self.teamId === 0 ? -TLC_RALLY_X : TLC_RALLY_X;
-  const rallyZ = 0;
+  const rallyZ = personality ? Math.sin(personality.fleeSpreadAngleRad) * 6.5 : 0;
   const rdx = rallyX - self.x;
   const rdz = rallyZ - self.z;
   const dRally = Math.sqrt(rdx * rdx + rdz * rdz);
@@ -1064,7 +1246,7 @@ export function evaluateTlcEasyFlee(
     return {
       shouldFlee: true,
       fleeHoldTicks,
-      fleeDest: { x: rallyX, z: rallyZ },
+      fleeDest: clampSafeTlcPoint(rallyX, rallyZ, obstacles),
       continuousFleeTicks: nextContinuousFleeTicks,
       fleeCooldownTicks: 0,
     };
@@ -1092,7 +1274,8 @@ export function evaluateTlcEasyFlee(
  */
 export function chooseTlcEasyTargetId(
   self: FighterState,
-  fighters: readonly FighterState[]
+  fighters: readonly FighterState[],
+  personality?: TlcBotPersonality
 ): number | null {
   let nearestEasy: FighterState | null = null;
   let nearestEasyD = Infinity;
@@ -1102,7 +1285,8 @@ export function chooseTlcEasyTargetId(
   for (let i = 0; i < fighters.length; i += 1) {
     const f = fighters[i]!;
     if (f.teamId === self.teamId || !isTlcFighterActive(f)) continue;
-    const d = Math.hypot(f.x - self.x, f.z - self.z);
+    const rawD = Math.hypot(f.x - self.x, f.z - self.z);
+    const d = rawD + (personality ? tieBreakNoise(personality.targetTieSeed, f.id) * 0.35 : 0);
 
     if (f.tier === 'easy') {
       if (d < nearestEasyD - 1e-6 || (Math.abs(d - nearestEasyD) <= 1e-6 && (!nearestEasy || f.id < nearestEasy.id))) {
@@ -1126,6 +1310,8 @@ export function chooseTlcEasyTargetId(
 export interface TlcBrainParams {
   readonly difficulty: AiDifficulty;
   readonly actorId: number;
+  readonly seed?: number;
+  readonly personality?: TlcBotPersonality;
   readonly execCombat: (obs: AiObservation) => Command[];
   readonly evalPotionOnly: (self: AiSelfView, opp: AiOpponentView | null, world: World) => Command | null;
   readonly resetCombatState: () => void;
@@ -1230,6 +1416,7 @@ function toAllyView(f: FighterState): AiAllyView {
  */
 export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
   const { difficulty, actorId, execCombat, evalPotionOnly, resetCombatState } = params;
+  const personality = params.personality ?? createTlcBotPersonality(params.seed ?? 0, actorId);
 
   let lastPlanTick = -1;
   let lastRound = -1;
@@ -1246,6 +1433,16 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
   let fleeCooldownTicks = 0;
   let lastFleeMoveTick = -100;
   let lastTravelMoveTick = -100;
+  let lastSepMoveTick = -100;
+
+  let behaviorMode: 'fight' | 'flee' = 'fight';
+  let modeEnteredTick = -1000;
+  let modePeakHp = -1;
+  let prevFrameHp = -1;
+  let fleeReactionWait = 0;
+  let tacticalFleeUntilTick = -1;
+  let tacticalFleeCooldownUntil = -1;
+  let tacticalFleeDest: { x: number; z: number } | null = null;
 
   let chaseTargetId: number | null = null;
   let chaseStartTick = 0;
@@ -1264,6 +1461,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
   const nearbyAlliesScratch: AiAllyView[] = [];
   const nearbyEnemiesScratch: AiOpponentView[] = [];
   const selfViewScratch = {} as Mutable<AiSelfView>;
+  const sepScratch = { x: 0, z: 0 };
 
   const resetAll = (): void => {
     lastPlanTick = -1;
@@ -1278,6 +1476,15 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     fleeCooldownTicks = 0;
     lastFleeMoveTick = -100;
     lastTravelMoveTick = -100;
+    lastSepMoveTick = -100;
+    behaviorMode = 'fight';
+    modeEnteredTick = -1000;
+    modePeakHp = -1;
+    prevFrameHp = -1;
+    fleeReactionWait = 0;
+    tacticalFleeUntilTick = -1;
+    tacticalFleeCooldownUntil = -1;
+    tacticalFleeDest = null;
     chaseTargetId = null;
     chaseStartTick = 0;
     chaseAnchorX = 0;
@@ -1318,21 +1525,83 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     lastMotionSampleTick = world.tick;
   };
 
+  const applyTlcSepToPoint = (
+    self: FighterState,
+    world: World,
+    pt: { x: number; z: number },
+    strength = 1.0
+  ): { x: number; z: number } => {
+    const sepLen = computeAllySeparation(self, world.fighters, sepScratch, TLC_ALLY_SEPARATION_RADIUS);
+    if (sepLen <= 1e-4) return pt;
+    const dx = pt.x - self.x;
+    const dz = pt.z - self.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist > 3.6) {
+      const step = 3.2;
+      const baseX = self.x + (dx / dist) * step;
+      const baseZ = self.z + (dz / dist) * step;
+      return clampSafeTlcPoint(
+        baseX + sepScratch.x * strength * 1.4,
+        baseZ + sepScratch.z * strength * 1.4,
+        world.config.obstacles
+      );
+    }
+    return clampSafeTlcPoint(
+      pt.x + sepScratch.x * strength,
+      pt.z + sepScratch.z * strength,
+      world.config.obstacles
+    );
+  };
+
+  const computeTacticalRetreatDest = (self: FighterState, world: World): { x: number; z: number } => {
+    let awayX = 0;
+    let awayZ = 0;
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      const f = world.fighters[i]!;
+      if (f.teamId === self.teamId || !isTlcFighterActive(f)) continue;
+      const dx = self.x - f.x;
+      const dz = self.z - f.z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 <= 12.0 * 12.0 && d2 > 1e-4) {
+        const d = Math.sqrt(d2);
+        const w = 1 / Math.max(0.5, d2);
+        awayX += (dx / d) * w;
+        awayZ += (dz / d) * w;
+      }
+    }
+    const len = Math.hypot(awayX, awayZ);
+    if (len > 1e-4) {
+      awayX /= len;
+      awayZ /= len;
+    } else {
+      awayX = self.teamId === 0 ? -1 : 1;
+      awayZ = 0;
+    }
+    const fanned = rotateVec2(awayX, awayZ, personality.fleeSpreadAngleRad);
+    return applyTlcSepToPoint(
+      self,
+      world,
+      clampSafeTlcPoint(self.x + fanned.x * 8.5, self.z + fanned.z * 8.5, world.config.obstacles)
+    );
+  };
+
   const issueTravelMove = (
     self: FighterState,
     world: World,
     dest: { x: number; z: number },
     cmds: Command[]
   ): void => {
-    const wp = steerThroughTlcGate(self.x, self.z, dest.x, dest.z) ?? dest;
-    if (Math.hypot(wp.x - self.x, wp.z - self.z) <= 0.45) {
+    const wpRaw = steerThroughTlcGate(self.x, self.z, dest.x, dest.z) ?? dest;
+    const wp = applyTlcSepToPoint(self, world, wpRaw, 0.9);
+    const hasSep = sepScratch.x !== 0 || sepScratch.z !== 0;
+    if (Math.hypot(wp.x - self.x, wp.z - self.z) <= 0.45 && !(hasSep && self.state !== 'move')) {
       return;
     }
     const needNewMove =
       self.state !== 'move' ||
       self.moveTarget === null ||
       Math.hypot(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) > 1.8 ||
-      world.tick - lastTravelMoveTick >= TLC_RECALC_INTERVAL;
+      world.tick - lastTravelMoveTick >= personality.decisionIntervalTicks;
     if (needNewMove) {
       lastTravelMoveTick = world.tick;
       cmds.push({ actor: self.id, type: 'move', x: wp.x, z: wp.z });
@@ -1404,6 +1673,14 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       fleeHoldTicks = 0;
       continuousFleeTicks = 0;
       fleeCooldownTicks = 0;
+      behaviorMode = 'fight';
+      modeEnteredTick = world.tick - personality.modeSwitchHoldTicks;
+      modePeakHp = self.hp;
+      prevFrameHp = self.hp;
+      fleeReactionWait = 0;
+      tacticalFleeUntilTick = -1;
+      tacticalFleeCooldownUntil = -1;
+      tacticalFleeDest = null;
       chaseTargetId = null;
       chaseStartTick = world.tick;
       chaseAnchorX = self.x;
@@ -1412,38 +1689,80 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
 
     sampleObservedMotion(world);
 
+    const singleTickDrop = prevFrameHp > 0 ? prevFrameHp - self.hp : 0;
+    if (self.hp > modePeakHp) modePeakHp = self.hp;
+    const peakDrop = modePeakHp > 0 ? modePeakHp - self.hp : 0;
+    prevFrameHp = self.hp;
+    const maxHpSafe = Math.max(1, self.maxHp);
+    const sharpHpDrop =
+      singleTickDrop >= maxHpSafe * 0.15 ||
+      peakDrop >= maxHpSafe * 0.22;
+    const holdElapsed = world.tick - modeEnteredTick;
+    const holdSatisfied = holdElapsed >= personality.modeSwitchHoldTicks;
+
     const isStaggeredRecalcTick =
       lastPlanTick < 0 ||
       world.tick < lastPlanTick ||
-      world.tick - lastPlanTick >= TLC_RECALC_INTERVAL ||
-      (world.tick + actorId) % TLC_RECALC_INTERVAL === 0;
+      world.tick - lastPlanTick >= personality.decisionIntervalTicks ||
+      (world.tick + personality.decisionPhaseTicks) % personality.decisionIntervalTicks === 0;
 
-    // --- Easy AI: check flee first (every tick using O(N) squared-dist scan, zero allocations) ---
+    // --- Easy AI: check flee with anti-oscillation hold & spread-out escape ---
     let stoppedFleeJustNow = false;
     if (difficulty === 'easy') {
-      const wasFleeingBefore = isFleeing;
+      const wasFleeingBefore = behaviorMode === 'flee';
       const flee = evaluateTlcEasyFlee(
         self,
         world.fighters,
-        isFleeing,
+        wasFleeingBefore,
         fleeHoldTicks,
         world.config.obstacles,
         continuousFleeTicks,
-        fleeCooldownTicks
+        fleeCooldownTicks,
+        personality
       );
-      isFleeing = flee.shouldFlee;
-      fleeHoldTicks = flee.fleeHoldTicks;
-      continuousFleeTicks = flee.continuousFleeTicks;
-      fleeCooldownTicks = flee.fleeCooldownTicks;
-      stoppedFleeJustNow = wasFleeingBefore && !flee.shouldFlee;
 
-      if (flee.shouldFlee && flee.fleeDest !== null) {
+      let nextShouldFlee = flee.shouldFlee;
+      if (!wasFleeingBefore && nextShouldFlee) {
+        if (!holdSatisfied && !sharpHpDrop) {
+          nextShouldFlee = false;
+        } else {
+          behaviorMode = 'flee';
+          modeEnteredTick = world.tick;
+          modePeakHp = self.hp;
+          fleeReactionWait = Math.min(8, personality.reactionDelayOffset);
+        }
+      } else if (wasFleeingBefore) {
+        const hitCap = flee.fleeCooldownTicks > 0;
+        if (!hitCap && !nextShouldFlee && !holdSatisfied) {
+          nextShouldFlee = true;
+        }
+        if (!nextShouldFlee) {
+          behaviorMode = 'fight';
+          modeEnteredTick = world.tick;
+          modePeakHp = self.hp;
+          fleeReactionWait = 0;
+        }
+      }
+
+      isFleeing = nextShouldFlee;
+      fleeHoldTicks = flee.fleeHoldTicks;
+      continuousFleeTicks = nextShouldFlee ? flee.continuousFleeTicks : 0;
+      fleeCooldownTicks = flee.fleeCooldownTicks;
+      stoppedFleeJustNow = wasFleeingBefore && !nextShouldFlee;
+
+      if (nextShouldFlee && flee.fleeDest !== null) {
         const cmds: Command[] = [];
         const pot = evalPotionOnly(toSelfView(self, selfViewScratch), null, world);
         if (pot) cmds.push(pot);
 
-        const wp =
+        if (fleeReactionWait > 0) {
+          fleeReactionWait -= 1;
+          return cmds;
+        }
+
+        const wpRaw =
           steerThroughTlcGate(self.x, self.z, flee.fleeDest.x, flee.fleeDest.z) ?? flee.fleeDest;
+        const wp = applyTlcSepToPoint(self, world, wpRaw, 0.85);
         const needMove =
           self.state !== 'move' ||
           self.moveTarget === null ||
@@ -1454,6 +1773,97 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           cmds.push({ actor: self.id, type: 'move', x: wp.x, z: wp.z });
         }
         return cmds;
+      }
+    } else {
+      // Normal / Hard tactical disengage when pressured at low HP (enforces 30-70 tick mode hold)
+      const selfHpFrac = self.hp / maxHpSafe;
+      if (behaviorMode === 'flee') {
+        const hpRecovered = selfHpFrac >= personality.fightBackSelfHpFraction;
+        const timedOut = world.tick >= tacticalFleeUntilTick;
+        if (holdSatisfied && (hpRecovered || timedOut)) {
+          behaviorMode = 'fight';
+          modeEnteredTick = world.tick;
+          modePeakHp = self.hp;
+          tacticalFleeCooldownUntil = world.tick + personality.reengageCooldownTicks;
+          tacticalFleeDest = null;
+          stoppedFleeJustNow = true;
+        } else {
+          const cmds: Command[] = [];
+          const pot = evalPotionOnly(toSelfView(self, selfViewScratch), null, world);
+          if (pot) cmds.push(pot);
+          if (fleeReactionWait > 0) {
+            fleeReactionWait -= 1;
+            return cmds;
+          }
+          if (tacticalFleeDest === null || isStaggeredRecalcTick) {
+            tacticalFleeDest = computeTacticalRetreatDest(self, world);
+          }
+          const wp =
+            steerThroughTlcGate(self.x, self.z, tacticalFleeDest.x, tacticalFleeDest.z) ??
+            tacticalFleeDest;
+          const needMove =
+            self.state !== 'move' ||
+            self.moveTarget === null ||
+            Math.hypot(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) > 1.8 ||
+            world.tick - lastFleeMoveTick >= 12;
+          if (needMove) {
+            lastFleeMoveTick = world.tick;
+            cmds.push({ actor: self.id, type: 'move', x: wp.x, z: wp.z });
+          }
+          return cmds;
+        }
+      } else if (
+        world.tick >= tacticalFleeCooldownUntil &&
+        self.cast === null &&
+        self.kepBank === null &&
+        (holdSatisfied || sharpHpDrop) &&
+        (difficulty === 'normal'
+          ? selfHpFrac <= personality.tacticalRetreatHpFraction
+          : selfHpFrac <= personality.tacticalRetreatHpFraction * 0.72 &&
+            (self.hpPotions <= 0 || self.hpPotionCd > 0)) &&
+        (isStaggeredRecalcTick || sharpHpDrop)
+      ) {
+        let nearEnemies = 0;
+        let nearAllies = 0;
+        let finishingLowEnemy = false;
+        const scanRSq = 8.5 * 8.5;
+        for (let i = 0; i < world.fighters.length; i += 1) {
+          const f = world.fighters[i]!;
+          if (f.id === self.id || !isTlcFighterActive(f)) continue;
+          const dx = f.x - self.x;
+          const dz = f.z - self.z;
+          if (dx * dx + dz * dz > scanRSq) continue;
+          if (f.teamId === self.teamId) {
+            nearAllies += 1;
+          } else {
+            nearEnemies += 1;
+            if (isFinishingTarget(self, f, personality.fightBackTargetHpRatio)) {
+              finishingLowEnemy = true;
+            }
+          }
+        }
+        const shouldRetreat =
+          nearEnemies >= 1 &&
+          !finishingLowEnemy &&
+          (difficulty === 'normal'
+            ? nearEnemies > nearAllies || selfHpFrac <= 0.24
+            : nearEnemies >= nearAllies + 2);
+        if (shouldRetreat) {
+          behaviorMode = 'flee';
+          modeEnteredTick = world.tick;
+          modePeakHp = self.hp;
+          fleeReactionWait = Math.min(6, Math.floor(personality.reactionDelayOffset * 0.5));
+          tacticalFleeUntilTick = world.tick + (difficulty === 'normal' ? 90 : 65);
+          tacticalFleeDest = computeTacticalRetreatDest(self, world);
+          const cmds: Command[] = [];
+          const pot = evalPotionOnly(toSelfView(self, selfViewScratch), null, world);
+          if (pot) cmds.push(pot);
+          if (fleeReactionWait <= 0 && tacticalFleeDest !== null) {
+            lastFleeMoveTick = world.tick;
+            cmds.push({ actor: self.id, type: 'move', x: tacticalFleeDest.x, z: tacticalFleeDest.z });
+          }
+          return cmds;
+        }
       }
     }
 
@@ -1499,11 +1909,11 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
             }
           }
         }
-        const tooLong = away > 1.4 && chasedTicks >= TLC_CHASE_MAX_TICKS;
+        const tooLong = away > 1.4 && chasedTicks >= personality.chaseMaxTicks;
         const tooFarFromGroup =
           away > 1.2 &&
-          anchorDist > TLC_CHASE_MAX_ANCHOR_DIST &&
-          (!Number.isFinite(nearestAllyDist) || nearestAllyDist > TLC_CHASE_MAX_ANCHOR_DIST);
+          anchorDist > personality.chaseMaxAnchorDist &&
+          (!Number.isFinite(nearestAllyDist) || nearestAllyDist > personality.chaseMaxAnchorDist);
         if ((tooLong || tooFarFromGroup) && (hasOtherCandidate || (difficulty === 'hard' && activeEnemyCount > 1))) {
           abandonedUntilMap.set(resolvedTarget.id, world.tick + TLC_ABANDON_COOLDOWN_TICKS);
           cachedTargetId = null;
@@ -1530,6 +1940,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           targetSwitchedTick,
           velMap: observedVelMap,
           abandonedUntil: abandonedUntilMap,
+          personality,
           squadScratch,
           candidatesScratch,
           visitedScratch,
@@ -1553,7 +1964,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           cachedTargetId,
           world.tick,
           targetSwitchedTick,
-          { velMap: observedVelMap, abandonedUntil: abandonedUntilMap }
+          { velMap: observedVelMap, abandonedUntil: abandonedUntilMap, personality }
         );
         if (chosenId !== cachedTargetId) {
           if (chosenId !== null) targetSwitchedTick = world.tick;
@@ -1566,7 +1977,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         cachedMode = resolvedTarget ? 'combat' : 'travel';
         cachedTravelDest = resolvedTarget ? null : arenaCenterSpread(self.id);
       } else {
-        const chosenId = chooseTlcEasyTargetId(self, world.fighters);
+        const chosenId = chooseTlcEasyTargetId(self, world.fighters, personality);
         if (chosenId !== cachedTargetId) {
           if (chosenId !== null) targetSwitchedTick = world.tick;
           cachedTargetId = chosenId;
@@ -1620,6 +2031,45 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     // --- Execute character combat using shared 12c / standard playbooks ---
     const obs = buildCombatObs(self, resolvedTarget, world);
     const cmds = execCombat(obs);
+
+    // Gentle teammate separation nudge on move/idle when stacked < 1.6m (never interrupts casts or kẹp cancel)
+    if (self.cast === null && self.state !== 'chase') {
+      const sepLen = computeAllySeparation(self, world.fighters, sepScratch, TLC_ALLY_SEPARATION_RADIUS);
+      if (sepLen > 0.05) {
+        let hadMove = false;
+        let hadSkill = false;
+        for (let i = 0; i < cmds.length; i += 1) {
+          const c = cmds[i]!;
+          if (c.type === 'move') {
+            hadMove = true;
+            const nudged = clampSafeTlcPoint(
+              c.x + sepScratch.x * 0.75,
+              c.z + sepScratch.z * 0.75,
+              world.config.obstacles
+            );
+            cmds[i] = { actor: c.actor, type: 'move', x: nudged.x, z: nudged.z };
+          } else if (c.type === 'skill') {
+            hadSkill = true;
+          }
+        }
+        if (
+          !hadMove &&
+          !hadSkill &&
+          self.state !== 'move' &&
+          self.kepBank === null &&
+          world.tick - lastSepMoveTick >= 10
+        ) {
+          lastSepMoveTick = world.tick;
+          const sepPt = clampSafeTlcPoint(
+            self.x + sepScratch.x,
+            self.z + sepScratch.z,
+            world.config.obstacles
+          );
+          cmds.push({ actor: self.id, type: 'move', x: sepPt.x, z: sepPt.z });
+        }
+      }
+    }
+
     if (
       stoppedFleeJustNow &&
       self.state === 'move' &&

@@ -20,6 +20,8 @@ export const POPUP_PRIORITY_RELEASE = 3;
 
 export const BASE_DAMAGE_FONT_PX = 24;
 export const MAX_RELEASE_FONT_SCALE = 2.2;
+export const TLC_DAMAGE_FONT_SCALE = 0.5;
+export const TLC_EFFECT_FONT_SCALE = 0.6;
 
 export const DAMAGE_POPUP_DURATION = 0.9;
 export const RELEASE_HIT_POPUP_DURATION = 1.15;
@@ -291,7 +293,8 @@ function allocateSlot(state: CombatOverlayState, incomingPriority: number): Comb
 function stackPopupOnTarget(
   state: CombatOverlayState,
   targetId: number,
-  newSlot: CombatPopupSlotState
+  newSlot: CombatPopupSlotState,
+  isTlc: boolean = false
 ): void {
   let hasActiveForTarget = false;
   for (const s of state.slots) {
@@ -314,9 +317,15 @@ function stackPopupOnTarget(
     if (!existing.active || existing === newSlot || existing.targetId !== targetId) continue;
     if (!isStackablePopup(existing.kind)) continue;
 
-    const baseStep = Math.max(20, Math.round(Math.max(existing.fontSizePx, newSlot.fontSizePx) * 0.54));
-    const critPad = existing.critPrefix || newSlot.critPrefix ? 3 : 0;
-    const stepPx = existing.kind === 'proc' && newSlot.kind === 'proc' ? Math.round(Math.max(existing.fontSizePx, newSlot.fontSizePx) * 1.15) : baseStep + critPad;
+    const maxFont = Math.max(existing.fontSizePx, newSlot.fontSizePx);
+    const baseStep = isTlc
+      ? Math.max(11, Math.round(maxFont * 0.72))
+      : Math.max(20, Math.round(maxFont * 0.54));
+    const critPad = existing.critPrefix || newSlot.critPrefix ? (isTlc ? 2 : 3) : 0;
+    const stepPx =
+      existing.kind === 'proc' && newSlot.kind === 'proc'
+        ? Math.round(maxFont * 1.15)
+        : baseStep + critPad;
     // Priority on same tick: release > proc > normal keeps higher priority at prominent base slot
     if (newSlot.priority < existing.priority && existing.age < 0.02) {
       newSlot.stackPushPxY = Math.max(newSlot.stackPushPxY, existing.stackPushPxY + stepPx);
@@ -337,6 +346,83 @@ const KEP_OUTLINE_SHADOW =
 
 const RELEASE_OUTLINE_SHADOW =
   '-3px 0 3px #991b1b, 3px 0 3px #991b1b, 0 -3px 3px #991b1b, 0 3px 3px #991b1b, 0 0 18px rgba(251, 146, 60, 0.9)';
+
+// 14g: Crisp thin 1px outline shadows for smaller TLC popups (zero thick stroke blur).
+const TLC_DARK_OUTLINE_SHADOW =
+  '-1px 0 1px #140804, 1px 0 1px #140804, 0 -1px 1px #140804, 0 1px 1px #140804, 0 1px 2px rgba(0,0,0,0.94)';
+
+const TLC_HEAL_OUTLINE_SHADOW =
+  '-1px 0 1px #052e16, 1px 0 1px #052e16, 0 -1px 1px #052e16, 0 1px 1px #052e16, 0 1px 2px rgba(0,0,0,0.94)';
+
+const TLC_KEP_OUTLINE_SHADOW =
+  '-1px 0 1px #1a1200, 1px 0 1px #1a1200, 0 -1px 1px #1a1200, 0 1px 1px #1a1200, 0 0 5px rgba(254, 240, 138, 0.5)';
+
+const TLC_RELEASE_OUTLINE_SHADOW =
+  '-1px 0 1px #7f1d1d, 1px 0 1px #7f1d1d, 0 -1px 1px #7f1d1d, 0 1px 1px #7f1d1d, 0 0 6px rgba(251, 146, 60, 0.78)';
+
+type PopupStyleKind = 'dark' | 'proc' | 'kep' | 'kepLost' | 'heal' | 'release';
+
+function applyPopupTypography(
+  slot: CombatPopupSlotState,
+  baseFontPx: number,
+  isNumberPopup: boolean,
+  isTlc: boolean,
+  styleKind: PopupStyleKind
+): void {
+  if (!isTlc) {
+    slot.fontSizePx = baseFontPx;
+    switch (styleKind) {
+      case 'release':
+        slot.strokeCss = '3.5px #991b1b';
+        slot.textShadow = RELEASE_OUTLINE_SHADOW;
+        break;
+      case 'proc':
+        slot.strokeCss = '3px #140804';
+        slot.textShadow = PROC_OUTLINE_SHADOW;
+        break;
+      case 'kep':
+        slot.strokeCss = '3px #1a1200';
+        slot.textShadow = KEP_OUTLINE_SHADOW;
+        break;
+      case 'kepLost':
+        slot.strokeCss = '2.5px #0f172a';
+        slot.textShadow = DARK_OUTLINE_SHADOW;
+        break;
+      case 'heal':
+        slot.strokeCss = '3px #052e16';
+        slot.textShadow = DARK_OUTLINE_SHADOW;
+        break;
+      case 'dark':
+      default:
+        slot.strokeCss = '3px #140804';
+        slot.textShadow = DARK_OUTLINE_SHADOW;
+        break;
+    }
+    return;
+  }
+
+  const scale = isNumberPopup ? TLC_DAMAGE_FONT_SCALE : TLC_EFFECT_FONT_SCALE;
+  slot.fontSizePx = Math.round(baseFontPx * scale * 10) / 10;
+  slot.riseMeters = Math.round(slot.riseMeters * 0.8 * 100) / 100;
+  slot.strokeCss = '0px';
+  switch (styleKind) {
+    case 'release':
+      slot.textShadow = TLC_RELEASE_OUTLINE_SHADOW;
+      break;
+    case 'kep':
+      slot.textShadow = TLC_KEP_OUTLINE_SHADOW;
+      break;
+    case 'heal':
+      slot.textShadow = TLC_HEAL_OUTLINE_SHADOW;
+      break;
+    case 'proc':
+    case 'kepLost':
+    case 'dark':
+    default:
+      slot.textShadow = TLC_DARK_OUTLINE_SHADOW;
+      break;
+  }
+}
 
 const NAMETAG_OUTLINE_SHADOW = '0 1px 1px rgba(0, 0, 0, 0.96)';
 
@@ -470,6 +556,7 @@ export function feedCombatOverlayEvents(
   const localId = state.localPlayerId;
   const localFighter = world.fighters.find((f) => f.id === localId);
   const localTeamId = localFighter?.teamId ?? 0;
+  const isTlc = world.config?.mode === 'theLucChien';
 
   for (const ev of events) {
     switch (ev.type) {
@@ -510,46 +597,43 @@ export function feedCombatOverlayEvents(
           slot.duration = 0.75;
           slot.worldY = baseY;
           slot.riseMeters = 0.52;
-          slot.fontSizePx = 19;
           slot.color = '#cbd5e1';
-          slot.textShadow = DARK_OUTLINE_SHADOW;
           slot.critPrefix = '';
           slot.badgeText = '';
           slot.text = t('combat.evade');
+          applyPopupTypography(slot, 19, false, isTlc, 'dark');
         } else if (isReleaseHit) {
           const multScale = Math.min(
             MAX_RELEASE_FONT_SCALE,
             1.35 + (ev.multiplier - 2) * 0.17
           );
+          const baseReleaseSize = Math.min(
+            BASE_DAMAGE_FONT_PX * MAX_RELEASE_FONT_SCALE,
+            Math.round(BASE_DAMAGE_FONT_PX * multScale * 10) / 10
+          );
           slot.kind = 'release';
           slot.duration = RELEASE_HIT_POPUP_DURATION;
           slot.worldY = baseY;
           slot.riseMeters = 0.22;
-          slot.fontSizePx = Math.min(
-            BASE_DAMAGE_FONT_PX * MAX_RELEASE_FONT_SCALE,
-            Math.round(BASE_DAMAGE_FONT_PX * multScale * 10) / 10
-          );
           slot.color = '#ffb020';
-          slot.strokeCss = '3.5px #991b1b';
-          slot.textShadow = RELEASE_OUTLINE_SHADOW;
           slot.critPrefix = '';
           slot.badgeText = `×${ev.multiplier}`;
           slot.text = String(ev.dmg);
           state.lastReleaseText = `${ev.dmg} ×${ev.multiplier}`;
+          applyPopupTypography(slot, baseReleaseSize, true, isTlc, 'release');
         } else {
           slot.kind = 'damage';
           slot.duration = DAMAGE_POPUP_DURATION;
           slot.worldY = baseY;
           slot.riseMeters = 0.55;
-          slot.fontSizePx = BASE_DAMAGE_FONT_PX;
           slot.color = ev.actor === localId ? '#ff6b2b' : '#f87171';
-          slot.textShadow = DARK_OUTLINE_SHADOW;
           slot.critPrefix = '';
           slot.badgeText = '';
           slot.text = String(ev.dmg);
+          applyPopupTypography(slot, BASE_DAMAGE_FONT_PX, true, isTlc, 'dark');
         }
 
-        stackPopupOnTarget(state, ev.targetId, slot);
+        stackPopupOnTarget(state, ev.targetId, slot, isTlc);
         break;
       }
       case 'combo':
@@ -574,7 +658,6 @@ export function feedCombatOverlayEvents(
         slot.worldY = baseY;
         slot.worldZ = pos.z;
         slot.riseMeters = 0.6;
-        slot.fontSizePx = ev.type === 'nhietDan' ? 21 : 30;
         slot.color =
           ev.type === 'proc'
             ? (PROC_COLORS[ev.procId] ?? '#fde047')
@@ -583,8 +666,6 @@ export function feedCombatOverlayEvents(
               : ev.type === 'nhietDan'
                 ? '#f59e0b'
                 : '#cbd5e1';
-        slot.strokeCss = '3px #140804';
-        slot.textShadow = PROC_OUTLINE_SHADOW;
         slot.critPrefix = '';
         slot.badgeText = '';
         slot.text =
@@ -596,7 +677,8 @@ export function feedCombatOverlayEvents(
                 ? t('combat.nhietDan', { count: ev.count })
                 : t('combat.evade');
         if (ev.type === 'proc') state.lastProcText = slot.text;
-        stackPopupOnTarget(state, ev.actor, slot);
+        applyPopupTypography(slot, ev.type === 'nhietDan' ? 21 : 30, false, isTlc, 'proc');
+        stackPopupOnTarget(state, ev.actor, slot, isTlc);
 
         if (ev.type === 'proc' && ev.procId === 'hutMau') {
           if (ev.heal !== undefined && ev.heal > 0) {
@@ -612,14 +694,12 @@ export function feedCombatOverlayEvents(
             healSlot.worldY = baseY;
             healSlot.worldZ = pos.z;
             healSlot.riseMeters = 0.65;
-            healSlot.fontSizePx = BASE_DAMAGE_FONT_PX;
             healSlot.color = '#4ade80';
-            healSlot.strokeCss = '3px #052e16';
-            healSlot.textShadow = DARK_OUTLINE_SHADOW;
             healSlot.critPrefix = '';
             healSlot.badgeText = '';
             healSlot.text = `+${ev.heal}`;
-            stackPopupOnTarget(state, ev.actor, healSlot);
+            applyPopupTypography(healSlot, BASE_DAMAGE_FONT_PX, true, isTlc, 'heal');
+            stackPopupOnTarget(state, ev.actor, healSlot, isTlc);
           }
           if (ev.dmg !== undefined && ev.dmg > 0) {
             const tgtPos = getFighterPos(ev.targetId);
@@ -639,14 +719,12 @@ export function feedCombatOverlayEvents(
             dmgSlot.worldY = tgtY;
             dmgSlot.worldZ = tgtPos.z;
             dmgSlot.riseMeters = 0.55;
-            dmgSlot.fontSizePx = BASE_DAMAGE_FONT_PX;
             dmgSlot.color = ev.actor === localId ? '#4ade80' : '#f87171';
-            dmgSlot.strokeCss = '3px #140804';
-            dmgSlot.textShadow = DARK_OUTLINE_SHADOW;
             dmgSlot.critPrefix = '';
             dmgSlot.badgeText = '';
             dmgSlot.text = String(ev.dmg);
-            stackPopupOnTarget(state, ev.targetId, dmgSlot);
+            applyPopupTypography(dmgSlot, BASE_DAMAGE_FONT_PX, true, isTlc, 'dark');
+            stackPopupOnTarget(state, ev.targetId, dmgSlot, isTlc);
           }
         }
         break;
@@ -669,14 +747,12 @@ export function feedCombatOverlayEvents(
         reflectSlot.worldY = actorY;
         reflectSlot.worldZ = actorPos.z;
         reflectSlot.riseMeters = 0.6;
-        reflectSlot.fontSizePx = 27;
         reflectSlot.color = '#fde047';
-        reflectSlot.strokeCss = '3px #140804';
-        reflectSlot.textShadow = PROC_OUTLINE_SHADOW;
         reflectSlot.critPrefix = '';
         reflectSlot.badgeText = '';
         reflectSlot.text = t('combat.reflect');
-        stackPopupOnTarget(state, ev.actor, reflectSlot);
+        applyPopupTypography(reflectSlot, 27, false, isTlc, 'proc');
+        stackPopupOnTarget(state, ev.actor, reflectSlot, isTlc);
 
         if (ev.dmg > 0) {
           const atkPos = getFighterPos(ev.attackerId);
@@ -696,14 +772,12 @@ export function feedCombatOverlayEvents(
           dmgSlot.worldY = atkY;
           dmgSlot.worldZ = atkPos.z;
           dmgSlot.riseMeters = 0.55;
-          dmgSlot.fontSizePx = BASE_DAMAGE_FONT_PX;
           dmgSlot.color = '#fb923c';
-          dmgSlot.strokeCss = '3px #140804';
-          dmgSlot.textShadow = DARK_OUTLINE_SHADOW;
           dmgSlot.critPrefix = '';
           dmgSlot.badgeText = '';
           dmgSlot.text = String(ev.dmg);
-          stackPopupOnTarget(state, ev.attackerId, dmgSlot);
+          applyPopupTypography(dmgSlot, BASE_DAMAGE_FONT_PX, true, isTlc, 'dark');
+          stackPopupOnTarget(state, ev.attackerId, dmgSlot, isTlc);
         }
         break;
       }
@@ -726,14 +800,12 @@ export function feedCombatOverlayEvents(
           slot.worldY = baseY;
           slot.worldZ = pos.z;
           slot.riseMeters = 0.6;
-          slot.fontSizePx = 24;
           slot.color = '#84cc16';
-          slot.strokeCss = '3px #140804';
-          slot.textShadow = PROC_OUTLINE_SHADOW;
           slot.critPrefix = '';
           slot.badgeText = '';
           slot.text = t('status.poison');
-          stackPopupOnTarget(state, ev.targetId, slot);
+          applyPopupTypography(slot, 24, false, isTlc, 'proc');
+          stackPopupOnTarget(state, ev.targetId, slot, isTlc);
         }
         break;
       }
@@ -755,14 +827,12 @@ export function feedCombatOverlayEvents(
         slot.worldY = baseY;
         slot.worldZ = pos.z;
         slot.riseMeters = 0.65;
-        slot.fontSizePx = 30;
         slot.color = '#ff4d2e';
-        slot.strokeCss = '3px #140804';
-        slot.textShadow = PROC_OUTLINE_SHADOW;
         slot.critPrefix = '';
         slot.badgeText = '';
         slot.text = t('combat.rageStart');
-        stackPopupOnTarget(state, ev.actor, slot);
+        applyPopupTypography(slot, 30, false, isTlc, 'proc');
+        stackPopupOnTarget(state, ev.actor, slot, isTlc);
         break;
       }
       case 'potion':
@@ -790,13 +860,11 @@ export function feedCombatOverlayEvents(
           slot.riseMeters = 0.45;
           slot.offsetPxX = 0;
           slot.stackPushPxY = 0;
-          slot.fontSizePx = 27;
           slot.color = '#fef08a';
-          slot.strokeCss = '3px #1a1200';
-          slot.textShadow = KEP_OUTLINE_SHADOW;
           slot.critPrefix = '';
           slot.badgeText = '';
           slot.text = label;
+          applyPopupTypography(slot, 27, false, isTlc, 'kep');
         }
         break;
       }
@@ -827,13 +895,11 @@ export function feedCombatOverlayEvents(
           slot.riseMeters = 0.38;
           slot.offsetPxX = 0;
           slot.stackPushPxY = 0;
-          slot.fontSizePx = 17;
           slot.color = '#94a3b8';
-          slot.strokeCss = '2.5px #0f172a';
-          slot.textShadow = DARK_OUTLINE_SHADOW;
           slot.critPrefix = '';
           slot.badgeText = '';
           slot.text = t('combat.kepLost');
+          applyPopupTypography(slot, 17, false, isTlc, 'kepLost');
         }
         break;
       }
@@ -854,13 +920,11 @@ export function feedCombatOverlayEvents(
           slot.riseMeters = 0.42;
           slot.offsetPxX = 0;
           slot.stackPushPxY = 0;
-          slot.fontSizePx = 20;
           slot.color = '#94a3b8';
-          slot.strokeCss = '3px #140804';
-          slot.textShadow = DARK_OUTLINE_SHADOW;
           slot.critPrefix = '';
           slot.badgeText = '';
           slot.text = t('combat.whiff');
+          applyPopupTypography(slot, 20, false, isTlc, 'dark');
         }
         break;
       }
@@ -1501,7 +1565,10 @@ export function createCombatOverlay(
 
         dom.root.style.color = slot.color;
         dom.root.style.fontSize = `${slot.fontSizePx}px`;
+        dom.root.style.fontWeight = slot.strokeCss === '0px' ? '800' : '900';
         dom.root.style.webkitTextStroke = slot.strokeCss;
+        dom.root.style.paintOrder = slot.strokeCss === '0px' ? 'normal' : 'stroke fill';
+        (dom.root.style as unknown as Record<string, string>).webkitFontSmoothing = 'antialiased';
         dom.root.style.textShadow = slot.textShadow;
         dom.root.style.opacity = opacity.toFixed(3);
         dom.root.style.transform = `translate3d(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;

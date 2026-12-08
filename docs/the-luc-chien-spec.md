@@ -43,6 +43,7 @@ Thời gian ghi theo BASE (60 nhịp = 1s).
 - **Thường**: đánh tự do, ưu tiên máy dễ của đối thủ trước.
 - **Dễ**: ưu tiên đánh máy dễ; gặp máy khó/siêu khó/người chơi ở gần thì bỏ chạy.
 - AI không đọc RNG/lệnh tương lai (như 12c). Trong 10s chờ và 8s vô hình (4s với người chơi) AI không ra lệnh.
+- **Cá tính AI từng bot (14g)**: mỗi máy có hồ sơ riêng tất định theo `(seed trận, id bot)` (tách biệt khỏi RNG `world`) làm lệch hợp lý độ trễ phản ứng (0–12 nhịp), chu kỳ/pha quyết định, ngưỡng máu bỏ chạy/đánh trả, khoảng cách chiến đấu ưa thích, dây xích đuổi, thời gian chạy tối đa, độ liều, sườn trái/phải và nhiễu tie-break chọn mục tiêu. Đồng đội đứng quá sát (< 1.6m) được đẩy giãn nhẹ và máy dễ bỏ chạy toả theo nhiều hướng khác nhau. Sau khi đổi trạng thái chạy ↔ đánh phải giữ tối thiểu 30–70 nhịp (theo từng bot) trừ khi máu tụt mạnh để chống lắc qua lại. Giữ ngân sách < 1 ms/nhịp cho 35 AI.
 
 ## Giao diện & Hiển thị
 - Góc trên chính giữa: điểm 2 phe gọn, chữ đủ to + đồng hồ đếm ngược 9:00 (trong 10s chờ hiển thị đếm ngược mở cổng).
@@ -50,6 +51,8 @@ Thời gian ghi theo BASE (60 nhịp = 1s).
 - Chọn chế độ "Thế Lực Chiến" khi tạo trận offline và tạo phòng online.
 - **Hào quang phe theo cấp (14f)**: mỗi nhân vật đang sống (hoặc đồng đội đang `respawnHidden`) có vòng/đĩa bụi mờ dưới chân + quầng mềm quanh thân theo màu phe (Xanh xanh / Đỏ đỏ), chỉ vẽ 1 `InstancedMesh` gộp (không tạo geometry mỗi frame, nối `vfxIntensity` và `secondaryFx`). Cỡ tăng dần: Dễ < Thường < Khó < Siêu khó = Người. Khó/Siêu khó/Người có nhịp rực lửa và hạt lửa nhỏ bốc lên (bỏ hạt khi ở xa camera hoặc tắt `secondaryFx`); Dễ/Thường tĩnh nhẹ. Ẩn với đối thủ đang vô hình, mờ theo nhân vật với đồng đội vô hình.
 - **Tên trên đầu (14f)**: giữ nguyên cỡ chữ 6px, font vừa, chữ sáng gần trắng pha nhẹ màu phe + bóng tối mỏng 1px + nền viên thuốc tối bán trong suốt, tắt hiệu ứng gây nhoè/subpixel; khi chồng nhau giảm opacity tên xa camera; ẩn tên quá xa (> 26m) trừ người chơi, mục tiêu đang chọn/hover và đồng đội gần (≤ 12m). Giữ viền sáng mục tiêu 13k.
+- **Bảng xếp hạng Tab & phím Q đổi mục tiêu (14g)**: trong Thế Lực Chiến, phím **Tab** bật/tắt bảng xếp hạng tạm thời (cùng 7 cột với bảng cuối trận, điểm 2 phe ở đầu, dòng bản thân nổi bật, cập nhật trực tiếp tối đa ~4 lần/giây bằng DOM tái sử dụng; dùng được cả lúc chờ cổng, đang chết hoặc vô hình; chặn hành vi mặc định trình duyệt). Phím chuyển mục tiêu trong TLC đổi sang **Q** (Lôi đài vẫn dùng Tab) và cập nhật hướng dẫn phím trên HUD.
+- **Chữ nổi giao tranh nhỏ hơn (14g)**: chỉ áp cho TLC — số sát thương/hồi máu cỡ −50% (`×0.5`), chữ hiệu ứng/khả năng (`Bạo Kích`, `Combo`, `+Nhiệt đan`, `Né`…) cỡ −40% (`×0.6`), dùng viền bóng mảnh 1px dễ đọc và thu hẹp bước xếp chồng theo cỡ mới. Lôi đài giữ nguyên cỡ cũ.
 
 ## Ràng buộc kỹ thuật
 - Sim deterministic, state mới vào clone/hash/wire; server dùng chung sim.

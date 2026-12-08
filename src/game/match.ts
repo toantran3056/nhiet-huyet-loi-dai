@@ -1402,6 +1402,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     setPaused(nextPaused: boolean): void {
       if (paused === nextPaused) return;
       paused = nextPaused;
+      matchHud?.setPaused?.(paused);
       if (paused) {
         input.setDisabled(true);
         orbitCamera.clearFreeKeys();

@@ -1,9 +1,138 @@
 import type { MatchResultSummary, ParticipantStat } from '../game/flow';
 import { t } from '../i18n';
 import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
+import type { FighterTier } from '../sim/types';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
+
+export const TLC_LEADERBOARD_COL_KEYS = [
+  'tlc.colName',
+  'tlc.colChar',
+  'tlc.colTier',
+  'tlc.colKills',
+  'tlc.colDeaths',
+  'tlc.colDamage',
+  'tlc.colContribution',
+] as const;
+
+export interface TlcLeaderboardRowData {
+  readonly id: number;
+  readonly name: string;
+  readonly teamId: 0 | 1;
+  readonly characterId?: string;
+  readonly tier?: FighterTier;
+  readonly kills: number;
+  readonly deaths: number;
+  readonly damage: number;
+  readonly contribution: number;
+}
+
+export interface TlcLeaderboardRowDom {
+  readonly tr: HTMLTableRowElement;
+  readonly nameTd: HTMLTableCellElement;
+  readonly charTd: HTMLTableCellElement;
+  readonly tierTd: HTMLTableCellElement;
+  readonly killsTd: HTMLTableCellElement;
+  readonly deathsTd: HTMLTableCellElement;
+  readonly damageTd: HTMLTableCellElement;
+  readonly contribTd: HTMLTableCellElement;
+  lastKey: string;
+}
+
+export function compareTlcLeaderboardStats(a: TlcLeaderboardRowData, b: TlcLeaderboardRowData): number {
+  return (
+    b.contribution - a.contribution ||
+    b.kills - a.kills ||
+    b.damage - a.damage ||
+    a.id - b.id
+  );
+}
+
+export function createTlcLeaderboardHead(): HTMLTableSectionElement {
+  const thead = document.createElement('thead');
+  const hr = document.createElement('tr');
+  for (const key of TLC_LEADERBOARD_COL_KEYS) {
+    const th = document.createElement('th');
+    th.textContent = t(key);
+    if (key === 'tlc.colName' || key === 'tlc.colChar' || key === 'tlc.colTier') {
+      th.style.textAlign = 'left';
+    }
+    hr.appendChild(th);
+  }
+  thead.appendChild(hr);
+  return thead;
+}
+
+export function createTlcLeaderboardRowDom(
+  fighterId: number,
+  rowTestIdPrefix: string = 'score-row-'
+): TlcLeaderboardRowDom {
+  const tr = document.createElement('tr');
+  tr.dataset.testid = `${rowTestIdPrefix}${fighterId}`;
+
+  const nameTd = document.createElement('td');
+  nameTd.className = styles.scoreName ?? '';
+  nameTd.style.fontWeight = '700';
+  const charTd = document.createElement('td');
+  charTd.className = styles.scoreName ?? '';
+  const tierTd = document.createElement('td');
+  tierTd.className = styles.scoreName ?? '';
+  const killsTd = document.createElement('td');
+  const deathsTd = document.createElement('td');
+  const damageTd = document.createElement('td');
+  const contribTd = document.createElement('td');
+
+  tr.append(nameTd, charTd, tierTd, killsTd, deathsTd, damageTd, contribTd);
+  return {
+    tr,
+    nameTd,
+    charTd,
+    tierTd,
+    killsTd,
+    deathsTd,
+    damageTd,
+    contribTd,
+    lastKey: '',
+  };
+}
+
+export function syncTlcLeaderboardRowDom(
+  dom: TlcLeaderboardRowDom,
+  row: TlcLeaderboardRowData,
+  localId: number
+): void {
+  const me = row.id === localId;
+  const charId = row.characterId ?? DEFAULT_CHARACTER_ID;
+  const tier = row.tier ?? 'human';
+  const key = `${row.teamId}|${row.name}|${charId}|${tier}|${row.kills}|${row.deaths}|${row.damage}|${row.contribution}|${me ? 1 : 0}`;
+  if (dom.lastKey === key) return;
+  dom.lastKey = key;
+
+  dom.tr.dataset.team = String(row.teamId);
+  dom.tr.dataset.contribution = String(row.contribution);
+  if (me) {
+    dom.tr.className = styles.scoreMe ?? '';
+    dom.tr.dataset.me = '1';
+  } else {
+    dom.tr.className = '';
+    delete dom.tr.dataset.me;
+  }
+
+  const ch = getCharacter(charId);
+  const tierKey = row.tier ? `tlc.tier.${row.tier}` : 'tlc.tier.human';
+  const teamTag = row.teamId === 0 ? t('tlc.teamBlue') : t('tlc.teamRed');
+  const displayName = me ? `${row.name} (${t('score.you')})` : row.name;
+
+  dom.nameTd.textContent = `${displayName} · ${teamTag}`;
+  dom.nameTd.style.color = row.teamId === 0 ? '#1d4ed8' : '#b91c1c';
+  dom.charTd.textContent = t(ch.nameKey);
+  dom.tierTd.textContent = t(tierKey);
+  dom.killsTd.textContent = String(row.kills);
+  dom.deathsTd.textContent = String(row.deaths);
+  dom.damageTd.textContent = String(row.damage);
+  dom.contribTd.textContent = String(row.contribution);
+}
 
 /** Order rows: my team first, then by damage descending (stable by id). */
 export function sortParticipants(
@@ -19,12 +148,11 @@ export function sortParticipants(
 
 /** Order Thế Lực Chiến participants globally by contribution descending (tie-break: kills, damage, id). */
 export function sortTlcParticipants(list: readonly ParticipantStat[]): ParticipantStat[] {
-  return [...list].sort(
-    (a, b) =>
-      (b.contribution ?? 0) - (a.contribution ?? 0) ||
-      b.kills - a.kills ||
-      b.damage - a.damage ||
-      a.id - b.id
+  return [...list].sort((a, b) =>
+    compareTlcLeaderboardStats(
+      { ...a, contribution: a.contribution ?? 0 },
+      { ...b, contribution: b.contribution ?? 0 }
+    )
   );
 }
 
@@ -43,67 +171,27 @@ export function buildTheLucChienLeaderboard(summary: MatchResultSummary): HTMLDi
   table.className = `${styles.statsTable ?? ''} ${styles.scoreTable ?? ''}`;
   table.dataset.testid = 'tlc-leaderboard-table';
 
-  const thead = document.createElement('thead');
-  const hr = document.createElement('tr');
-  const colKeys = [
-    'tlc.colName',
-    'tlc.colChar',
-    'tlc.colTier',
-    'tlc.colKills',
-    'tlc.colDeaths',
-    'tlc.colDamage',
-    'tlc.colContribution',
-  ] as const;
-  for (const key of colKeys) {
-    const th = document.createElement('th');
-    th.textContent = t(key);
-    if (key === 'tlc.colName' || key === 'tlc.colChar' || key === 'tlc.colTier') {
-      th.style.textAlign = 'left';
-    }
-    hr.appendChild(th);
-  }
-  thead.appendChild(hr);
-  table.appendChild(thead);
+  table.appendChild(createTlcLeaderboardHead());
 
   const tbody = document.createElement('tbody');
   for (const p of list) {
-    const tr = document.createElement('tr');
-    tr.dataset.testid = `score-row-${p.id}`;
-    tr.dataset.team = String(p.teamId);
-    tr.dataset.contribution = String(p.contribution ?? 0);
-    const me = p.id === localId;
-    if (me) {
-      tr.className = styles.scoreMe ?? '';
-      tr.dataset.me = '1';
-    }
-
-    const ch = getCharacter(p.characterId ?? DEFAULT_CHARACTER_ID);
-    const tierKey = p.tier ? `tlc.tier.${p.tier}` : 'tlc.tier.human';
-    const teamTag = p.teamId === 0 ? t('tlc.teamBlue') : t('tlc.teamRed');
-    const displayName = me ? `${p.name} (${t('score.you')})` : p.name;
-
-    const cells: Array<{ text: string; left?: boolean; teamDot?: 0 | 1 }> = [
-      { text: `${displayName} · ${teamTag}`, left: true, teamDot: p.teamId },
-      { text: t(ch.nameKey), left: true },
-      { text: t(tierKey), left: true },
-      { text: String(p.kills) },
-      { text: String(p.deaths) },
-      { text: String(p.damage) },
-      { text: String(p.contribution ?? 0) },
-    ];
-    for (const c of cells) {
-      const td = document.createElement('td');
-      td.textContent = c.text;
-      if (c.left) {
-        td.className = styles.scoreName ?? '';
-      }
-      if (c.teamDot !== undefined) {
-        td.style.color = c.teamDot === 0 ? '#1d4ed8' : '#b91c1c';
-        td.style.fontWeight = '700';
-      }
-      tr.appendChild(td);
-    }
-    tbody.appendChild(tr);
+    const rowDom = createTlcLeaderboardRowDom(p.id, 'score-row-');
+    syncTlcLeaderboardRowDom(
+      rowDom,
+      {
+        id: p.id,
+        name: p.name,
+        teamId: p.teamId,
+        characterId: p.characterId,
+        tier: p.tier,
+        kills: p.kills,
+        deaths: p.deaths,
+        damage: p.damage,
+        contribution: p.contribution ?? 0,
+      },
+      localId
+    );
+    tbody.appendChild(rowDom.tr);
   }
   table.appendChild(tbody);
   wrap.appendChild(table);

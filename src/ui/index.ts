@@ -16,9 +16,12 @@ export { createLoadingScreen, type LoadingScreenHandle } from './LoadingScreen';
 export { createMatchHud, type MatchHudHandle, type MatchHudOptions } from './MatchHud';
 export { createPauseMenu, type PauseMenuHandle, type PauseMenuOptions } from './PauseMenu';
 export {
+  TLC_LEADERBOARD_COL_KEYS,
   buildScoreboardTable,
+  compareTlcLeaderboardStats,
   createScoreboardScreen,
   sortParticipants,
+  sortTlcParticipants,
   type ScoreboardScreenHandle,
   type ScoreboardScreenOptions,
 } from './ScoreboardScreen';
