@@ -416,7 +416,13 @@ export function buildMatchParticipants(
         aiDifficulty: null,
       },
       {
-        init: { id: 1, teamId: 1, name: opponentDisplayName, characterId: pick(config.opponentCharacter) },
+        init: {
+          id: 1,
+          teamId: 1,
+          name: opponentDisplayName,
+          characterId: pick(config.opponentCharacter),
+          ...(config.opponentKind === 'ai' ? { tier: config.aiDifficulty } : {}),
+        },
         variant: opponentVariant,
         aiDifficulty: config.opponentKind === 'ai' ? config.aiDifficulty : null,
       },
@@ -435,7 +441,7 @@ export function buildMatchParticipants(
   for (let i = 1; i < size; i += 1) {
     const diff = config.blueAiDifficulties[i - 1] ?? 'normal';
     list.push({
-      init: { id: i, teamId: 0, name: formatTeamBotDisplayName(diff, i + 1, 0), characterId: botChar(0, i - 1) },
+      init: { id: i, teamId: 0, name: formatTeamBotDisplayName(diff, i + 1, 0), characterId: botChar(0, i - 1), tier: diff },
       variant: 'azure',
       aiDifficulty: diff,
     });
@@ -446,7 +452,7 @@ export function buildMatchParticipants(
     const id = size + j;
     const diff = config.redAiDifficulties[j] ?? 'normal';
     list.push({
-      init: { id, teamId: 1, name: formatTeamBotDisplayName(diff, j + 1, 1), characterId: botChar(1, j) },
+      init: { id, teamId: 1, name: formatTeamBotDisplayName(diff, j + 1, 1), characterId: botChar(1, j), tier: diff },
       variant: 'crimson',
       aiDifficulty: diff,
     });

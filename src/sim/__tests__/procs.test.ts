@@ -211,18 +211,18 @@ describe('auto potion / MP / crit removal', () => {
     setAutoPotionEnabled(false);
   });
 
-  it('auto-drinks at most 8 per second (13h); manual key still shares cooldown and can add', () => {
+  it('auto-drinks at most 7 per second (15d); manual key still shares cooldown and can add', () => {
     const w = mk(1);
     w.fighters[1].hp = 1; // hurt target: heals +200 per auto drink
     w.fighters[1].maxHp = 100000;
     w.fighters[1].hp = 1;
     const ev = run(w, 60);
     const drinks = ev.filter((e) => e.type === 'potion' && e.actor === 1);
-    expect(drinks.length).toBe(8);
+    expect(drinks.length).toBe(7);
     expect(drinks.every((e) => e.type === 'potion' && e.auto === true)).toBe(true);
-    // gaps alternate 7/8 ticks
+    // 15d: auto-drink grid of 7 per 60 ticks (gaps 8/9 ticks)
     const ticks = drinks.map((e) => e.tick);
-    expect(ticks[1]! - ticks[0]!).toBeGreaterThanOrEqual(7);
+    expect(ticks[1]! - ticks[0]!).toBeGreaterThanOrEqual(8);
 
     // Manual & auto share the same 7/8-tick cooldown:
     // 1) Manual drink at full HP (tick 0) starts the shared cooldown and delays auto-drink until tick 7;
@@ -238,9 +238,9 @@ describe('auto potion / MP / crit removal', () => {
     const autoAfterManual = all.filter((e) => e.type === 'potion' && e.auto === true);
     expect(manual.length).toBe(1);
     expect(manual[0]!.tick).toBe(0);
-    expect(autoAfterManual.length).toBe(7);
+    expect(autoAfterManual.length).toBe(6);
     expect(autoAfterManual[0]!.tick).toBeGreaterThanOrEqual(7);
-    expect(all.length).toBe(8);
+    expect(all.length).toBe(7);
 
     // 2) With auto-potion off, manual drinking every tick is capped at 8/s by the same 7/8-tick cooldown.
     const w3 = mk(1);

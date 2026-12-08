@@ -401,6 +401,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         s.botDifficulty = diff;
         if (!rosterMode) {
           s.name = formatTeamBotDisplayName(diff, s.slotInTeam, s.teamId);
+          s.tier = diff;
         }
         aiControllers.push(createAiController(diff, seed + s.id * 977, s.id));
       } else {

@@ -113,7 +113,7 @@ describe('server rollback / validation', () => {
     const w = createWorld({
       seed: 3,
       config: s.room.getMatchConfig()!,
-      fighters: s.room.world!.fighters.map((f) => ({ id: f.id, teamId: f.teamId, name: f.name })) as never,
+      fighters: s.room.world!.fighters.map((f) => ({ id: f.id, teamId: f.teamId, name: f.name, tier: f.tier })) as never,
     });
     const log = s.room.getCommandLog();
     for (let t = 0; t < s.room.world!.tick; t += 1) step(w, [...(log.get(t) ?? [])]);

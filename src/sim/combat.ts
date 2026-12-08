@@ -85,6 +85,7 @@ import type {
   BossState,
   CombatTarget,
   FighterState,
+  FighterTier,
   PendingHit,
   SimEvent,
   SkillDef,
@@ -137,6 +138,25 @@ export const AUTO_POTION_MIN_TICKS = 0;
  */
 function potionCooldown(world: World): number {
   return world.config.potionCooldownTicks + (world.tick & 1);
+}
+
+/** Auto-drink HP potions per second: easy bots 2, normal bots 4, everyone else 7 (manual stays 8/s). */
+const AUTO_POTION_PER_SEC: Readonly<Record<FighterTier, number>> = { human: 7, superHard: 7, hard: 7, normal: 4, easy: 2 };
+
+/** Ticks until the next slot of an `perSec` grid aligned to world ticks (exactly perSec drinks per 60 ticks). */
+function gridPotionCooldown(tick: number, perSec: number): number {
+  // Next grid point (ceil(k*60/perSec)) at least the floor gap away (8 ticks at 7/s): exact rate on-grid,
+  // and an off-grid (manual) drink can't let the next auto-drink come too soon.
+  const earliest = tick + Math.floor(60 / perSec);
+  const k = Math.floor(((earliest - 1) * perSec) / 60) + 1; // smallest k with ceil(k*60/perSec) >= earliest
+  return Math.ceil((k * 60) / perSec) - tick;
+}
+
+/** HP potion cooldown after a drink: easy/normal bots are capped at their rate for manual drinks too. */
+function hpPotionCooldown(world: World, fighter: FighterState, auto: boolean): number {
+  const perSec = AUTO_POTION_PER_SEC[fighter.tier] ?? 7;
+  if (auto || fighter.tier === 'easy' || fighter.tier === 'normal') return gridPotionCooldown(world.tick, perSec);
+  return potionCooldown(world);
 }
 
 /** Advance Thế Lực Chiến death -> 240 dead -> 240 (human) / 480 (bot) hidden at rally X -> full respawn cycle. */
@@ -993,7 +1013,7 @@ function drinkHpPotion(world: World, fighter: FighterState, events: SimEvent[], 
   if (Number.isFinite(fighter.hpPotions)) {
     fighter.hpPotions -= 1;
   }
-  fighter.hpPotionCd = potionCooldown(world);
+  fighter.hpPotionCd = hpPotionCooldown(world, fighter, auto);
   events.push({
     type: 'potion',
     tick: world.tick,
