@@ -36,7 +36,7 @@ Thời gian ghi theo BASE (60 nhịp = 1s).
    - **Máy khó**: giữ nguyên thông số gốc (×1 máu tối đa, ×1 sát thương gốc).
    - **Máy siêu khó (14a)**: +20% máu tối đa (×1.2), +15% sát thương gốc (×1.15), +5 điểm mọi tỉ lệ khả năng của nhân vật được phân (cộng dồn với Nộ nếu có).
    - Các hệ số sát thương này áp cùng chỗ với Nộ, nhân với các hệ số khác như hiện có.
-5. **Nhân vật**: mục tiêu mỗi phe 3 nhân vật mỗi loại (6 loại × 3 = 18). Người chơi chọn tự do không giới hạn. Máy được phân lần lượt vào loại đang **ít nhất** trong phe (hoà thì theo thứ tự cố định của danh sách nhân vật) cho tới đủ 18. Phân bổ deterministic theo seed trận.
+5. **Nhân vật (14h)**: mục tiêu mỗi phe 3 nhân vật mỗi loại (6 loại × 3 = 18). Người chơi chọn tự do không giới hạn. Danh sách nhân vật được xáo trộn theo seed; máy được phân lần lượt vào loại đang **ít nhất** trong phe với tie-break ngẫu nhiên theo seed (thay vì thứ tự cố định). Nhóm **siêu khó + khó** trong cùng phe ưu tiên mỗi máy một nhân vật khác nhau (5 con / 6 loại) trước khi chia phần máy còn lại. Trận offline tự sinh seed ngẫu nhiên mỗi trận; trận online dùng seed từ máy chủ.
 
 ## AI trong chế độ này
 - **Khó/siêu khó**: tư duy cục bộ — đồng đội ở gần (≤ ~10m) thì phối hợp dồn mục tiêu, ở xa thì đánh đơn lẻ; đánh đối thủ ở gần; ưu tiên mục tiêu dễ hạ nhất lúc đó (máu thấp, không né, đang bị đồng đội đánh). Chiến thuật playbook theo nhân vật (12c) giữ nguyên.

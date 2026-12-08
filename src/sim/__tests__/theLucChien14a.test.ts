@@ -172,7 +172,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       });
     });
 
-    it('5 người cùng chọn Ninja → máy lấp loại ít nhất (hoà theo thứ tự cố định), tổng 18 và deterministic theo seed', () => {
+    it('5 người cùng chọn Ninja → máy lấp loại ít nhất (tie-break ngẫu nhiên theo seed), tổng 18 và deterministic theo seed', () => {
       const players: TlcRosterPlayerInput[] = Array.from({ length: 5 }, (_, i) => ({
         teamId: 0 as const,
         characterId: 'ninja',
@@ -190,16 +190,10 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       const t0 = rA.filter((s) => s.teamId === 0);
       expect(t0).toHaveLength(18);
       // 5 Ninja humans + 13 bots filling the 5 non-ninja classes:
-      // fixed list order is thietThuong, kiemKhach, cungThu, ninja, quyenSu, daoKhach
-      // -> first 3 non-ninja get 3 each, last 2 get 2 each.
-      expect(countBy(t0.map((s) => s.characterId))).toEqual({
-        thietThuong: 3,
-        kiemKhach: 3,
-        cungThu: 3,
-        ninja: 5,
-        quyenSu: 2,
-        daoKhach: 2,
-      });
+      // 3 random non-ninja classes get 3 each, 2 random non-ninja classes get 2 each.
+      const counts = countBy(t0.map((s) => s.characterId));
+      expect(counts.ninja).toBe(5);
+      expect(Object.values(counts).sort((a, b) => a - b)).toEqual([2, 2, 3, 3, 3, 5]);
     });
 
     it('tạo world Thế Lực Chiến từ roster: 36 fighter quanh điểm X trong khu chờ, không chồng nhau', () => {

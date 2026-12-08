@@ -1,5 +1,6 @@
 import { getCharacter } from './characters';
-import type { SimConfig, SkillDef, SkillHitDef } from './types';
+import { TOC_KICH_BASE_DMG_MULT, TOC_KICH_SPEED_MULT } from './config';
+import type { FighterState, SimConfig, SkillDef, SkillHitDef } from './types';
 
 export const NORMAL_SKILL: SkillDef = {
   id: 'normal',
@@ -61,6 +62,25 @@ export const NHAT_KICH_SKILL: SkillDef = {
   ],
 };
 
+/** 14h Ninja Tốc Kích F1 Nhất Kích: every timing ÷1.4 (deterministic round) and +10% base damage. */
+export const NHAT_KICH_TOC_KICH_SKILL: SkillDef = {
+  ...NHAT_KICH_SKILL,
+  duration: Math.round(NHAT_KICH_SKILL.duration / TOC_KICH_SPEED_MULT),
+  commitTick: Math.round(NHAT_KICH_SKILL.commitTick / TOC_KICH_SPEED_MULT),
+  hits: NHAT_KICH_SKILL.hits.map((h) => ({
+    tick: Math.round(h.tick / TOC_KICH_SPEED_MULT),
+    damage: Math.round(h.damage * TOC_KICH_BASE_DMG_MULT),
+  })),
+  variants: NHAT_KICH_SKILL.variants?.map((v) => ({
+    animId: v.animId,
+    commitTick: Math.round(v.commitTick / TOC_KICH_SPEED_MULT),
+    hits: v.hits.map((h) => ({
+      tick: Math.round(h.tick / TOC_KICH_SPEED_MULT),
+      damage: Math.round(h.damage * TOC_KICH_BASE_DMG_MULT),
+    })),
+  })),
+};
+
 /** Ninja F2 Bạo Độc: no damage, all alive enemies within 2.8m at cast start take maxHp -250 for 10s. */
 export const BAO_DOC_SKILL: SkillDef = {
   id: 'baoDoc', duration: T(1.0), commitTick: T(0.5), range: 3, mpCost: 0, cooldown: T(10), canKep: false,
@@ -112,19 +132,20 @@ export const THIEN_MA_BASE_DAMAGE = 550;
 export const THIEN_MA_NHIET_DAN_BONUS_PCT = 0.175;
 export const PHAN_DON_CHANCE = 0.3;
 
-/** Đao khách F1 Đao Pháp: 250 base total over 3 hits synced to f1skill.fbx, 108 ticks (1.8s), kẹp-able. */
+/** Đao khách F1 Đao Pháp: 250 base total over 3 hits scaled ×0.9 (14h: 97 ticks ≈ 1.62s, commit 23, kẹp 13), kẹp-able. */
 export const DAO_PHAP_SKILL: SkillDef = {
   id: 'daoPhap',
-  duration: 108,
-  commitTick: 26,
+  duration: Math.round(108 * 0.9),
+  commitTick: Math.round(26 * 0.9),
+  kepWindowTicks: Math.round(14 * 0.9),
   range: 2.5,
   mpCost: 0,
   cooldown: 0,
   canKep: true,
   hits: [
-    { tick: 26, damage: 70 },
-    { tick: 44, damage: 80 },
-    { tick: 80, damage: 100 },
+    { tick: Math.round(26 * 0.9), damage: 70 },
+    { tick: Math.round(44 * 0.9), damage: 80 },
+    { tick: Math.round(80 * 0.9), damage: 100 },
   ],
 };
 
@@ -172,10 +193,34 @@ export function getSkill(skillId: string): SkillDef | undefined {
   return Object.prototype.hasOwnProperty.call(SKILLS, skillId) ? SKILLS[skillId] : undefined;
 }
 
-/** Skill definition as seen by `fighter`: the shared normal attack is replaced by the character's own (Ninja 0.5s). */
+/** True when `fighter` casts F1 Nhất Kích under Tốc Kích against `targetId`. */
+export function isTocKichBoosted(
+  fighter: { readonly characterId?: string | null } & Partial<Pick<FighterState, 'tocKichActive' | 'tocKichTargetId'>>,
+  skillId: string,
+  targetId: number | null | undefined,
+): boolean {
+  return (
+    skillId === NHAT_KICH_SKILL.id &&
+    fighter.tocKichActive === true &&
+    fighter.tocKichTargetId !== null &&
+    fighter.tocKichTargetId !== undefined &&
+    targetId === fighter.tocKichTargetId &&
+    fighter.characterId === 'ninja'
+  );
+}
+
+/** Skill definition as seen by `fighter`: normal attack uses character override, and Ninja F1 scales under Tốc Kích. */
 const normalCache = new Map<string, SkillDef>();
-export function getSkillFor(fighter: { readonly characterId?: string | null }, skillId: string): SkillDef | undefined {
+export function getSkillFor(
+  fighter: { readonly characterId?: string | null } & Partial<Pick<FighterState, 'tocKichActive' | 'tocKichTargetId'>>,
+  skillId: string,
+  targetId?: number | null,
+  forceTocKichTiming?: boolean,
+): SkillDef | undefined {
   const base = getSkill(skillId);
+  if (skillId === NHAT_KICH_SKILL.id && (forceTocKichTiming === true || isTocKichBoosted(fighter, skillId, targetId))) {
+    return NHAT_KICH_TOC_KICH_SKILL;
+  }
   if (skillId !== 'normal' || !base) return base;
   const ch = getCharacter(fighter.characterId);
   if (!ch.normal) return base;

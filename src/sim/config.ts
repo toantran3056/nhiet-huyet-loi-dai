@@ -219,9 +219,15 @@ export const ARENA_OBSTACLES: readonly ArenaObstacle[] = [
 /** Inter-round break length at 60Hz base tick rate: 3 seconds. */
 export const ROUND_END_WAIT_TICKS = 180;
 
-/** 13l: Rage (Nộ) constants in 60Hz base ticks. */
+/** 13l / 14h: Rage (Nộ) constants in 60Hz base ticks. */
 export const RAGE_HIT_THRESHOLD = 40;
-export const RAGE_DURATION_TICKS = 15 * SIM_TICK_RATE; // 900 ticks (15s)
+export const RAGE_DURATION_TICKS = 30 * SIM_TICK_RATE; // 1800 ticks (30s)
+
+/** 14h: Ninja Tốc Kích passive constants in 60Hz base ticks. */
+export const TOC_KICH_MIN_DURATION_TICKS = 6 * SIM_TICK_RATE; // >360 ticks
+export const TOC_KICH_MAX_GAP_TICKS = Math.round(1.5 * SIM_TICK_RATE); // <= 90 ticks
+export const TOC_KICH_SPEED_MULT = 1.4;
+export const TOC_KICH_BASE_DMG_MULT = 1.1;
 export const RAGE_DAMAGE_TAKEN_MULT = 0.7; // -30% incoming base damage
 export const RAGE_DAMAGE_DEALT_MULT = 1.4; // +40% outgoing base damage
 export const RAGE_CHANCE_BONUS = 0.05; // +5 percentage points to proc & dodge chances

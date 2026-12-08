@@ -48,9 +48,23 @@ export {
   RAGE_DAMAGE_TAKEN_MULT,
   RAGE_DURATION_TICKS,
   RAGE_HIT_THRESHOLD,
+  TOC_KICH_BASE_DMG_MULT,
+  TOC_KICH_MAX_GAP_TICKS,
+  TOC_KICH_MIN_DURATION_TICKS,
+  TOC_KICH_SPEED_MULT,
   resolveConfig,
 } from './config';
-export { NORMAL_SKILL, PHONG_LOI_SKILL, SKILLS, getSkill, skillTiming, skillBaseTotal } from './skills';
+export {
+  NORMAL_SKILL,
+  NHAT_KICH_SKILL,
+  NHAT_KICH_TOC_KICH_SKILL,
+  PHONG_LOI_SKILL,
+  SKILLS,
+  getSkill,
+  isTocKichBoosted,
+  skillTiming,
+  skillBaseTotal,
+} from './skills';
 export { CHARACTERS, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters, listAllCharacters, isCharacterSelectable, setUnlockAllCharacters } from './characters';
 export {
   createWorld,

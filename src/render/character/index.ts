@@ -15,6 +15,7 @@ export {
   stripArmTracksForWeaponLayer,
   parseRetargetedClipBundle,
   parseRetargetedClipJson,
+  rescaleClipDuration,
   PHONG_LOI_TIME_WARP_TABLE,
   createCharacterAnimController,
   type CharacterAnimName,

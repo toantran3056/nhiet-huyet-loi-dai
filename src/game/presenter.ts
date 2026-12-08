@@ -324,7 +324,7 @@ function findDashWindow(tick: number): { readonly id: number; readonly startTick
 
 export function computeKepWindowActive(f: FighterState, world: World): boolean {
   if (f.cast === null || f.state === 'dead') return false;
-  const castSkill = getSkillFor(f, f.cast.skillId);
+  const castSkill = getSkillFor(f, f.cast.skillId, f.cast.targetId, f.cast.tocKich);
   if (!castSkill || !castSkill.canKep || f.cast.committed) return false;
   const windowStart = Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, world.config));
   return f.cast.tick >= windowStart && f.cast.tick < castSkill.commitTick;
@@ -1020,10 +1020,24 @@ export function createMatchPresenter(
             vfx.setFighterTeamAura(ev.actor, 0, 0, 0, 'human', 0, false);
             break;
           }
+          case 'tocKichStart': {
+            const tv = findVisual(ev.actor);
+            const tf = world.fighters.find((f) => f.id === ev.actor);
+            const tx = tv ? tv.renderX : tf?.x ?? 0;
+            const tz = tv ? tv.renderZ : tf?.z ?? 0;
+            const tfacing = tv ? tv.renderFacing : tf?.facing ?? 0;
+            vfx.setFighterTocKich(ev.actor, tx, tz, tfacing, true);
+            break;
+          }
+          case 'tocKichEnd': {
+            vfx.setFighterTocKich(ev.actor, 0, 0, 0, false);
+            break;
+          }
           case 'death': {
             const v = findVisual(ev.actor);
             const f = world.fighters.find((item) => item.id === ev.actor);
             vfx.setFighterRage(ev.actor, 0, 0, false);
+            vfx.setFighterTocKich(ev.actor, 0, 0, 0, false);
             vfx.setFighterTeamAura(ev.actor, 0, 0, 0, 'human', 0, false);
             if (v) {
               v.inVictory = false;
@@ -1258,7 +1272,7 @@ export function createMatchPresenter(
 
         // Weapon head emissive flash + rising-edge ring during kẹp window [commit - kepWindowTicks, commit - 1]
         syncKepWindowSignal(v, f, world);
-        const castSkill = f.cast !== null ? getSkillFor(f, f.cast.skillId) : undefined;
+        const castSkill = f.cast !== null ? getSkillFor(f, f.cast.skillId, f.cast.targetId, f.cast.tocKich) : undefined;
         const windowStart =
           castSkill !== undefined
             ? Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, world.config))
@@ -1327,15 +1341,18 @@ export function createMatchPresenter(
             f.id !== localPlayerId
           );
           activeSkillTick = skillTick;
+          const castDur = Math.max(1, castSkill?.duration ?? v.controller.getTickLength(skillAnim));
+          const clipLen = v.controller.getTickLength(skillAnim);
+          const animTick = castDur !== clipLen ? (skillTick * clipLen) / castDur : skillTick;
           if (v.controller.currentAnim !== skillAnim) {
             const target = world.fighters.find((item) => item.id === f.cast!.targetId);
             if (target) {
               v.controller.setSkillTarget(Math.hypot(target.x - f.x, target.z - f.z));
             }
             v.isCut = false;
-            v.controller.play(skillAnim, skillTick);
+            v.controller.play(skillAnim, animTick);
           } else {
-            v.controller.setTick(skillTick);
+            v.controller.setTick(animTick);
           }
         } else if (f.state === 'move' || f.state === 'chase') {
           if (v.controller.currentAnim !== 'run') {
@@ -1649,6 +1666,13 @@ export function createMatchPresenter(
           const aliveVis = f.state !== 'dead' && f.state !== 'respawnHidden';
           skillFx.setStatus(f.id, v.renderX, v.renderZ, f.rootTicks > 0 && aliveVis, f.poisonTicks > 0 && aliveVis);
           vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && aliveVis && f.hp > 0);
+          vfx.setFighterTocKich(
+            f.id,
+            v.renderX,
+            v.renderZ,
+            v.renderFacing,
+            f.characterId === 'ninja' && f.tocKichActive && aliveVis && f.hp > 0
+          );
           if (isTlcMode) {
             const isRespawnHidden = f.state === 'respawnHidden';
             const hiddenToViewer = isRespawnHidden && f.teamId !== localTeamId;

@@ -65,6 +65,10 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.actor + 1} NỘ!`;
     case 'rageEnd':
       return `[t:${ev.tick}] P${ev.actor + 1} HẾT NỘ`;
+    case 'tocKichStart':
+      return `[t:${ev.tick}] P${ev.actor + 1} TỐC KÍCH! -> P${ev.targetId + 1}`;
+    case 'tocKichEnd':
+      return `[t:${ev.tick}] P${ev.actor + 1} HẾT TỐC KÍCH`;
     case 'death':
       return `[t:${ev.tick}] P${ev.actor + 1} DEATH`;
     case 'roundStart':

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_CONFIG, SIM_TICK_RATE } from '../../sim/config';
-import { NORMAL_SKILL, PHONG_LOI_SKILL } from '../../sim/skills';
+import { DAO_PHAP_SKILL, NORMAL_SKILL, PHONG_LOI_SKILL } from '../../sim/skills';
 import type { CharacterModelHandle } from './model';
 import {
   GRIP_LEFT_LOCAL_Y,
@@ -87,7 +87,7 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   chuong: 100,
   daoNormalA: 60,
   daoNormalB: 60,
-  daoPhap: 108,
+  daoPhap: DAO_PHAP_SKILL.duration,
   thienMaQuangHuyet: 96,
 };
 
@@ -3259,6 +3259,22 @@ export function parseRetargetedClipJson(
   return parseRetargetedClipBundle(json, stripArmTracks).clip;
 }
 
+/** Scales every keyframe track time in `clip` linearly to match `targetDurationSec` (without editing asset JSONs). */
+export function rescaleClipDuration(clip: THREE.AnimationClip, targetDurationSec: number): THREE.AnimationClip {
+  if (clip.duration <= 0 || targetDurationSec <= 0 || Math.abs(clip.duration - targetDurationSec) < 1e-6) {
+    return clip;
+  }
+  const scale = targetDurationSec / clip.duration;
+  for (const track of clip.tracks) {
+    const times = track.times;
+    for (let i = 0; i < times.length; i += 1) {
+      times[i] = times[i]! * scale;
+    }
+  }
+  clip.duration = targetDurationSec;
+  return clip;
+}
+
 interface ExtendedWeaponHoldSpec extends WeaponHoldSpec {
   readonly inCharacterSpace?: boolean;
 }
@@ -4267,7 +4283,9 @@ export function createCharacterAnimController(
         _ikEdgeDir.set(0, 1, 0);
       } else if (normalEdgeHints.length > 0) {
         const maxIdx = normalEdgeHints.length - 1;
-        const clampedF = Math.max(0, Math.min(maxIdx, currentTick));
+        const clipLen = Math.max(1, getClipTickLength(currentAnim));
+        const mappedTick = clipLen === maxIdx ? currentTick : currentTick * (maxIdx / clipLen);
+        const clampedF = Math.max(0, Math.min(maxIdx, mappedTick));
         const i0 = Math.floor(clampedF);
         const i1 = Math.min(maxIdx, i0 + 1);
         _ikEdgeDir
@@ -4677,7 +4695,9 @@ export function createCharacterAnimController(
         visualOffset.z = 0;
         return visualOffset;
       }
-      const f = Math.max(0, Math.min(ro.z.length - 1, currentTick));
+      const roMax = ro.z.length - 1;
+      const clipLen = Math.max(1, getClipTickLength(currentAnim));
+      const f = Math.max(0, Math.min(roMax, clipLen === roMax ? currentTick : currentTick * (roMax / clipLen)));
       const i0 = Math.floor(f);
       const i1 = Math.min(ro.z.length - 1, i0 + 1);
       const k = f - i0;

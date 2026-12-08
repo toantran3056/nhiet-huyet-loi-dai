@@ -650,6 +650,10 @@ export function createFighter(
     nhietDan: 0,
     rageHits: 0,
     rageTicks: 0,
+    tocKichTargetId: null,
+    tocKichElapsedTicks: 0,
+    tocKichGapTicks: 0,
+    tocKichActive: false,
   };
 }
 
@@ -674,6 +678,10 @@ export function resetFighterForRound(
   fighter.comboTicks = 0;
   fighter.rageHits = 0;
   fighter.rageTicks = 0;
+  fighter.tocKichTargetId = null;
+  fighter.tocKichElapsedTicks = 0;
+  fighter.tocKichGapTicks = 0;
+  fighter.tocKichActive = false;
   fighter.hp = fighter.maxHp;
   fighter.mp = fighter.maxMp;
   fighter.state = 'idle';

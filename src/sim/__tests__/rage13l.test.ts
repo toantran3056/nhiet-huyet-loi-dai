@@ -187,7 +187,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
 
   it('39 đòn trúng chưa Nộ, đòn thứ 40 vào Nộ + bộ đếm về 0 + phát rageStart', () => {
     expect(RAGE_HIT_THRESHOLD).toBe(40);
-    expect(RAGE_DURATION_TICKS).toBe(900);
+    expect(RAGE_DURATION_TICKS).toBe(1800);
 
     const w = mk(1, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'thietThuong', maxHp: 10000, hp: 10000 },
@@ -207,7 +207,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     const rageStartEv = ev40.find((e) => e.type === 'rageStart');
     expect(rageStartEv).toEqual({ type: 'rageStart', tick: hit40.tick, actor: 1 });
     expect(w.fighters[1]!.rageHits).toBe(0);
-    expect(w.fighters[1]!.rageTicks).toBeGreaterThan(800);
+    expect(w.fighters[1]!.rageTicks).toBeGreaterThan(1700);
     expect(w.fighters[1]!.rageTicks).toBeLessThanOrEqual(RAGE_DURATION_TICKS);
   });
 
@@ -312,7 +312,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     expect(verifiedNinjaKepCarry).toBe(true);
   });
 
-  it('trong Nộ không tích thêm, hết đúng 900 nhịp (rageEnd tại startTick + 900), sau khi hết tích lại từ 0', () => {
+  it('trong Nộ không tích thêm, hết đúng 1800 nhịp (rageEnd tại startTick + 1800), sau khi hết tích lại từ 0', () => {
     const w = mk(7, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'thietThuong', maxHp: 20000, hp: 20000 },
       { id: 1, teamId: 1, x: 1.5, z: 0, characterId: 'thietThuong', maxHp: 20000, hp: 20000 },
@@ -657,18 +657,18 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
       expect(rageFill.style.width).toBe('97.5%');
       expect(rageText.textContent).toBe('Nộ: 97.5%');
 
-      // Active Nộ: 900 ticks (15.0s) -> 450 ticks (7.5s)
+      // Active Nộ: 1800 ticks (30.0s) -> 900 ticks (15.0s)
       w.fighters[0]!.rageHits = 0;
-      w.fighters[0]!.rageTicks = 900;
+      w.fighters[0]!.rageTicks = 1800;
       hud.update(w, 0.016, 0);
       expect(rageWrap.dataset.raging).toBe('true');
       expect(rageFill.style.width).toBe('100.0%');
-      expect(rageText.textContent).toBe('Nộ: 15.0s');
+      expect(rageText.textContent).toBe('Nộ: 30.0s');
 
-      w.fighters[0]!.rageTicks = 450;
+      w.fighters[0]!.rageTicks = 900;
       hud.update(w, 0.016, 0);
       expect(rageFill.style.width).toBe('50.0%');
-      expect(rageText.textContent).toBe('Nộ: 7.5s');
+      expect(rageText.textContent).toBe('Nộ: 15.0s');
 
       hud.unmount();
     } finally {
@@ -727,8 +727,8 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
       { x: 2, z: 0, facing: 0 },
     ];
 
-    // Activate Rage on fighter 1 and verify aura count & following position
-    w.fighters[1]!.rageTicks = 900;
+    // Activate Rage on fighter 1 for full 1800 ticks and verify aura count & following position
+    w.fighters[1]!.rageTicks = RAGE_DURATION_TICKS;
     presenter.onTickEvents([{ type: 'rageStart', tick: 10, actor: 1 }], w);
     poses[1] = { x: 4.5, z: -2.0, facing: 0 };
     w.fighters[1]!.x = 4.5;
@@ -736,6 +736,11 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     presenter.update(w, poses, poses, 0, 1 / 60);
     expect(vfx.getStats().rageAuras).toBe(VFX_RAGE_SPRITES_PER_ACTOR);
     expect(rageInst.count).toBe(VFX_RAGE_SPRITES_PER_ACTOR);
+
+    // Aura remains active past the old 15s mark (e.g. tick 1799 with 1 tick left) until rageTicks === 0
+    w.fighters[1]!.rageTicks = 1;
+    presenter.update(w, poses, poses, 0, 1 / 60);
+    expect(vfx.getStats().rageAuras).toBe(VFX_RAGE_SPRITES_PER_ACTOR);
 
     const mat4 = new THREE.Matrix4();
     rageInst.getMatrixAt(0, mat4);

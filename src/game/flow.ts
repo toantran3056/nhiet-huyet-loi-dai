@@ -128,6 +128,27 @@ export function getOpponentVariant(playerVariant: CharacterVariant): CharacterVa
   return playerVariant === 'azure' ? 'crimson' : 'azure';
 }
 
+let offlineSeedNonce = 0;
+
+/**
+ * Generates a fresh non-zero deterministic-safe match seed for offline play using `crypto` + `Date.now()`.
+ * Online matches continue to use the server-authoritative seed sent to all clients.
+ */
+export function generateOfflineMatchSeed(): number {
+  offlineSeedNonce = (offlineSeedNonce + 1) >>> 0;
+  let rand = 0;
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    rand = buf[0] ?? 0;
+  } else {
+    rand = Math.floor(Math.random() * 0x7fffffff);
+  }
+  const timeMix = Date.now() >>> 0;
+  const mixed = ((rand ^ timeMix ^ Math.imul(offlineSeedNonce, 0x9e3779b1)) >>> 0) & 0x7fffffff;
+  return mixed === 0 ? 1 : mixed;
+}
+
 /** Parses `?ai=easy|normal|hard` query parameter if valid. */
 export function parseAiDifficultyParam(params: URLSearchParams): AiDifficulty | null {
   const raw = params.get('ai');

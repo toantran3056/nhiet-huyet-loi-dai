@@ -81,6 +81,7 @@ export const vi: Record<string, string> = {
   'combat.nhietDan': '+Nhiệt đan ({count}/6)',
   'combat.nhietDanHud': 'Nhiệt đan: {count}/6',
   'combat.rageStart': 'Nộ!',
+  'combat.tocKich': 'Tốc Kích!',
   'combat.reflect': 'Phản đòn!',
   'char.kiemKhach': 'Kiếm Khách',
   'char.cungThu': 'Cung Thủ',
@@ -147,10 +148,10 @@ export const vi: Record<string, string> = {
     'Nhấn di chuyển trong cửa sổ khoảng 0.3s trước hit đầu để tích số lần kẹp vào kho (giữ tối đa 8s). Chiêu đánh trúng mục tiêu tiếp theo sẽ xả ×(N+1) sát thương cho từng hit (nếu bị né vẫn giữ phần sát thương đã tích từ các lần kẹp trước)!',
   'select.procGuideTitle': 'Nội tại Phong Lôi',
   'select.procGuideBody':
-    'Mỗi lần xuất chiêu có thể kích hoạt: Ngũ Tinh Thương (35%, lan thêm tối đa 4 địch khác quanh 6m — đòn lan vẫn bị né theo nhân vật), Nhất Điểm Ngũ Thành (23%, +200% sát thương lên mục tiêu), Bạo Kích (25%, +80%). Bình Máu vô hạn và tự động uống khi mất máu (tối đa 8 lần/giây). Cơ chế Nộ (chung): chịu 40 đòn trúng (trừ né/hồi máu/độc) vào trạng thái Nộ 15s — nhận −30% và gây +40% sát thương gốc, +5 điểm % tỉ lệ né & nội tại (reset khi chết/sang hiệp).',
+    'Mỗi lần xuất chiêu có thể kích hoạt: Ngũ Tinh Thương (35%, lan thêm tối đa 4 địch khác quanh 6m — đòn lan vẫn bị né theo nhân vật), Nhất Điểm Ngũ Thành (23%, +200% sát thương lên mục tiêu), Bạo Kích (25%, +80%). Bình Máu vô hạn và tự động uống khi mất máu (tối đa 8 lần/giây). Cơ chế Nộ (chung): chịu 40 đòn trúng (trừ né/hồi máu/độc) vào trạng thái Nộ 30s — nhận −30% và gây +40% sát thương gốc, +5 điểm % tỉ lệ né & nội tại (reset khi chết/sang hiệp).',
   'select.rageGuideTitle': 'Cơ chế Nộ',
   'select.rageGuideBody':
-    'Mỗi đòn trúng gây sát thương nhận vào +1 điểm Nộ (tối đa 40, không tính đòn né/hồi máu/độc). Đủ 40 vào Nộ 15s: giảm 30% sát thương gốc nhận vào, tăng 40% sát thương gốc đánh ra và +5 điểm % tỉ lệ mọi nội tại/né (reset khi chết hoặc sang hiệp).',
+    'Mỗi đòn trúng gây sát thương nhận vào +1 điểm Nộ (tối đa 40, không tính đòn né/hồi máu/độc). Đủ 40 vào Nộ 30s: giảm 30% sát thương gốc nhận vào, tăng 40% sát thương gốc đánh ra và +5 điểm % tỉ lệ mọi nội tại/né (reset khi chết hoặc sang hiệp).',
   'select.variantLabel': 'Màu áo',
   'select.variantAzure': 'Chàm',
   'select.variantCrimson': 'Đỏ',
@@ -204,7 +205,8 @@ export const vi: Record<string, string> = {
   'charinfo.ninja.desc': 'Sát thủ bóng đêm, ra đòn chớp nhoáng, né cả chiêu địch rồi trả đòn gấp bội.',
   'charinfo.ninja.f1': 'F1 Nhất Kích (0,63s): ngẫu nhiên 1 nhát 160 hoặc 2 nhát 80+80, tự lặp.',
   'charinfo.ninja.f2': 'F2 Bạo Độc: phóng độc vùng 2.8m quanh bản thân ngay lúc bắt đầu chiêu, giảm 250 máu tối đa của mọi địch trúng trong 10s (+100 sát thương gốc mỗi chiêu; hồi 10s).',
-  'charinfo.ninja.pass': 'Nội tại Né Chiêu: 30% né cả chiêu (gồm cả Ngũ Tinh Thương), tích sát thương trong 5s; khi né xả kẹp vẫn chịu phần sát thương tích từ kẹp. Nhất Kích: 15% Bạo Kích (+200%), 20% Nộ Kích (+200%), 20% Ám Ảnh Sát Kích (×2 toàn bộ sát thương chiêu).',
+  'charinfo.ninja.pass':
+    'Nội tại Né Chiêu: 30% né cả chiêu (gồm cả Ngũ Tinh Thương), tích sát thương trong 5s; khi né xả kẹp vẫn chịu phần sát thương tích từ kẹp. Tốc Kích: đánh trúng cùng 1 mục tiêu liên tục > 6s (giãn cách ≤ 1,5s, đòn bị né vẫn giữ chuỗi) sẽ vào Tốc Kích — F1 Nhất Kích lên mục tiêu đó nhanh hơn 40% và +10% sát thương gốc (mất khi quá 1,5s không trúng, đổi mục tiêu khác, Ninja chết hoặc mục tiêu chết/vô hình). Nhất Kích: 15% Bạo Kích (+200%), 20% Nộ Kích (+200%), 20% Ám Ảnh Sát Kích (×2 toàn bộ sát thương chiêu).',
   'charinfo.quyenSu.weapon': 'Tay không',
   'charinfo.quyenSu.desc': 'Võ sư quyền cước máu dày 1100, tích liên kích rồi tung một chưởng quyết định.',
   'charinfo.quyenSu.f1': 'F1 Lướt: áp sát địch trong 8m ngay lập tức; 15% khóa chân 1s.',
@@ -213,7 +215,7 @@ export const vi: Record<string, string> = {
   'charinfo.quyenSu.pass': 'Nổ Chưởng: quyền 35%, chưởng 35% (65% ở mốc 4–5) nổ thêm 100%; Chưởng 35% Chân Vũ Tuyệt Kích (+200%). Liên kích hết sau 4s.',
   'charinfo.daoKhach.weapon': 'Đại Đao',
   'charinfo.daoKhach.desc': 'Võ giả nặng đao 1200 máu, tích Nhiệt đan rồi nhảy cao giáng Thiên Mã Quang Huyết và phản lại đòn địch.',
-  'charinfo.daoKhach.f1': 'F1 Đao Pháp: chém 3 nhát (70/80/100), kẹp được; trúng không kẹp +1 Nhiệt đan (tối đa 6, giữ qua hiệp/chết).',
+  'charinfo.daoKhach.f1': 'F1 Đao Pháp (1,62s): chém 3 nhát (70/80/100), kẹp được; trúng không kẹp +1 Nhiệt đan (tối đa 6, giữ qua hiệp/chết).',
   'charinfo.daoKhach.f2': 'F2 Thiên Mã Quang Huyết (tầm 9m, hồi 6s): xả hết Nhiệt đan gây 550 × (1 + 17.5%×N).',
   'charinfo.daoKhach.pass': 'Phản Đòn: 30% phản toàn bộ sát thương & Bạo Độc/Khóa Chân về kẻ đánh (không mất máu). Bạo kích 15%+45%, Phá giáp 30%+30%, Chân vũ 5%+125%.',
 

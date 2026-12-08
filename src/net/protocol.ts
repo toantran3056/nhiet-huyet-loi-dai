@@ -196,13 +196,15 @@ export interface WireFighterSparse {
   readonly mt?: readonly [number, number];
   readonly rm?: readonly [number, number];
   readonly cs?: number | string;
-  readonly ca?: readonly [number | string, number, number, 0 | 1, (readonly string[])?, number?];
+  readonly ca?: readonly [number | string, number, number, 0 | 1, (readonly string[])?, number?, (0 | 1)?];
   /** status effects [root, poison, stored, storedTicks, dodgeBuff, combo, comboTicks] */
   readonly fx?: readonly [number, number, number, number, number, number, number];
   /** Đao khách Nhiệt đan stacks (omitted when 0). */
   readonly nd?: number;
   /** Rage state [rageHits, rageTicks] (omitted when both 0). */
   readonly rg?: readonly [number, number];
+  /** Ninja Tốc Kích state [targetId (-1=null), elapsedTicks, gapTicks, active 0|1] (omitted when clear). */
+  readonly tk?: readonly [number, number, number, 0 | 1];
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
@@ -469,7 +471,11 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     if (f.chaseSkillId !== null) sp.cs = encodeSkillRef(f.chaseSkillId);
     if (f.cast !== null) {
       const base = [encodeSkillRef(f.cast.skillId), f.cast.targetId, f.cast.tick, f.cast.committed ? 1 : 0] as const;
-      sp.ca = f.cast.variant > 0 ? [...base, f.cast.procs, f.cast.variant] : f.cast.procs.length > 0 ? [...base, f.cast.procs] : base;
+      if (f.cast.tocKich) {
+        sp.ca = [...base, f.cast.procs, f.cast.variant, 1];
+      } else {
+        sp.ca = f.cast.variant > 0 ? [...base, f.cast.procs, f.cast.variant] : f.cast.procs.length > 0 ? [...base, f.cast.procs] : base;
+      }
     }
     if (f.kepBank !== null) {
       sp.kb = [f.kepBank.targetId, f.kepBank.count, f.kepBank.lastKepTick];
@@ -487,6 +493,9 @@ export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
     }
     if (f.nhietDan !== 0) sp.nd = f.nhietDan;
     if (f.rageHits !== 0 || f.rageTicks !== 0) sp.rg = [f.rageHits, f.rageTicks];
+    if (f.tocKichTargetId !== null || f.tocKichElapsedTicks !== 0 || f.tocKichGapTicks !== 0 || f.tocKichActive) {
+      sp.tk = [f.tocKichTargetId ?? -1, f.tocKichElapsedTicks, f.tocKichGapTicks, f.tocKichActive ? 1 : 0];
+    }
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep || f.stats.contribution) {
       sp.sk = f.stats.contribution
         ? [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep, f.stats.contribution]
@@ -624,6 +633,7 @@ export function decompressSnapshot(
           committed: sp.ca[3] === 1,
           procs: sp.ca[4] ? [...sp.ca[4]] : [],
           variant: sp.ca[5] ?? 0,
+          ...(sp.ca[6] === 1 ? { tocKich: true } : {}),
         }
       : null;
 
@@ -686,6 +696,10 @@ export function decompressSnapshot(
       nhietDan: sp.nd ?? 0,
       rageHits: sp.rg?.[0] ?? 0,
       rageTicks: sp.rg?.[1] ?? 0,
+      tocKichTargetId: sp.tk && sp.tk[0] >= 0 ? sp.tk[0] : null,
+      tocKichElapsedTicks: sp.tk?.[1] ?? 0,
+      tocKichGapTicks: sp.tk?.[2] ?? 0,
+      tocKichActive: sp.tk?.[3] === 1,
     };
   });
 

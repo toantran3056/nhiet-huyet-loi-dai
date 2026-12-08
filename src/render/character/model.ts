@@ -1,5 +1,7 @@
 import { applyTeamColor } from './teamColors';
 import { assetUrl } from '../../assetUrl';
+import { SIM_TICK_RATE } from '../../sim/config';
+import { DAO_PHAP_SKILL } from '../../sim/skills';
 import * as THREE from 'three';
 import { getMeshLods, PROP_LOD_RATIOS, type MeshLodSet } from './lod';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -9,6 +11,7 @@ import { getTextureMaxAnisotropy } from '../texgen';
 import {
   parseRetargetedClipBundle,
   parseRetargetedClipJson,
+  rescaleClipDuration,
   setClipUserData,
   type CharacterAnimName,
   type ParsedRetargetedClipBundle,
@@ -185,6 +188,9 @@ function loadCharacterClips(cfg: CharacterModelConfig): Promise<Partial<Record<C
             if (!resp.ok) return;
             const json = (await resp.json()) as Record<string, unknown>;
             const clip = parseRetargetedClipJson(json, false);
+            if (animName === 'daoPhap') {
+              rescaleClipDuration(clip, DAO_PHAP_SKILL.duration / SIM_TICK_RATE);
+            }
             const meta = (json.meta ?? {}) as { rootOffset?: { x: number[]; z: number[] } };
             setClipUserData(clip, { keepArms: true, ...(meta.rootOffset ? { rootOffset: meta.rootOffset } : {}) });
             out[animName] = clip;

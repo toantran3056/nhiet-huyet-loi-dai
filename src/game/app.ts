@@ -39,6 +39,7 @@ import {
 import {
   DEFAULT_MATCH_CONFIG,
   createFlowMachine,
+  generateOfflineMatchSeed,
   parseAiDifficultyParam,
   type AiDifficulty,
   type MatchConfig,
@@ -86,7 +87,10 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
   const opponentKind: OpponentKind =
     aiParam !== null ? 'ai' : dummyParam !== null ? 'dummy' : DEFAULT_MATCH_CONFIG.opponentKind;
   const aiDifficulty: AiDifficulty = aiParam ?? DEFAULT_MATCH_CONFIG.aiDifficulty;
-  const seed = Math.round(parseNumberParam(searchParams, 'seed', DEFAULT_MATCH_CONFIG.seed));
+  const hasExplicitSeed = searchParams.has('seed');
+  const seed = hasExplicitSeed
+    ? Math.round(parseNumberParam(searchParams, 'seed', DEFAULT_MATCH_CONFIG.seed))
+    : generateOfflineMatchSeed();
 
   const settingsStore = createSettingsStore();
   const qParam = searchParams.get('quality');
@@ -431,7 +435,10 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
           flow.dispatch({ type: 'EXIT_TO_TITLE' });
         },
         onEnterMatch: (cfg) => {
-          flow.dispatch({ type: 'ENTER_MATCH', config: cfg });
+          flow.dispatch({
+            type: 'ENTER_MATCH',
+            config: hasExplicitSeed ? cfg : { ...cfg, seed: generateOfflineMatchSeed() },
+          });
         },
       });
       selectScreen.mount(document.body);
@@ -496,6 +503,9 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
           },
           onOpenSettings: openSettings,
           onRestart: () => {
+            if (!hasExplicitSeed) {
+              flow.updateConfig({ seed: generateOfflineMatchSeed() });
+            }
             flow.dispatch({ type: 'RESTART' });
           },
           onExitToSelect: () => {
@@ -533,6 +543,9 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
           summary,
           uiAudio,
           onRematch: () => {
+            if (!hasExplicitSeed) {
+              flow.updateConfig({ seed: generateOfflineMatchSeed() });
+            }
             flow.dispatch({ type: 'RESTART' });
           },
           onExitToSelect: () => {

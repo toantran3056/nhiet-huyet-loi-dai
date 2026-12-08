@@ -7,6 +7,8 @@ import {
   TLC_RESPAWN_DEAD_TICKS,
   TLC_TIER_DMG_MULT,
   TLC_TIER_POINTS,
+  TOC_KICH_MAX_GAP_TICKS,
+  TOC_KICH_MIN_DURATION_TICKS,
   tlcRespawnHiddenTicks,
 } from './config';
 import {
@@ -46,7 +48,10 @@ import {
   ROOT_TICKS,
   THIEN_MA_BASE_DAMAGE,
   THIEN_MA_NHIET_DAN_BONUS_PCT,
+  NHAT_KICH_SKILL,
+  NHAT_KICH_TOC_KICH_SKILL,
   getSkillFor,
+  isTocKichBoosted,
   kepWindowOf,
   skillBaseTotal,
   skillTiming,
@@ -109,6 +114,8 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
   const hiddenTicks = tlcRespawnHiddenTicks(fighter.tier);
   if (fighter.respawnTicks <= hiddenTicks && fighter.respawnTicks > 0 && fighter.state === 'dead') {
     fighter.state = 'respawnHidden';
+    clearTocKich(fighter, world.tick, events);
+    clearTocKichOnTargetUnavailable(world, fighter.id, events);
     const pt = getTlcRespawnPoint(fighter.teamId);
     fighter.x = pt.x;
     fighter.z = pt.z;
@@ -126,6 +133,7 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
     fighter.combo = 0;
     fighter.comboTicks = 0;
     fighter.hitReactTicks = 0;
+    clearTocKich(fighter);
     // TLC 14e: Nộ count & timer persist across death/respawn (ticked down cleanly by tickFighterTimers)
     fighter.hp = fighter.maxHp;
     fighter.mp = fighter.maxMp;
@@ -140,6 +148,77 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
     fighter.z = pt.z;
     fighter.facing = pt.facing;
     events.push({ type: 'respawn', tick: world.tick, actor: fighter.id });
+  }
+}
+
+/** Clear Ninja Tốc Kích state and emit `tocKichEnd` when active. */
+export function clearTocKich(fighter: FighterState, tick = 0, events?: SimEvent[]): void {
+  if (fighter.tocKichActive && events) {
+    events.push({ type: 'tocKichEnd', tick, actor: fighter.id });
+  }
+  fighter.tocKichTargetId = null;
+  fighter.tocKichElapsedTicks = 0;
+  fighter.tocKichGapTicks = 0;
+  fighter.tocKichActive = false;
+}
+
+/** Clear Tốc Kích for any Ninja tracking `targetId` (e.g. when target dies or goes respawnHidden). */
+export function clearTocKichOnTargetUnavailable(world: World, targetId: number, events: SimEvent[]): void {
+  for (const fighter of world.fighters) {
+    if (fighter.tocKichTargetId === targetId) {
+      clearTocKich(fighter, world.tick, events);
+    }
+  }
+}
+
+/** Sync Tốc Kích target validity before timer ticks (handles external/hidden transitions). */
+export function syncTocKichTargets(world: World, events: SimEvent[]): void {
+  for (const fighter of world.fighters) {
+    if (fighter.tocKichTargetId === null) continue;
+    if (!isFighterActive(fighter)) {
+      clearTocKich(fighter, world.tick, events);
+      continue;
+    }
+    const target = findFighter(world, fighter.tocKichTargetId);
+    if (!target || !isFighterActive(target)) {
+      clearTocKich(fighter, world.tick, events);
+    }
+  }
+}
+
+/**
+ * Record a Ninja strike (including evaded strikes so dodge RNG doesn't punish continuous target pressure).
+ * Starts a fresh streak on a new opponent, refreshes the <=90-tick gap on the same opponent,
+ * and activates Tốc Kích once continuous streak ticks strictly exceed 360 (>6s).
+ */
+function recordNinjaTocKichStrike(
+  world: World,
+  attacker: FighterState | undefined,
+  target: FighterState,
+  events: SimEvent[],
+): void {
+  if (
+    !attacker ||
+    !isFighterActive(attacker) ||
+    !isFighterActive(target) ||
+    attacker.id === target.id ||
+    attacker.teamId === target.teamId ||
+    getCharacter(attacker.characterId).id !== 'ninja'
+  ) {
+    return;
+  }
+  if (attacker.tocKichTargetId !== target.id) {
+    clearTocKich(attacker, world.tick, events);
+    attacker.tocKichTargetId = target.id;
+    attacker.tocKichElapsedTicks = 0;
+    attacker.tocKichGapTicks = 0;
+    attacker.tocKichActive = false;
+    return;
+  }
+  attacker.tocKichGapTicks = 0;
+  if (!attacker.tocKichActive && attacker.tocKichElapsedTicks > TOC_KICH_MIN_DURATION_TICKS) {
+    attacker.tocKichActive = true;
+    events.push({ type: 'tocKichStart', tick: world.tick, actor: attacker.id, targetId: target.id });
   }
 }
 
@@ -182,6 +261,17 @@ export function tickFighterTimers(fighter: FighterState, tick = 0, events?: SimE
     fighter.rageTicks -= 1;
     if (fighter.rageTicks === 0 && events) {
       events.push({ type: 'rageEnd', tick, actor: fighter.id });
+    }
+  }
+  if (fighter.tocKichTargetId !== null) {
+    if (!isFighterActive(fighter)) {
+      clearTocKich(fighter, tick, events);
+    } else {
+      fighter.tocKichElapsedTicks += 1;
+      fighter.tocKichGapTicks += 1;
+      if (fighter.tocKichGapTicks > TOC_KICH_MAX_GAP_TICKS) {
+        clearTocKich(fighter, tick, events);
+      }
     }
   }
 }
@@ -390,9 +480,14 @@ export function triggerCommit(
   }
 
   const timing = skillTiming(skill, fighter.cast.variant);
+  const dmgSkill =
+    fighter.cast.tocKich && !isTocKichBoosted(fighter, skill.id, targetId)
+      ? NHAT_KICH_SKILL
+      : skill;
+  const dmgTiming = dmgSkill === skill ? timing : skillTiming(dmgSkill, fighter.cast.variant);
   // Quyền Liên: base damage depends on the combo stack this cast produces (capped at COMBO_MAX), split evenly over its hits.
-  const comboBase = skill.combo === 'build' ? QUYEN_LIEN_DAMAGE[fighter.combo] : undefined;
-  const baseTotal = thienMaBase ?? comboBase ?? skillBaseTotal(skill, fighter.cast.variant);
+  const comboBase = dmgSkill.combo === 'build' ? QUYEN_LIEN_DAMAGE[fighter.combo] : undefined;
+  const baseTotal = thienMaBase ?? comboBase ?? skillBaseTotal(dmgSkill, fighter.cast.variant);
   const procs = fighter.cast.procs;
   const procDefs = getCharacter(fighter.characterId).procs.filter((p) => p.skillId === skill.id);
 
@@ -482,6 +577,9 @@ export function triggerCommit(
   }
 
   if (castDodged && multiplier <= 1) {
+    if (timing.hits.length > 0 && (skill.id === 'normal' || skill.id === 'nhatKich')) {
+      recordNinjaTocKichStrike(world, fighter, target, events);
+    }
     return;
   }
 
@@ -549,13 +647,14 @@ export function triggerCommit(
   for (let hitIndex = 0; hitIndex < hitCount; hitIndex += 1) {
     const hitDef = timing.hits[hitIndex];
     if (!hitDef) continue;
+    const dmgHitDef = dmgTiming.hits[hitIndex] ?? hitDef;
 
     const hitBase =
       (thienMaBase !== undefined
         ? thienMaBase
         : comboBase !== undefined
           ? Math.floor((comboBase * (hitIndex + 1)) / hitCount) - Math.floor((comboBase * hitIndex) / hitCount)
-          : hitDef.damage) +
+          : dmgHitDef.damage) +
       Math.floor((poisonBase * (hitIndex + 1)) / hitCount) -
       Math.floor((poisonBase * hitIndex) / hitCount);
     const hitBonus = castDodged
@@ -632,9 +731,11 @@ export function startCast(
   world: World,
   fighter: FighterState,
   target: FighterState,
-  skill: SkillDef,
+  baseSkill: SkillDef,
   events: SimEvent[],
 ): void {
+  const skill = getSkillFor(fighter, baseSkill.id, target.id) ?? baseSkill;
+  const castTocKich = skill === NHAT_KICH_TOC_KICH_SKILL && isTocKichBoosted(fighter, skill.id, target.id);
   if (!world.config.unlimitedMp) {
     fighter.mp -= skill.mpCost;
   }
@@ -660,6 +761,7 @@ export function startCast(
     committed: false,
     procs: rollProcs(world, fighter, skill.id),
     variant,
+    ...(castTocKich ? { tocKich: true } : {}),
   };
 
   events.push({
@@ -688,7 +790,7 @@ export function advanceCast(
   if (!fighter.cast || !isFighterActive(fighter)) {
     return;
   }
-  const skill = getSkillFor(fighter, fighter.cast.skillId);
+  const skill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich);
   if (!skill) {
     fighter.cast = null;
     fighter.state = 'idle';
@@ -802,7 +904,7 @@ export function handleMoveCommand(
       : clampToArenaBounds(x, z, getArenaBounds(world.config, isGateOpen(world)));
 
   if (fighter.cast !== null) {
-    const skill = getSkillFor(fighter, fighter.cast.skillId);
+    const skill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich);
     if (!skill || !skill.canKep) {
       events.push({
         type: 'cancel',
@@ -1196,6 +1298,8 @@ function applyDamageAndCheckDeath(
       victim.rageHits = 0;
     }
     clearKepBanksOnDeath(world, victim.id, events);
+    clearTocKich(victim, world.tick, events);
+    clearTocKichOnTargetUnavailable(world, victim.id, events);
     for (const other of world.fighters) {
       if (other.targetId === victim.id) {
         other.targetId = null;
@@ -1320,6 +1424,9 @@ function dealHit(
       multiplier: hit.multiplier,
       ...(proc ? { proc } : {}),
     });
+    if (!isReflected && !hit.noDodge && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
+      recordNinjaTocKichStrike(world, findFighter(world, hit.attackerId), target, events);
+    }
     if (!isReflected && hit.multiplier > 1 && hit.baseDamage > 0) {
       return dealHit(
         world,
@@ -1399,6 +1506,9 @@ function dealHit(
       proc,
       true,
     );
+    if (!hit.noDodge && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
+      recordNinjaTocKichStrike(world, attacker, target, events);
+    }
     return false;
   }
 
@@ -1419,6 +1529,9 @@ function dealHit(
 
   if (!evaded) {
     applyDamageAndCheckDeath(world, target, hit.attackerId, dmg, events);
+    if (!isReflected && !hit.noDodge && target.hp > 0 && isFighterActive(target) && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
+      recordNinjaTocKichStrike(world, attacker, target, events);
+    }
   }
 
   if (!evaded && !isReflected && hit.hutMauGroupId !== undefined) {

@@ -512,6 +512,14 @@ export function scoreTlcHardEnemy(
       : 0;
 
   const allyAttackBonus = Math.min(2, nonSquadAttackers) * 85;
+  const tocKichKeepBonus =
+    opts.self?.characterId === 'ninja' && opts.self.tocKichTargetId === enemy.id
+      ? opts.self.tocKichActive
+        ? 260
+        : opts.self.tocKichElapsedTicks >= 180
+          ? 180
+          : 70
+      : 0;
   const tierScore = (TLC_TIER_POINTS[enemy.tier] ?? 5) * 4;
   const pers = opts.personality;
   const distScale = pers ? 1.0 + (0.5 - pers.boldness) * 0.24 : 1.0;
@@ -525,6 +533,7 @@ export function scoreTlcHardEnemy(
       dodgeScore +
       poisonScore +
       allyAttackBonus +
+      tocKichKeepBonus +
       assistBonus +
       tierScore +
       engagedBonus +
@@ -653,6 +662,23 @@ export function planTlcHardLocalDecision(params: {
       const dz = bankTarget.z - self.z;
       if (dx * dx + dz * dz <= 11.5 * 11.5) {
         return { mode: 'combat', targetId: bankTarget.id, travelDest: null };
+      }
+    }
+  }
+
+  // 14h: Hard AI Ninja preserves its Tốc Kích target when near/active
+  if (
+    self.characterId === 'ninja' &&
+    self.tocKichTargetId !== null &&
+    (self.tocKichActive || self.tocKichElapsedTicks >= 180)
+  ) {
+    const tkTarget = findFighterFast(fighters, self.tocKichTargetId);
+    if (tkTarget && tkTarget.teamId !== self.teamId && isTlcFighterActive(tkTarget)) {
+      const dx = tkTarget.x - self.x;
+      const dz = tkTarget.z - self.z;
+      const maxKeep = (self.cooldowns.luotNinja ?? 0) === 0 ? 10.5 : 7.5;
+      if (dx * dx + dz * dz <= maxKeep * maxKeep) {
+        return { mode: 'combat', targetId: tkTarget.id, travelDest: null };
       }
     }
   }

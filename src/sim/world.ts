@@ -7,6 +7,7 @@ import {
   handleSkillCommand,
   handleTargetCommand,
   resolvePendingHits,
+  syncTocKichTargets,
   tickFighterTimers,
   tickKepBanks,
   tickTlcRespawn,
@@ -187,8 +188,10 @@ export function buildTheLucChienRoster(
       }
     }
 
+    const teamCharOrder = [...charOrder];
+    shuffle(teamCharOrder);
     const charCounts = new Map<string, number>();
-    for (const cid of charOrder) charCounts.set(cid, 0);
+    for (const cid of teamCharOrder) charCounts.set(cid, 0);
     const humanEntries = humans.map((p, idx) => {
       const cid = getCharacter(p.characterId).id;
       charCounts.set(cid, (charCounts.get(cid) ?? 0) + 1);
@@ -200,27 +203,47 @@ export function buildTheLucChienRoster(
     });
 
     const botCount = TLC_TEAM_SIZE - humans.length;
-    const botChars: string[] = [];
-    for (let b = 0; b < botCount; b += 1) {
-      let bestChar = charOrder[0]!;
-      let bestCount = Infinity;
-      for (const cid of charOrder) {
-        const cnt = charCounts.get(cid) ?? 0;
-        if (cnt < bestCount) {
-          bestCount = cnt;
-          bestChar = cid;
-        }
-      }
-      botChars.push(bestChar);
-      charCounts.set(bestChar, bestCount + 1);
-    }
-    shuffle(botChars);
-
     const botTiers: FighterTier[] = [];
     for (let i = 0; i < superHard; i += 1) botTiers.push('superHard');
     for (let i = 0; i < hard; i += 1) botTiers.push('hard');
     for (let i = 0; i < normal; i += 1) botTiers.push('normal');
     for (let i = 0; i < easy; i += 1) botTiers.push('easy');
+
+    // Break least-used character ties randomly per seed instead of fixed list order.
+    const pickSeedTiedLeast = (candidates: readonly string[]): string => {
+      let bestCount = Infinity;
+      const tied: string[] = [];
+      for (const cid of candidates) {
+        const cnt = charCounts.get(cid) ?? 0;
+        if (cnt < bestCount) {
+          bestCount = cnt;
+          tied.length = 0;
+          tied.push(cid);
+        } else if (cnt === bestCount) {
+          tied.push(cid);
+        }
+      }
+      const r = nextRandom(rng);
+      rng = r.nextState;
+      const picked = tied[Math.floor(r.value * tied.length)] ?? tied[0]!;
+      charCounts.set(picked, bestCount + 1);
+      return picked;
+    };
+
+    // Assign elite bots (superHard + hard) distinct classes first while preserving ~3-per-class balance.
+    const eliteUsed = new Set<string>();
+    const botChars: string[] = [];
+    for (let b = 0; b < botCount; b += 1) {
+      const tier = botTiers[b]!;
+      if (tier === 'superHard' || tier === 'hard') {
+        const unused = teamCharOrder.filter((cid) => !eliteUsed.has(cid));
+        const chosen = pickSeedTiedLeast(unused.length > 0 ? unused : teamCharOrder);
+        eliteUsed.add(chosen);
+        botChars.push(chosen);
+      } else {
+        botChars.push(pickSeedTiedLeast(teamCharOrder));
+      }
+    }
 
     const spawnOrder = Array.from({ length: TLC_TEAM_SIZE }, (_, i) => i);
     shuffle(spawnOrder);
@@ -402,6 +425,7 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
     }
   }
 
+  syncTocKichTargets(world, events);
   for (const fighter of world.fighters) {
     tickFighterTimers(fighter, world.tick, events);
   }
@@ -574,6 +598,7 @@ function cloneCast(cast: ActiveCast | null): ActiveCast | null {
     committed: cast.committed,
     procs: [...cast.procs],
     variant: cast.variant,
+    ...(cast.tocKich ? { tocKich: true } : {}),
   };
 }
 
@@ -641,6 +666,10 @@ function cloneFighter(f: FighterState): FighterState {
     nhietDan: f.nhietDan,
     rageHits: f.rageHits,
     rageTicks: f.rageTicks,
+    tocKichTargetId: f.tocKichTargetId,
+    tocKichElapsedTicks: f.tocKichElapsedTicks,
+    tocKichGapTicks: f.tocKichGapTicks,
+    tocKichActive: f.tocKichActive,
   };
 }
 
@@ -947,6 +976,7 @@ export function hashWorld(world: World): number {
       h = fnvMixBool(h, f.cast.committed);
       h = fnvMixStr(h, f.cast.procs.join(','));
       h = fnvMixU32(h, f.cast.variant);
+      h = fnvMixBool(h, f.cast.tocKich === true);
     }
     if (f.kepBank === null) {
       h = fnvMixByte(h, 0);
@@ -987,6 +1017,10 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.nhietDan);
     h = fnvMixF64(h, f.rageHits);
     h = fnvMixF64(h, f.rageTicks);
+    h = fnvMixNullableF64(h, f.tocKichTargetId);
+    h = fnvMixF64(h, f.tocKichElapsedTicks);
+    h = fnvMixF64(h, f.tocKichGapTicks);
+    h = fnvMixBool(h, f.tocKichActive);
   }
 
   h = fnvMixU32(h, world.pendingHits.length);

@@ -1940,9 +1940,11 @@
 
 /* ==================== MATCH SCOREBOARD (9g) ==================== */
 .scoreCard {
-  width: min(44rem, 94vw);
+  width: min(56rem, 94vw);
   max-height: 92vh;
   overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
 }
 
 .scoreBanner {
@@ -2258,17 +2260,93 @@
 }
 
 .tlcSummaryCard {
-  width: min(62rem, 96vw);
+  width: min(74rem, 95vw);
   max-height: 92vh;
   overflow-y: auto;
+  overflow-x: hidden;
+  box-sizing: border-box;
 }
 
 .tlcLeaderboardWrap {
   width: 100%;
-  max-height: 48vh;
+  max-height: 50vh;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  box-sizing: border-box;
   border-radius: 8px;
   border: 1px solid rgba(184, 134, 45, 0.45);
+}
+
+.tlcLeaderboardTable {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+
+.tlcLeaderboardTable th,
+.tlcLeaderboardTable td {
+  padding: 0.34rem 0.55rem;
+  box-sizing: border-box;
+  font-size: 0.82rem;
+  line-height: 1.25;
+}
+
+.tlcLeaderboardTable thead th {
+  position: sticky;
+  top: 0;
+  background: #f5e6c8;
+  z-index: 2;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.tlcLeaderboardTable th:nth-child(1),
+.tlcLeaderboardTable td:nth-child(1) {
+  width: 32%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.tlcLeaderboardTable th:nth-child(2),
+.tlcLeaderboardTable td:nth-child(2) {
+  width: 14%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.tlcLeaderboardTable th:nth-child(3),
+.tlcLeaderboardTable td:nth-child(3) {
+  width: 14%;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.tlcLeaderboardTable th:nth-child(4),
+.tlcLeaderboardTable td:nth-child(4) {
+  width: 8%;
+  font-variant-numeric: tabular-nums;
+}
+
+.tlcLeaderboardTable th:nth-child(5),
+.tlcLeaderboardTable td:nth-child(5) {
+  width: 9%;
+  font-variant-numeric: tabular-nums;
+}
+
+.tlcLeaderboardTable th:nth-child(6),
+.tlcLeaderboardTable td:nth-child(6) {
+  width: 12%;
+  font-variant-numeric: tabular-nums;
+}
+
+.tlcLeaderboardTable th:nth-child(7),
+.tlcLeaderboardTable td:nth-child(7) {
+  width: 11%;
+  font-variant-numeric: tabular-nums;
 }
 
 .tlcInfoBox {
@@ -2295,13 +2373,14 @@
 }
 
 .tlcTabCard {
-  width: min(56rem, 94vw);
+  width: min(72rem, 95vw);
   max-height: 88vh;
-  padding: 0.8rem 1.1rem;
+  padding: 0.85rem 1.25rem;
   display: flex;
   flex-direction: column;
   gap: 0.42rem;
   pointer-events: none;
+  box-sizing: border-box;
 }
 
 .tlcTabTopBar {
@@ -2364,15 +2443,18 @@
   width: 100%;
   max-height: 70vh;
   overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-gutter: stable;
+  box-sizing: border-box;
   border-radius: 8px;
   border: 1px solid rgba(184, 134, 45, 0.5);
 }
 
 .tlcTabTable th,
 .tlcTabTable td {
-  padding: 0.17rem 0.5rem;
-  font-size: 0.73rem;
-  line-height: 1.22;
+  padding: 0.2rem 0.48rem;
+  font-size: 0.76rem;
+  line-height: 1.24;
 }
 
 .tlcTabTable thead th {

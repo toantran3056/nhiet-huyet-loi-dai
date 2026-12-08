@@ -50,6 +50,8 @@ export const VFX_SPIKE_POOL_SIZE = 24;
 export const VFX_POISON_MIST_POOL_SIZE = 36;
 export const VFX_RAGE_SPRITES_PER_ACTOR = 13;
 export const VFX_RAGE_AURA_POOL_SIZE = VFX_MAX_ACTORS * VFX_RAGE_SPRITES_PER_ACTOR;
+export const VFX_TOC_KICH_SPRITES_PER_ACTOR = 7;
+export const VFX_TOC_KICH_POOL_SIZE = VFX_MAX_ACTORS * VFX_TOC_KICH_SPRITES_PER_ACTOR;
 export const VFX_TEAM_AURA_MAX_SPRITES_PER_ACTOR = 9;
 export const TEAM_AURA_PARTICLE_LOD_DIST = 18;
 export const VFX_AFTERIMAGE_POOL_SIZE = AFTERIMAGE_POOL_SIZE;
@@ -141,6 +143,7 @@ export interface VfxStatsSnapshot {
   readonly groundCracks: number;
   readonly poisonMists: number;
   readonly rageAuras: number;
+  readonly tocKichAuras: number;
   readonly teamAuras: number;
   readonly bladeTrails: number;
   readonly dashRibbons: number;
@@ -159,6 +162,7 @@ export interface VfxPoolCaps {
   readonly groundCracks: number;
   readonly poisonMists: number;
   readonly rageAuras: number;
+  readonly tocKichAuras: number;
   readonly teamAuras: number;
   readonly bladeTrails: number;
   readonly dashRibbons: number;
@@ -248,6 +252,8 @@ export interface VfxSystemHandle {
   triggerBaoDocMist(x: number, z: number, radius: number, durationSeconds: number): void;
   /** Persistent red fiery-dust aura following a fighter while Nộ (Rage) is active. */
   setFighterRage(fighterId: number, x: number, z: number, active: boolean): void;
+  /** Persistent cool cyan speed-streak aura on Ninja while Tốc Kích is active. */
+  setFighterTocKich(fighterId: number, x: number, z: number, facingRad: number, active: boolean): void;
   /** Persistent team & tier dusty aura for Thế Lực Chiến (instanced, LOD + vfxIntensity + secondaryFx aware). */
   setFighterTeamAura(
     fighterId: number,
@@ -487,6 +493,7 @@ export interface VfxSystemOptions {
 export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle {
   const maxActors = Math.max(VFX_MAX_ACTORS, options.maxActors ?? VFX_MAX_ACTORS);
   const ragePoolSize = maxActors * VFX_RAGE_SPRITES_PER_ACTOR;
+  const tocKichPoolSize = maxActors * VFX_TOC_KICH_SPRITES_PER_ACTOR;
   const teamAuraPoolSize = maxActors * VFX_TEAM_AURA_MAX_SPRITES_PER_ACTOR;
   const initialVfxIntensity = syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
@@ -1318,6 +1325,40 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   group.add(rageInst);
 
   // =========================================================================
+  // 14b. Pooled Cyan Speed-Streak Aura for Ninja Tốc Kích (14h)
+  // =========================================================================
+  interface TocKichActorSlot {
+    active: boolean;
+    fighterId: number;
+    x: number;
+    z: number;
+    facing: number;
+    clock: number;
+    seed: number;
+  }
+  const tocKichSlots: TocKichActorSlot[] = [];
+  for (let i = 0; i < maxActors; i += 1) {
+    tocKichSlots.push({ active: false, fighterId: -1, x: 0, z: 0, facing: 0, clock: 0, seed: 0 });
+  }
+  const tocKichGeo = new THREE.PlaneGeometry(2, 2);
+  const tocKichParamsArr = new Float32Array(tocKichPoolSize * 4);
+  const tocKichColArr = new Float32Array(tocKichPoolSize * 3);
+  const tocKichParamsAttr = new THREE.InstancedBufferAttribute(tocKichParamsArr, 4);
+  tocKichParamsAttr.setUsage(THREE.DynamicDrawUsage);
+  const tocKichColAttr = new THREE.InstancedBufferAttribute(tocKichColArr, 3);
+  tocKichColAttr.setUsage(THREE.DynamicDrawUsage);
+  tocKichGeo.setAttribute('aParams', tocKichParamsAttr);
+  tocKichGeo.setAttribute('aColor', tocKichColAttr);
+  const tocKichMat = createRageAuraMaterial();
+  const tocKichInst = new THREE.InstancedMesh(tocKichGeo, tocKichMat, tocKichPoolSize);
+  tocKichInst.name = 'vfx-toc-kich';
+  tocKichInst.frustumCulled = false;
+  tocKichInst.layers.set(2);
+  tocKichInst.count = 0;
+  tocKichInst.renderOrder = 5;
+  group.add(tocKichInst);
+
+  // =========================================================================
   // 15. Pooled Team & Tier Aura for Thế Lực Chiến (1 DC, up to maxActors)
   // =========================================================================
   interface TeamAuraActorSlot {
@@ -1393,6 +1434,9 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
     let rageCount = 0;
     const rageSpritesPerSlot = secondaryFx ? VFX_RAGE_SPRITES_PER_ACTOR : 1;
     for (const s of rageSlots) if (s.active) rageCount += rageSpritesPerSlot;
+    let tocKichCount = 0;
+    const tocKichSpritesPerSlot = secondaryFx ? VFX_TOC_KICH_SPRITES_PER_ACTOR : 1;
+    for (const s of tocKichSlots) if (s.active) tocKichCount += tocKichSpritesPerSlot;
     const teamAuraCount = lastTeamAuraOut;
     const aftCount = afterimages.getActiveCount();
     let btCount = 0;
@@ -1414,6 +1458,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       spikeCount +
       mistCount +
       rageCount +
+      tocKichCount +
       teamAuraCount +
       btCount +
       drCount +
@@ -1438,6 +1483,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       groundCracks: crackCount,
       poisonMists: mistCount,
       rageAuras: rageCount,
+      tocKichAuras: tocKichCount,
       teamAuras: teamAuraCount,
       bladeTrails: btCount,
       dashRibbons: drCount,
@@ -1459,6 +1505,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       groundCracks: VFX_GROUND_CRACK_POOL_SIZE,
       poisonMists: VFX_POISON_MIST_POOL_SIZE,
       rageAuras: ragePoolSize,
+      tocKichAuras: tocKichPoolSize,
       teamAuras: teamAuraPoolSize,
       bladeTrails: maxActors,
       dashRibbons: maxActors,
@@ -1529,6 +1576,12 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       rageParamsArr[2] = 0;
       rageParamsAttr.needsUpdate = true;
       rageInst.count = 1;
+
+      tocKichInst.setMatrixAt(0, hiddenMat);
+      tocKichInst.instanceMatrix.needsUpdate = true;
+      tocKichParamsArr[2] = 0;
+      tocKichParamsAttr.needsUpdate = true;
+      tocKichInst.count = 1;
 
       teamAuraInst.setMatrixAt(0, hiddenMat);
       teamAuraInst.instanceMatrix.needsUpdate = true;
@@ -2297,6 +2350,37 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         }
       }
     },
+    setFighterTocKich(fighterId: number, x: number, z: number, facingRad: number, active: boolean): void {
+      let match: TocKichActorSlot | undefined;
+      let free: TocKichActorSlot | undefined;
+      for (const s of tocKichSlots) {
+        if (s.fighterId === fighterId) {
+          match = s;
+          break;
+        }
+        if (!s.active && !free) {
+          free = s;
+        }
+      }
+      if (!active) {
+        if (match) {
+          match.active = false;
+          match.fighterId = -1;
+        }
+        return;
+      }
+      const slot = match ?? free ?? tocKichSlots[0]!;
+      const activating = !slot.active || slot.fighterId !== fighterId;
+      slot.active = true;
+      slot.fighterId = fighterId;
+      slot.x = x;
+      slot.z = z;
+      slot.facing = facingRad;
+      if (activating) {
+        slot.clock = 0;
+        slot.seed = (fighterId + 1) * 2.236;
+      }
+    },
     setFighterTeamAura(
       fighterId: number,
       x: number,
@@ -2620,6 +2704,10 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         s.active = false;
         s.fighterId = -1;
       }
+      for (const s of tocKichSlots) {
+        s.active = false;
+        s.fighterId = -1;
+      }
       for (const s of teamAuraSlots) {
         s.active = false;
         s.fighterId = -1;
@@ -2638,6 +2726,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       spikeInst.count = 0;
       mistInst.count = 0;
       rageInst.count = 0;
+      tocKichInst.count = 0;
       teamAuraInst.count = 0;
       lMesh.visible = false;
       flashMesh.visible = false;
@@ -3143,6 +3232,62 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         rageInst.count = 0;
       }
 
+      // Update Cool-Cyan Speed-Streak Aura for Ninja Tốc Kích
+      let tocKichOut = 0;
+      const streakSpriteCount = VFX_TOC_KICH_SPRITES_PER_ACTOR - 1;
+      for (let i = 0; i < tocKichSlots.length; i += 1) {
+        const s = tocKichSlots[i]!;
+        if (!s.active) continue;
+        s.clock += dt;
+
+        // 0: bright cyan ground speed halo
+        const rimScale = 0.78 + 0.08 * Math.sin(s.clock * 7.2 + s.seed);
+        _pos.set(s.x, 0.055, s.z);
+        _scale.set(rimScale, rimScale, rimScale);
+        _mat4.compose(_pos, _horizRot, _scale);
+        tocKichInst.setMatrixAt(tocKichOut, _mat4);
+        tocKichParamsArr[tocKichOut * 4] = s.clock * 1.4;
+        tocKichParamsArr[tocKichOut * 4 + 1] = 0;
+        tocKichParamsArr[tocKichOut * 4 + 2] = secondaryFx ? 0.50 : 0.38;
+        tocKichParamsArr[tocKichOut * 4 + 3] = s.seed;
+        tocKichColArr[tocKichOut * 3] = 0.16;
+        tocKichColArr[tocKichOut * 3 + 1] = 0.88;
+        tocKichColArr[tocKichOut * 3 + 2] = 1.42;
+        tocKichOut += 1;
+
+        if (!secondaryFx) continue;
+
+        // 1..6: swift cyan speed streaks rising around Ninja
+        for (let k = 0; k < streakSpriteCount; k += 1) {
+          const cycleDur = 0.48 + (k % 3) * 0.08;
+          const phase = (s.clock / cycleDur + k / streakSpriteCount) % 1;
+          const ang = s.facing + Math.PI + (k / streakSpriteCount) * Math.PI * 2 + s.clock * 4.4;
+          const rad = 0.36 + 0.14 * Math.sin(k * 1.9 + phase * Math.PI);
+          const py = 0.16 + phase * 1.45;
+          const sc = 0.24 + 0.10 * Math.sin(phase * Math.PI);
+          _pos.set(s.x + Math.cos(ang) * rad, py, s.z + Math.sin(ang) * rad);
+          _scale.set(sc * 0.72, sc * 1.45, sc);
+          _mat4.compose(_pos, camQuat, _scale);
+          tocKichInst.setMatrixAt(tocKichOut, _mat4);
+          tocKichParamsArr[tocKichOut * 4] = phase;
+          tocKichParamsArr[tocKichOut * 4 + 1] = 1;
+          tocKichParamsArr[tocKichOut * 4 + 2] = 0.56;
+          tocKichParamsArr[tocKichOut * 4 + 3] = s.seed + k * 0.85;
+          tocKichColArr[tocKichOut * 3] = 0.22;
+          tocKichColArr[tocKichOut * 3 + 1] = 0.94 + 0.22 * (1 - phase);
+          tocKichColArr[tocKichOut * 3 + 2] = 1.48;
+          tocKichOut += 1;
+        }
+      }
+      if (tocKichOut > 0) {
+        tocKichInst.count = tocKichOut;
+        tocKichInst.instanceMatrix.needsUpdate = true;
+        tocKichParamsAttr.needsUpdate = true;
+        tocKichColAttr.needsUpdate = true;
+      } else if (warmupFrames === 0) {
+        tocKichInst.count = 0;
+      }
+
       // Update Team & Tier Aura for Thế Lực Chiến (1 instanced draw call, LOD + secondaryFx + vfxIntensity)
       let teamAuraOut = 0;
       for (let i = 0; i < teamAuraSlots.length; i += 1) {
@@ -3284,6 +3429,8 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       mistMat.dispose();
       rageGeo.dispose();
       rageMat.dispose();
+      tocKichGeo.dispose();
+      tocKichMat.dispose();
       teamAuraGeo.dispose();
       teamAuraMat.dispose();
       group.removeFromParent();

@@ -75,9 +75,11 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
     expect(daoNormal.variants?.map((v) => v.animId)).toEqual(['daoNormalA', 'daoNormalB']);
   });
 
-  it('F1 daoPhap deals 70/80/100 (total 250) in 108 ticks, hit 1 >= tick 24, and supports 22-tick kẹp window', () => {
-    expect(DAO_PHAP_SKILL.duration).toBe(108);
-    expect(DAO_PHAP_SKILL.commitTick).toBeGreaterThanOrEqual(24);
+  it('F1 daoPhap deals 70/80/100 (total 250) in 97 ticks (0.9x), hit 1 at tick 23, and supports 13-tick kẹp window [10..22]', () => {
+    expect(DAO_PHAP_SKILL.duration).toBe(97);
+    expect(DAO_PHAP_SKILL.commitTick).toBe(23);
+    expect(DAO_PHAP_SKILL.kepWindowTicks).toBe(13);
+    expect(DAO_PHAP_SKILL.hits.map((x) => x.tick)).toEqual([23, 40, 72]);
     expect(DAO_PHAP_SKILL.canKep).toBe(true);
 
     const w = mk(1, 'daoKhach', 'thietThuong', 1.2, 5000);
@@ -85,22 +87,22 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
     const h = hits(ev);
     expect(h.map((e) => e.dmg)).toEqual([70, 80, 100]);
     expect(h[0]!.tick).toBe(DAO_PHAP_SKILL.commitTick);
-    expect(h[1]!.tick - h[0]!.tick).toBe(18);
-    expect(h[2]!.tick - h[0]!.tick).toBe(54);
+    expect(h[1]!.tick - h[0]!.tick).toBe(17);
+    expect(h[2]!.tick - h[0]!.tick).toBe(49);
     expect(ev.some((e) => e.type === 'nhietDan' && e.count === 1)).toBe(true);
     expect(w.fighters[0].nhietDan).toBe(1);
 
-    // Cancel during shared kẹp window [commitTick - DEFAULT_CONFIG.kepWindowTicks .. commitTick): tick 11 whiffs, tick 14 builds kẹp without Nhiệt đan
+    // Cancel during scaled kẹp window [commitTick - kepWindowTicks .. commitTick) = [10..23): tick 9 whiffs, tick 12 builds kẹp without Nhiệt đan
     const whiffW = mk(1, 'daoKhach', 'thietThuong', 1.2);
     run(whiffW, 14, (t) =>
-      t === 0 ? [{ actor: 0, type: 'skill', skillId: 'daoPhap' }] : t === 11 ? [{ actor: 0, type: 'move', x: -2, z: 0 }] : []
+      t === 0 ? [{ actor: 0, type: 'skill', skillId: 'daoPhap' }] : t === 9 ? [{ actor: 0, type: 'move', x: -2, z: 0 }] : []
     );
     expect(whiffW.fighters[0].kepBank).toBeNull();
     expect(whiffW.fighters[0].nhietDan).toBe(0);
 
     const kepW = mk(1, 'daoKhach', 'thietThuong', 1.2);
     run(kepW, 18, (t) =>
-      t === 0 ? [{ actor: 0, type: 'skill', skillId: 'daoPhap' }] : t === 14 ? [{ actor: 0, type: 'move', x: -2, z: 0 }] : []
+      t === 0 ? [{ actor: 0, type: 'skill', skillId: 'daoPhap' }] : t === 12 ? [{ actor: 0, type: 'move', x: -2, z: 0 }] : []
     );
     expect(kepW.fighters[0].kepBank?.count).toBe(1);
     expect(kepW.fighters[0].nhietDan).toBe(0);
@@ -108,11 +110,11 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
 
   it('Nhiệt đan: no gain on kẹp release, no gain if all hits evaded, caps at 10, persists across round/death/switch, resets only on F2', () => {
     const w = mk(1, 'daoKhach', 'thietThuong', 1.2, 20000);
-    // 1. Kẹp once at tick 16, then release F1 at tick 17 -> 2x damages [140, 160, 200], Nhiệt đan stays 0
+    // 1. Kẹp once at tick 14, then release F1 at tick 15 -> 2x damages [140, 160, 200], Nhiệt đan stays 0
     const relEv = run(w, 250, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'daoPhap' }];
-      if (t === 16) return [{ actor: 0, type: 'move', x: 0, z: 0 }];
-      if (t === 17) return [{ actor: 0, type: 'skill', skillId: 'daoPhap' }];
+      if (t === 14) return [{ actor: 0, type: 'move', x: 0, z: 0 }];
+      if (t === 15) return [{ actor: 0, type: 'skill', skillId: 'daoPhap' }];
       return [];
     });
     expect(relEv.some((e) => e.type === 'kepRelease' && e.multiplier === 2)).toBe(true);
@@ -337,14 +339,14 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
   it('nhietDan and mid-cast grantGroupId stay bit-exact across snapshot/restore, hashWorld, and wire protocol', () => {
     const w = mk(7, 'daoKhach', 'thietThuong', 1.2, 5000);
     w.fighters[0].nhietDan = 4;
-    // Step into middle of F1 (tick 30: hit 0 granted -> nhietDan=5, hits 1 & 2 pending without grantGroupId; also test pre-hit grantGroupId!)
-    run(w, 27, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'daoPhap' }] : []));
+    // Step into middle of F1 (tick 24: hit 0 at 23 granted -> nhietDan=5, hits 1 & 2 at 40 & 72 pending)
+    run(w, 24, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'daoPhap' }] : []));
     expect(w.fighters[0].nhietDan).toBe(5);
 
     // Build another mid-F1 world where hit 0 was evaded so hits 1 & 2 still retain grantGroupId
     const wPending = mk(8, 'daoKhach', 'thietThuong', 1.2, 5000);
     wPending.fighters[1].evadeChance = 1;
-    run(wPending, 28, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'daoPhap' }] : []));
+    run(wPending, 25, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'daoPhap' }] : []));
     expect(wPending.pendingHits.some((h) => h.grantGroupId !== undefined)).toBe(true);
     wPending.fighters[1].evadeChance = 0;
 

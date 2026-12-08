@@ -268,6 +268,8 @@ export type SimEvent =
   | { readonly type: 'potion'; readonly tick: number; readonly actor: number; readonly kind: 'hp' | 'mp'; readonly amount: number; readonly auto?: boolean }
   | { readonly type: 'rageStart'; readonly tick: number; readonly actor: number }
   | { readonly type: 'rageEnd'; readonly tick: number; readonly actor: number }
+  | { readonly type: 'tocKichStart'; readonly tick: number; readonly actor: number; readonly targetId: number }
+  | { readonly type: 'tocKichEnd'; readonly tick: number; readonly actor: number }
   | { readonly type: 'death'; readonly tick: number; readonly actor: number; readonly killerId: number | null }
   | { readonly type: 'gateOpen'; readonly tick: number }
   | {
@@ -290,6 +292,8 @@ export interface ActiveCast {
   procs: string[];
   /** Random timing variant index (skills with `variants`), else 0. */
   variant: number;
+  /** True when cast started under Ninja Tốc Kích (÷1.4 faster timing). */
+  tocKich?: boolean;
 }
 
 export interface FighterState {
@@ -341,10 +345,18 @@ export interface FighterState {
   comboTicks: number;
   /** Đao khách Nhiệt đan stacks (0..10); persists across rounds/death/target switch, spent only on F2 commit. */
   nhietDan: number;
-  /** Rage hit counter (0..39; hitting 40 triggers Nộ for 900 ticks and resets to 0). */
+  /** Rage hit counter (0..39; hitting 40 triggers Nộ for 1800 ticks and resets to 0). */
   rageHits: number;
-  /** Remaining ticks in Nộ state (0 = not raging; max 900). */
+  /** Remaining ticks in Nộ state (0 = not raging; max 1800). */
   rageTicks: number;
+  /** Ninja Tốc Kích: opponent id currently tracked for continuous hit streak (null if none). */
+  tocKichTargetId: number | null;
+  /** Ninja Tốc Kích: continuous elapsed ticks attacking `tocKichTargetId`. */
+  tocKichElapsedTicks: number;
+  /** Ninja Tốc Kích: ticks elapsed since the last hit on `tocKichTargetId`. */
+  tocKichGapTicks: number;
+  /** Ninja Tốc Kích: true while active against `tocKichTargetId`. */
+  tocKichActive: boolean;
 }
 
 export interface FighterStats {

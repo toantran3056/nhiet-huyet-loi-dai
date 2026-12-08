@@ -56,6 +56,7 @@ export { createMatchDebugHud, type MatchDebugHudHandle, type SimHudMetrics } fro
 export {
   DEFAULT_MATCH_CONFIG,
   createFlowMachine,
+  generateOfflineMatchSeed,
   getOpponentVariant,
   parseAiDifficultyParam,
   type AiDifficulty,

@@ -112,6 +112,10 @@ export interface AiSelfView {
   readonly storedBonus?: number;
   readonly storedBonusTicks?: number;
   readonly dodgeBuff?: number;
+  readonly tocKichTargetId?: number | null;
+  readonly tocKichElapsedTicks?: number;
+  readonly tocKichGapTicks?: number;
+  readonly tocKichActive?: boolean;
 }
 
 export interface AiAllyView {
@@ -328,6 +332,10 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
       storedBonus: self.storedBonus,
       storedBonusTicks: self.storedBonusTicks,
       dodgeBuff: self.dodgeBuff,
+      tocKichTargetId: self.tocKichTargetId,
+      tocKichElapsedTicks: self.tocKichElapsedTicks,
+      tocKichGapTicks: self.tocKichGapTicks,
+      tocKichActive: self.tocKichActive,
     },
     opponent,
     allies,
@@ -979,6 +987,22 @@ export function createAiController(
       }
     }
 
+    // 14h: Hard AI Ninja preserves its Tốc Kích target when near/active unless dead or too far
+    if (
+      (self.characterId ?? DEFAULT_CHARACTER_ID) === 'ninja' &&
+      self.tocKichTargetId != null &&
+      (self.tocKichActive || (self.tocKichElapsedTicks ?? 0) >= 180)
+    ) {
+      const tkTarget = aliveEnemies.find((e) => e.id === self.tocKichTargetId);
+      if (tkTarget) {
+        const tkDist = Math.hypot(tkTarget.x - self.x, tkTarget.z - self.z);
+        const luotReady = getSelfCooldown(obs, LUOT_NINJA_SKILL.id) === 0;
+        if (tkDist <= (luotReady ? 9.5 : 6.5)) {
+          return tkTarget.id;
+        }
+      }
+    }
+
     const aliveAllies = obs.allies.filter((a) => a.state !== 'dead' && a.hp > 0);
     const aliveTeam = [
       {
@@ -1259,8 +1283,22 @@ export function createAiController(
       baoDocSpot.unpoisonedCount >= 1 &&
       baoDocSpot.distFromSelf <= 10.5;
 
+    const preserveTocKich =
+      selfCharId === 'ninja' &&
+      rawObs.self.tocKichTargetId != null &&
+      (rawObs.self.tocKichActive || (rawObs.self.tocKichElapsedTicks ?? 0) >= 180) &&
+      rawObs.enemies.some(
+        (e) =>
+          e.id === rawObs.self.tocKichTargetId &&
+          e.state !== 'dead' &&
+          e.hp > 0 &&
+          Math.hypot(e.x - rawObs.self.x, e.z - rawObs.self.z) <= 8.5
+      );
+
     let desiredTargetId: number | null = null;
-    if (useBaoDocClusterTarget && baoDocSpot) {
+    if (preserveTocKich && !execOpts?.skipTargetSelection) {
+      desiredTargetId = rawObs.self.tocKichTargetId!;
+    } else if (useBaoDocClusterTarget && baoDocSpot && !preserveTocKich) {
       desiredTargetId = baoDocSpot.anchorId;
     } else if (execOpts?.skipTargetSelection) {
       desiredTargetId = rawObs.opponent.id;
@@ -1690,9 +1728,14 @@ export function createAiController(
       const baoDocCd = getSelfCooldown(obs, BAO_DOC_SKILL.id);
       const luotCd = getSelfCooldown(obs, LUOT_NINJA_SKILL.id);
       const storedBonus = self.storedBonus ?? 0;
+      const keepingTocKichTarget =
+        self.tocKichTargetId != null &&
+        opponent.id === self.tocKichTargetId &&
+        (self.tocKichActive || (self.tocKichElapsedTicks ?? 0) >= 180);
+      const urgentTocKichRefresh = keepingTocKichTarget && (self.tocKichGapTicks ?? 0) >= 52;
 
-      // 1) Team/cluster Bạo Độc priority (>=2 enemies in Bạo Độc radius)
-      if (useBaoDocClusterTarget && baoDocSpot) {
+      // 1) Team/cluster Bạo Độc priority (>=2 enemies in Bạo Độc radius), unless preserving an active Tốc Kích chain
+      if (useBaoDocClusterTarget && baoDocSpot && !keepingTocKichTarget) {
         let coveredAtSelf = 0;
         for (const e of obs.enemies) {
           if (e.state === 'dead' || e.hp <= 0) continue;
@@ -1733,13 +1776,13 @@ export function createAiController(
         luotCd === 0 &&
         dist > 2.6 &&
         dist <= LUOT_NINJA_SKILL.range &&
-        (storedBonus > 0 || oppProfile.attackRange > 5 || opponent.hp <= 550 || selfHpFrac >= 0.45)
+        (urgentTocKichRefresh || storedBonus > 0 || oppProfile.attackRange > 5 || opponent.hp <= 550 || selfHpFrac >= 0.45)
       ) {
         cmds.push({ actor: self.id, type: 'skill', skillId: LUOT_NINJA_SKILL.id });
         return cmds;
       }
 
-      // 4) Hit-and-run spacing ("giữ khoảng cách") against dangerous melee windups or reflect low HP
+      // 4) Hit-and-run spacing ("giữ khoảng cách") against dangerous melee windups or reflect low HP (skip if gap about to expire)
       const meleeWindupThreat =
         opponent.cast !== null &&
         !opponent.cast.committed &&
@@ -1749,8 +1792,9 @@ export function createAiController(
         opponent.hp > 260;
 
       if (
-        (meleeWindupThreat && dist <= 2.2) ||
-        (oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction && dist <= 2.4 && opponent.hp > 320)
+        !urgentTocKichRefresh &&
+        ((meleeWindupThreat && dist <= 2.2) ||
+          (oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction && dist <= 2.4 && opponent.hp > 320))
       ) {
         const spacePt = pickDirectionalPoint(obs, rng.nextRange(2.45, 3.2), sidestepSign * 0.6, clampPoint);
         cmds.push({ actor: self.id, type: 'move', x: spacePt.x, z: spacePt.z });

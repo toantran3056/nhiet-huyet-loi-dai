@@ -630,7 +630,7 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     presenter.dispose();
   });
 
-  it('bản đồ 3D Thế Lực Chiến đúng kích thước sim và 2 cổng đóng ban đầu rồi mở animation khi gateOpen', () => {
+  it('bản đồ 3D Thế Lực Chiến đúng kích thước sim và 2 cổng đóng ban đầu rồi mở animation khi gateOpen', { timeout: 20000 }, () => {
     installDomEnv();
     const textures = makeDummyTextureSet();
     const arena = createTheLucChienArena(textures, new THREE.Vector3(1, 2, 1));

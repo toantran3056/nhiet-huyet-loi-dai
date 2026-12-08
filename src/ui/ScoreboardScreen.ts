@@ -168,7 +168,7 @@ export function buildTheLucChienLeaderboard(summary: MatchResultSummary): HTMLDi
   const localId = summary.localFighterId ?? 0;
 
   const table = document.createElement('table');
-  table.className = `${styles.statsTable ?? ''} ${styles.scoreTable ?? ''}`;
+  table.className = `${styles.statsTable ?? ''} ${styles.scoreTable ?? ''} ${styles.tlcLeaderboardTable ?? ''}`;
   table.dataset.testid = 'tlc-leaderboard-table';
 
   table.appendChild(createTlcLeaderboardHead());

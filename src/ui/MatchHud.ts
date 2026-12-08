@@ -674,7 +674,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const wrap = document.createElement('div');
     setClass(wrap, styles.tlcTabWrap ?? '');
     const table = document.createElement('table');
-    setClass(table, `${styles.statsTable ?? ''} ${styles.scoreTable ?? ''} ${styles.tlcTabTable ?? ''}`);
+    setClass(table, `${styles.statsTable ?? ''} ${styles.scoreTable ?? ''} ${styles.tlcLeaderboardTable ?? ''} ${styles.tlcTabTable ?? ''}`);
     setData(table, 'testid', 'tlc-tab-table');
     tlcTabTbody = document.createElement('tbody');
     setData(tlcTabTbody, 'testid', 'tlc-tab-tbody');
