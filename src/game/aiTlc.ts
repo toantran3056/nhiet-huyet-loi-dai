@@ -575,21 +575,23 @@ function pickTlcHardTravelDest(
       continue;
     }
 
-    let clusterCount = 0;
+    const allyBoost = self.characterId === 'daiPhu' ? 2.5 : 1.0;
+    let enemyNear = 0;
+    let allyNear = 0;
     for (let j = 0; j < activeEnemies.length; j += 1) {
       const o = activeEnemies[j]!;
       const odx = o.x - e.x;
       const odz = o.z - e.z;
-      if (odx * odx + odz * odz <= clusterRSq) clusterCount += 1;
+      if (odx * odx + odz * odz <= clusterRSq) enemyNear += 1;
     }
     for (let j = 0; j < allActiveAllies.length; j += 1) {
       const a = allActiveAllies[j]!;
       const adx = a.x - e.x;
       const adz = a.z - e.z;
-      if (adx * adx + adz * adz <= clusterRSq) clusterCount += 1;
+      if (adx * adx + adz * adz <= clusterRSq) allyNear += 1;
     }
 
-    const sc = clusterCount * 6.0 - d;
+    const sc = (enemyNear + allyNear * allyBoost) * 6.0 - d;
     if (
       sc > bestScore + 1e-6 ||
       (Math.abs(sc - bestScore) <= 1e-6 && (!bestEnemy || e.id < bestEnemy.id))

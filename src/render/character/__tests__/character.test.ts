@@ -1176,11 +1176,13 @@ describe('10c weapon GLBs, grip modes & scale-invariant hand anchor calibration'
     expect(getGripMode(getCharacterModelConfig('ninja'))).toBe('dualHand');
     expect(getGripMode(getCharacterModelConfig('quyenSu'))).toBe('none');
     expect(getGripMode(getCharacterModelConfig('daoKhach'))).toBe('oneHand');
+    expect(getGripMode(getCharacterModelConfig('daiPhu'))).toBe('oneHand');
 
     expect(getCharacterModelConfig('kiemKhach').weapons[0]!.scale).toEqual([1.3, 1.3, 1.3]);
     expect(getCharacterModelConfig('cungThu').weapons[0]!.scale).toEqual([1.3, 1.3, 1.3]);
     expect(getCharacterModelConfig('ninja').weapons[0]!.scale).toEqual([1.3, 1.3, 1.3]);
     expect(getCharacterModelConfig('daoKhach').weapons[0]!.url).toContain('dao-dao-khach.glb');
+    expect(getCharacterModelConfig('daiPhu').weapons[0]!.url).toContain('fan-dai-phu.glb');
 
     const cungCfg = getCharacterModelConfig('cungThu');
     expect(cungCfg.weapons).toHaveLength(1);
@@ -1316,6 +1318,7 @@ describe('10c weapon GLBs, grip modes & scale-invariant hand anchor calibration'
       { path: 'public/models/bow-cung-thu.glb', expectedHeight: 1.26, maxTris: 12000 },
       { path: 'public/models/sword-ninja.glb', expectedHeight: 0.72, maxTris: 12000 },
       { path: 'public/models/dao-dao-khach.glb', expectedHeight: 1.65, maxTris: 20000 },
+      { path: 'public/models/fan-dai-phu.glb', expectedHeight: 0.72, maxTris: 20000 },
     ];
 
     for (const spec of specs) {
@@ -1355,5 +1358,134 @@ describe('10c weapon GLBs, grip modes & scale-invariant hand anchor calibration'
         }
       }
     }
+  });
+
+  it('measures Đại Phu right hand-to-fan grip <= 3cm across ALL clips (idle, run, normal, thanChuong, suyNhuoc, giaiDoc)', async () => {
+    const nodeFsId = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFsId)) as {
+      readFileSync(p: string, enc: string): string;
+    };
+    await MeshoptDecoder.ready;
+    const io = new NodeIO()
+      .registerExtensions([EXTMeshoptCompression, EXTTextureWebP, KHRMeshQuantization])
+      .registerDependencies({ 'meshopt.encoder': MeshoptDecoder, 'meshopt.decoder': MeshoptDecoder });
+
+    const [charDoc, fanDoc] = await Promise.all([
+      io.read('public/models/dai-phu.glb'),
+      io.read('public/models/fan-dai-phu.glb'),
+    ]);
+
+    const nodes = charDoc.getRoot().listNodes();
+    const boneMap = {} as Record<string, THREE.Bone>;
+    for (const n of nodes) {
+      if (n.getMesh()) continue;
+      const b = new THREE.Bone();
+      b.name = n.getName();
+      b.position.fromArray(n.getTranslation());
+      b.quaternion.fromArray(n.getRotation());
+      b.scale.fromArray(n.getScale());
+      boneMap[b.name] = b;
+    }
+    for (const n of nodes) {
+      if (n.getMesh()) continue;
+      const b = boneMap[n.getName()]!;
+      for (const ch of n.listChildren()) {
+        const cb = boneMap[ch.getName()];
+        if (cb) b.add(cb);
+      }
+    }
+    const orderedBones = BONE_NAMES.map((name) => boneMap[name]!);
+    const skeleton = new THREE.Skeleton(orderedBones);
+    const rootBone = boneMap.hips!;
+    rootBone.updateMatrixWorld(true);
+    skeleton.calculateInverses();
+
+    const charPrim = charDoc.getRoot().listMeshes()[0]!.listPrimitives()[0]!;
+    const charGeo = new THREE.BufferGeometry();
+    charGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(charPrim.getAttribute('POSITION')!.getArray()), 3));
+    charGeo.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint16Array(charPrim.getAttribute('JOINTS_0')!.getArray()), 4));
+    charGeo.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(charPrim.getAttribute('WEIGHTS_0')!.getArray()), 4));
+    const skinnedBody = new THREE.SkinnedMesh(charGeo, new THREE.MeshStandardMaterial());
+    skinnedBody.bind(skeleton, new THREE.Matrix4());
+
+    const fanPrim = fanDoc.getRoot().listMeshes()[0]!.listPrimitives()[0]!;
+    const fanGeo = new THREE.BufferGeometry();
+    fanGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(fanPrim.getAttribute('POSITION')!.getArray()), 3));
+    const fanMesh = new THREE.Mesh(fanGeo, new THREE.MeshStandardMaterial());
+    fanMesh.rotation.y = Math.PI;
+    fanMesh.position.y = GRIP_RIGHT_LOCAL_Y;
+
+    const rig = buildCharacterRigFromSkeleton(skeleton, rootBone);
+    const group = new THREE.Group();
+    group.add(rootBone);
+    group.add(skinnedBody);
+    rig.boneMap.weapon.add(fanMesh);
+    const shaftR = 0.013;
+    rig.shaftRadius = shaftR;
+    calibrateHandGripAnchorsFromMesh(rig, skinnedBody, shaftR, true);
+
+    const clipNames = ['idle', 'run', 'normal', 'thanChuong', 'suyNhuoc', 'giaiDoc'] as const;
+    const overrideClips: Partial<Record<(typeof clipNames)[number], THREE.AnimationClip>> = {};
+    for (const cname of clipNames) {
+      const json = JSON.parse(fs.readFileSync(`public/anims/daiPhu-${cname}.json`, 'utf8')) as Record<string, unknown>;
+      overrideClips[cname] = parseRetargetedClipJson(json, false);
+    }
+
+    const dummyWeapon: ReturnType<typeof createLongNguyetKich> = {
+      weaponGroup: new THREE.Group(),
+      weaponTip: new THREE.Object3D(),
+      shaftRadius: shaftR,
+      headMaterial: new THREE.MeshStandardMaterial(),
+      meshes: [fanMesh],
+      solidTriangles: 0,
+      outlineTriangles: 0,
+      dispose: () => {},
+    };
+    dummyWeapon.weaponTip.position.set(0, 0.61, 0);
+    rig.boneMap.weapon.add(dummyWeapon.weaponTip);
+
+    const model: CharacterModelHandle = {
+      group,
+      variant: 'azure',
+      rig,
+      weapon: dummyWeapon,
+      backWeapons: [],
+      weaponTip: dummyWeapon.weaponTip,
+      gripMode: 'oneHand',
+      bodyTriangles: 0,
+      outlineTriangles: 0,
+      materials: [],
+      stats: { bodyTriangles: 0, outlineTriangles: 0, weaponTriangles: 0, backWeaponTriangles: 0, totalTriangles: 0 },
+      dispose: () => {},
+    } as unknown as CharacterModelHandle;
+
+    const ctrl = createCharacterAnimController(model, { overrideClips });
+    const gripWorld = new THREE.Vector3();
+    const weaponPivotWorld = new THREE.Vector3();
+    const summaries: string[] = [];
+
+    for (const cname of clipNames) {
+      const len = ctrl.getTickLength(cname);
+      let maxHandErrCm = 0;
+      let maxGripDiffCm = 0;
+      for (let t = 0; t <= len; t++) {
+        const sampleT = cname === 'idle' || cname === 'run' ? Math.min(t, len - 0.05) : t;
+        if (t === 0) ctrl.play(cname, sampleT);
+        else ctrl.setTick(sampleT);
+        model.group.updateMatrixWorld(true);
+        const m = ctrl.measureGrip();
+        gripWorld.copy(rig.handAnchors.R.gripCenterLocal).applyMatrix4(rig.boneMap.hand_R.matrixWorld);
+        weaponPivotWorld.set(0, GRIP_RIGHT_LOCAL_Y, 0).applyMatrix4(rig.boneMap.weapon.matrixWorld);
+        const pivotDist = gripWorld.distanceTo(weaponPivotWorld);
+        const surfErr = Math.abs(m.rightPalmToShaftDist - shaftR);
+        maxHandErrCm = Math.max(maxHandErrCm, pivotDist * 100);
+        maxGripDiffCm = Math.max(maxGripDiffCm, surfErr * 100);
+        expect(pivotDist, `${cname}@${t} R hand-to-fan-handle ${(pivotDist * 100).toFixed(2)}cm`).toBeLessThanOrEqual(0.03);
+        expect(surfErr, `${cname}@${t} R palm-to-shaft ${(surfErr * 100).toFixed(2)}cm`).toBeLessThanOrEqual(0.03);
+      }
+      summaries.push(`${cname}: maxPivot=${maxHandErrCm.toFixed(2)}cm, maxSurfErr=${maxGripDiffCm.toFixed(2)}cm`);
+    }
+    console.log(`[15b Đại Phu Grip] ${summaries.join(' ; ')}`);
+    ctrl.dispose();
   });
 });

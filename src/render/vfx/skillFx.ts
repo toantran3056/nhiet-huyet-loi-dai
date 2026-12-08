@@ -20,10 +20,20 @@ export interface SkillFxHandle {
   /** Called when a fireball lands (spark burst etc.). */
   setImpactHandler(fn: ((at: THREE.Vector3, scale: number) => void) | null): void;
   clearFx(): void;
-  spawnBeam(from: THREE.Vector3, to: THREE.Vector3, durationSec: number): void;
+  spawnBeam(from: THREE.Vector3, to: THREE.Vector3, durationSec: number, colorHex?: number): void;
+  spawnAoERing(x: number, z: number, radius: number, colorHex: number, durationSec: number): void;
   spawnDashStreak(fromX: number, fromZ: number, toX: number, toZ: number): void;
   /** Persistent per-fighter status rings (call every frame). */
-  setStatus(fighterId: number, x: number, z: number, root: boolean, poison: boolean): void;
+  setStatus(
+    fighterId: number,
+    x: number,
+    z: number,
+    root: boolean,
+    poison: boolean,
+    suyNhuoc?: boolean,
+    hoiXuanBuff?: boolean,
+    hoiXuanAura?: boolean
+  ): void;
   update(dt: number, getTargetChest: (id: number) => THREE.Vector3 | null): void;
   dispose(): void;
 }
@@ -77,14 +87,36 @@ export function createSkillFx(): SkillFxHandle {
     }
   });
   const timed: Timed[] = [];
-  const rings = new Map<number, { root: THREE.Mesh; poison: THREE.Mesh }>();
+  const rings = new Map<
+    number,
+    {
+      root: THREE.Mesh;
+      poison: THREE.Mesh;
+      suyNhuoc: THREE.Mesh;
+      hoiXuanBuff: THREE.Mesh;
+      hoiXuanAuraRim: THREE.Mesh;
+      hoiXuanAuraFill: THREE.Mesh;
+    }
+  >();
+  const auraRimGeo = new THREE.RingGeometry(5.82, 6.0, 64);
+  auraRimGeo.rotateX(-Math.PI / 2);
+  const auraFillGeo = new THREE.RingGeometry(0.35, 5.82, 64);
+  auraFillGeo.rotateX(-Math.PI / 2);
   const rootMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.8 * intensity, side: THREE.DoubleSide, depthWrite: false });
   const poisonMat = new THREE.MeshBasicMaterial({ color: 0x84cc16, transparent: true, opacity: 0.7 * intensity, side: THREE.DoubleSide, depthWrite: false });
+  const suyNhuocMat = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.72 * intensity, side: THREE.DoubleSide, depthWrite: false });
+  const hoiXuanBuffMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.65 * intensity, side: THREE.DoubleSide, depthWrite: false });
+  const hoiXuanAuraRimMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.45 * intensity, side: THREE.DoubleSide, depthWrite: false });
+  const hoiXuanAuraFillMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.1 * intensity, side: THREE.DoubleSide, depthWrite: false });
   const unsubIntensity = onVfxIntensityChange((next) => {
     intensity = next;
     arrowMat.opacity = next;
     rootMat.opacity = 0.8 * next;
     poisonMat.opacity = 0.7 * next;
+    suyNhuocMat.opacity = 0.72 * next;
+    hoiXuanBuffMat.opacity = 0.65 * next;
+    hoiXuanAuraRimMat.opacity = 0.45 * next;
+    hoiXuanAuraFillMat.opacity = 0.1 * next;
     for (const tm of timed) {
       const p = tm.life > 0 ? Math.min(1, tm.age / tm.life) : 1;
       tm.mat.opacity = tm.baseOpacity * (1 - p) * next;
@@ -134,18 +166,31 @@ export function createSkillFx(): SkillFxHandle {
       for (const r of rings.values()) {
         r.root.visible = false;
         r.poison.visible = false;
+        r.suyNhuoc.visible = false;
+        r.hoiXuanBuff.visible = false;
+        r.hoiXuanAuraRim.visible = false;
+        r.hoiXuanAuraFill.visible = false;
       }
     },
-    spawnBeam(from, to, durationSec): void {
+    spawnBeam(from, to, durationSec, colorHex = 0xffb35c): void {
       const len = from.distanceTo(to);
       const geo = new THREE.CylinderGeometry(0.22, 0.22, len, 10, 1, true);
       geo.rotateX(Math.PI / 2);
       const baseOpacity = 0.85;
-      const mat = new THREE.MeshBasicMaterial({ color: 0xffb35c, transparent: true, opacity: baseOpacity * intensity, depthWrite: false, side: THREE.DoubleSide });
+      const mat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: baseOpacity * intensity, depthWrite: false, side: THREE.DoubleSide });
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.copy(from).lerp(to, 0.5);
       mesh.lookAt(to);
       addTimed(mesh, mat, baseOpacity, durationSec);
+    },
+    spawnAoERing(x, z, radius, colorHex, durationSec): void {
+      const rimGeo = new THREE.RingGeometry(Math.max(0.2, radius - 0.25), radius, 56);
+      rimGeo.rotateX(-Math.PI / 2);
+      const baseOpacity = 0.75;
+      const rimMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: baseOpacity * intensity, depthWrite: false, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(rimGeo, rimMat);
+      mesh.position.set(x, 0.08, z);
+      addTimed(mesh, rimMat, baseOpacity, durationSec);
     },
     spawnDashStreak(fromX, fromZ, toX, toZ): void {
       const a = new THREE.Vector3(fromX, 1.0, fromZ);
@@ -159,22 +204,41 @@ export function createSkillFx(): SkillFxHandle {
       mesh.lookAt(b);
       addTimed(mesh, mat, baseOpacity, 0.25);
     },
-    setStatus(id, x, z, root, poison): void {
+    setStatus(id, x, z, root, poison, suyNhuoc = false, hoiXuanBuff = false, hoiXuanAura = false): void {
       let r = rings.get(id);
-      if (!r && !root && !poison) return;
+      if (!r && !root && !poison && !suyNhuoc && !hoiXuanBuff && !hoiXuanAura) return;
       if (!r) {
-        r = { root: new THREE.Mesh(ringGeo, rootMat), poison: new THREE.Mesh(ringGeo, poisonMat) };
+        r = {
+          root: new THREE.Mesh(ringGeo, rootMat),
+          poison: new THREE.Mesh(ringGeo, poisonMat),
+          suyNhuoc: new THREE.Mesh(ringGeo, suyNhuocMat),
+          hoiXuanBuff: new THREE.Mesh(ringGeo, hoiXuanBuffMat),
+          hoiXuanAuraRim: new THREE.Mesh(auraRimGeo, hoiXuanAuraRimMat),
+          hoiXuanAuraFill: new THREE.Mesh(auraFillGeo, hoiXuanAuraFillMat),
+        };
         r.root.position.y = 0.04;
         r.poison.position.y = 0.05;
         r.poison.scale.setScalar(1.3);
-        group.add(r.root, r.poison);
+        r.suyNhuoc.position.y = 0.06;
+        r.suyNhuoc.scale.setScalar(1.05);
+        r.hoiXuanBuff.position.y = 0.035;
+        r.hoiXuanBuff.scale.setScalar(1.16);
+        r.hoiXuanAuraRim.position.y = 0.025;
+        r.hoiXuanAuraFill.position.y = 0.02;
+        group.add(r.root, r.poison, r.suyNhuoc, r.hoiXuanBuff, r.hoiXuanAuraRim, r.hoiXuanAuraFill);
         rings.set(id, r);
       }
       r.root.visible = root;
       r.poison.visible = poison;
-      r.root.position.x = r.poison.position.x = x;
-      r.root.position.z = r.poison.position.z = z;
+      r.suyNhuoc.visible = suyNhuoc;
+      r.hoiXuanBuff.visible = hoiXuanBuff;
+      r.hoiXuanAuraRim.visible = hoiXuanAura;
+      r.hoiXuanAuraFill.visible = hoiXuanAura;
+      r.root.position.x = r.poison.position.x = r.suyNhuoc.position.x = r.hoiXuanBuff.position.x = r.hoiXuanAuraRim.position.x = r.hoiXuanAuraFill.position.x = x;
+      r.root.position.z = r.poison.position.z = r.suyNhuoc.position.z = r.hoiXuanBuff.position.z = r.hoiXuanAuraRim.position.z = r.hoiXuanAuraFill.position.z = z;
       r.poison.rotation.y = clock * 1.5;
+      r.suyNhuoc.rotation.y = -clock * 1.2;
+      r.hoiXuanBuff.rotation.y = clock * 0.9;
     },
     update(dt, getTargetChest): void {
       clock += dt;
@@ -223,8 +287,14 @@ export function createSkillFx(): SkillFxHandle {
       arrowGeo.dispose();
       arrowMat.dispose();
       ringGeo.dispose();
+      auraRimGeo.dispose();
+      auraFillGeo.dispose();
       rootMat.dispose();
       poisonMat.dispose();
+      suyNhuocMat.dispose();
+      hoiXuanBuffMat.dispose();
+      hoiXuanAuraRimMat.dispose();
+      hoiXuanAuraFillMat.dispose();
       for (const tm of timed) {
         (tm.obj as THREE.Mesh).geometry?.dispose();
         tm.mat.dispose();

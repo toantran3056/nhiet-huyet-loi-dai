@@ -98,6 +98,22 @@ export const CHAR_CLIP_SPECS = {
       },
     ],
   },
+  daiphu: {
+    dir: 'daiphu',
+    prefix: 'daiPhu',
+    files: [
+      { file: 'idle.fbx', ...IDLE },
+      { file: 'run.fbx', ...RUN },
+      // Normal palm thrust: 60 ticks (1.0s), hit at tick 24
+      { file: 'F1skill.fbx', name: 'normal', warp: { totalTicks: 60, knots: [[0, 0], [24, 1.20], [32, 3.15], [60, 4.30]] } },
+      // F1 Than Chuong: 180 ticks (3.0s), peak double-palm push hit & commit at tick 36 (>= 24, shared kep muscle memory)
+      { file: 'F1skill.fbx', name: 'thanChuong', warp: { totalTicks: 180, knots: [[0, 0], [36, 1.15], [132, 3.15], [180, 4.30]] } },
+      // F2 Suy Nhuoc: 90 ticks (1.5s), AoE burst release at commit tick 50
+      { file: 'F2skill.fbx', name: 'suyNhuoc', warp: { totalTicks: 90, knots: [[0, 0], [50, 1.82], [90, 3.2667]] } },
+      // F3 Giai Doc: 84 ticks (1.4s), cleanse burst release at commit tick 46
+      { file: 'F3skill.fbx', name: 'giaiDoc', warp: { totalTicks: 84, knots: [[0, 0], [46, 1.82], [84, 3.2667]] } },
+    ],
+  },
   shared: {
     dir: '.',
     prefix: '',

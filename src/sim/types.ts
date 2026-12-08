@@ -95,7 +95,16 @@ export interface SkillVariantDef {
 /** Non-damage effect resolved at commit. */
 export type SkillEffect =
   | { readonly type: 'dash'; readonly stopDistance: number }
-  | { readonly type: 'poison'; readonly maxHpCut: number; readonly durationTicks: number; readonly radius: number };
+  | { readonly type: 'poison'; readonly maxHpCut: number; readonly durationTicks: number; readonly radius: number }
+  | {
+      readonly type: 'suyNhuoc';
+      readonly radius: number;
+      readonly durationTicks: number;
+      readonly dmgMult: number;
+      readonly vulnMult: number;
+      readonly maxHpRatio: number;
+    }
+  | { readonly type: 'giaiDoc'; readonly radius: number };
 
 export interface SkillDef {
   readonly id: string;
@@ -104,6 +113,8 @@ export interface SkillDef {
   readonly range: number;
   /** Movement skills (e.g. dash) keep their own range even when the character has an attackRange override. */
   readonly fixedRange?: boolean;
+  /** True when the skill radiates around the caster without requiring an enemy within skill range (e.g. F3 Giải Độc). */
+  readonly selfAoE?: boolean;
   readonly mpCost: number;
   readonly cooldown: number;
   readonly canKep: boolean;
@@ -246,12 +257,20 @@ export type SimEvent =
       readonly skillId: string;
     }
   | {
-      /** A status was applied to `targetId` ('root' | 'poison'). */
+      /** A status was applied to `targetId` ('root' | 'poison' | 'suyNhuoc'). */
       readonly type: 'status';
       readonly tick: number;
       readonly actor: number;
       readonly targetId: number;
-      readonly status: 'root' | 'poison';
+      readonly status: 'root' | 'poison' | 'suyNhuoc';
+    }
+  | {
+      /** A debuff status was cleansed from `targetId` (e.g. F3 Giải Độc removing poison). */
+      readonly type: 'cleanse';
+      readonly tick: number;
+      readonly actor: number;
+      readonly targetId: number;
+      readonly status: 'poison';
     }
   | {
       readonly type: 'dash';
@@ -357,6 +376,12 @@ export interface FighterState {
   tocKichGapTicks: number;
   /** Ninja Tốc Kích: true while active against `tocKichTargetId`. */
   tocKichActive: boolean;
+  /** Đại phu F2 Suy Nhược remaining ticks (>0 => -5% dmg dealt, -5% def, maxHp reduced by suyNhuocHpCut). */
+  suyNhuocTicks: number;
+  /** Exact maxHp cut currently applied by Suy Nhược while suyNhuocTicks > 0. */
+  suyNhuocHpCut: number;
+  /** Đại phu passive Hồi Xuân Trận remaining ticks (>0 => +8% base dmg, +8% def, +50 maxHp). */
+  hoiXuanTicks: number;
 }
 
 export interface FighterStats {

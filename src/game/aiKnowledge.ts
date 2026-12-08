@@ -5,6 +5,7 @@ import {
   CHUONG_DODGE_REDUCE_COMBO,
   CHUONG_SKILL,
   DAO_PHAP_SKILL,
+  GIAI_DOC_SKILL,
   KIEM_PHAP_SKILL,
   LIEN_TIEN_SKILL,
   LUOT_NINJA_SKILL,
@@ -12,6 +13,8 @@ import {
   NHAT_KICH_SKILL,
   PHONG_LOI_SKILL,
   QUYEN_LIEN_SKILL,
+  SUY_NHUOC_SKILL,
+  THAN_CHUONG_SKILL,
   THIEN_MA_BASE_DAMAGE,
   THIEN_MA_NHIET_DAN_BONUS_PCT,
   THIEN_MA_QUANG_HUYET_SKILL,
@@ -24,7 +27,8 @@ export type CharacterArchetype =
   | 'lifesteal_duelist'
   | 'assassin_poison'
   | 'combo_brawler'
-  | 'counter_bruiser';
+  | 'counter_bruiser'
+  | 'support_mage';
 
 export type PositioningBias =
   | 'edge'
@@ -179,6 +183,24 @@ export const CHARACTER_PLAYBOOKS: Readonly<Record<string, CharacterPlaybook>> = 
     snipeNhietDanThreshold: 3,
     baoDocMinClusterInTeam: 0,
   },
+  daiPhu: {
+    characterId: 'daiPhu',
+    archetype: 'support_mage',
+    preferredRange: [3.2, 4.7],
+    kiteTriggerRange: 0,
+    kepSkillId: THAN_CHUONG_SKILL.id,
+    kepTargetTick: 29.0,
+    defaultKepStacks: [1, 2],
+    lowHpAggroFraction: 0,
+    cautiousVsReflectHpFraction: 0.4,
+    positioningBias: 'cluster_center',
+    minComboToSpendVsDodge: 0,
+    minComboToSpendNormal: 0,
+    idealComboToSpend: 0,
+    highNhietDanThreshold: 0,
+    snipeNhietDanThreshold: 0,
+    baoDocMinClusterInTeam: 0,
+  },
 };
 
 export function getCharacterPlaybook(characterId: string | undefined | null): CharacterPlaybook {
@@ -207,6 +229,7 @@ const TEAM_THREAT_WEIGHTS: Readonly<Record<string, number>> = {
   quyenSu: 150,
   thietThuong: 145,
   daoKhach: 115,
+  daiPhu: 140,
   ninja: 120,
   kiemKhach: 80,
 };
@@ -256,6 +279,9 @@ export const HEAVY_SKILL_IDS: ReadonlySet<string> = new Set([
   CHUONG_SKILL.id,
   DAO_PHAP_SKILL.id,
   THIEN_MA_QUANG_HUYET_SKILL.id,
+  THAN_CHUONG_SKILL.id,
+  SUY_NHUOC_SKILL.id,
+  GIAI_DOC_SKILL.id,
   QUYEN_LIEN_SKILL.id,
   NHAT_KICH_SKILL.id,
   LUOT_SKILL.id,
@@ -270,7 +296,9 @@ export function isHeavyWindupSkill(skillId: string): boolean {
     skillId === BAO_DOC_SKILL.id ||
     skillId === CHUONG_SKILL.id ||
     skillId === DAO_PHAP_SKILL.id ||
-    skillId === THIEN_MA_QUANG_HUYET_SKILL.id
+    skillId === THIEN_MA_QUANG_HUYET_SKILL.id ||
+    skillId === THAN_CHUONG_SKILL.id ||
+    skillId === SUY_NHUOC_SKILL.id
   );
 }
 

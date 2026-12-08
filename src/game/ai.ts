@@ -4,12 +4,17 @@ import {
   BAO_DOC_SKILL,
   CHUONG_SKILL,
   DAO_PHAP_SKILL,
+  GIAI_DOC_RADIUS,
+  GIAI_DOC_SKILL,
   KIEM_PHAP_SKILL,
   LIEN_TIEN_SKILL,
   LUOT_NINJA_SKILL,
   LUOT_SKILL,
   NHAT_KICH_SKILL,
   QUYEN_LIEN_SKILL,
+  SUY_NHUOC_RADIUS,
+  SUY_NHUOC_SKILL,
+  THAN_CHUONG_SKILL,
   THIEN_MA_QUANG_HUYET_SKILL,
   getSkill,
   getSkillFor,
@@ -690,7 +695,8 @@ export function createAiController(
       readonly hp: number;
     },
     dist: number,
-    targetPoisoned: boolean
+    targetPoisoned: boolean,
+    daiPhuCtx?: { readonly enemiesIn3m: number; readonly allyPoisonedIn5m: boolean }
   ): { pick: string | null; ready: (id: string | null | undefined) => id is string } => {
     const charId = me.characterId ?? DEFAULT_CHARACTER_ID;
     const ready = (id: string | null | undefined): id is string =>
@@ -716,6 +722,15 @@ export function createAiController(
           pick = 'thienMaQuangHuyet';
         } else {
           pick = 'daoPhap';
+        }
+        break;
+      case 'daiPhu':
+        if (ready('giaiDoc') && (daiPhuCtx?.allyPoisonedIn5m ?? false)) {
+          pick = 'giaiDoc';
+        } else if (ready('suyNhuoc') && dist <= 3.0 && (daiPhuCtx?.enemiesIn3m ?? 1) >= 1) {
+          pick = 'suyNhuoc';
+        } else {
+          pick = 'thanChuong';
         }
         break;
       default:
@@ -754,9 +769,24 @@ export function createAiController(
     }
     const dist = Math.hypot(target.x - me.x, target.z - me.z);
     const cmds: Command[] = [];
+    const daiPhuCtx =
+      me.characterId === 'daiPhu'
+        ? {
+            enemiesIn3m: enemies.filter((e) => Math.hypot(e.x - me.x, e.z - me.z) <= SUY_NHUOC_RADIUS).length,
+            allyPoisonedIn5m: world.fighters.some(
+              (f) =>
+                f.teamId === me.teamId &&
+                f.state !== 'dead' &&
+                f.state !== 'respawnHidden' &&
+                f.hp > 0 &&
+                f.poisonTicks > 0 &&
+                (f.id === me.id || Math.hypot(f.x - me.x, f.z - me.z) <= GIAI_DOC_RADIUS)
+            ),
+          }
+        : undefined;
     if (me.targetId !== target.id) cmds.push({ actor: me.id, type: 'target', targetId: target.id, autoAttack: false });
     if (me.state === 'chase' && me.chaseSkillId !== null) return cmds;
-    const { pick, ready } = chooseSimpleSkillForCharacter(me, dist, target.poisonTicks > 0);
+    const { pick, ready } = chooseSimpleSkillForCharacter(me, dist, target.poisonTicks > 0, daiPhuCtx);
     if (pick && ready(pick)) {
       cmds.push({ actor: me.id, type: 'skill', skillId: pick });
     } else if (!me.autoAttack || me.state === 'idle') {
@@ -1939,6 +1969,78 @@ export function createAiController(
       return cmds;
     }
 
+    // --- E2. Đại Phu: F1 Thần Chưởng (5m, kẹp), F2 Suy Nhược (3m, ưu tiên >=2 địch), F3 Giải Độc (5m đồng đội), đứng gần đồng đội ---
+    if (selfCharId === 'daiPhu') {
+      const aliveAllies = obs.allies.filter((a) => a.state !== 'dead' && a.state !== 'respawnHidden' && a.hp > 0);
+      const anyPoisonedAllyIn5m =
+        (self.poisonTicks ?? 0) > 0 ||
+        aliveAllies.some((a) => a.isPoisoned && Math.hypot(a.x - self.x, a.z - self.z) <= GIAI_DOC_RADIUS);
+
+      if (anyPoisonedAllyIn5m && getSelfCooldown(obs, GIAI_DOC_SKILL.id) === 0) {
+        cmds.push({ actor: self.id, type: 'skill', skillId: GIAI_DOC_SKILL.id });
+        return cmds;
+      }
+
+      const enemiesIn3m = obs.enemies.filter(
+        (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && Math.hypot(e.x - self.x, e.z - self.z) <= SUY_NHUOC_RADIUS
+      );
+      if (
+        enemiesIn3m.length >= 1 &&
+        getSelfCooldown(obs, SUY_NHUOC_SKILL.id) === 0 &&
+        (enemiesIn3m.length >= 2 || (self.kepBank === null && dist <= SUY_NHUOC_RADIUS))
+      ) {
+        if (dist > SUY_NHUOC_RADIUS) {
+          const anchor = enemiesIn3m[0]!;
+          cmds.push({ actor: self.id, type: 'target', targetId: anchor.id, autoAttack: false });
+        }
+        cmds.push({ actor: self.id, type: 'skill', skillId: SUY_NHUOC_SKILL.id });
+        return cmds;
+      }
+
+      const wantRelease = shouldHardReleaseKepBank(obs, THAN_CHUONG_SKILL.id, opponent);
+      if (wantRelease && dist <= 5.0) {
+        intendedKepNextCast = false;
+        cmds.push({ actor: self.id, type: 'skill', skillId: THAN_CHUONG_SKILL.id });
+        return cmds;
+      }
+
+      // Keep inside 6m Hồi Xuân Trận radius of alive allies in team / TLC fights when not releasing kẹp.
+      if (aliveAllies.length > 0 && !wantRelease && self.state !== 'move') {
+        const minAllyD = minDistanceToAliveAllies(self.x, self.z, aliveAllies);
+        if (minAllyD > 4.6) {
+          let sumX = 0;
+          let sumZ = 0;
+          for (const a of aliveAllies) {
+            sumX += a.x;
+            sumZ += a.z;
+          }
+          const cx = sumX / aliveAllies.length;
+          const cz = sumZ / aliveAllies.length;
+          const pt = clampPoint ? clampPoint(cx, cz) : clampSafeArenaPoint(cx, cz, obs.arenaHalfSize, obs.obstacles);
+          cmds.push({ actor: self.id, type: 'move', x: pt.x, z: pt.z });
+          actionWaitTicks = Math.min(6, sampleReaction());
+          return cmds;
+        }
+      }
+
+      if (dist > 4.85) {
+        const approach = pickDirectionalPoint(obs, 3.8, tlcPers ? tlcPers.flankSign * 0.3 : 0, clampPoint);
+        cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
+        actionWaitTicks = Math.min(5, sampleReaction());
+        return cmds;
+      }
+
+      if (self.kepBank !== null) {
+        intendedKepNextCast = true;
+        cmds.push({ actor: self.id, type: 'skill', skillId: THAN_CHUONG_SKILL.id });
+        return cmds;
+      }
+
+      intendedKepNextCast = opponent.hp > 220 && (!oppProfile.hasReflect || selfHpFrac >= playbook.cautiousVsReflectHpFraction);
+      cmds.push({ actor: self.id, type: 'skill', skillId: THAN_CHUONG_SKILL.id });
+      return cmds;
+    }
+
     // --- F. Thiết Thương (Hard): Phong Lôi kẹp/xả + Ngũ Tinh 6m cluster positioning + Đao/Dodge adaptation ---
     const hasMpForSkill = self.mp >= phongLoiSkill.mpCost;
     const phongLoiReady = self.phongLoiCd === 0 && hasMpForSkill;
@@ -2448,6 +2550,17 @@ export function createAiController(
     }
 
     const dist = Math.hypot(opponent.x - self.x, opponent.z - self.z);
+    if (self.characterId === 'daiPhu' && obs.allies.length > 0 && self.state !== 'move') {
+      const minAllyD = minDistanceToAliveAllies(self.x, self.z, obs.allies);
+      if (minAllyD > 4.8) {
+        const nearestAlly = obs.allies.reduce((best, cur) =>
+          Math.hypot(cur.x - self.x, cur.z - self.z) < Math.hypot(best.x - self.x, best.z - self.z) ? cur : best
+        );
+        const pt = clampSafeTlcPoint(nearestAlly.x, nearestAlly.z, obs.obstacles);
+        cmds.push({ actor: self.id, type: 'move', x: pt.x, z: pt.z });
+        return cmds;
+      }
+    }
     if (
       tlcPersonality &&
       obs.allies.length > 0 &&
@@ -2460,7 +2573,9 @@ export function createAiController(
       const desDist =
         charRange >= 8
           ? clamp(8.5 * tlcPersonality.preferredRangeScale, 7.2, 10.2)
-          : clamp(1.35 * tlcPersonality.preferredRangeScale, 1.15, charRange - 0.05);
+          : charRange >= 4.5
+            ? clamp(4.0 * tlcPersonality.preferredRangeScale, 3.2, charRange - 0.1)
+            : clamp(1.35 * tlcPersonality.preferredRangeScale, 1.15, charRange - 0.05);
       const sepPt = pickDirectionalPoint(
         obs,
         desDist,
@@ -2471,7 +2586,25 @@ export function createAiController(
       return cmds;
     }
 
-    const { pick, ready } = chooseSimpleSkillForCharacter(self, dist, opponent.isPoisoned ?? false);
+    const daiPhuCtx =
+      self.characterId === 'daiPhu'
+        ? {
+            enemiesIn3m: obs.enemies.filter(
+              (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && Math.hypot(e.x - self.x, e.z - self.z) <= SUY_NHUOC_RADIUS
+            ).length,
+            allyPoisonedIn5m:
+              (self.poisonTicks ?? 0) > 0 ||
+              obs.allies.some(
+                (a) =>
+                  a.state !== 'dead' &&
+                  a.state !== 'respawnHidden' &&
+                  a.hp > 0 &&
+                  a.isPoisoned &&
+                  Math.hypot(a.x - self.x, a.z - self.z) <= GIAI_DOC_RADIUS
+              ),
+          }
+        : undefined;
+    const { pick, ready } = chooseSimpleSkillForCharacter(self, dist, opponent.isPoisoned ?? false, daiPhuCtx);
     if (pick && ready(pick)) {
       cmds.push({ actor: self.id, type: 'skill', skillId: pick });
     } else if (self.state === 'idle') {

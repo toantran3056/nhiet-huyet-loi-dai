@@ -85,6 +85,8 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.actor + 1} NÉ kẹp ${ev.skillId}`;
     case 'status':
       return `[t:${ev.tick}] P${ev.targetId + 1} ${ev.status}`;
+    case 'cleanse':
+      return `[t:${ev.tick}] P${ev.actor + 1} giải ${ev.status} -> P${ev.targetId + 1}`;
     case 'dash':
       return `[t:${ev.tick}] P${ev.actor + 1} dash -> P${ev.targetId + 1}`;
     case 'gateOpen':

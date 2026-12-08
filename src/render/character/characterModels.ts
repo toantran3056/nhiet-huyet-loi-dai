@@ -121,6 +121,21 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
       DEATH_CLIP,
     ],
   },
+  daiPhu: {
+    id: 'daiPhu',
+    bodyUrl: assetUrl('/models/dai-phu.glb'),
+    spear: false,
+    weapons: [{ url: assetUrl('/models/fan-dai-phu.glb'), hand: 'R', gripRadius: 0.013, scale: [1, 1, 1], gripSlim: [-0.055, 0.045], roll: Math.PI }],
+    anims: [
+      ['idle', clip('daiPhu', 'idle')],
+      ['run', clip('daiPhu', 'run')],
+      ['normal', clip('daiPhu', 'normal')],
+      ['thanChuong', clip('daiPhu', 'thanChuong')],
+      ['suyNhuoc', clip('daiPhu', 'suyNhuoc')],
+      ['giaiDoc', clip('daiPhu', 'giaiDoc')],
+      DEATH_CLIP,
+    ],
+  },
 };
 
 export function getCharacterModelConfig(characterId: string | undefined): CharacterModelConfig {

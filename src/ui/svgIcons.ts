@@ -368,6 +368,31 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
     );
     return svg;
   },
+  thanChuong: () => {
+    const svg = skillIconBase('#2dd4bf', 'rgba(45,212,191,0.22)');
+    svg.append(
+      el('circle', { cx: '26', cy: '20', r: '9', fill: 'rgba(94,234,212,0.25)', stroke: '#5eead4', 'stroke-width': '1.8' }),
+      el('path', { d: 'M8 25l8-5 4 4 9-5', stroke: '#ccfbf1', 'stroke-width': '2.6', ...STROKE }),
+      el('path', { d: 'M24 12c4 2 7 5 7 9M24 29c4-2 7-5 7-9', stroke: '#38bdf8', 'stroke-width': '1.8', ...STROKE })
+    );
+    return svg;
+  },
+  suyNhuoc: () => {
+    const svg = skillIconBase('#a855f7', 'rgba(168,85,247,0.22)');
+    svg.append(
+      el('circle', { cx: '21', cy: '21', r: '12', fill: 'none', stroke: '#c084fc', 'stroke-width': '2', 'stroke-dasharray': '4 3' }),
+      el('path', { d: 'M21 12v14M16 21l5 6 5-6', stroke: '#f3e8ff', 'stroke-width': '2.4', ...STROKE })
+    );
+    return svg;
+  },
+  giaiDoc: () => {
+    const svg = skillIconBase('#22c55e', 'rgba(34,197,94,0.22)');
+    svg.append(
+      el('circle', { cx: '21', cy: '21', r: '12', fill: 'rgba(74,222,128,0.16)', stroke: '#4ade80', 'stroke-width': '2' }),
+      el('path', { d: 'M21 12v18M12 21h18', stroke: '#dcfce7', 'stroke-width': '3', ...STROKE })
+    );
+    return svg;
+  },
 };
 
 /** SVG hotbar icon for a skill id, or null when there is no custom icon. */

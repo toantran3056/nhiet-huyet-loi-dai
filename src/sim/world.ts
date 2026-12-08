@@ -12,6 +12,7 @@ import {
   tickKepBanks,
   tickTlcRespawn,
   updateFighterAction,
+  updateHoiXuanAura,
 } from './combat';
 import { MAX_FIGHTERS, TLC_MAX_FIGHTERS, TLC_TEAM_SIZE, resolveConfig } from './config';
 import {
@@ -463,6 +464,8 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
     updateFighterAction(world, fighter, events);
   }
 
+  updateHoiXuanAura(world);
+
   resolvePendingHits(world, events);
 
   if (world.config.mode === 'theLucChien') {
@@ -670,6 +673,9 @@ function cloneFighter(f: FighterState): FighterState {
     tocKichElapsedTicks: f.tocKichElapsedTicks,
     tocKichGapTicks: f.tocKichGapTicks,
     tocKichActive: f.tocKichActive,
+    suyNhuocTicks: f.suyNhuocTicks,
+    suyNhuocHpCut: f.suyNhuocHpCut,
+    hoiXuanTicks: f.hoiXuanTicks,
   };
 }
 
@@ -1021,6 +1027,9 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.tocKichElapsedTicks);
     h = fnvMixF64(h, f.tocKichGapTicks);
     h = fnvMixBool(h, f.tocKichActive);
+    h = fnvMixU32(h, f.suyNhuocTicks);
+    h = fnvMixF64(h, f.suyNhuocHpCut);
+    h = fnvMixU32(h, f.hoiXuanTicks);
   }
 
   h = fnvMixU32(h, world.pendingHits.length);

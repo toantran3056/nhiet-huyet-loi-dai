@@ -615,10 +615,11 @@ describe('14h balance, Ninja Tốc Kích, Đao F1 0.9x, Nộ 30s, TLC roster', (
           const eliteChars = new Set(elite.map((s) => s.characterId));
           expect(eliteChars.size).toBe(5);
 
-          // Every team stays ~3 per class across all 6 character types
+          // Every team stays balanced across all playable classes (2-3 per class when 7 classes share 18 slots)
           for (const c of listAllCharacters()) {
             const count = team.filter((s) => s.characterId === c.id).length;
-            expect(count).toBe(3);
+            expect(count).toBeGreaterThanOrEqual(2);
+            expect(count).toBeLessThanOrEqual(3);
           }
         }
       }

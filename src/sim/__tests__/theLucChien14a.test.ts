@@ -86,7 +86,8 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
         });
         const charCounts = countBy(team.map((s) => s.characterId));
         for (const c of listAllCharacters()) {
-          expect(charCounts[c.id]).toBe(3);
+          expect(charCounts[c.id]).toBeGreaterThanOrEqual(2);
+          expect(charCounts[c.id]).toBeLessThanOrEqual(3);
         }
       }
     });
@@ -189,11 +190,12 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
 
       const t0 = rA.filter((s) => s.teamId === 0);
       expect(t0).toHaveLength(18);
-      // 5 Ninja humans + 13 bots filling the 5 non-ninja classes:
-      // 3 random non-ninja classes get 3 each, 2 random non-ninja classes get 2 each.
+      // 5 Ninja humans + 13 bots filling the 6 non-ninja classes (incl. daiPhu):
+      // 1 random non-ninja class gets 3, 5 random non-ninja classes get 2 each.
       const counts = countBy(t0.map((s) => s.characterId));
       expect(counts.ninja).toBe(5);
-      expect(Object.values(counts).sort((a, b) => a - b)).toEqual([2, 2, 3, 3, 3, 5]);
+      expect(counts.daiPhu).toBeGreaterThanOrEqual(2);
+      expect(Object.values(counts).sort((a, b) => a - b)).toEqual([2, 2, 2, 2, 2, 3, 5]);
     });
 
     it('tạo world Thế Lực Chiến từ roster: 36 fighter quanh điểm X trong khu chờ, không chồng nhau', () => {
@@ -957,7 +959,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
         if (t === 0) {
           for (let i = 0; i < w.fighters.length; i += 1) {
             const f = w.fighters[i]!;
-            cmds.push({ actor: f.id, type: 'target', targetId: f.teamId === 0 ? 18 + (i % 3) : i % 3, autoAttack: true });
+            cmds.push({ actor: f.id, type: 'target', targetId: f.teamId === 0 ? 23 + (i % 2) : 5 + (i % 2), autoAttack: true });
           }
         }
         step(w, cmds);
@@ -977,7 +979,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
             // Respawned fighters walk back through the gate toward center battle
             cmds.push({ actor: f.id, type: 'move', x: 0, z: 0 });
           } else if (cyc === 0) {
-            cmds.push({ actor: f.id, type: 'target', targetId: f.teamId === 0 ? 18 + (i % 3) : i % 3, autoAttack: true });
+            cmds.push({ actor: f.id, type: 'target', targetId: f.teamId === 0 ? 23 + (i % 2) : 5 + (i % 2), autoAttack: true });
           } else if (cyc === 2 || cyc === 55 || cyc === 108 || cyc === 161) {
             cmds.push({ actor: f.id, type: 'skill', skillId: fighterSkill[i]! });
           } else if (

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_CONFIG, SIM_TICK_RATE } from '../../sim/config';
-import { DAO_PHAP_SKILL, NORMAL_SKILL, PHONG_LOI_SKILL } from '../../sim/skills';
+import { DAO_PHAP_SKILL, GIAI_DOC_SKILL, NORMAL_SKILL, PHONG_LOI_SKILL, SUY_NHUOC_SKILL, THAN_CHUONG_SKILL } from '../../sim/skills';
 import type { CharacterModelHandle } from './model';
 import {
   GRIP_LEFT_LOCAL_Y,
@@ -47,9 +47,12 @@ export type CharacterAnimName =
   | 'daoNormalA'
   | 'daoNormalB'
   | 'daoPhap'
-  | 'thienMaQuangHuyet';
+  | 'thienMaQuangHuyet'
+  | 'thanChuong'
+  | 'suyNhuoc'
+  | 'giaiDoc';
 
-/** Skill animations of the 9n/11a characters: mocap arms are kept (weapon follows the mocap hand when armed). */
+/** Skill animations of the 9n/11a/15b characters: mocap arms are kept (weapon follows the mocap hand when armed). */
 export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
   'kiemPhap',
   'lienTien',
@@ -64,6 +67,9 @@ export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
   'daoNormalA',
   'daoNormalB',
   'daoPhap',
+  'thanChuong',
+  'suyNhuoc',
+  'giaiDoc',
 ];
 
 export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
@@ -89,6 +95,9 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   daoNormalB: 60,
   daoPhap: DAO_PHAP_SKILL.duration,
   thienMaQuangHuyet: 96,
+  thanChuong: THAN_CHUONG_SKILL.duration,
+  suyNhuoc: SUY_NHUOC_SKILL.duration,
+  giaiDoc: GIAI_DOC_SKILL.duration,
 };
 
 /**
@@ -3201,6 +3210,9 @@ function createAllCharacterClips(
     daoNormalA: normalClip.clone(),
     daoNormalB: normalClip.clone(),
     daoPhap: normalClip.clone(),
+    thanChuong: normalClip.clone(),
+    suyNhuoc: normalClip.clone(),
+    giaiDoc: normalClip.clone(),
     thienMaQuangHuyet: buildClipFromKeyframes(
       'thienMaQuangHuyet',
       ANIM_TICK_LENGTHS.thienMaQuangHuyet,

@@ -410,17 +410,19 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
           previewCtrl.setSkillTarget(1.25);
           const chId = flow.config.playerCharacter ?? 'thietThuong';
           const previewAnim =
-            chId === 'daoKhach'
-              ? 'daoPhap'
-              : chId === 'kiemKhach'
-                ? 'kiemPhap'
-                : chId === 'cungThu'
-                  ? 'lienTien'
-                  : chId === 'ninja'
-                    ? 'nhatKichA'
-                    : chId === 'quyenSu'
-                      ? 'quyenLienA'
-                      : 'phongLoi';
+            chId === 'daiPhu'
+              ? 'thanChuong'
+              : chId === 'daoKhach'
+                ? 'daoPhap'
+                : chId === 'kiemKhach'
+                  ? 'kiemPhap'
+                  : chId === 'cungThu'
+                    ? 'lienTien'
+                    : chId === 'ninja'
+                      ? 'nhatKichA'
+                      : chId === 'quyenSu'
+                        ? 'quyenLienA'
+                        : 'phongLoi';
           previewCtrl.play(previewAnim, 0);
           selectScreen?.setSkillPlaying(true);
           audioEngine.playSfx('attack_voice');

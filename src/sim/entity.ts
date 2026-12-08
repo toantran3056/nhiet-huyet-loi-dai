@@ -1,4 +1,5 @@
 import { getCharacter } from './characters';
+import { HOI_XUAN_MAX_HP_BONUS } from './skills';
 import {
   TLC_CLOSED_RECTS,
   TLC_OPEN_RECTS,
@@ -654,6 +655,9 @@ export function createFighter(
     tocKichElapsedTicks: 0,
     tocKichGapTicks: 0,
     tocKichActive: false,
+    suyNhuocTicks: 0,
+    suyNhuocHpCut: 0,
+    hoiXuanTicks: 0,
   };
 }
 
@@ -682,6 +686,15 @@ export function resetFighterForRound(
   fighter.tocKichElapsedTicks = 0;
   fighter.tocKichGapTicks = 0;
   fighter.tocKichActive = false;
+  if (fighter.suyNhuocTicks > 0) {
+    fighter.maxHp += fighter.suyNhuocHpCut;
+  }
+  fighter.suyNhuocTicks = 0;
+  fighter.suyNhuocHpCut = 0;
+  if (fighter.hoiXuanTicks > 0) {
+    fighter.maxHp = Math.max(1, fighter.maxHp - HOI_XUAN_MAX_HP_BONUS);
+  }
+  fighter.hoiXuanTicks = 0;
   fighter.hp = fighter.maxHp;
   fighter.mp = fighter.maxMp;
   fighter.state = 'idle';

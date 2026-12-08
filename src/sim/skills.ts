@@ -166,6 +166,70 @@ export const THIEN_MA_QUANG_HUYET_SKILL: SkillDef = {
   hits: [{ tick: 58, damage: THIEN_MA_BASE_DAMAGE }],
 };
 
+export const THAN_CHUONG_BASE_DAMAGE = 200;
+export const SUY_NHUOC_RADIUS = 3;
+export const SUY_NHUOC_DMG_MULT = 0.95;
+export const SUY_NHUOC_VULN_MULT = 1.05;
+export const SUY_NHUOC_MAX_HP_RATIO = 0.05;
+export const SUY_NHUOC_DURATION = T(8);
+export const SUY_NHUOC_COOLDOWN = T(15);
+export const GIAI_DOC_RADIUS = 5;
+export const GIAI_DOC_COOLDOWN = T(12);
+export const HOI_XUAN_RADIUS = 6;
+export const HOI_XUAN_DMG_MULT = 1.08;
+export const HOI_XUAN_DEF_MULT = 0.92;
+export const HOI_XUAN_MAX_HP_BONUS = 50;
+export const HOI_XUAN_LINGER_TICKS = T(4);
+
+/** Đại phu F1: Thần Chưởng (ranged 5m double-palm energy blast matching CHUONG_SKILL.range, kẹp-capable). */
+export const THAN_CHUONG_SKILL: SkillDef = {
+  id: 'thanChuong',
+  duration: T(3),
+  commitTick: 36,
+  range: 5,
+  mpCost: 0,
+  cooldown: 0,
+  canKep: true,
+  visual: 'beam',
+  hits: [{ tick: 36, damage: THAN_CHUONG_BASE_DAMAGE }],
+};
+
+/** Đại phu F2: Suy Nhược (at commit, debuffs all enemies within 3m for 8s; 15s cooldown). */
+export const SUY_NHUOC_SKILL: SkillDef = {
+  id: 'suyNhuoc',
+  duration: 90,
+  commitTick: 50,
+  range: SUY_NHUOC_RADIUS,
+  fixedRange: true,
+  mpCost: 0,
+  cooldown: SUY_NHUOC_COOLDOWN,
+  canKep: false,
+  hits: [],
+  effect: {
+    type: 'suyNhuoc',
+    radius: SUY_NHUOC_RADIUS,
+    durationTicks: SUY_NHUOC_DURATION,
+    dmgMult: SUY_NHUOC_DMG_MULT,
+    vulnMult: SUY_NHUOC_VULN_MULT,
+    maxHpRatio: SUY_NHUOC_MAX_HP_RATIO,
+  },
+};
+
+/** Đại phu F3: Giải Độc (at commit, cleanses poison from all allies incl. self within 5m; 12s cooldown not reset on death). */
+export const GIAI_DOC_SKILL: SkillDef = {
+  id: 'giaiDoc',
+  duration: 84,
+  commitTick: 46,
+  range: GIAI_DOC_RADIUS,
+  fixedRange: true,
+  selfAoE: true,
+  mpCost: 0,
+  cooldown: GIAI_DOC_COOLDOWN,
+  canKep: false,
+  hits: [],
+  effect: { type: 'giaiDoc', radius: GIAI_DOC_RADIUS },
+};
+
 export const SKILLS: Readonly<Record<string, SkillDef>> = {
   normal: NORMAL_SKILL,
   phongLoi: PHONG_LOI_SKILL,
@@ -179,6 +243,9 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
   chuong: CHUONG_SKILL,
   daoPhap: DAO_PHAP_SKILL,
   thienMaQuangHuyet: THIEN_MA_QUANG_HUYET_SKILL,
+  thanChuong: THAN_CHUONG_SKILL,
+  suyNhuoc: SUY_NHUOC_SKILL,
+  giaiDoc: GIAI_DOC_SKILL,
 };
 
 /** Effective commit tick / hits for a cast (applies the random variant if the skill has any). */

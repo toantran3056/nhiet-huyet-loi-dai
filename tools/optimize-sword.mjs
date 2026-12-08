@@ -79,10 +79,23 @@ const PRESETS = {
     },
     zClusterWindow: 0,
   },
+  daiphu: {
+    input: 'docs/models-src/vkdaiphu.glb',
+    output: 'public/models/fan-dai-phu.glb',
+    totalLength: 0.72,
+    targetTris: 12000,
+    rotateY90: false,
+    rotateYNeg90: false, // broad fan faces +-Z, slim ribs along +-X
+    handleThin: 0.92,
+    searchFracRange: [0.10, 0.21],
+    isDarkGripPixel: (r, g, b) => b > 40 && b >= r * 1.15,
+    zClusterWindow: 0,
+  },
 };
 
 function inferPresetKey(inputPath, outputPath) {
   const s = `${inputPath} ${outputPath}`.toLowerCase();
+  if (s.includes('daiphu') || s.includes('fan')) return 'daiphu';
   if (s.includes('dao')) return 'dao';
   if (s.includes('cung') || s.includes('bow')) return 'cung';
   if (s.includes('nin') || s.includes('dagger')) return 'ninja';
@@ -375,6 +388,17 @@ async function optimizeWeapon({ input, output, totalLength, targetTris, preset }
         );
       }
     }
+    const postCur = prim.getIndices().getCount() / 3;
+    if (postCur > targetTris * 1.15) {
+      await doc.transform(
+        simplify({
+          simplifier: MeshoptSimplifier,
+          ratio: Math.min(1, targetTris / postCur),
+          error: 0.25,
+          lockBorder: false,
+        })
+      );
+    }
   }
 
   const texSlots = [
@@ -419,6 +443,7 @@ async function optimizeWeapon({ input, output, totalLength, targetTris, preset }
     [1024, 512, 82],
     [1024, 512, 76],
     [768, 512, 74],
+    [512, 512, 72],
   ]) {
     if (bin.byteLength <= MAX_BYTES) break;
     await encodeAndWrite(bcSz, auxSz, q);

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { getSharedAudioEngine, type AudioEngineHandle, type SfxKind } from '../audio';
 import { SIM_TICK_RATE } from '../sim/config';
 import { NGU_TINH_MAX_TARGETS, NGU_TINH_RADIUS, SPEAR_FLIGHT_TICKS } from '../sim/procs';
-import { DAO_PHAP_SPLASH_PROC, DAO_PHAP_SPLASH_RADIUS, getSkill, getSkillFor, kepWindowOf } from '../sim/skills';
+import { DAO_PHAP_SPLASH_PROC, DAO_PHAP_SPLASH_RADIUS, GIAI_DOC_RADIUS, SUY_NHUOC_RADIUS, getSkill, getSkillFor, kepWindowOf } from '../sim/skills';
 import { createVisualActionClock } from './visualActionClock';
 import { getSecondaryFxEnabled } from './fxSettings';
 import { pAdd, pNow } from './perfProbe';
@@ -300,6 +300,9 @@ const SKILL_ANIMS: Readonly<Record<string, CharacterAnimName>> = {
   chuong: 'chuong',
   daoPhap: 'daoPhap',
   thienMaQuangHuyet: 'thienMaQuangHuyet',
+  thanChuong: 'thanChuong',
+  suyNhuoc: 'suyNhuoc',
+  giaiDoc: 'giaiDoc',
 };
 
 function skillToAnim(fighter: { readonly characterId?: string | null } | undefined, skillId: string, variant = 0): CharacterAnimName {
@@ -673,14 +676,18 @@ export function createMatchPresenter(
           case 'commit': {
             const caster = world.fighters.find((f) => f.id === ev.actor);
             const cv = findVisual(ev.actor);
-            if (caster && cv && ev.skillId === 'chuong') {
+            if (caster && cv && (ev.skillId === 'chuong' || ev.skillId === 'thanChuong')) {
               _fxFrom.set(cv.renderX, 1.3, cv.renderZ);
               const tv = findVisual(ev.targetId);
               if (tv) {
                 // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
                 _fxChest.set(tv.renderX, 1.2, tv.renderZ);
-                skillFx.spawnBeam(_fxFrom, _fxChest, 0.35);
+                skillFx.spawnBeam(_fxFrom, _fxChest, 0.35, ev.skillId === 'thanChuong' ? 0x2dd4bf : 0xffb35c);
               }
+            } else if (cv && ev.skillId === 'suyNhuoc') {
+              skillFx.spawnAoERing(cv.renderX, cv.renderZ, SUY_NHUOC_RADIUS, 0xa855f7, 0.55);
+            } else if (cv && ev.skillId === 'giaiDoc') {
+              skillFx.spawnAoERing(cv.renderX, cv.renderZ, GIAI_DOC_RADIUS, 0x22c55e, 0.6);
             }
             break;
           }
@@ -1690,7 +1697,16 @@ export function createMatchPresenter(
         const v = findVisual(f.id);
         if (v) {
           const aliveVis = f.state !== 'dead' && f.state !== 'respawnHidden';
-          skillFx.setStatus(f.id, v.renderX, v.renderZ, f.rootTicks > 0 && aliveVis, f.poisonTicks > 0 && aliveVis);
+          skillFx.setStatus(
+            f.id,
+            v.renderX,
+            v.renderZ,
+            f.rootTicks > 0 && aliveVis,
+            f.poisonTicks > 0 && aliveVis,
+            f.suyNhuocTicks > 0 && aliveVis,
+            f.hoiXuanTicks > 0 && aliveVis,
+            f.characterId === 'daiPhu' && aliveVis && f.hp > 0
+          );
           vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && aliveVis && f.hp > 0);
           vfx.setFighterTocKich(
             f.id,

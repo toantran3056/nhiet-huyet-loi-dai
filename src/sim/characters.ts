@@ -92,6 +92,20 @@ export const DAO_KHACH: CharacterDef = {
   available: true,
 };
 
+export const DAI_PHU: CharacterDef = {
+  id: 'daiPhu',
+  nameKey: 'char.daiPhu',
+  maxHp: 900,
+  attackRange: 5,
+  skills: ['thanChuong', 'suyNhuoc', 'giaiDoc', null, null],
+  passives: ['hoiXuanTran'],
+  procs: [
+    px('daiChanVu', 'thanChuong', 0.2, 3.0),
+    px('daiBaoKich', 'thanChuong', 0.35, 0.3),
+  ],
+  available: true,
+};
+
 /** Registry of all characters; add new characters here (set `available: true` until playable). */
 export const CHARACTERS: Readonly<Record<string, CharacterDef>> = {
   thietThuong: THIET_THUONG,
@@ -100,6 +114,7 @@ export const CHARACTERS: Readonly<Record<string, CharacterDef>> = {
   ninja: NINJA,
   quyenSu: QUYEN_SU,
   daoKhach: DAO_KHACH,
+  daiPhu: DAI_PHU,
 };
 
 /** Dev-only (`?unlockAll=1`, offline): treat locked characters as playable. */

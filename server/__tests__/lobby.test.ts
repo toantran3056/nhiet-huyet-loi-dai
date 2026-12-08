@@ -108,6 +108,9 @@ describe('lobby characters', () => {
     a.send(MSG_C_CHAR, 0, 'ninja');
     expect(a.room!.slots[0]!.char).toBe('ninja');
     advance(600);
+    a.send(MSG_C_CHAR, 0, 'daiPhu');
+    expect(a.room!.slots[0]!.char).toBe('daiPhu');
+    advance(600);
     a.send(MSG_C_CHAR, 0, 'thietThuong');
     expect(a.room!.slots[0]!.char).toBe('thietThuong');
   });

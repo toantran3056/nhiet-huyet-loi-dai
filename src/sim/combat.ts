@@ -46,10 +46,17 @@ import {
   DAO_PHAP_SPLASH_MULT,
   DAO_PHAP_SPLASH_PROC,
   DAO_PHAP_SPLASH_RADIUS,
+  HOI_XUAN_DEF_MULT,
+  HOI_XUAN_DMG_MULT,
+  HOI_XUAN_LINGER_TICKS,
+  HOI_XUAN_MAX_HP_BONUS,
+  HOI_XUAN_RADIUS,
   NHIET_DAN_MAX,
   QUYEN_LIEN_DAMAGE,
   NINJA_STORED_TICKS,
   ROOT_TICKS,
+  SUY_NHUOC_DMG_MULT,
+  SUY_NHUOC_VULN_MULT,
   THIEN_MA_BASE_DAMAGE,
   THIEN_MA_NHIET_DAN_BONUS_PCT,
   NHAT_KICH_SKILL,
@@ -60,7 +67,7 @@ import {
   skillBaseTotal,
   skillTiming,
 } from './skills';
-import type { FighterState, PendingHit, SimEvent, SkillDef, World } from './types';
+import type { FighterState, PendingHit, SimEvent, SkillDef, SkillEffect, World } from './types';
 
 const RANGE_EPSILON = 1e-9;
 
@@ -129,6 +136,15 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
     if (fighter.poisonTicks > 0) {
       fighter.maxHp += POISON_CUT;
       fighter.poisonTicks = 0;
+    }
+    if (fighter.suyNhuocTicks > 0) {
+      fighter.maxHp += fighter.suyNhuocHpCut;
+      fighter.suyNhuocTicks = 0;
+      fighter.suyNhuocHpCut = 0;
+    }
+    if (fighter.hoiXuanTicks > 0) {
+      fighter.maxHp = Math.max(1, fighter.maxHp - HOI_XUAN_MAX_HP_BONUS);
+      fighter.hoiXuanTicks = 0;
     }
     fighter.rootTicks = 0;
     fighter.storedBonus = 0;
@@ -252,6 +268,20 @@ export function tickFighterTimers(fighter: FighterState, tick = 0, events?: SimE
   if (fighter.poisonTicks > 0) {
     fighter.poisonTicks -= 1;
     if (fighter.poisonTicks === 0) fighter.maxHp += POISON_CUT;
+  }
+  if (fighter.suyNhuocTicks > 0) {
+    fighter.suyNhuocTicks -= 1;
+    if (fighter.suyNhuocTicks === 0 && fighter.suyNhuocHpCut > 0) {
+      fighter.maxHp += fighter.suyNhuocHpCut;
+      fighter.suyNhuocHpCut = 0;
+    }
+  }
+  if (fighter.hoiXuanTicks > 0) {
+    fighter.hoiXuanTicks -= 1;
+    if (fighter.hoiXuanTicks === 0) {
+      fighter.maxHp = Math.max(1, fighter.maxHp - HOI_XUAN_MAX_HP_BONUS);
+      fighter.hp = Math.min(fighter.hp, fighter.maxHp);
+    }
   }
   if (fighter.storedBonusTicks > 0) {
     fighter.storedBonusTicks -= 1;
@@ -438,6 +468,88 @@ export function isInRange(
   return distanceBetween(attacker, target) <= range + RANGE_EPSILON;
 }
 
+function resolveSuyNhuoc(
+  world: World,
+  caster: FighterState,
+  effect: Extract<SkillEffect, { type: 'suyNhuoc' }>,
+  events: SimEvent[],
+): void {
+  for (const victim of world.fighters) {
+    if (victim.teamId === caster.teamId || !isFighterActive(victim)) continue;
+    if (distanceBetween(caster, victim) > effect.radius + RANGE_EPSILON) continue;
+    if (victim.suyNhuocTicks === 0) {
+      const cut = Math.max(1, Math.round(victim.maxHp * effect.maxHpRatio));
+      victim.suyNhuocHpCut = cut;
+      victim.maxHp = Math.max(1, victim.maxHp - cut);
+      victim.hp = Math.min(victim.hp, victim.maxHp);
+    }
+    victim.suyNhuocTicks = effect.durationTicks;
+    events.push({
+      type: 'status',
+      tick: world.tick,
+      actor: caster.id,
+      targetId: victim.id,
+      status: 'suyNhuoc',
+    });
+  }
+}
+
+function resolveGiaiDoc(
+  world: World,
+  caster: FighterState,
+  effect: Extract<SkillEffect, { type: 'giaiDoc' }>,
+  events: SimEvent[],
+): void {
+  for (const ally of world.fighters) {
+    if (ally.teamId !== caster.teamId || !isFighterActive(ally)) continue;
+    if (ally.id !== caster.id && distanceBetween(caster, ally) > effect.radius + RANGE_EPSILON) continue;
+    if (ally.poisonTicks > 0) {
+      ally.poisonTicks = 0;
+      ally.maxHp += POISON_CUT;
+      events.push({
+        type: 'cleanse',
+        tick: world.tick,
+        actor: caster.id,
+        targetId: ally.id,
+        status: 'poison',
+      });
+    }
+  }
+}
+
+/**
+ * Đại phu passive Hồi Xuân Trận: active allies (incl. self) within 6m of any alive active Đại phu
+ * refresh a 240-tick buff (+8% base damage, +8% base defense, +50 maxHp; +50 current hp on first entry).
+ * Non-stacking across multiple Đại phu; turns off automatically when emitting Đại phu dies.
+ */
+export function updateHoiXuanAura(world: World): void {
+  const emitters: FighterState[] = [];
+  for (const f of world.fighters) {
+    if (f.characterId === 'daiPhu' && isFighterActive(f)) {
+      emitters.push(f);
+    }
+  }
+  if (emitters.length === 0) return;
+
+  for (const ally of world.fighters) {
+    if (!isFighterActive(ally)) continue;
+    let covered = false;
+    for (const em of emitters) {
+      if (em.teamId !== ally.teamId) continue;
+      if (em.id === ally.id || distanceBetween(em, ally) <= HOI_XUAN_RADIUS + RANGE_EPSILON) {
+        covered = true;
+        break;
+      }
+    }
+    if (!covered) continue;
+    if (ally.hoiXuanTicks === 0) {
+      ally.maxHp += HOI_XUAN_MAX_HP_BONUS;
+      ally.hp = Math.min(ally.maxHp, ally.hp + HOI_XUAN_MAX_HP_BONUS);
+    }
+    ally.hoiXuanTicks = HOI_XUAN_LINGER_TICKS;
+  }
+}
+
 /** Schedule all hits of a committed cast onto world.pendingHits; release multiplies each hit by (count + 1). */
 export function triggerCommit(
   world: World,
@@ -475,6 +587,14 @@ export function triggerCommit(
 
   // Bạo Độc AoE is evaluated and applied at cast start (startCast), not at commit.
   if (skill.effect?.type === 'poison') {
+    return;
+  }
+  if (skill.effect?.type === 'suyNhuoc') {
+    resolveSuyNhuoc(world, fighter, skill.effect, events);
+    return;
+  }
+  if (skill.effect?.type === 'giaiDoc') {
+    resolveGiaiDoc(world, fighter, skill.effect, events);
     return;
   }
 
@@ -520,7 +640,9 @@ export function triggerCommit(
       fighter.x = pos.x;
       fighter.z = pos.z;
     }
+    if (!skill.selfAoE) {
     fighter.facing = facingToward(fighter.x, fighter.z, target.x, target.z, fighter.facing);
+  }
   }
 
   // Quyền sư F3 (chuong) at combo 3..5 lowers Ninja/Kiếm khách dodge chance to 15% for that cast.
@@ -746,7 +868,9 @@ export function startCast(
   if (skill.cooldown > 0) {
     fighter.cooldowns[skill.id] = skill.cooldown;
   }
-  fighter.facing = facingToward(fighter.x, fighter.z, target.x, target.z, fighter.facing);
+  if (!skill.selfAoE) {
+    fighter.facing = facingToward(fighter.x, fighter.z, target.x, target.z, fighter.facing);
+  }
   fighter.moveTarget = null;
   fighter.rememberedMove = null;
   fighter.chaseSkillId = null;
@@ -1074,7 +1198,7 @@ export function handleSkillCommand(
   }
 
   const target = resolveTarget(world, fighter);
-  if (!target) {
+  if (!target && !skill.selfAoE) {
     return;
   }
 
@@ -1097,8 +1221,8 @@ export function handleSkillCommand(
   fighter.moveTarget = null;
   fighter.rememberedMove = null;
 
-  if (isInRange(fighter, target, effectiveRange(fighter, skill))) {
-    startCast(world, fighter, target, skill, events);
+  if (skill.selfAoE || (target && isInRange(fighter, target, effectiveRange(fighter, skill)))) {
+    startCast(world, fighter, target ?? fighter, skill, events);
   } else {
     fighter.chaseSkillId = skillId;
     fighter.state = 'chase';
@@ -1171,6 +1295,10 @@ export function updateFighterAction(
           }
         } else {
           const target = resolveTarget(world, fighter);
+          if (qSkill.selfAoE) {
+            startCast(world, fighter, target ?? fighter, qSkill, events);
+            return;
+          }
           if (target) {
             if (isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
               startCast(world, fighter, target, qSkill, events);
@@ -1183,7 +1311,7 @@ export function updateFighterAction(
         }
       } else if (fighter.state !== 'move') {
         const target = resolveTarget(world, fighter);
-        if (target && !isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
+        if (!qSkill.selfAoE && target && !isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
           fighter.state = 'chase';
           stepFighterToward(world, fighter, target.x, target.z, stepDist);
         } else {
@@ -1472,8 +1600,20 @@ function dealHitOutcome(
     if (attacker && attacker.rageTicks > 0) {
       baseDamage *= RAGE_DAMAGE_DEALT_MULT;
     }
+    if (attacker && attacker.hoiXuanTicks > 0) {
+      baseDamage *= HOI_XUAN_DMG_MULT;
+    }
+    if (attacker && attacker.suyNhuocTicks > 0) {
+      baseDamage *= SUY_NHUOC_DMG_MULT;
+    }
     if (target.rageTicks > 0) {
       baseDamage *= RAGE_DAMAGE_TAKEN_MULT;
+    }
+    if (target.hoiXuanTicks > 0) {
+      baseDamage *= HOI_XUAN_DEF_MULT;
+    }
+    if (target.suyNhuocTicks > 0) {
+      baseDamage *= SUY_NHUOC_VULN_MULT;
     }
   }
   const dmg = Math.round(baseDamage * hit.multiplier + hit.bonus);

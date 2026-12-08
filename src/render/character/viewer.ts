@@ -61,6 +61,9 @@ const ANIM_LIST: readonly CharacterAnimName[] = [
   'daoNormalB',
   'daoPhap',
   'thienMaQuangHuyet',
+  'thanChuong',
+  'suyNhuoc',
+  'giaiDoc',
 ];
 
 const ANIM_LABELS: Record<CharacterAnimName, string> = {
@@ -86,6 +89,9 @@ const ANIM_LABELS: Record<CharacterAnimName, string> = {
   daoNormalB: 'Đao khách đánh B',
   daoPhap: 'Đao khách F1',
   thienMaQuangHuyet: 'Đao khách F2',
+  thanChuong: 'Đại phu F1',
+  suyNhuoc: 'Đại phu F2',
+  giaiDoc: 'Đại phu F3',
 };
 
 function clamp(v: number, min: number, max: number): number {
@@ -393,7 +399,8 @@ function mountCharacterFilmstripViewer(
   });
 
   void (async () => {
-    const loaded = await createThietThuongModel({ variant });
+    const stripCharId = searchParams.get('id') ?? searchParams.get('char') ?? 'thietThuong';
+    const loaded = await createCharacterModel({ characterId: stripCharId, variant });
     if (disposed) {
       loaded.dispose();
       return;
@@ -422,7 +429,7 @@ function mountCharacterFilmstripViewer(
       ctx.font = 'bold 16px system-ui, -apple-system, Segoe UI, sans-serif';
       ctx.textBaseline = 'middle';
       ctx.fillText(
-        `Thiết Thương (${variant}) · ${stripAnim} · ticks ${fromTick}–${toTick} (${nFrames} khung) · cam ${primaryLabel} dist ${primaryDistance.toFixed(1)}m${includeSide ? ' + Side' : ''}${isPhongLoi ? ` · P=(0,${targetD.toFixed(1)})` : ''}`,
+        `${stripCharId} (${variant}) · ${stripAnim} · ticks ${fromTick}–${toTick} (${nFrames} khung) · cam ${primaryLabel} dist ${primaryDistance.toFixed(1)}m${includeSide ? ' + Side' : ''}${isPhongLoi ? ` · P=(0,${targetD.toFixed(1)})` : ''}`,
         14,
         headerH / 2
       );
@@ -529,7 +536,7 @@ function mountCharacterFilmstripViewer(
  * Mounts the `?view=char` interactive character & animation showcase on the Snow Citadel arena.
  */
 
-const LINEUP_IDS = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach'] as const;
+const LINEUP_IDS = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach', 'daiPhu'] as const;
 
 /**
  * `?view=char&lineup=1[&ids=a,b][&anim=idle][&tick=N][&yaw=0][&dist=7][&pitch=6][&spacing=1.5]`:
@@ -1170,7 +1177,8 @@ export function mountCharacterViewer(searchParams: URLSearchParams): () => void 
 
   // Async load GLB sequentially so azureModel records true cold fetch + meshopt decode time
   void (async () => {
-    const az = await createThietThuongModel({ variant: 'azure' });
+    const viewCharId = searchParams.get('id') ?? searchParams.get('char') ?? 'thietThuong';
+    const az = await createCharacterModel({ characterId: viewCharId, variant: 'azure' });
     if (disposed) {
       az.dispose();
       return;
@@ -1180,7 +1188,7 @@ export function mountCharacterViewer(searchParams: URLSearchParams): () => void 
     azureModel = az;
     azureAnim = createCharacterAnimController(az);
 
-    const cr = await createThietThuongModel({ variant: 'crimson' });
+    const cr = await createCharacterModel({ characterId: viewCharId, variant: 'crimson' });
     if (disposed) {
       cr.dispose();
       return;

@@ -216,6 +216,8 @@ export interface WireFighterSparse {
   readonly rg?: readonly [number, number];
   /** Ninja Tốc Kích state [targetId (-1=null), elapsedTicks, gapTicks, active 0|1] (omitted when clear). */
   readonly tk?: readonly [number, number, number, 0 | 1];
+  /** Đại phu effects [suyNhuocTicks, suyNhuocHpCut, hoiXuanTicks] (omitted when all 0). */
+  readonly df?: readonly [number, number, number];
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
@@ -528,6 +530,9 @@ export function compressSnapshot(
     if (f.tocKichTargetId !== null || f.tocKichElapsedTicks !== 0 || f.tocKichGapTicks !== 0 || f.tocKichActive) {
       sp.tk = [f.tocKichTargetId ?? -1, f.tocKichElapsedTicks, f.tocKichGapTicks, f.tocKichActive ? 1 : 0];
     }
+    if (f.suyNhuocTicks !== 0 || f.suyNhuocHpCut !== 0 || f.hoiXuanTicks !== 0) {
+      sp.df = [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks];
+    }
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep || f.stats.contribution) {
       sp.sk = f.stats.contribution
         ? [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep, f.stats.contribution]
@@ -732,6 +737,9 @@ export function decompressSnapshot(
       tocKichElapsedTicks: sp.tk?.[1] ?? 0,
       tocKichGapTicks: sp.tk?.[2] ?? 0,
       tocKichActive: sp.tk?.[3] === 1,
+      suyNhuocTicks: sp.df?.[0] ?? 0,
+      suyNhuocHpCut: sp.df?.[1] ?? 0,
+      hoiXuanTicks: sp.df?.[2] ?? 0,
     };
   });
 

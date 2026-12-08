@@ -43,6 +43,8 @@ export const PROC_COLORS: Readonly<Record<string, string>> = {
   daoBaoKich: '#fde047',
   daoPhaGiap: '#fb923c',
   daoChanVu: '#ef4444',
+  daiChanVu: '#38bdf8',
+  daiBaoKich: '#fde047',
   quyenChanVu: '#ef4444',
   amAnhSatKich: '#c084fc',
   hutMau: '#4ade80',
@@ -102,6 +104,8 @@ export interface NametagSlotState {
   /** Quyền sư combo stack (0 = none) and seconds until it expires. */
   combo: number;
   comboSeconds: number;
+  suyNhuoc?: boolean;
+  hoiXuan?: boolean;
   worldX: number;
   worldY: number;
   worldZ: number;
@@ -196,6 +200,8 @@ function createEmptyNametagSlot(): NametagSlotState {
     hpRatio: 1,
     combo: 0,
     comboSeconds: 0,
+    suyNhuoc: false,
+    hoiXuan: false,
     worldX: 0,
     worldY: NAMETAG_WORLD_Y,
     worldZ: 0,
@@ -537,6 +543,8 @@ export function syncNametagPoolState(
     slot.hpRatio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
     slot.combo = f.combo;
     slot.comboSeconds = f.comboTicks / 60;
+    slot.suyNhuoc = f.suyNhuocTicks > 0;
+    slot.hoiXuan = f.hoiXuanTicks > 0;
     slot.worldX = pos.x;
     slot.worldY = headTopY + NAMETAG_HEAD_OFFSET_M;
     slot.worldZ = pos.z;
@@ -782,7 +790,7 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'status': {
-        if (ev.status === 'poison') {
+        if (ev.status === 'poison' || ev.status === 'suyNhuoc') {
           const pos = getFighterPos(ev.targetId);
           const baseY = Math.max(
             DAMAGE_START_WORLD_Y,
@@ -800,13 +808,39 @@ export function feedCombatOverlayEvents(
           slot.worldY = baseY;
           slot.worldZ = pos.z;
           slot.riseMeters = 0.6;
-          slot.color = '#84cc16';
+          slot.color = ev.status === 'poison' ? '#84cc16' : '#c084fc';
           slot.critPrefix = '';
           slot.badgeText = '';
-          slot.text = t('status.poison');
+          slot.text = t(ev.status === 'poison' ? 'status.poison' : 'status.suyNhuoc');
           applyPopupTypography(slot, 24, false, isTlc, 'proc');
           stackPopupOnTarget(state, ev.targetId, slot, isTlc);
         }
+        break;
+      }
+      case 'cleanse': {
+        const pos = getFighterPos(ev.targetId);
+        const baseY = Math.max(
+          DAMAGE_START_WORLD_Y,
+          (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.55
+        );
+        const slot = allocateSlot(state, POPUP_PRIORITY_PROC);
+        slot.active = true;
+        slot.age = 0;
+        slot.duration = PROC_POPUP_DURATION;
+        slot.kind = 'proc';
+        slot.priority = POPUP_PRIORITY_PROC;
+        slot.targetId = ev.targetId;
+        slot.multiplier = 1;
+        slot.worldX = pos.x;
+        slot.worldY = baseY;
+        slot.worldZ = pos.z;
+        slot.riseMeters = 0.65;
+        slot.color = '#4ade80';
+        slot.critPrefix = '';
+        slot.badgeText = '';
+        slot.text = t('combat.giaiDoc');
+        applyPopupTypography(slot, 25, false, isTlc, 'proc');
+        stackPopupOnTarget(state, ev.targetId, slot, isTlc);
         break;
       }
       case 'rageStart': {
@@ -1040,6 +1074,7 @@ interface NametagSlotDom {
   readonly hpBarEl: HTMLDivElement;
   readonly hpFillEl: HTMLDivElement;
   readonly comboEl: HTMLDivElement;
+  readonly statusEl: HTMLDivElement;
 }
 
 function applyNametagSelectionStyle(
@@ -1175,7 +1210,20 @@ export function createCombatOverlay(
     comboEl.style.paintOrder = 'normal';
     comboEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
     comboEl.style.whiteSpace = 'nowrap';
-    el.append(comboEl, nameEl, hpBarEl);
+    const statusEl = document.createElement('div');
+    statusEl.dataset.testid = 'nametag-status';
+    statusEl.style.display = 'none';
+    statusEl.style.fontFamily = 'var(--font-body, "Be Vietnam Pro", system-ui, sans-serif)';
+    statusEl.style.fontWeight = '700';
+    statusEl.style.fontSize = '10px';
+    statusEl.style.lineHeight = '1.1';
+    statusEl.style.padding = '1px 5px';
+    statusEl.style.borderRadius = '999px';
+    statusEl.style.background = 'rgba(12, 14, 22, 0.8)';
+    statusEl.style.border = '1px solid rgba(255, 255, 255, 0.18)';
+    statusEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
+    statusEl.style.whiteSpace = 'nowrap';
+    el.append(statusEl, comboEl, nameEl, hpBarEl);
     nametagPoolEl.appendChild(el);
     nametagNodes.push({
       lastStaticKey: '',
@@ -1187,6 +1235,7 @@ export function createCombatOverlay(
       hpBarEl,
       hpFillEl,
       comboEl,
+      statusEl,
     });
   }
 
@@ -1419,8 +1468,10 @@ export function createCombatOverlay(
           dom.root.style.transform = transform;
         }
 
-        // Everything below only changes on events (name/team/target/zoom/combo), not per frame.
-        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}|${fontSize}|${tag.name}|${tag.combo}`;
+        // Everything below only changes on events (name/team/target/zoom/combo/status), not per frame.
+        const hx = tag.hoiXuan ? 1 : 0;
+        const sn = tag.suyNhuoc ? 1 : 0;
+        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}`;
         if (staticKey === dom.lastStaticKey) continue;
         dom.lastStaticKey = staticKey;
 
@@ -1428,6 +1479,19 @@ export function createCombatOverlay(
         dom.root.dataset.ally = tag.isAlly ? 'true' : 'false';
         dom.root.dataset.hovered = tag.isHovered ? 'true' : 'false';
         dom.root.dataset.fontPx = String(fontSize);
+
+        if (hx || sn) {
+          const badges: string[] = [];
+          if (hx) badges.push(`+${t('status.hoiXuan')}`);
+          if (sn) badges.push(`-${t('status.suyNhuoc')}`);
+          const badgeText = badges.join(' · ');
+          dom.statusEl.style.display = 'block';
+          dom.statusEl.style.color = sn && !hx ? '#d8b4fe' : hx && !sn ? '#6ee7b7' : '#fde68a';
+          dom.statusEl.style.borderColor = sn && !hx ? 'rgba(192, 132, 252, 0.5)' : 'rgba(52, 211, 153, 0.5)';
+          if (dom.statusEl.textContent !== badgeText) dom.statusEl.textContent = badgeText;
+        } else if (dom.statusEl.style.display !== 'none') {
+          dom.statusEl.style.display = 'none';
+        }
 
         if (tag.combo > 0) {
           const ct = t('combat.combo', { count: tag.combo });
