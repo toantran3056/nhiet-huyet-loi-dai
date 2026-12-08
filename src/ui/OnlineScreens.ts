@@ -7,6 +7,7 @@ import {
   LOBBY_ROOM_NAME_MAX,
   sanitizeNickname,
   type LobbyBotDifficulty,
+  type LobbyGameMode,
   type LobbyRoomSummary,
   type LobbyRoomView,
   type LobbySlotView,
@@ -154,7 +155,7 @@ export interface OnlineLobbyScreenOptions {
   readonly uiAudio: UiAudioController;
   readonly nick: string;
   readonly serverUrl: string;
-  readonly onCreate: (name: string, password: string, rounds: number) => void;
+  readonly onCreate: (name: string, password: string, rounds: number, mode: LobbyGameMode) => void;
   readonly onJoin: (roomId: string, password: string) => void;
   readonly onRefresh: () => void;
   readonly onBack: () => void;
@@ -211,9 +212,21 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
         lock.appendChild(svg);
       }
       const name = el('span', styles.onlineRoomName, r.name);
+      const mode: LobbyGameMode = r.mode ?? 'loiDai';
+      const isTlc = mode === 'theLucChien';
+      const modeBadge = el(
+        'span',
+        cls(styles.onlineModeBadge, isTlc ? styles.onlineModeBadgeTlc : undefined),
+        t(isTlc ? 'online.modeTheLucChien' : 'online.modeLoiDai'),
+        `room-mode-${r.id}`
+      );
       // Older servers omit `fighters`; fall back so the row still renders.
       const fc = r.fighters ?? [r.humans, 0];
-      const size = el('span', styles.onlineRoomMeta, t('online.teamsValue', { a: fc[0], b: fc[1] }));
+      const size = el(
+        'span',
+        styles.onlineRoomMeta,
+        isTlc ? t('online.tlcTeamsValue', { a: fc[0], b: fc[1] }) : t('online.teamsValue', { a: fc[0], b: fc[1] })
+      );
       const humans = el('span', styles.onlineRoomMeta, t('online.humansOnly', { h: r.humans }));
       const status = el(
         'span',
@@ -227,7 +240,7 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
         () => joinRoom(r)
       );
       join.disabled = r.stage !== 'waiting' || fc[0] + fc[1] >= r.slots;
-      row.append(lock, name, size, humans, status, join);
+      row.append(lock, modeBadge, name, size, humans, status, join);
       return row;
     });
     listEl.replaceChildren(...rows);
@@ -299,14 +312,36 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
       stopKeys(createPw);
       pwField.append(el('span', styles.onlineFieldLabel, t('online.password')), createPw);
 
+      let curMode: LobbyGameMode = 'loiDai';
+      const modeBtns = new Map<LobbyGameMode, HTMLButtonElement>();
       let curRounds = 3;
       const roundBtns = new Map<number, HTMLButtonElement>();
+      const roundRow = el('div', styles.teamSizeRow);
+      const tlcHint = el('div', styles.onlineHint, t('online.tlcCreateHint'), 'create-tlc-hint');
       const paintChoices = (): void => {
+        for (const [m, b] of modeBtns) {
+          b.className = cls(styles.teamSizeBtn, m === curMode ? styles.teamSizeBtnActive : undefined);
+        }
         for (const [n, b] of roundBtns) {
           b.className = cls(styles.teamSizeBtn, n === curRounds ? styles.teamSizeBtnActive : undefined);
         }
+        roundRow.style.display = curMode === 'theLucChien' ? 'none' : 'inline-flex';
+        tlcHint.style.display = curMode === 'theLucChien' ? 'block' : 'none';
       };
-      const roundRow = el('div', styles.teamSizeRow);
+      const modeRow = el('div', styles.teamSizeRow);
+      modeRow.appendChild(el('span', styles.teamSizeLabel, `${t('online.mode')}:`));
+      for (const [m, labelKey] of [
+        ['loiDai', 'online.modeLoiDai'],
+        ['theLucChien', 'online.modeTheLucChien'],
+      ] as const) {
+        const b = staticKit.button(t(labelKey), styles.teamSizeBtn ?? '', `create-mode-${m}`, () => {
+          curMode = m;
+          paintChoices();
+        });
+        modeBtns.set(m, b);
+        modeRow.appendChild(b);
+      }
+
       roundRow.appendChild(el('span', styles.teamSizeLabel, `${t('online.rounds')}:`));
       for (const n of [1, 3, 5]) {
         const b = staticKit.button(t('online.roundsValue', { n }), styles.teamSizeBtn ?? '', `create-rounds-${n}`, () => {
@@ -323,10 +358,10 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
           form.style.display = 'none';
         }),
         staticKit.button(t('online.createSubmit'), cls(styles.btnPrimary, styles.onlineBtnSmall), 'create-submit', () =>
-          opts.onCreate(nameInput.value, createPw.value, curRounds)
+          opts.onCreate(nameInput.value, createPw.value, curMode === 'theLucChien' ? 1 : curRounds, curMode)
         )
       );
-      form.append(nameField, pwField, roundRow, formBtns);
+      form.append(nameField, pwField, modeRow, roundRow, tlcHint, formBtns);
 
       const createBtn = staticKit.button(t('online.createRoom'), styles.btnPrimary ?? '', 'btn-create-room', () => {
         form.style.display = form.style.display === 'none' ? 'flex' : 'none';
@@ -503,9 +538,12 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
     const room = current;
     if (!room || !blueCol || !redCol || !footer) return;
     dynKit.dispose();
+    const isTlc = room.mode === 'theLucChien';
     if (titleEl) titleEl.textContent = t('online.roomTitle', { name: room.name });
     if (metaEl) {
-      metaEl.textContent = `${t('online.roomMeta', { rounds: room.rounds })} · ${room.id}`;
+      metaEl.textContent = isTlc
+        ? `${t('online.roomMetaTlc')} · ${room.id}`
+        : `${t('online.roomMeta', { rounds: room.rounds })} · ${room.id}`;
     }
 
     const mk = (team: 0 | 1, col: HTMLDivElement): void => {
@@ -518,7 +556,12 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       );
       const nodes: HTMLElement[] = [hdr, ...slots.map((s) => slotRow(room, s))];
       const freeSlot = room.slots.find((s) => s.team === team && s.kind === 'empty');
-      if (room.isHost && freeSlot && filled < room.size) {
+      if (isTlc) {
+        const botsMissing = Math.max(0, room.size - filled);
+        if (botsMissing > 0) {
+          nodes.push(el('div', styles.tlcAutoBotNote, t('online.tlcAutoBots', { n: botsMissing }), `team-${team}-auto-bots`));
+        }
+      } else if (room.isHost && freeSlot && filled < room.size) {
         const plus = dynKit.button('+', cls(styles.lobbyDiffBtn, styles.lobbyAddBotBtn), `team-${team}-add-bot`, () =>
           opts.onAddBot(freeSlot.slot, 'normal')
         );
@@ -550,7 +593,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       styles.onlineHint,
       waiting > 0
         ? t('online.waitingBack', { n: waiting })
-        : t(room.isHost ? 'online.startHintHost' : 'online.startHintGuest'),
+        : t(room.isHost ? (isTlc ? 'online.startHintHostTlc' : 'online.startHintHost') : 'online.startHintGuest'),
       'online-start-hint'
     );
     footer.replaceChildren(...parts, hint);

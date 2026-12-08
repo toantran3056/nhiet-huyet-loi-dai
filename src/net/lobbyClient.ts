@@ -21,6 +21,7 @@ import {
   MSG_S_ROOMS,
   MSG_C_CHAR,
   type LobbyBotDifficulty,
+  type LobbyGameMode,
   type LobbyRoomSummary,
   type LobbyRoomView,
   type NetFaultConfig,
@@ -67,8 +68,8 @@ export interface LobbyClient {
   /** Runs the silence watchdog now (it also runs on its own timer). */
   watchdogTick(): void;
   list(): void;
-  /** `size` is a legacy argument the server ignores (teams are free-form, max 5 each). */
-  createRoom(name: string, password: string, size: number, rounds: number): void;
+  /** `size` is a legacy argument the server ignores (`mode` selects 5v5 Lôi đài or 18v18 Thế Lực Chiến). */
+  createRoom(name: string, password: string, size: number, rounds: number, mode?: LobbyGameMode): void;
   joinRoom(id: string, password: string): void;
   leaveRoom(): void;
   /** Summary screen closed: ask the server to show THIS player the room again. */
@@ -163,7 +164,7 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
     const type = peekType(raw);
     if (type === MSG_S_MATCH_START) {
       dropMatch();
-      match = createNetMatchClient(makeVirtualConn(), null);
+      match = createNetMatchClient(makeVirtualConn(), null, opts.now ? { now: opts.now } : undefined);
       gameHandler?.(raw);
       handlers.onMatch?.(match);
       return;
@@ -233,7 +234,8 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
       handlers = h;
     },
     list: () => send([MSG_C_LIST]),
-    createRoom: (name, password, size, rounds) => send([MSG_C_CREATE, name, password, size, rounds]),
+    createRoom: (name, password, size, rounds, mode) =>
+      send(mode ? [MSG_C_CREATE, name, password, size, rounds, mode] : [MSG_C_CREATE, name, password, size, rounds]),
     joinRoom: (id, password) => send([MSG_C_ROOM_JOIN, id, password]),
     leaveRoom: () => {
       dropMatch();

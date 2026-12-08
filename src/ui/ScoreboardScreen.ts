@@ -281,24 +281,31 @@ export function createScoreboardScreen(opts: ScoreboardScreenOptions): Scoreboar
     mount(container: HTMLElement): void {
       if (root) return;
       const { summary } = opts;
+      const isTlc = summary.mode === 'theLucChien';
       root = document.createElement('div');
       root.className = `${styles.modalBackdrop ?? ''} ${styles.overlayInteractive ?? ''}`;
       root.dataset.testid = 'scoreboard-screen';
 
       const card = document.createElement('div');
-      card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''} ${styles.scoreCard ?? ''}`;
+      card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''} ${isTlc ? (styles.tlcSummaryCard ?? '') : (styles.scoreCard ?? '')}`;
       attachCloudCorners(card);
 
       const wt = summary.winnerTeam ?? null;
       const banner = document.createElement('h1');
-      banner.className = `${styles.scoreBanner ?? ''} ${wt === 0 ? (styles.scoreBannerBlue ?? '') : (styles.scoreBannerRed ?? '')}`;
+      banner.className = `${styles.scoreBanner ?? ''} ${wt === 0 ? (styles.scoreBannerBlue ?? '') : wt === 1 ? (styles.scoreBannerRed ?? '') : (styles.roundSummaryDraw ?? '')}`;
       banner.dataset.testid = 'score-banner';
       banner.dataset.winnerTeam = wt === null ? '' : String(wt);
-      banner.textContent = wt === null ? t('score.tie') : t(wt === 0 ? 'score.winBlue' : 'score.winRed');
+      if (isTlc) {
+        banner.textContent = wt === null ? t('tlc.draw') : t(wt === 0 ? 'tlc.winBlue' : 'tlc.winRed');
+      } else {
+        banner.textContent = wt === null ? t('score.tie') : t(wt === 0 ? 'score.winBlue' : 'score.winRed');
+      }
 
       const scoreEl = document.createElement('div');
       scoreEl.className = styles.resultScore ?? '';
-      scoreEl.textContent = t('result.score', { p1: summary.scores[0], p2: summary.scores[1] });
+      scoreEl.textContent = isTlc
+        ? `${t('tlc.teamBlue')} ${summary.scores[0]} – ${summary.scores[1]} ${t('tlc.teamRed')}`
+        : t('result.score', { p1: summary.scores[0], p2: summary.scores[1] });
 
       const actions = document.createElement('div');
       actions.className = styles.resultActions ?? '';
@@ -315,7 +322,14 @@ export function createScoreboardScreen(opts: ScoreboardScreenOptions): Scoreboar
       cleanups.push(bindUiHoverAudio(back, opts.uiAudio), () => back.removeEventListener('click', onClick));
       actions.appendChild(back);
 
-      card.append(banner, scoreEl, buildScoreboardTable(summary), actions);
+      if (isTlc) {
+        const modeEl = document.createElement('div');
+        modeEl.className = styles.resultDifficulty ?? '';
+        modeEl.textContent = `${t('select.modeTheLucChien')} · 18v18`;
+        card.append(banner, scoreEl, modeEl, buildTheLucChienLeaderboard(summary), actions);
+      } else {
+        card.append(banner, scoreEl, buildScoreboardTable(summary), actions);
+      }
       root.appendChild(card);
       container.appendChild(root);
     },

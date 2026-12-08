@@ -10,7 +10,7 @@ import {
   type NetFaultConfig,
 } from '../src/net/protocol';
 import { SYSTEM_CLOCK, wrapFaultyConnection, type NetConnection } from '../src/net/transport';
-import { DEFAULT_GAME_SPEED, setGameSpeed } from '../src/sim/config';
+import { DEFAULT_GAME_SPEED, TLC_TEAM_SIZE, setGameSpeed } from '../src/sim/config';
 import { createLobbyManager } from './lobby';
 import { NET_PERF, perfStats, startPerfLog } from './perf';
 import { createGameRoom, type GameRoom } from './room';
@@ -206,12 +206,13 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
 
       const roomId = String(msg[1] ?? 'test').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32) || 'test';
       const team = (Number(msg[2]) === 1 ? 1 : 0) as 0 | 1;
-      const size = Math.max(1, Math.min(5, Math.floor(Number(msg[3] ?? 1) || 1)));
+      const compactOverrides = msg[7] as CompactConfigOverrides | undefined;
+      const configOverrides = compactOverrides ? decompressConfigOverrides(compactOverrides) : undefined;
+      const maxSize = configOverrides?.mode === 'theLucChien' ? TLC_TEAM_SIZE : 5;
+      const size = Math.max(1, Math.min(maxSize, Math.floor(Number(msg[3] ?? 1) || 1)));
       const name = String(msg[4] ?? '');
       const noCountdown = Boolean(msg[5]);
       const rounds = Number(msg[6] ?? 3);
-      const compactOverrides = msg[7] as CompactConfigOverrides | undefined;
-      const configOverrides = compactOverrides ? decompressConfigOverrides(compactOverrides) : undefined;
 
       let room = rooms.get(roomId);
       if (!room && rooms.size >= MAX_ROOMS) {

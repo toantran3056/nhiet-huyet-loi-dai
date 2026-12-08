@@ -1,5 +1,5 @@
 import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
-import { DEFAULT_CONFIG, resolveConfig } from '../sim/config';
+import { DEFAULT_CONFIG, TLC_TEAM_SIZE, TLC_TIER_HP_MULT, resolveConfig } from '../sim/config';
 import { getSkill } from '../sim/skills';
 import type {
   ActiveCast,
@@ -56,7 +56,7 @@ export const MSG_S_GO = 19; // [19] load gate opened: the server clock starts no
 // Lobby / room layer (9c). 20..39 client -> server, 40..59 server -> client.
 export const MSG_C_HELLO = 20; // [20, nickname, token?]
 export const MSG_C_LIST = 21; // [21]
-export const MSG_C_CREATE = 22; // [22, roomName, password, (ignored legacy size), rounds]
+export const MSG_C_CREATE = 22; // [22, roomName, password, (ignored legacy size), rounds, mode?]
 export const MSG_C_ROOM_JOIN = 23; // [23, roomId, password]
 export const MSG_C_LEAVE = 24; // [24]
 export const MSG_C_SLOT = 25; // [25, slot]
@@ -75,8 +75,10 @@ export const MSG_S_LEFT = 43; // [43, 'left'|'kicked'|'closed']
 export const MSG_S_LOBBY_ERR = 44; // [44, code, message]
 
 export const LOBBY_MAX_ROOMS = 50;
-/** Free-form online rooms: each team holds 0..5 fighters; teams may be uneven. */
+/** Free-form online Lôi đài rooms: each team holds 0..5 fighters; teams may be uneven. */
 export const LOBBY_TEAM_MAX = 5;
+/** Online Thế Lực Chiến rooms: each team holds up to 18 humans (bots auto-fill to 18v18 on start). */
+export const LOBBY_TLC_TEAM_MAX = TLC_TEAM_SIZE;
 export const LOBBY_RECONNECT_GRACE_MS = 90_000;
 export const LOBBY_NICK_MAX = 16;
 export const LOBBY_ROOM_NAME_MAX = 24;
@@ -88,14 +90,17 @@ export function isLobbyMessageType(t: unknown): boolean {
 
 export type LobbyBotDifficulty = 'easy' | 'normal' | 'hard';
 export type LobbyStage = 'waiting' | 'playing';
+export type LobbyGameMode = SimMatchMode;
 
 export interface LobbyRoomSummary {
   readonly id: string;
   readonly name: string;
+  /** Room mode ('loiDai' when omitted by older servers). */
+  readonly mode?: LobbyGameMode;
   readonly size: number;
   readonly humans: number;
   readonly slots: number;
-  /** Fighters (humans + bots) per team [blue, red]. */
+  /** Fighters (humans + bots in Lôi đài, humans per team in TLC) [blue, red]. */
   readonly fighters: readonly [number, number];
   readonly locked: boolean;
   readonly stage: LobbyStage;
@@ -119,6 +124,8 @@ export interface LobbySlotView {
 export interface LobbyRoomView {
   readonly id: string;
   readonly name: string;
+  /** Room mode ('loiDai' when omitted by older servers). */
+  readonly mode?: LobbyGameMode;
   readonly size: number;
   readonly rounds: number;
   readonly locked: boolean;
@@ -156,6 +163,10 @@ export interface WireFighterInit {
   readonly characterId?: string;
   /** Omitted = 'human'. */
   readonly tier?: FighterTier;
+  /** Optional explicit spawn pose (used by TLC shuffled spawns). */
+  readonly x?: number;
+  readonly z?: number;
+  readonly facing?: number;
 }
 
 export type WirePendingHit = readonly [
@@ -449,18 +460,39 @@ function normNum(v: number): number {
   return v === 0 ? 0 : v;
 }
 
-/** Compress a WorldSnapshot for wire transmission, omitting fields equal to defaults. */
-export function compressSnapshot(snap: WorldSnapshot): CompactWorldSnapshot {
+function defaultMaxHpFor(cfg: SimConfig, characterId: string, tier: FighterTier): number {
+  const baseMaxHp = getCharacter(characterId).maxHp;
+  const hpMult = cfg.mode === 'theLucChien' ? TLC_TIER_HP_MULT[tier] : 1;
+  return hpMult === 1 ? baseMaxHp : Math.round(baseMaxHp * hpMult);
+}
+
+/**
+ * Compress a WorldSnapshot for wire transmission, omitting fields equal to defaults
+ * (and, when `roster` is given, omitting `characterId`/`tier` matching the match roster).
+ */
+export function compressSnapshot(
+  snap: WorldSnapshot,
+  roster?: readonly WireFighterInit[]
+): CompactWorldSnapshot {
   const cfg = snap.config;
+  let rosterById: Map<number, WireFighterInit> | null = null;
+  if (roster && roster.length > 0) {
+    rosterById = new Map<number, WireFighterInit>();
+    for (const r of roster) rosterById.set(r.id, r);
+  }
   const fighters: WireFighterEntry[] = snap.fighters.map((f) => {
+    const meta = rosterById?.get(f.id);
+    const defaultChar = meta?.characterId ?? DEFAULT_CHARACTER_ID;
+    const defaultTier: FighterTier = meta?.tier ?? 'human';
+    const defaultMaxHp = defaultMaxHpFor(cfg, f.characterId, f.tier);
     const sp: Record<string, unknown> = {};
     if (f.hp !== f.maxHp) sp.hp = f.hp;
     if (f.mp !== f.maxMp) sp.mp = f.mp;
-    if (f.maxHp !== getCharacter(f.characterId).maxHp) sp.maxHp = f.maxHp;
+    if (f.maxHp !== defaultMaxHp) sp.maxHp = f.maxHp;
     if (f.maxMp !== cfg.maxMp) sp.maxMp = f.maxMp;
     if (f.moveSpeed !== cfg.moveSpeed) sp.ms = f.moveSpeed;
-    if (f.characterId !== DEFAULT_CHARACTER_ID) sp.ch = f.characterId;
-    if (f.tier !== 'human') sp.tr = f.tier;
+    if (f.characterId !== defaultChar) sp.ch = f.characterId;
+    if (f.tier !== defaultTier) sp.tr = f.tier;
     if (f.evadeChance !== null) sp.ev = f.evadeChance;
     if (f.state !== 'idle') sp.st = f.state;
     if (f.respawnTicks !== 0) sp.rt = f.respawnTicks;
@@ -622,7 +654,7 @@ export function decompressSnapshot(
     const meta = rosterById.get(id);
     const characterId = sp.ch ?? meta?.characterId ?? DEFAULT_CHARACTER_ID;
     const tier: FighterTier = sp.tr ?? meta?.tier ?? 'human';
-    const maxHp = sp.maxHp ?? getCharacter(characterId).maxHp;
+    const maxHp = sp.maxHp ?? defaultMaxHpFor(config, characterId, tier);
     const maxMp = sp.maxMp ?? config.maxMp;
 
     const cast: ActiveCast | null = sp.ca

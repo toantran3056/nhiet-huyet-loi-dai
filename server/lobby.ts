@@ -1,4 +1,5 @@
 import { CHARACTERS, DEFAULT_CHARACTER_ID, pickUnusedCharacter } from '../src/sim/characters';
+import { buildTheLucChienRoster } from '../src/sim/world';
 import { randomBytes } from 'node:crypto';
 import type { AiDifficulty } from '../src/game/flow';
 import { formatTeamBotDisplayName } from '../src/i18n';
@@ -6,6 +7,7 @@ import {
   LOBBY_MAX_ROOMS,
   LOBBY_PASSWORD_MAX,
   LOBBY_TEAM_MAX,
+  LOBBY_TLC_TEAM_MAX,
   LOBBY_RECONNECT_GRACE_MS,
   LOBBY_ROOM_NAME_MAX,
   MSG_C_ADD_BOT,
@@ -29,12 +31,13 @@ import {
   MSG_S_ROOMS,
   isLobbyMessageType,
   sanitizeNickname,
+  type LobbyGameMode,
   type LobbyRoomSummary,
   type LobbyRoomView,
   type LobbySlotView,
 } from '../src/net/protocol';
 import { SYSTEM_CLOCK, type NetClock, type NetConnection } from '../src/net/transport';
-import type { TeamId } from '../src/sim/types';
+import type { FighterTier, TeamId, TlcRosterPlayerInput } from '../src/sim/types';
 import { createGameRoom, type GameRoom, type GameRosterEntry } from './room';
 
 const DIFFS: readonly AiDifficulty[] = ['easy', 'normal', 'hard'];
@@ -54,6 +57,8 @@ export interface LobbyOptions {
   readonly emptyRoomCloseMs?: number;
   /** Max wait for every human to report "loaded" before the countdown starts (default 20 s). */
   readonly loadWaitMs?: number;
+  /** Optional deterministic seed source for TLC matches (defaults to crypto random). */
+  readonly nextMatchSeed?: () => number;
   /** Called after any message / state change so the host loop can wake up. */
   readonly onActivity?: () => void;
 }
@@ -95,6 +100,8 @@ interface LobbyRoom {
   readonly id: string;
   readonly name: string;
   readonly password: string | null;
+  readonly mode: LobbyGameMode;
+  readonly teamMax: number;
   readonly rounds: 1 | 3 | 5;
   readonly slots: LobbySlot[];
   /** Humans in the order they entered the room: the next host is the earliest connected one. */
@@ -106,6 +113,18 @@ interface LobbyRoom {
   endedAtMs: number | null;
   /** When every human in the room lost their connection (null while anyone is connected). */
   allGoneAtMs: number | null;
+}
+
+function tierToAiDiff(tier: FighterTier): AiDifficulty | null {
+  if (tier === 'human') return null;
+  if (tier === 'superHard' || tier === 'hard') return 'hard';
+  if (tier === 'easy') return 'easy';
+  return 'normal';
+}
+
+function randomPositiveSeed(): number {
+  const s = randomBytes(4).readUInt32BE(0) & 0x7fffffff;
+  return s === 0 ? 1 : s;
 }
 
 function sanitizeText(raw: unknown, max: number): string {
@@ -146,13 +165,13 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     rawSend(p, [MSG_S_LOBBY_ERR, code, message]);
   };
 
-  /** Free-form teams: slots 0..4 are Blue, 5..9 Red; empty slots are just holes. */
-  const teamOfSlot = (_room: LobbyRoom, idx: number): TeamId => (idx < LOBBY_TEAM_MAX ? 0 : 1);
+  /** Team index of slot: 0..teamMax-1 are Blue, teamMax..2*teamMax-1 are Red. */
+  const teamOfSlot = (room: LobbyRoom, idx: number): TeamId => (idx < room.teamMax ? 0 : 1);
 
   /** Bots are numbered per team in slot order (1-based), so names stay unique and stable. */
   const botName = (room: LobbyRoom, idx: number, diff: AiDifficulty): string => {
     const team = teamOfSlot(room, idx);
-    const from = team === 0 ? 0 : LOBBY_TEAM_MAX;
+    const from = team === 0 ? 0 : room.teamMax;
     let rank = 0;
     for (let i = from; i <= idx; i += 1) if (room.slots[i]!.kind === 'bot') rank += 1;
     return formatTeamBotDisplayName(diff, Math.max(1, rank), team);
@@ -163,7 +182,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     let b = 0;
     room.slots.forEach((s, i) => {
       if (s.kind === 'empty') return;
-      if (i < LOBBY_TEAM_MAX) a += 1;
+      if (i < room.teamMax) a += 1;
       else b += 1;
     });
     return [a, b];
@@ -174,8 +193,12 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
 
   const canStart = (room: LobbyRoom): boolean => {
     if (room.stage !== 'waiting') return false;
-    const [a, b] = fighterCounts(room);
-    if (a < 1 || b < 1) return false;
+    if (room.mode === 'theLucChien') {
+      if (humansOf(room).length < 1) return false;
+    } else {
+      const [a, b] = fighterCounts(room);
+      if (a < 1 || b < 1) return false;
+    }
     return room.slots.every(
       (s) => s.kind !== 'human' || (s.player !== null && s.player.conn !== null && s.ready)
     );
@@ -184,9 +207,10 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
   const summaryOf = (room: LobbyRoom): LobbyRoomSummary => ({
     id: room.id,
     name: room.name,
-    size: LOBBY_TEAM_MAX,
+    ...(room.mode === 'theLucChien' ? { mode: 'theLucChien' as const } : {}),
+    size: room.teamMax,
     humans: humansOf(room).length,
-    slots: LOBBY_TEAM_MAX * 2,
+    slots: room.teamMax * 2,
     fighters: fighterCounts(room),
     locked: room.password !== null,
     stage: room.stage,
@@ -221,7 +245,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     return {
       id: room.id,
       name: room.name,
-      size: LOBBY_TEAM_MAX,
+      mode: room.mode,
+      size: room.teamMax,
       rounds: room.rounds,
       locked: room.password !== null,
       stage: room.stage === 'playing' && p.backFromSummary ? 'waiting' : room.stage,
@@ -311,30 +336,92 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     const roster: GameRosterEntry[] = [];
     const humanSlots: Array<{ player: Player; fighterId: number }> = [];
     room.fighterOfSlot.clear();
-    room.slots.forEach((s, i) => {
-      if (s.kind === 'empty') return;
-      const fid = roster.length;
-      room.fighterOfSlot.set(i, fid);
-      const team = teamOfSlot(room, i);
-      if (s.kind === 'bot' && s.diff) {
-        roster.push({ teamId: team, name: botName(room, i, s.diff), bot: s.diff, characterId: s.char });
-      } else if (s.player) {
-        roster.push({ teamId: team, name: s.player.nick, bot: null, characterId: s.char });
-        humanSlots.push({ player: s.player, fighterId: fid });
-      }
-    });
     matchCounter += 1;
-    const game = createGameRoom({
-      roomId: room.id,
-      size: LOBBY_TEAM_MAX,
-      seed: 1000 + matchCounter,
-      rounds: room.rounds,
-      roster,
-      countdownTicks: 180,
-      loadGate: true,
-      loadWaitMs: opts.loadWaitMs,
-      clock,
-    });
+
+    let seed: number;
+    let game: GameRoom;
+
+    if (room.mode === 'theLucChien') {
+      seed = opts.nextMatchSeed ? opts.nextMatchSeed() : randomPositiveSeed();
+      const team0Humans: Array<{ slotIdx: number; player: Player; char: string }> = [];
+      const team1Humans: Array<{ slotIdx: number; player: Player; char: string }> = [];
+      room.slots.forEach((s, i) => {
+        if (s.kind !== 'human' || !s.player) return;
+        const entry = { slotIdx: i, player: s.player, char: s.char };
+        if (teamOfSlot(room, i) === 0) team0Humans.push(entry);
+        else team1Humans.push(entry);
+      });
+      const orderedHumans = [...team0Humans, ...team1Humans];
+      const tlcInputs: TlcRosterPlayerInput[] = orderedHumans.map((h, idx) => ({
+        teamId: idx < team0Humans.length ? 0 : 1,
+        characterId: h.char,
+        name: h.player.nick,
+      }));
+      const tlcRoster = buildTheLucChienRoster(tlcInputs, seed);
+      const t0Assigned = tlcRoster.filter((s) => s.teamId === 0 && s.isHuman);
+      const t1Assigned = tlcRoster.filter((s) => s.teamId === 1 && s.isHuman);
+      team0Humans.forEach((h, k) => {
+        const fid = t0Assigned[k]!.id;
+        room.fighterOfSlot.set(h.slotIdx, fid);
+        humanSlots.push({ player: h.player, fighterId: fid });
+      });
+      team1Humans.forEach((h, k) => {
+        const fid = t1Assigned[k]!.id;
+        room.fighterOfSlot.set(h.slotIdx, fid);
+        humanSlots.push({ player: h.player, fighterId: fid });
+      });
+      for (const slot of tlcRoster) {
+        roster.push({
+          id: slot.id,
+          teamId: slot.teamId,
+          name: slot.name,
+          bot: slot.isHuman ? null : tierToAiDiff(slot.tier),
+          characterId: slot.characterId,
+          tier: slot.tier,
+          x: slot.spawn.x,
+          z: slot.spawn.z,
+          facing: slot.spawn.facing,
+        });
+      }
+      game = createGameRoom({
+        roomId: room.id,
+        size: room.teamMax,
+        seed,
+        rounds: 1,
+        roster,
+        countdownTicks: 0,
+        configOverrides: { mode: 'theLucChien' },
+        loadGate: true,
+        loadWaitMs: opts.loadWaitMs,
+        clock,
+      });
+    } else {
+      seed = 1000 + matchCounter;
+      room.slots.forEach((s, i) => {
+        if (s.kind === 'empty') return;
+        const fid = roster.length;
+        room.fighterOfSlot.set(i, fid);
+        const team = teamOfSlot(room, i);
+        if (s.kind === 'bot' && s.diff) {
+          roster.push({ teamId: team, name: botName(room, i, s.diff), bot: s.diff, characterId: s.char });
+        } else if (s.player) {
+          roster.push({ teamId: team, name: s.player.nick, bot: null, characterId: s.char });
+          humanSlots.push({ player: s.player, fighterId: fid });
+        }
+      });
+      game = createGameRoom({
+        roomId: room.id,
+        size: room.teamMax,
+        seed,
+        rounds: room.rounds,
+        roster,
+        countdownTicks: 180,
+        loadGate: true,
+        loadWaitMs: opts.loadWaitMs,
+        clock,
+      });
+    }
+
     for (const h of humanSlots) {
       game.seatClient(makeProxy(h.player), h.fighterId, h.player.nick);
     }
@@ -356,8 +443,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
   };
 
   const firstEmptyOfTeam = (room: LobbyRoom, team: 0 | 1): number => {
-    const from = team === 0 ? 0 : LOBBY_TEAM_MAX;
-    for (let i = from; i < from + LOBBY_TEAM_MAX; i += 1) if (room.slots[i]!.kind === 'empty') return i;
+    const from = team === 0 ? 0 : room.teamMax;
+    for (let i = from; i < from + room.teamMax; i += 1) if (room.slots[i]!.kind === 'empty') return i;
     return -1;
   };
 
@@ -455,15 +542,17 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (rooms.size >= maxRooms) return sendErr(p, 'TOO_MANY_ROOMS', 'Máy chủ đã đủ số phòng');
     const name = sanitizeText(msg[1], LOBBY_ROOM_NAME_MAX) || `Phòng của ${p.nick}`;
     const pwRaw = typeof msg[2] === 'string' ? msg[2].slice(0, LOBBY_PASSWORD_MAX) : '';
-    // msg[3] (old fixed team size) is ignored: teams are free-form, max LOBBY_TEAM_MAX each.
+    // msg[3] (old fixed team size) is ignored: Lôi đài max 5v5, Thế Lực Chiến max 18v18.
+    const mode: LobbyGameMode = msg[5] === 'theLucChien' ? 'theLucChien' : 'loiDai';
+    const teamMax = mode === 'theLucChien' ? LOBBY_TLC_TEAM_MAX : LOBBY_TEAM_MAX;
     const roundsRaw = Number(msg[4]);
-    const rounds = (roundsRaw === 1 || roundsRaw === 5 ? roundsRaw : 3) as 1 | 3 | 5;
+    const rounds = (mode === 'theLucChien' ? 1 : roundsRaw === 1 || roundsRaw === 5 ? roundsRaw : 3) as 1 | 3 | 5;
     let id = '';
     do {
       id = randomBytes(3).toString('hex');
     } while (rooms.has(id));
     const slots: LobbySlot[] = [];
-    for (let i = 0; i < LOBBY_TEAM_MAX * 2; i += 1) {
+    for (let i = 0; i < teamMax * 2; i += 1) {
       slots.push({ kind: 'empty', player: null, diff: null, ready: false, char: DEFAULT_CHARACTER_ID });
     }
     slots[0] = { kind: 'human', player: p, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
@@ -471,6 +560,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       id,
       name,
       password: pwRaw.length > 0 ? pwRaw : null,
+      mode,
+      teamMax,
       rounds,
       slots,
       joinOrder: [p],
@@ -527,7 +618,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     const from = room.slots.findIndex((s) => s.player === p);
     if (from < 0 || teamOfSlot(room, from) === team) return;
     const to = firstEmptyOfTeam(room, team);
-    if (to < 0) return sendErr(p, 'TEAM_FULL', 'Đội đã đủ 5 người');
+    if (to < 0) return sendErr(p, 'TEAM_FULL', `Đội đã đủ ${room.teamMax} người`);
     room.slots[to] = { kind: 'human', player: p, diff: null, ready: false, char: room.slots[from]!.char };
     room.slots[from] = { kind: 'empty', player: null, diff: null, ready: false, char: DEFAULT_CHARACTER_ID };
     broadcastRoom(room);
@@ -579,6 +670,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
   const onAddBot = (p: Player, msg: unknown[]): void => {
     const room = hostRoom(p);
     if (!room) return;
+    if (room.mode === 'theLucChien') return sendErr(p, 'NO_BOT_SLOTS', 'Phòng Thế Lực Chiến tự động thêm máy khi bắt đầu');
     const idx = Number(msg[1]);
     if (!Number.isInteger(idx) || idx < 0 || idx >= room.slots.length) return;
     const diff = msg[2];
@@ -601,6 +693,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
   const onRemoveBot = (p: Player, msg: unknown[]): void => {
     const room = hostRoom(p);
     if (!room) return;
+    if (room.mode === 'theLucChien') return sendErr(p, 'NO_BOT_SLOTS', 'Phòng Thế Lực Chiến tự động thêm máy khi bắt đầu');
     const idx = Number(msg[1]);
     if (!Number.isInteger(idx) || idx < 0 || idx >= room.slots.length) return;
     if (room.slots[idx]!.kind !== 'bot') return;

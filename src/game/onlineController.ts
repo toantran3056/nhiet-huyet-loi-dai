@@ -255,7 +255,8 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
       uiAudio,
       nick,
       serverUrl,
-      onCreate: (name, pw, rounds) => lc?.createRoom(name, pw, 5, rounds),
+      onCreate: (name, pw, rounds, mode) =>
+        lc?.createRoom(name, pw, mode === 'theLucChien' ? 18 : 5, rounds, mode),
       onJoin: (id, pw) => lc?.joinRoom(id, pw),
       onRefresh: () => lc?.list(),
       onBack: () => {
@@ -308,7 +309,10 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
       const sess = createMatchSession({
         sceneHandle,
         container: document.body,
-        config: DEFAULT_MATCH_CONFIG,
+        config: {
+          ...DEFAULT_MATCH_CONFIG,
+          mode: info.config.mode === 'theLucChien' ? 'theLucChien' : DEFAULT_MATCH_CONFIG.mode,
+        },
         countdownTicks: 0,
         isDebug: false,
         scriptMode: null,

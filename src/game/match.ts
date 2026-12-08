@@ -509,7 +509,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   } = opts;
 
   const localPlayerId = online ? online.localFighterId : 0;
-  const isTlcMode = !online && config.mode === 'theLucChien';
+  const isTlcMode = online ? online.config.mode === 'theLucChien' : config.mode === 'theLucChien';
   const isTeamMode = online ? online.fighters.length > 2 : config.mode === 'team' || isTlcMode;
   const localMeta = online?.fighters.find((f) => f.id === localPlayerId);
   const localTeamId: TeamId = localMeta?.teamId ?? (isTlcMode ? config.playerTeam : 0);
@@ -548,7 +548,16 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
   const participants: MatchParticipantSpec[] = online
     ? online.fighters.map((f) => ({
-        init: { id: f.id, teamId: f.teamId, name: f.name, characterId: f.characterId },
+        init: {
+          id: f.id,
+          teamId: f.teamId,
+          name: f.name,
+          characterId: f.characterId,
+          ...(f.tier !== undefined ? { tier: f.tier } : {}),
+          ...(f.x !== undefined ? { x: f.x } : {}),
+          ...(f.z !== undefined ? { z: f.z } : {}),
+          ...(f.facing !== undefined ? { facing: f.facing } : {}),
+        },
         variant: f.teamId === 0 ? 'azure' : 'crimson',
         aiDifficulty: null,
       }))
@@ -1012,8 +1021,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         filtered.push(ev);
       }
     }
-    if (seenCueKeys.size > 600) {
-      let toDrop = seenCueKeys.size - 400;
+    if (seenCueKeys.size > 2000) {
+      let toDrop = seenCueKeys.size - 1200;
       for (const k of seenCueKeys) {
         seenCueKeys.delete(k);
         toDrop -= 1;
@@ -1151,6 +1160,11 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           roundStatsSnaps.clear();
           roundStatsTracker.syncAfterSnapshot(confWorld);
           lastReconcileRound = confWorld.round;
+          prevPhase = confWorld.phase;
+          if (isTlcMode) {
+            lastVisualGateOpen = isGateOpen(confWorld);
+            sceneHandle.setTlcGatesOpen(lastVisualGateOpen, true);
+          }
           for (let i = 0; i < confWorld.fighters.length; i += 1) {
             const f = confWorld.fighters[i]!;
             prevPoses[i]!.x = f.x;
@@ -1306,11 +1320,15 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         }
         return portraitByKey.get(key) ?? null;
       };
-      const opponentIdx = Math.max(
-        1,
-        participants.findIndex((p) => p.init.teamId !== participants[0]!.init.teamId)
+      const localIdx = Math.max(
+        0,
+        participants.findIndex((p, idx) => (p.init.id ?? idx) === localPlayerId)
       );
-      portraitUrls = [portraitOf(0), portraitOf(opponentIdx)];
+      const opponentIdx = Math.max(
+        0,
+        participants.findIndex((p) => p.init.teamId !== participants[localIdx]!.init.teamId)
+      );
+      portraitUrls = [portraitOf(localIdx), portraitOf(opponentIdx)];
       fighterPortraitUrls = new Map(participants.map((p, i) => [p.init.id ?? i, portraitOf(i)] as const));
 
       for (const m of models) {
@@ -1439,16 +1457,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         if (online && onlineCallbacks) {
           online.client.stepPrediction(performance.now(), onlineCallbacks, 8);
           world = getWorld();
-          let hadTeleport = false;
           for (let i = 0; i < world.fighters.length; i += 1) {
             const f = world.fighters[i]!;
             currPoses[i]!.x = f.x;
             currPoses[i]!.z = f.z;
             currPoses[i]!.facing = f.facing;
-            if (Math.hypot(f.x - prevPoses[i]!.x, f.z - prevPoses[i]!.z) > 2.5) hadTeleport = true;
-          }
-          if (hadTeleport) {
-            for (let i = 0; i < world.fighters.length; i += 1) {
+            if (Math.hypot(f.x - prevPoses[i]!.x, f.z - prevPoses[i]!.z) > 2.5) {
               prevPoses[i]!.x = currPoses[i]!.x;
               prevPoses[i]!.z = currPoses[i]!.z;
               prevPoses[i]!.facing = currPoses[i]!.facing;
@@ -1482,7 +1496,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
               opponentKind,
               config.aiDifficulty,
               config.opponentPotions,
-              config.mode,
+              isTlcMode ? 'theLucChien' : config.mode,
               config.teamSize
             );
             const sc = endWorld.scores;

@@ -455,6 +455,10 @@ export function createNetMatchClient(
           teamId: f.teamId,
           name: f.name,
           characterId: f.characterId,
+          ...(f.tier !== undefined ? { tier: f.tier } : {}),
+          ...(f.x !== undefined ? { x: f.x } : {}),
+          ...(f.z !== undefined ? { z: f.z } : {}),
+          ...(f.facing !== undefined ? { facing: f.facing } : {}),
         })) as [FighterInit, FighterInit, ...FighterInit[]],
       });
 

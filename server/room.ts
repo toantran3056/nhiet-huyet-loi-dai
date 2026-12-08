@@ -39,8 +39,8 @@ import {
   type WireFighterInit,
 } from '../src/net/protocol';
 import { SYSTEM_CLOCK, type NetClock, type NetConnection } from '../src/net/transport';
-import { getGameSpeed, getTickMs, WARMUP_TICKS, resolveConfig } from '../src/sim/config';
-import type { Command, FighterInit, MatchPhase, SimConfig, TeamId, World } from '../src/sim/types';
+import { getGameSpeed, getTickMs, TLC_TEAM_SIZE, WARMUP_TICKS, resolveConfig } from '../src/sim/config';
+import type { Command, FighterInit, FighterTier, MatchPhase, SimConfig, TeamId, World } from '../src/sim/types';
 import {
   createWorld,
   hashWorld,
@@ -61,12 +61,18 @@ export interface RoomClientJoinRequest {
 }
 
 export interface GameRosterEntry {
+  readonly id?: number;
   readonly teamId: TeamId;
   readonly name: string;
   /** null = human (seated later via `seatClient`). */
   readonly bot: AiDifficulty | null;
   /** Character id (defaults to Thiết Thương). */
   readonly characterId?: string;
+  /** Fighter tier for Thế Lực Chiến scoring & buffs (defaults to 'human'). */
+  readonly tier?: FighterTier;
+  readonly x?: number;
+  readonly z?: number;
+  readonly facing?: number;
 }
 
 export interface CreateGameRoomOptions {
@@ -130,6 +136,10 @@ interface SlotMeta {
   botDifficulty: AiDifficulty | null;
   name: string;
   characterId: string;
+  tier: FighterTier;
+  x?: number;
+  z?: number;
+  facing?: number;
 }
 
 export interface GameRoom {
@@ -173,7 +183,9 @@ const MAX_CATCHUP_TICKS = 90;
 const HEARTBEAT_MS = 250;
 
 export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
-  const size = Math.max(1, Math.min(5, Math.floor(opts.size)));
+  const isTlcRoom = opts.configOverrides?.mode === 'theLucChien';
+  const maxTeamSize = isTlcRoom ? TLC_TEAM_SIZE : 5;
+  const size = Math.max(1, Math.min(maxTeamSize, Math.floor(opts.size)));
   const clock = opts.clock ?? SYSTEM_CLOCK;
   const fillWaitMs = opts.fillWaitMs ?? BOT_FILL_WAIT_MS;
   const defaultBotDiff: AiDifficulty = opts.defaultBotDifficulty ?? 'normal';
@@ -190,14 +202,19 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     const rank = [0, 0];
     opts.roster.forEach((entry, i) => {
       rank[entry.teamId] = (rank[entry.teamId] ?? 0) + 1;
+      const tier: FighterTier = entry.tier ?? 'human';
       slots.push({
-        id: i,
+        id: entry.id ?? i,
         teamId: entry.teamId,
         slotInTeam: rank[entry.teamId] ?? 1,
         client: null,
         botDifficulty: entry.bot,
         name: entry.name,
         characterId: entry.characterId ?? DEFAULT_CHARACTER_ID,
+        tier,
+        x: entry.x,
+        z: entry.z,
+        facing: entry.facing,
       });
     });
   }
@@ -210,6 +227,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       botDifficulty: null,
       name: formatTeamBotDisplayName(defaultBotDiff, i + 1, 0),
       characterId: DEFAULT_CHARACTER_ID,
+      tier: 'human',
     });
   }
   for (let j = 0; j < (rosterMode ? 0 : size); j += 1) {
@@ -221,8 +239,15 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       botDifficulty: null,
       name: formatTeamBotDisplayName(defaultBotDiff, j + 1, 1),
       characterId: DEFAULT_CHARACTER_ID,
+      tier: 'human',
     });
   }
+
+  const findSlot = (fighterId: number): SlotMeta | undefined => {
+    const direct = slots[fighterId];
+    if (direct !== undefined && direct.id === fighterId) return direct;
+    return slots.find((s) => s.id === fighterId);
+  };
 
   const clients: RoomClient[] = [];
   let fillDeadlineMs: number | null = null;
@@ -235,6 +260,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
   let world: World | null = null;
   let matchConfig: SimConfig | null = null;
   let aiControllers: AiController[] = [];
+  const replacementAis = new Map<number, AiController>();
   let matchStartMs = 0;
   let nextTickMs = 0;
   let ticksRun = 0;
@@ -367,16 +393,20 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     const roster: WireFighterInit[] = [];
     const fighterInits: FighterInit[] = [];
     aiControllers = [];
+    replacementAis.clear();
 
     for (const s of slots) {
       if (s.client === null) {
         const diff = s.botDifficulty ?? defaultBotDiff;
         s.botDifficulty = diff;
-        if (!rosterMode) s.name = formatTeamBotDisplayName(diff, s.slotInTeam, s.teamId);
+        if (!rosterMode) {
+          s.name = formatTeamBotDisplayName(diff, s.slotInTeam, s.teamId);
+        }
         aiControllers.push(createAiController(diff, seed + s.id * 977, s.id));
       } else {
         s.botDifficulty = null;
         s.name = s.client.name;
+        s.tier = 'human';
       }
       roster.push({
         id: s.id,
@@ -384,22 +414,31 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         name: s.name,
         isBot: s.client === null,
         characterId: s.characterId,
+        ...(s.tier !== 'human' ? { tier: s.tier } : {}),
+        ...(s.x !== undefined ? { x: s.x } : {}),
+        ...(s.z !== undefined ? { z: s.z } : {}),
+        ...(s.facing !== undefined ? { facing: s.facing } : {}),
       });
       fighterInits.push({
         id: s.id,
         teamId: s.teamId,
         name: s.name,
         characterId: s.characterId,
+        tier: s.tier,
+        ...(s.x !== undefined ? { x: s.x } : {}),
+        ...(s.z !== undefined ? { z: s.z } : {}),
+        ...(s.facing !== undefined ? { facing: s.facing } : {}),
       });
     }
 
     matchRoster = roster;
+    const isTlc = extraOverrides?.mode === 'theLucChien';
     matchConfig = resolveConfig({
       ...extraOverrides,
-      rounds: rounds as 1 | 3 | 5,
-      // Pre-round phase is the 5s warm-up (replaces the old countdown).
+      rounds: (isTlc ? 1 : rounds) as 1 | 3 | 5,
+      // Pre-round phase is the 5s warm-up (replaces the old countdown) in Lôi đài; TLC uses tlcWaitTicks.
       countdownTicks: 0,
-      warmupTicks: countdownTicks > 0 ? WARMUP_TICKS : 0,
+      warmupTicks: isTlc ? 0 : countdownTicks > 0 ? WARMUP_TICKS : 0,
     });
 
     world = createWorld({
@@ -470,7 +509,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       if (!finalReportSent && postMatchWallTicks > MAX_ROLLBACK_TICKS) {
         finalReportSent = true;
         broadcast([MSG_S_HASH, world.tick, hashWorld(world)]);
-        broadcast([MSG_S_SNAP, compressSnapshot(snapshotWorld(world))]);
+        broadcast([MSG_S_SNAP, compressSnapshot(snapshotWorld(world), matchRoster)]);
         stage = 'ended';
       }
       return;
@@ -481,6 +520,11 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     queuedFutureCmds.delete(curTick);
 
     for (const ai of aiControllers) {
+      for (const aiCmd of ai.nextCommands(world)) {
+        cmds.push(normalizeCommand(aiCmd));
+      }
+    }
+    for (const ai of replacementAis.values()) {
       for (const aiCmd of ai.nextCommands(world)) {
         cmds.push(normalizeCommand(aiCmd));
       }
@@ -496,6 +540,9 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
 
     const events = step(world, sortedCmds);
     for (const ai of aiControllers) {
+      ai.observeEvents?.(events);
+    }
+    for (const ai of replacementAis.values()) {
       ai.observeEvents?.(events);
     }
 
@@ -522,7 +569,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     if (finalizedTick > 0 && finalizedTick % SNAPSHOT_INTERVAL_TICKS === 0) {
       const snap = snapshots.get(finalizedTick);
       if (snap) {
-        broadcast([MSG_S_SNAP, compressSnapshot(snap)]);
+        broadcast([MSG_S_SNAP, compressSnapshot(snap, matchRoster)]);
       }
     }
   };
@@ -673,7 +720,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         const oldestAvailable = Math.max(0, world.tick - HISTORY_BUFFER_TICKS);
         if (fromTick < oldestAvailable) {
           desyncHealCount += 1;
-          sendToClient(c, [MSG_S_SNAP, compressSnapshot(snapshotWorld(world))]);
+          sendToClient(c, [MSG_S_SNAP, compressSnapshot(snapshotWorld(world), matchRoster)]);
         } else {
           resendCount += 1;
           const entries = buildCmdEntries(fromTick, uptoTick);
@@ -685,7 +732,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       if (msgType === MSG_C_DESYNC) {
         if (!world) return;
         desyncHealCount += 1;
-        sendToClient(c, [MSG_S_SNAP, compressSnapshot(snapshotWorld(world))]);
+        sendToClient(c, [MSG_S_SNAP, compressSnapshot(snapshotWorld(world), matchRoster)]);
       }
     });
 
@@ -720,7 +767,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       return world;
     },
     seatClient(conn: NetConnection, fighterId: number, name: string): boolean {
-      const slot = slots[fighterId];
+      const slot = findSlot(fighterId);
       if (!rosterMode || !slot || slot.client !== null || stage !== 'waiting') return false;
       const nm = sanitizePlayerName(name, `Người chơi ${fighterId + 1}`);
       const client: RoomClient = {
@@ -738,6 +785,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       };
       slot.client = client;
       slot.botDifficulty = null;
+      slot.tier = 'human';
       slot.name = nm;
       clients.push(client);
       attachHandlers(client);
@@ -747,15 +795,20 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       startMatch(nowMs);
     },
     detachClient(fighterId: number): void {
-      const c = slots[fighterId]?.client;
+      const c = findSlot(fighterId)?.client;
       if (c) {
         c.connected = false;
         checkLoadGate(clock.now());
+        if (matchConfig?.mode === 'theLucChien' && stage === 'playing' && !replacementAis.has(fighterId)) {
+          // Keep fighter tier='human' (25 pts on kill) while Hard AI pilots until reconnect.
+          replacementAis.set(fighterId, createAiController('hard', seed + fighterId * 977, fighterId));
+        }
       }
     },
     rejoinClient(fighterId: number, conn: NetConnection): boolean {
-      const c = slots[fighterId]?.client;
+      const c = findSlot(fighterId)?.client;
       if (!c || !world || !matchConfig || stage === 'waiting') return false;
+      replacementAis.delete(fighterId);
       c.conn = conn;
       c.connected = true;
       c.highestSeenSeq = 0;
@@ -774,7 +827,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         ...(getGameSpeed() !== 1 ? { gameSpeed: getGameSpeed() } : {}),
       };
       sendToClient(c, [MSG_S_MATCH_START, payload]);
-      sendToClient(c, [MSG_S_SNAP, compressSnapshot(snapshotWorld(world))]);
+      sendToClient(c, [MSG_S_SNAP, compressSnapshot(snapshotWorld(world), matchRoster)]);
       return true;
     },
     addClient(conn: NetConnection, req: RoomClientJoinRequest): boolean {

@@ -1469,6 +1469,8 @@
   display: flex;
   flex-direction: column;
   gap: 0.42rem;
+  max-height: 58vh;
+  overflow-y: auto;
   padding: 0.6rem;
   border-radius: 0.48rem;
   border: 1.5px solid rgba(207, 160, 69, 0.5);
@@ -1817,15 +1819,44 @@
 
 .onlineRoomRow {
   display: grid;
-  grid-template-columns: 1.1rem 1fr auto auto auto auto;
+  grid-template-columns: 1.1rem auto 1fr auto auto auto auto;
   align-items: center;
-  gap: 0.6rem;
+  gap: 0.55rem;
   padding: 0.4rem 0.6rem;
   border-radius: 0.38rem;
   border: 1px solid rgba(185, 140, 52, 0.45);
   background: rgba(255, 252, 244, 0.92);
   font-size: 0.82rem;
   font-weight: 700;
+}
+
+.onlineModeBadge {
+  padding: 0.08rem 0.44rem;
+  border-radius: 999px;
+  border: 1px solid rgba(185, 140, 52, 0.55);
+  background: rgba(246, 236, 214, 0.92);
+  color: var(--ink-secondary);
+  font-size: 0.66rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.onlineModeBadgeTlc {
+  border-color: var(--gold-bright);
+  background: linear-gradient(180deg, #991b1b 0%, #7f1d1d 100%);
+  color: #fef3c7;
+}
+
+.tlcAutoBotNote {
+  margin-top: 0.15rem;
+  padding: 0.32rem 0.5rem;
+  border-radius: 0.34rem;
+  border: 1px dashed rgba(185, 140, 52, 0.55);
+  background: rgba(255, 250, 240, 0.7);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  text-align: center;
 }
 
 .onlineRoomName {
