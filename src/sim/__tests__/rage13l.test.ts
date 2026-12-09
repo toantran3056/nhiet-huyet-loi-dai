@@ -238,7 +238,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     expect(wHealPoison.fighters[1]!.poisonTicks).toBeGreaterThan(0);
     expect(wHealPoison.fighters[1]!.rageHits).toBe(0);
 
-    // 3. Ngũ Tinh splash hits increment side target's rageHits (6 hits = +6)
+    // 3. Ngũ Tinh splash hits increment side target's rageHits (3 hits = +3)
     setForcedProcs(['nguTinh']);
     const wSplash = mk(4, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'thietThuong', maxHp: 5000, hp: 5000 },
@@ -246,8 +246,8 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
       { id: 2, teamId: 1, x: 0, z: 2.0, characterId: 'thietThuong', maxHp: 5000, hp: 5000 },
     ]);
     run(wSplash, 90, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }] : []));
-    expect(wSplash.fighters[1]!.rageHits).toBe(6);
-    expect(wSplash.fighters[2]!.rageHits).toBe(6);
+    expect(wSplash.fighters[1]!.rageHits).toBe(3);
+    expect(wSplash.fighters[2]!.rageHits).toBe(3);
     setForcedProcs([]);
 
     // 4. Đao khách Phản đòn: Đao khách gets 0 rageHits, attacker takes reflected hit -> +1 rageHits
@@ -303,7 +303,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
       wCarry.fighters[0].kepBank = { targetId: 1, count: 2, lastKepTick: 0 };
       const evC = run(wCarry, 90, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }] : []));
       if (hits(evC).some((e) => e.evaded)) {
-        expect(wCarry.fighters[1]!.rageHits).toBe(6); // 6 carried accumulated kẹp hits landed
+        expect(wCarry.fighters[1]!.rageHits).toBe(3); // 3 carried accumulated kẹp hits landed
         verifiedNinjaKepCarry = true;
       }
       if (verifiedNinjaDodge && verifiedNinjaKepCarry) break;
@@ -366,7 +366,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     ]);
     wAtk.fighters[0]!.rageTicks = 500;
     const hAtk = hits(run(wAtk, 80, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }] : [])));
-    expect(hAtk.map((e) => e.dmg)).toEqual([56, 56, 56, 56, 56, 112]);
+    expect(hAtk.map((e) => e.dmg)).toEqual([112, 112, 168]);
     expect(hAtk.reduce((s, e) => s + e.dmg, 0)).toBe(392);
 
     // 2. Attacker in Rage with kẹp ×3 + Nhất Điểm (+560 flat) + Bạo Kích (+224 flat):
@@ -414,7 +414,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     wBothKep.fighters[1]!.rageTicks = 500;
     wBothKep.fighters[0]!.kepBank = { targetId: 1, count: 4, lastKepTick: 0 };
     const hBothKep = hits(run(wBothKep, 90, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }] : [])));
-    expect(hBothKep.map((e) => e.dmg)).toEqual([196, 196, 196, 196, 196, 392]);
+    expect(hBothKep.map((e) => e.dmg)).toEqual([392, 392, 588]);
     expect(hBothKep.reduce((s, e) => s + e.dmg, 0)).toBe(1372);
   });
 

@@ -884,7 +884,7 @@ export function createMatchPresenter(
               }
             }
 
-            const isSlam66 = ev.skillId === 'phongLoi' && ev.hitIndex === 5;
+            const isSlam66 = ev.skillId === 'phongLoi' && ev.hitIndex === 2;
             if (isSlam66) {
               vfx.triggerSlam66(tx, tz);
               vfx.triggerLightning(tx, tz, true);
@@ -974,7 +974,7 @@ export function createMatchPresenter(
             }
             if (!isDaoSplash || (daoSplashFirst && !daoMainHitKeys?.has(`${ev.tick}:${ev.actor}`))) {
               audio.playSfx(
-                (ev.proc && !isDaoSplash) || (ev.hitIndex === 5 && ev.multiplier > 1)
+                (ev.proc && !isDaoSplash) || isReleaseLastHit
                   ? 'hit_crit'
                   : 'hit'
               );

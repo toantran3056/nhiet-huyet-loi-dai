@@ -22,12 +22,10 @@ export const PHONG_LOI_SKILL: SkillDef = {
   cooldown: 48,
   canKep: true,
   hits: [
-    { tick: 30, damage: 40 },
-    { tick: 36, damage: 40 },
-    { tick: 42, damage: 40 },
-    { tick: 48, damage: 40 },
-    { tick: 54, damage: 40 },
-    { tick: 66, damage: 80 },
+    // 16d: 3 hits (was 6: 40x5 + 80 @ 30/36/42/48/54/66), same 280 total, same span; finisher slam stays last.
+    { tick: 30, damage: 80 },
+    { tick: 48, damage: 80 },
+    { tick: 66, damage: 120 },
   ],
 };
 

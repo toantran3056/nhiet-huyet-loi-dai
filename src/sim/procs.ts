@@ -15,6 +15,25 @@ export function rageAdjustedChance(
   return Math.max(0, Math.min(1, raw));
 }
 
+/** 16d: bot-tier scale for proc chances. 'damage' = procs that add damage (crit, multi-hit, hút máu); 'avoid' = dodge/reflect. */
+export type ProcChanceKind = 'damage' | 'avoid';
+
+/** Relative multiplier (not absolute): human/hard/superHard unchanged; normal/easy bots proc and avoid less. */
+export function procChanceScale(fighter: { readonly tier?: FighterTier }, kind: ProcChanceKind): number {
+  if (fighter.tier === 'normal') return 0.85;
+  if (fighter.tier === 'easy') return kind === 'damage' ? 0.75 : 0.7;
+  return 1;
+}
+
+/** Rage/superHard-adjusted chance times the tier scale, clamped to [0, 1]. */
+export function scaledProcChance(
+  baseChance: number,
+  fighter: Pick<FighterState, 'rageTicks'> & { readonly tier?: FighterTier },
+  kind: ProcChanceKind,
+): number {
+  return Math.max(0, Math.min(1, rageAdjustedChance(baseChance, fighter) * procChanceScale(fighter, kind)));
+}
+
 /** Debug-only: force these proc ids on every roll (offline `?forceProc=`); never set online. */
 let forcedProcs: readonly string[] | null = null;
 /** `[]` forces no procs; `null` restores normal rolling. */
@@ -37,7 +56,7 @@ export function rollProcs(world: World, fighter: FighterState, skillId: string):
     world.rngState = roll.nextState;
     let acc = 0;
     for (const p of exclusive) {
-      acc += rageAdjustedChance(p.chance, fighter);
+      acc += p.status ? rageAdjustedChance(p.chance, fighter) : scaledProcChance(p.chance, fighter, 'damage');
       if (roll.value < acc) {
         out.push(p.id);
         break;
@@ -50,7 +69,8 @@ export function rollProcs(world: World, fighter: FighterState, skillId: string):
     world.rngState = roll.nextState;
     // Nộ Chưởng on the Chưởng cast: 65% with combo stack 4-5, else the base 35%.
     const baseChance = p.id === 'noChuong' && skillId === 'chuong' && fighter.combo >= NO_CHUONG_HIGH_COMBO ? NO_CHUONG_CHANCE_HIGH : p.chance;
-    if (roll.value < rageAdjustedChance(baseChance, fighter)) out.push(p.id);
+    const chance = p.status ? rageAdjustedChance(baseChance, fighter) : scaledProcChance(baseChance, fighter, 'damage');
+    if (roll.value < chance) out.push(p.id);
   }
 
   if (forcedProcs !== null) {

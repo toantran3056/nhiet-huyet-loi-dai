@@ -44,7 +44,7 @@ import {
   NGU_TINH_RADIUS,
   NHAT_DIEM_BONUS,
   SPEAR_FLIGHT_TICKS,
-  rageAdjustedChance,
+  scaledProcChance,
   rollProcs,
 } from './procs';
 import { nextRandom } from './rng';
@@ -379,7 +379,7 @@ function rollDodge(world: World, target: FighterState, chanceOverride?: number):
   const d = getCharacter(target.characterId).dodge;
   if (!d) return false;
   const baseChance = chanceOverride !== undefined ? chanceOverride : d.chance;
-  const chance = rageAdjustedChance(baseChance, target);
+  const chance = scaledProcChance(baseChance, target, 'avoid');
   const roll = nextRandom(world.rngState);
   world.rngState = roll.nextState;
   return roll.value < chance;
@@ -389,7 +389,7 @@ function rollDodge(world: World, target: FighterState, chanceOverride?: number):
 function rollReflect(world: World, target: FighterState): boolean {
   const r = getCharacter(target.characterId).reflect;
   if (!r) return false;
-  const chance = rageAdjustedChance(r.chance, target);
+  const chance = scaledProcChance(r.chance, target, 'avoid');
   const roll = nextRandom(world.rngState);
   world.rngState = roll.nextState;
   return roll.value < chance;
@@ -1670,7 +1670,7 @@ function tryTriggerHutMau(
   if (world.phase === 'tlcWait' || !kiem || !isFighterActive(kiem)) return;
   const ls = getCharacter(kiem.characterId).lifesteal;
   if (!ls) return;
-  const chance = rageAdjustedChance(ls.chance, kiem);
+  const chance = scaledProcChance(ls.chance, kiem, 'damage');
   const roll = nextRandom(world.rngState);
   world.rngState = roll.nextState;
   if (roll.value >= chance) return;

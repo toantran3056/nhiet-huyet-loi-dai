@@ -64,14 +64,14 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
 
         if (evaded.length > 0) {
           dodgedCasts += 1;
-          // Ninja rolls once per cast: 1 "Né" event, 0 splash damage across all 6 hits, storedBonus = 280.
+          // Ninja rolls once per cast: 1 "Né" event, 0 splash damage across all 3 hits, storedBonus = 280.
           expect(evaded).toHaveLength(1);
           expect(landed).toHaveLength(0);
           expect(w.fighters[2]!.hp).toBe(5000);
           expect(w.fighters[2]!.storedBonus).toBe(280);
         } else {
           hitCasts += 1;
-          expect(landed).toHaveLength(6);
+          expect(landed).toHaveLength(3);
           expect(landed.reduce((s, e) => s + e.dmg, 0)).toBe(280);
           expect(w.fighters[2]!.hp).toBe(5000 - 280);
           expect(w.fighters[2]!.storedBonus).toBe(0);
@@ -150,7 +150,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         ]);
         const ev = run(w, 90, castSkill('phongLoi'));
         const h2 = hitsOn(ev, 2);
-        expect(h2).toHaveLength(6);
+        expect(h2).toHaveLength(3);
         expect(h2.every((e) => e.proc === 'nguTinh')).toBe(true);
         const dodged = h2.filter((e) => e.evaded).length;
         totalSplashHits += h2.length;
@@ -186,7 +186,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
     it('against Kiếm khách: dodged release hits still deal accumulated kẹp damage without second dodge roll (all 4 kẹp characters)', () => {
       setForcedProcs([]);
       const cases = [
-        { char: 'thietThuong', skillId: 'phongLoi', hits: [40, 40, 40, 40, 40, 80], baseTotal: 280 },
+        { char: 'thietThuong', skillId: 'phongLoi', hits: [80, 80, 120], baseTotal: 280 },
         { char: 'kiemKhach', skillId: 'kiemPhap', hits: [60, 60, 80], baseTotal: 200 },
         { char: 'cungThu', skillId: 'lienTien', hits: [90, 90, 120], baseTotal: 300 },
         { char: 'daoKhach', skillId: 'daoPhap', hits: [70, 80, 100], baseTotal: 250 },
@@ -252,7 +252,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         const ev = run(w, 120, castSkill('phongLoi'));
         const h1 = hitsOn(ev, 1);
         const evadedIdx = new Set(h1.filter((e) => e.evaded).map((e) => e.hitIndex));
-        const baseHits = [40, 40, 40, 40, 40, 80];
+        const baseHits = [80, 80, 120];
         for (const h of h1.filter((e) => !e.evaded)) {
           if (evadedIdx.has(h.hitIndex)) {
             checkedDodgedWithProc = true;
@@ -390,9 +390,9 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         const landed1 = h1.filter((e) => !e.evaded);
         const rf = reflects(ev);
 
-        // Original 6 hits evaded via evadeChance=1, kẹp carry (2x) NEVER dodged again and subject to 30% reflect per hit
-        expect(evaded1).toHaveLength(6);
-        expect(landed1.length + rf.length).toBe(6);
+        // Original 3 hits evaded via evadeChance=1, kẹp carry (2x) NEVER dodged again and subject to 30% reflect per hit
+        expect(evaded1).toHaveLength(3);
+        expect(landed1.length + rf.length).toBe(3);
         reflectedHits += rf.length;
         directHits += landed1.length;
 
@@ -576,9 +576,9 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         { id: 1, teamId: 1, x: 2, z: 0, characterId: 'thietThuong', maxHp: 5000, hp: 5000 },
         { id: 2, teamId: 1, x: 2, z: 1.5, characterId: 'ninja', maxHp: 5000, hp: 5000 },
       ]);
-      // Run past hit 0 (tick 30): 5 remaining main hits + 6 nguTinhOnly hits scheduled at spear touch (tick 66)
+      // Run past hit 0 (tick 30): 2 remaining main hits + 3 nguTinhOnly hits scheduled at spear touch (tick 66)
       run(w, 32, castSkill('phongLoi'));
-      expect(w.pendingHits.length).toBe(11);
+      expect(w.pendingHits.length).toBe(5);
       w.pendingHits[0]!.noDodge = true;
       const ngHit = w.pendingHits.find((h) => h.nguTinhOnly)!;
       ngHit.nguTinhDodgedIds = [2, 3];

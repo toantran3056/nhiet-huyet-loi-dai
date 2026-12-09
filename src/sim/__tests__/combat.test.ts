@@ -86,21 +86,21 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     });
 
     const hits = events.filter((e) => e.type === 'hit');
-    expect(hits).toHaveLength(6);
+    expect(hits).toHaveLength(3);
     const totalDmg = hits.reduce((sum, e) => sum + (e.type === 'hit' ? e.dmg : 0), 0);
     expect(totalDmg).toBe(280);
     expect(world.fighters[1].x).toBeGreaterThan(10);
   });
 
   it('Rule 2: pending hits still land even if caster moves after commit or dies on commit/hit tick', () => {
-    // Subcase A: move issued at tick 31 does NOT cancel recovery; all 6 hits land and remembered move runs at tick 150.
+    // Subcase A: move issued at tick 31 does NOT cancel recovery; all 3 hits land and remembered move runs at tick 150.
     const wDeferred = makeFightWorld();
     const evDeferred = stepMany(wDeferred, 155, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 31) return [{ actor: 0, type: 'move', x: -5, z: 0 }];
       return [];
     });
-    expect(evDeferred.filter((e) => e.type === 'hit')).toHaveLength(6);
+    expect(evDeferred.filter((e) => e.type === 'hit')).toHaveLength(3);
     expect(wDeferred.fighters[0].x).toBeLessThan(0);
 
     // Subcase B: actor 0 commits normal on tick 24 (50 dmg) AND actor 1 kills actor 0 earlier in tick 24.
@@ -132,9 +132,9 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     );
 
     const hits = events.filter((e) => e.type === 'hit');
-    // 40 (tick 30 -> 60 HP), 40 (tick 36 -> 20 HP), 40 (tick 42 -> 0 HP, death).
-    // Remaining 3 hits at ticks 48, 54, 66 must be dropped.
-    expect(hits).toHaveLength(3);
+    // 80 (tick 30 -> 20 HP), 80 (tick 48 -> 0 HP, death).
+    // Remaining hit at tick 66 must be dropped.
+    expect(hits).toHaveLength(2);
     expect(events.filter((e) => e.type === 'death')).toHaveLength(1);
     expect(world.pendingHits).toHaveLength(0);
   });
@@ -191,7 +191,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     });
     expect(ev30.some((e) => e.type === 'commit' && e.tick === 30)).toBe(true);
     expect(ev30.some((e) => e.type === 'kep' || e.type === 'whiff' || e.type === 'cancel')).toBe(false);
-    expect(ev30.filter((e) => e.type === 'hit')).toHaveLength(6);
+    expect(ev30.filter((e) => e.type === 'hit')).toHaveLength(3);
     expect(w30.fighters[1].hp).toBe(720);
     // At end of tick 149 (150 ticks [0..149]), actor 0 has NOT moved yet and is still in recovery
     expect(w30.fighters[0].x).toBe(0);
@@ -589,7 +589,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(evChaseMoving.some((e) => e.type === 'castStart')).toBe(true);
   });
 
-  it('Required: kẹp x4 + 5th cast release (crit=0) deals 200,200,200,200,200,400 at cast ticks 30/36/42/48/54/66, resets bank, next cast is x1', () => {
+  it('Required: kẹp x4 + 5th cast release (crit=0) deals 400,400,600 at cast ticks 30/48/66, resets bank, next cast is x1', () => {
     const world = makeFightWorld({ f1: { hp: 2500, maxHp: 2500 } });
     const events: SimEvent[] = [];
 
@@ -631,7 +631,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
       multiplier: 5,
     });
 
-    // Release hits from the 5th cast explode at cast ticks 30, 36, 42, 48, 54, 66 (world ticks 222..258)
+    // Release hits from the 5th cast explode at cast ticks 30, 48, 66 (world ticks 222..258)
     const releaseCastStart = 192;
     const hits = events.filter((e) => e.type === 'hit');
     expect(
@@ -641,12 +641,9 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
         h.type === 'hit' ? h.multiplier : 0,
       ]),
     ).toEqual([
-      [30, 200, 5],
-      [36, 200, 5],
-      [42, 200, 5],
-      [48, 200, 5],
-      [54, 200, 5],
-      [66, 400, 5],
+      [30, 400, 5],
+      [48, 400, 5],
+      [66, 600, 5],
     ]);
     // Event order at commit tick 222: commit -> kepRelease -> hit #0
     const tick222Types = events.filter((e) => e.tick === 222).map((e) => e.type);
@@ -654,7 +651,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(world.fighters[0].kepBank).toBeNull();
     expect(world.fighters[1].hp).toBe(2500 - 1400);
 
-    // Next skill cast after release finishes uses x1 multiplier (40x5 + 80 = 280) and emits no kepRelease
+    // Next skill cast after release finishes uses x1 multiplier (80+80+120 = 280) and emits no kepRelease
     const nextStart = world.tick;
     const evNext = stepMany(world, 80, (t) =>
       t === nextStart ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }] : [],
@@ -668,12 +665,9 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
         h.type === 'hit' ? h.multiplier : 0,
       ]),
     ).toEqual([
-      [30, 40, 1],
-      [36, 40, 1],
-      [42, 40, 1],
-      [48, 40, 1],
-      [54, 40, 1],
-      [66, 80, 1],
+      [30, 80, 1],
+      [48, 80, 1],
+      [66, 120, 1],
     ]);
   });
 
@@ -930,7 +924,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(wChay2.fighters[1].hp).toBe(1000 - 560);
     expect(wChay2.fighters[1].state).not.toBe('dead');
 
-    // 2. Kẹp x4 + xả kills 1000 HP non-healing opponent across hits #0..#4 (5*200 = 1000, hit #5 discarded)
+    // 2. Kẹp x4 + xả kills 1000 HP non-healing opponent across hits #0..#2 (400+400+600)
     const wKepNoHeal = makeFightWorld({ });
     const evNoHeal: SimEvent[] = [];
     for (let t = 0; t < 300 && wKepNoHeal.phase === 'fighting'; t += 1) {
@@ -947,8 +941,8 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     const death = evNoHeal.find((e) => e.type === 'death' && e.actor === 1);
     expect(rel).toMatchObject({ type: 'kepRelease', count: 4, multiplier: 5 });
     expect(death).toBeDefined();
-    expect(death!.tick).toBe(192 + 54); // 246 (5th hit: 200*5 = 1000)
-    expect(evNoHeal.filter((e) => e.type === 'hit')).toHaveLength(5);
+    expect(death!.tick).toBe(192 + 66); // 258 (3rd hit: 400+400+600 >= 1000)
+    expect(evNoHeal.filter((e) => e.type === 'hit')).toHaveLength(3);
 
     // 3. Defender being released on (kẹp x4 -> x5, 200x5+400=1400) CAN drink HP potions between hits (cd=7/8t -> heals 5x200=1000) and survive with 600 HP
     const wHealBetween = makeFightWorld({ });

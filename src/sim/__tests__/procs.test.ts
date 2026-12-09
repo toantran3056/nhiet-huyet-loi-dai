@@ -152,7 +152,7 @@ describe('Thiết Thương procs', () => {
     const ev = run(w, 80, cast);
     const extraTargets = ev.filter((e) => e.type === 'hit' && e.proc === 'nguTinh').map((e) => (e.type === 'hit' ? e.targetId : -1));
     expect([...new Set(extraTargets)]).toEqual([2, 4, 3, 5]);
-    expect(extraTargets.length).toBe(4 * 6); // mirrored on all 6 hits
+    expect(extraTargets.length).toBe(4 * 3); // mirrored on all 3 hits
     for (const id of extraTargets) expect(dmgOn(ev, id)).toBe(dmgOn(ev, 1)); // identical to the main target, hit for hit
     expect(dmgOn(ev, 1)).toBe(280 + 224); // main: normal Phong Lôi + bạo kích split
     expect(dmgOn(ev, 6) + dmgOn(ev, 7) + dmgOn(ev, 8)).toBe(0);
@@ -181,10 +181,10 @@ describe('Thiết Thương procs', () => {
     const rel = ev.find((e) => e.type === 'kepRelease');
     expect(rel && rel.type === 'kepRelease' ? rel.multiplier : 0).toBe(3);
     const mainHits = hitsOn(ev, 1).filter((e) => e.type === 'hit' && e.proc === undefined && e.tick >= 280);
-    expect(mainHits.length).toBe(6);
+    expect(mainHits.length).toBe(3);
     for (const id of [2, 3]) {
       const side = hitsOn(ev, id);
-      expect(side.length).toBe(6);
+      expect(side.length).toBe(3);
       side.forEach((e, i) => {
         const m = mainHits[i]!;
         expect(e.type === 'hit' && m.type === 'hit' ? e.dmg - m.dmg : -1).toBe(0);

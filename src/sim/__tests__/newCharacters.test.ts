@@ -217,7 +217,7 @@ describe('9k characters: procs & passives', () => {
         dodged += 1;
         if (!found) found = w;
       } else {
-        expect(h.length).toBe(6);
+        expect(h.length).toBe(3);
         expect(h.some((e) => e.evaded)).toBe(false);
       }
     }

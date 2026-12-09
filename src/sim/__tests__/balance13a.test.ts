@@ -395,15 +395,15 @@ describe('13a balance & feedback', () => {
       const commitTick = PHONG_LOI_SKILL.commitTick; // 30
       const expectedTouchTick = commitTick + SPEAR_FLIGHT_TICKS; // 66
 
-      // Main target receives ONLY the 6 base hits (280 total), zero 'nguTinh' splash hits
+      // Main target receives ONLY the 3 base hits (280 total), zero 'nguTinh' splash hits
       const hMain = hitsOn(ev, 1);
-      expect(hMain).toHaveLength(6);
+      expect(hMain).toHaveLength(3);
       expect(hMain.every((h) => h.proc === undefined)).toBe(true);
       expect(hMain.reduce((s, h) => s + h.dmg, 0)).toBe(280);
 
-      // Side enemy receives zero damage before expectedTouchTick, and takes all 6 splash hits at expectedTouchTick
+      // Side enemy receives zero damage before expectedTouchTick, and takes all 3 splash hits at expectedTouchTick
       const hSide = hitsOn(ev, 2);
-      expect(hSide).toHaveLength(6);
+      expect(hSide).toHaveLength(3);
       expect(hSide.every((h) => h.proc === 'nguTinh')).toBe(true);
       expect(hSide.every((h) => h.tick === expectedTouchTick)).toBe(true);
       expect(hSide.reduce((s, h) => s + h.dmg, 0)).toBe(280);
@@ -430,9 +430,9 @@ describe('13a balance & feedback', () => {
       const expectedTouchTick = PHONG_LOI_SKILL.commitTick + SPEAR_FLIGHT_TICKS;
       const h1 = hitsOn(ev, 1);
 
-      // Base hits 0..4 before touch tick deal strictly 40 each (no early +560 split)
+      // Base hits 0..1 before touch tick deal strictly 80 each (no early +560 split)
       const preTouch = h1.filter((h) => h.tick < expectedTouchTick);
-      expect(preTouch.map((h) => h.dmg)).toEqual([40, 40, 40, 40, 40]);
+      expect(preTouch.map((h) => h.dmg)).toEqual([80, 80]);
 
       // Nhất Điểm spear hit lands at exact expectedTouchTick for +560
       const spearHits = h1.filter((h) => h.proc === 'nhatDiem');

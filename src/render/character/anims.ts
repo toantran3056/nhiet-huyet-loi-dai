@@ -2924,7 +2924,7 @@ function createAllCharacterClips(
     { tick: 60, pose: idle0.pose, quats: idle0.quats },
   ];
 
-  // 4. PHONG LOI (150 ticks, piecewise-eased wuxia choreography, hits at 30, 36, 42, 48, 54, 66)
+  // 4. PHONG LOI (150 ticks, piecewise-eased wuxia choreography, hits at 30, 48, 66 after 16d; choreography still has its 6 stabs)
   const fallbackIdleBaseline: PhongLoiIdleBaseline = {
     hipsPos: new THREE.Vector3(
       model.rig.restPose.hips.position.x,

@@ -336,7 +336,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           dmg: 80,
           
           evaded: false,
-          hitIndex: 5,
+          hitIndex: 2,
           multiplier: 1,
         },
       ],
@@ -436,7 +436,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           dmg: 400,
           
           evaded: false,
-          hitIndex: 5,
+          hitIndex: 2,
           multiplier: 5,
         },
       ],

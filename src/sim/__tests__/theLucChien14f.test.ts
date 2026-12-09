@@ -134,29 +134,29 @@ describe('14f: Thế Lực Chiến — sức mạnh theo cấp máy & hồi sinh
         .map((e) => e.dmg);
     };
 
-    // Base Phong Lôi = [40, 40, 40, 40, 40, 80] (total 280)
-    // Easy ×0.3 -> [12, 12, 12, 12, 12, 24] (total 84, -70%)
-    expect(testCastDamage('theLucChien', 'easy')).toEqual([12, 12, 12, 12, 12, 24]);
-    // Normal ×0.5 -> [20, 20, 20, 20, 20, 40] (total 140, -50%)
-    expect(testCastDamage('theLucChien', 'normal')).toEqual([20, 20, 20, 20, 20, 40]);
-    // Hard & Human ×1 -> [40, 40, 40, 40, 40, 80]
-    expect(testCastDamage('theLucChien', 'hard')).toEqual([40, 40, 40, 40, 40, 80]);
-    expect(testCastDamage('theLucChien', 'human')).toEqual([40, 40, 40, 40, 40, 80]);
-    // SuperHard ×1.15 -> [46, 46, 46, 46, 46, 92]
-    expect(testCastDamage('theLucChien', 'superHard')).toEqual([46, 46, 46, 46, 46, 92]);
+    // Base Phong Lôi (16d) = [80, 80, 120] (total 280)
+    // Easy ×0.3 -> [24, 24, 36] (total 84, -70%)
+    expect(testCastDamage('theLucChien', 'easy')).toEqual([24, 24, 36]);
+    // Normal ×0.5 -> [40, 40, 60] (total 140, -50%)
+    expect(testCastDamage('theLucChien', 'normal')).toEqual([40, 40, 60]);
+    // Hard & Human ×1 -> [80, 80, 120]
+    expect(testCastDamage('theLucChien', 'hard')).toEqual([80, 80, 120]);
+    expect(testCastDamage('theLucChien', 'human')).toEqual([80, 80, 120]);
+    // SuperHard ×1.15 -> [92, 92, 138]
+    expect(testCastDamage('theLucChien', 'superHard')).toEqual([92, 92, 138]);
 
     // Stacks with kẹp (count=2 -> ×3) and Nộ (+40% attacker, -30% defender)
-    // Easy ×0.3 × 3 (kẹp) -> [36, 36, 36, 36, 36, 72]
-    expect(testCastDamage('theLucChien', 'easy', { kepCount: 2 })).toEqual([36, 36, 36, 36, 36, 72]);
-    // Normal ×0.5 × 1.4 (Nộ) × 0.7 (def Nộ) = 0.49 -> 40*0.49 = 19.6 -> 20, 80*0.49 = 39.2 -> 39
+    // Easy ×0.3 × 3 (kẹp) -> [72, 72, 108]
+    expect(testCastDamage('theLucChien', 'easy', { kepCount: 2 })).toEqual([72, 72, 108]);
+    // Normal ×0.5 × 1.4 (Nộ) × 0.7 (def Nộ) = 0.49 -> 80*0.49 = 39.2 -> 39, 120*0.49 = 58.8 -> 59
     expect(testCastDamage('theLucChien', 'normal', { atkRage: true, defRage: true })).toEqual([
-      20, 20, 20, 20, 20, 39,
+      39, 39, 59,
     ]);
 
     // Lôi đài NEVER applies tier damage multipliers
-    expect(testCastDamage('loiDai', 'easy')).toEqual([40, 40, 40, 40, 40, 80]);
-    expect(testCastDamage('loiDai', 'normal')).toEqual([40, 40, 40, 40, 40, 80]);
-    expect(testCastDamage('loiDai', 'superHard')).toEqual([40, 40, 40, 40, 40, 80]);
+    expect(testCastDamage('loiDai', 'easy')).toEqual([80, 80, 120]);
+    expect(testCastDamage('loiDai', 'normal')).toEqual([80, 80, 120]);
+    expect(testCastDamage('loiDai', 'superHard')).toEqual([80, 80, 120]);
   });
 
   it('hồi sinh máy (mọi cấp): 240 nằm + 480 vô hình (tổng 12s = 720 nhịp); người chơi giữ 240 + 240 (tổng 8s = 480 nhịp)', () => {

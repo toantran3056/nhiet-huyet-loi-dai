@@ -139,7 +139,7 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
     expect(chayPot.runner.done).toBe(true);
     expect(kepPot.kepCount).toBeGreaterThanOrEqual(8);
     expect(kepPot.releaseCount).toBeGreaterThanOrEqual(2);
-    expect(kepPot.releaseHitCount).toBe(kepPot.releaseCount * 6);
+    expect(kepPot.releaseHitCount).toBe(kepPot.releaseCount * 3);
     expect(kepPot.moveAfterKepTicks).toBe(kepPot.kepCount);
     expect(kepPot.whiffCount).toBe(0);
 

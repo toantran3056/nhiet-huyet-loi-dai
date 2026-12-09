@@ -155,7 +155,7 @@ export const vi: Record<string, string> = {
   'select.previewPlaying': 'Đang xuất chiêu...',
   'select.weaponLabel': 'Binh khí',
   'select.skillLabel': 'Tuyệt kỹ',
-  'select.skillStats': '6 hit · Hồi 0.8s',
+  'select.skillStats': '3 hit · Hồi 0.8s',
   'select.kepGuideTitle': 'Cơ chế Kẹp Chiêu',
   'select.kepGuideBody':
     'Nhấn di chuyển trong cửa sổ khoảng 0.3s trước hit đầu để tích số lần kẹp vào kho (giữ tối đa 8s). Chiêu đánh trúng mục tiêu tiếp theo sẽ xả ×(N+1) sát thương cho từng hit (nếu bị né vẫn giữ phần sát thương đã tích từ các lần kẹp trước)!',

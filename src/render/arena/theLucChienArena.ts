@@ -47,6 +47,8 @@ interface TlcWallSegment {
 
 const GATE_OPEN_ANGLE = 1.62; // ~93 deg swing cleanly past z = +-3.5 portal lines into main courtyard sides
 const GATE_ANIM_SECONDS = 1.05;
+/** After the leaves finish swinging open they fade out over this long, then are hidden (clear map). */
+const GATE_FADE_SECONDS = 1.5;
 
 function buildTiledFloorRect(
   minX: number,
@@ -858,6 +860,20 @@ uniform sampler2D uMedallionMap;`
 
   let targetOpen = false;
   let openProgress = 0;
+  /** 0 = fully visible, 1 = faded out and hidden. Only advances once the leaves are fully open. */
+  let fadeProgress = 0;
+  const leafPivots = [westNorthLeaf, westSouthLeaf, eastNorthLeaf, eastSouthLeaf];
+
+  const syncLeafFade = (): void => {
+    const f = Math.max(0, Math.min(1, fadeProgress));
+    const fading = f > 0 && f < 1;
+    for (const m of [leafWoodMat, leafIronMat]) {
+      m.transparent = fading;
+      m.depthWrite = !fading;
+      m.opacity = 1 - f;
+    }
+    for (const p of leafPivots) p.visible = f < 1;
+  };
 
   const syncLeafRotations = (): void => {
     // Cubic ease-in-out for heavy fortress timber doors
@@ -898,6 +914,8 @@ uniform sampler2D uMedallionMap;`
         openProgress = open ? 1 : 0;
         syncLeafRotations();
       }
+      if (!open || instant) fadeProgress = open ? 1 : 0;
+      syncLeafFade();
     },
     isGatesOpen(): boolean {
       return targetOpen;
@@ -912,6 +930,10 @@ uniform sampler2D uMedallionMap;`
           openProgress = Math.max(0, openProgress - step);
         }
         syncLeafRotations();
+      }
+      if (targetOpen && openProgress >= 1 && fadeProgress < 1) {
+        fadeProgress = Math.min(1, fadeProgress + deltaSeconds / GATE_FADE_SECONDS);
+        syncLeafFade();
       }
     },
     dispose(): void {

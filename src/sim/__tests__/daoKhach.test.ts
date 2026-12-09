@@ -182,7 +182,7 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
       seed: 12,
       config: { countdownTicks: 0, rounds: 3, roundEndWaitTicks: 2 },
       fighters: [
-        { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daoKhach', maxHp: 200 },
+        { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daoKhach', maxHp: 80 },
         { id: 1, teamId: 1, x: 1.2, z: 0, characterId: 'thietThuong', maxHp: 5000 },
       ],
     });
