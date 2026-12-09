@@ -125,6 +125,7 @@ export const vi: Record<string, string> = {
   'select.charPicker': 'Chọn nhân vật',
   'status.poison': 'Trúng Độc',
   'status.root': 'Bị Trói Chân',
+  'status.stagger': 'Khựng',
   'status.suyNhuoc': 'Suy Nhược',
   'status.hoiXuan': 'Hồi Xuân',
   'combat.giaiDoc': 'Giải Độc',

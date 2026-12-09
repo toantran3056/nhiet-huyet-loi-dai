@@ -69,6 +69,7 @@ import {
   NHIET_DAN_MAX,
   QUYEN_LIEN_DAMAGE,
   NINJA_STORED_TICKS,
+  LUOT_STAGGER_TICKS,
   ROOT_TICKS,
   SUY_NHUOC_DMG_MULT,
   SUY_NHUOC_VULN_MULT,
@@ -786,6 +787,14 @@ export function triggerCommit(
       );
       fighter.x = pos.x;
       fighter.z = pos.z;
+    }
+    // 16c: Quyền sư Lướt staggers an enemy fighter (not bosses): drop its move order and pin it briefly.
+    if (skill.id === 'luot' && !isBossActor(target) && target.teamId !== fighter.teamId) {
+      target.rootTicks = Math.max(target.rootTicks, LUOT_STAGGER_TICKS);
+      target.moveTarget = null;
+      target.rememberedMove = null;
+      if (target.state === 'move') target.state = 'idle';
+      events.push({ type: 'status', tick: world.tick, actor: fighter.id, targetId, status: 'stagger' });
     }
     if (!skill.selfAoE) {
     fighter.facing = facingToward(fighter.x, fighter.z, target.x, target.z, fighter.facing);

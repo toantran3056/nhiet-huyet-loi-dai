@@ -884,7 +884,7 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'status': {
-        if (ev.status === 'poison' || ev.status === 'suyNhuoc') {
+        if (ev.status === 'poison' || ev.status === 'suyNhuoc' || ev.status === 'stagger') {
           const pos = getFighterPos(ev.targetId);
           const baseY = Math.max(
             DAMAGE_START_WORLD_Y,
@@ -902,10 +902,10 @@ export function feedCombatOverlayEvents(
           slot.worldY = baseY;
           slot.worldZ = pos.z;
           slot.riseMeters = 0.6;
-          slot.color = ev.status === 'poison' ? '#84cc16' : '#c084fc';
+          slot.color = ev.status === 'poison' ? '#84cc16' : ev.status === 'stagger' ? '#fbbf24' : '#c084fc';
           slot.critPrefix = '';
           slot.badgeText = '';
-          slot.text = t(ev.status === 'poison' ? 'status.poison' : 'status.suyNhuoc');
+          slot.text = t(ev.status === 'poison' ? 'status.poison' : ev.status === 'stagger' ? 'status.stagger' : 'status.suyNhuoc');
           applyPopupTypography(slot, 24, false, isTlc, 'proc');
           stackPopupOnTarget(state, ev.targetId, slot, isTlc);
         }

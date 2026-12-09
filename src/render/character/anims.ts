@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_CONFIG, SIM_TICK_RATE } from '../../sim/config';
-import { DAO_PHAP_SKILL, GIAI_DOC_SKILL, NORMAL_SKILL, PHONG_LOI_SKILL, SUY_NHUOC_SKILL, THAN_CHUONG_SKILL } from '../../sim/skills';
+import { CHUONG_SKILL, DAO_PHAP_SKILL, GIAI_DOC_SKILL, NORMAL_SKILL, PHONG_LOI_SKILL, SUY_NHUOC_SKILL, THAN_CHUONG_SKILL } from '../../sim/skills';
 import type { CharacterModelHandle } from './model';
 import {
   GRIP_LEFT_LOCAL_Y,
@@ -94,7 +94,7 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   quyenLienA: 55,
   quyenLienB: 55,
   luotNinja: 6,
-  chuong: 100,
+  chuong: CHUONG_SKILL.duration,
   daoNormalA: 60,
   daoNormalB: 60,
   daoPhap: DAO_PHAP_SKILL.duration,

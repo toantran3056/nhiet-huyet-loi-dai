@@ -892,8 +892,8 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
     });
   });
 
-  describe('Thời lượng 600 + 32400 nhịp, thắng thua/hoà & snapshot/hash/wire & Lôi đài không đổi', () => {
-    it('kết thúc đúng 600 + 32400 nhịp (tick 33000) và xác định phe thắng / hoà theo điểm', () => {
+  describe('Thời lượng 600 + 25920 nhịp, thắng thua/hoà & snapshot/hash/wire & Lôi đài không đổi', () => {
+    it('kết thúc đúng 600 + 25920 nhịp (tick 26520, 16c: 9 phút thật ở 0.8) và xác định phe thắng / hoà theo điểm', () => {
       const wWin = createWorld({
         seed: 1,
         config: { mode: 'theLucChien' },
@@ -913,21 +913,21 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       expect(wWin.scores).toEqual([15, 0]);
       expect(wWin.phase).toBe('fighting');
 
-      // Step up to 600 + 32400 - 1
+      // Step up to 600 + 25920 - 1
       const almostEnd = TLC_WAIT_TICKS + TLC_MATCH_TICKS - 1 - wWin.tick;
       const beforeEndEvs = run(wWin, almostEnd);
       expect(beforeEndEvs.some((e) => e.type === 'tlcEnd')).toBe(false);
       expect(wWin.phase).toBe('fighting');
-      expect(wWin.tick).toBe(32999);
+      expect(wWin.tick).toBe(26519);
 
-      // Exact 600 + 32400th step emits tlcEnd
+      // Exact 600 + 25920th step emits tlcEnd
       const endEvs = step(wWin, []);
-      expect(wWin.tick).toBe(33000);
+      expect(wWin.tick).toBe(26520);
       expect(wWin.phase).toBe('matchEnd');
       expect(wWin.winner).toBe(0);
       expect(endEvs).toContainEqual({
         type: 'tlcEnd',
-        tick: 32999,
+        tick: 26519,
         winnerTeam: 0,
         scores: [15, 0],
       });
@@ -1139,7 +1139,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
   });
 
   describe('14e: Khu chờ 20x25, đồng hồ không cộng dồn countdown/warmup, tường dày mặt trong', () => {
-    it('khu chờ đúng 20x25, điểm X ở (±47.5, 0), countdownTicks/warmupTicks không cộng dồn vào 600+32400', () => {
+    it('khu chờ đúng 20x25, điểm X ở (±47.5, 0), countdownTicks/warmupTicks không cộng dồn vào 600+25920', () => {
       expect(TLC_LEFT_WAIT_RECT).toEqual({ minX: -57.5, maxX: -37.5, minZ: -12.5, maxZ: 12.5 });
       expect(TLC_RIGHT_WAIT_RECT).toEqual({ minX: 37.5, maxX: 57.5, minZ: -12.5, maxZ: 12.5 });
       expect(TLC_RALLY_X).toBe(47.5);
@@ -1161,7 +1161,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       expect(w.config.tlcMatchTicks).toBe(TLC_MATCH_TICKS);
       expect(w.phase).toBe('tlcWait');
       expect(w.phaseTicksLeft).toBe(600);
-      expect(TLC_WAIT_TICKS + TLC_MATCH_TICKS).toBe(33000);
+      expect(TLC_WAIT_TICKS + TLC_MATCH_TICKS).toBe(26520);
     });
 
     it('mọi kiểu di chuyển/lướt giữ khoảng cách >= nửa độ dày tường + bán kính nhân vật từ tâm tường', () => {
@@ -1224,5 +1224,11 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       expect(TLC_OPEN_RECTS.length).toBe(5);
       expect(TLC_CLOSED_RECTS.length).toBe(3);
     });
+  });
+});
+
+describe('16c: TLC = 9 phút thật ở tốc độ 0.8', () => {
+  it('TLC_MATCH_TICKS = 540 s × 60 × 0.8', () => {
+    expect(TLC_MATCH_TICKS).toBe(25920);
   });
 });

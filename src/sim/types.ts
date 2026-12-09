@@ -265,7 +265,7 @@ export type SimEvent =
       readonly tick: number;
       readonly actor: number;
       readonly targetId: number;
-      readonly status: 'root' | 'poison' | 'suyNhuoc';
+      readonly status: 'root' | 'poison' | 'suyNhuoc' | 'stagger';
     }
   | {
       /** A debuff status was cleansed from `targetId` (e.g. F3 Giải Độc removing poison/suyNhuoc/root). */

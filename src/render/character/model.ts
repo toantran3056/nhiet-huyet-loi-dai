@@ -1,7 +1,7 @@
 import { applyTeamColor } from './teamColors';
 import { assetUrl } from '../../assetUrl';
 import { SIM_TICK_RATE } from '../../sim/config';
-import { DAO_PHAP_SKILL } from '../../sim/skills';
+import { CHUONG_SKILL, DAO_PHAP_SKILL } from '../../sim/skills';
 import * as THREE from 'three';
 import { getMeshLods, PROP_LOD_RATIOS, type MeshLodSet } from './lod';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -190,6 +190,8 @@ function loadCharacterClips(cfg: CharacterModelConfig): Promise<Partial<Record<C
             const clip = parseRetargetedClipJson(json, false);
             if (animName === 'daoPhap') {
               rescaleClipDuration(clip, DAO_PHAP_SKILL.duration / SIM_TICK_RATE);
+            } else if (animName === 'chuong') {
+              rescaleClipDuration(clip, CHUONG_SKILL.duration / SIM_TICK_RATE);
             }
             const meta = (json.meta ?? {}) as { rootOffset?: { x: number[]; z: number[] } };
             setClipUserData(clip, { keepArms: true, ...(meta.rootOffset ? { rootOffset: meta.rootOffset } : {}) });

@@ -1,7 +1,7 @@
 import { formatOpponentDisplayName, t } from '../i18n';
 import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../game/flow';
 import type { CharacterVariant } from '../render/character';
-import { RAGE_DURATION_TICKS, RAGE_HIT_THRESHOLD, SIM_TICK_RATE, TLC_TIER_POINTS } from '../sim/config';
+import { RAGE_DURATION_TICKS, RAGE_HIT_THRESHOLD, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed } from '../sim/config';
 import { getCharacter } from '../sim/characters';
 import { getSkill, NHIET_DAN_MAX } from '../sim/skills';
 import {
@@ -744,7 +744,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   };
 
   const formatTlcClock = (world: World): string => {
-    const tickRate = Math.max(1, world.config.tickRate);
+    // 16c: show real (wall-clock) time — ticks advance at tickRate × gameSpeed per real second.
+    const tickRate = Math.max(1, world.config.tickRate * getGameSpeed());
     if (world.phase === 'tlcWait') {
       const totalFightSec = Math.floor(world.config.tlcMatchTicks / tickRate);
       const mm = String(Math.floor(totalFightSec / 60)).padStart(2, '0');
@@ -1326,20 +1327,11 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           const tickRate = Math.max(1, world.config.tickRate);
           if (world.phase === 'tlcWait') {
             const waitSec = Math.max(1, Math.ceil(world.phaseTicksLeft / tickRate));
-            const totalFightSec = Math.floor(world.config.tlcMatchTicks / tickRate);
-            const mm = String(Math.floor(totalFightSec / 60)).padStart(2, '0');
-            const ss = String(totalFightSec % 60).padStart(2, '0');
-            setText(tlcTimerEl, `${mm}:${ss}`);
+            setText(tlcTimerEl, formatTlcClock(world));
             setText(tlcWaitEl, t('tlc.waitCountdown', { sec: waitSec }));
             setStyle(tlcWaitEl, 'display', 'block');
           } else {
-            const remSec =
-              world.phase === 'fighting'
-                ? Math.max(0, Math.ceil(world.phaseTicksLeft / tickRate))
-                : 0;
-            const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
-            const ss = String(remSec % 60).padStart(2, '0');
-            setText(tlcTimerEl, `${mm}:${ss}`);
+            setText(tlcTimerEl, formatTlcClock(world));
             setStyle(tlcWaitEl, 'display', 'none');
           }
         } else {

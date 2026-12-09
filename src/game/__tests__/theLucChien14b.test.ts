@@ -1,3 +1,4 @@
+import { DEFAULT_GAME_SPEED, setGameSpeed } from '../../sim/config';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as THREE from 'three';
 import {
@@ -429,6 +430,8 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     });
     hud.mount(body as unknown as HTMLElement);
 
+    // 16c: the TLC clock shows real time at the default 0.8 game speed.
+    setGameSpeed(DEFAULT_GAME_SPEED);
     // 10s đầu (tlcWait = 600 ticks): thay roundCenterPill bằng tlcScorePill + hiện "Cổng mở sau 10s" + "09:00"
     hud.update(world, 0.016, 0);
     const roundPill = body.querySelector('[data-testid="hud-round-pill"]')!;
@@ -444,12 +447,13 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
 
     // Khi giao tranh đang diễn ra (fighting, 8:55 còn lại, điểm 25 - 15)
     world.phase = 'fighting';
-    world.phaseTicksLeft = 535 * 60;
+    world.phaseTicksLeft = Math.round(535 * 60 * DEFAULT_GAME_SPEED);
     world.scores = [25, 15];
     hud.update(world, 0.016, 12);
     expect(body.querySelector('[data-testid="hud-tlc-score-blue"]')!.textContent).toBe('25');
     expect(body.querySelector('[data-testid="hud-tlc-score-red"]')!.textContent).toBe('15');
     expect(body.querySelector('[data-testid="hud-tlc-timer"]')!.textContent).toBe('08:55');
+    setGameSpeed(1);
     expect(body.querySelector('[data-testid="hud-tlc-wait"]')!.style.display).toBe('none');
 
     // Thông báo hạ gục góc phải

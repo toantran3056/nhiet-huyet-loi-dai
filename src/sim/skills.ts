@@ -99,6 +99,7 @@ export const LUOT_NINJA_SKILL: SkillDef = { ...LUOT_SKILL, id: 'luotNinja', rang
 /** Quyền sư F2: two hits, +1 combo. */
 export const QUYEN_LIEN_SKILL: SkillDef = {
   id: 'quyenLien', duration: 55, commitTick: 17, range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
+  uninterruptible: true, // 16c: not a kẹp skill — own move/skill inputs can't cancel it once started
   combo: 'build', hits: [{ tick: 17, damage: 75 }, { tick: 25, damage: 75 }],
   // Two random punch clips (punch.fbx / punch2.fbx), same timing and damage; picked with the sim RNG.
   variants: [
@@ -107,10 +108,11 @@ export const QUYEN_LIEN_SKILL: SkillDef = {
   ],
 };
 
-/** Quyền sư F3 Chưởng: ranged beam, bonus by combo, consumes combo. */
+/** Quyền sư F3 Chưởng: ranged beam, bonus by combo, consumes combo. 16c: 100 → 76 ticks (−0.5s real at 0.8), timings ×0.76. */
 export const CHUONG_SKILL: SkillDef = {
-  id: 'chuong', duration: 100, commitTick: 33, range: 5, mpCost: 0, cooldown: 0, canKep: false,
-  visual: 'beam', combo: 'spend', hits: [{ tick: 33, damage: 250 }],
+  id: 'chuong', duration: 76, commitTick: 25, range: 5, mpCost: 0, cooldown: 0, canKep: false,
+  uninterruptible: true,
+  visual: 'beam', combo: 'spend', hits: [{ tick: 25, damage: 250 }],
 };
 
 /** Combo -> F3 bonus fraction of the 250 base. */
@@ -124,6 +126,11 @@ export const CHUONG_REDUCED_DODGE_CHANCE = 0.1;
 export const COMBO_MAX = 5;
 export const COMBO_EXPIRE_TICKS = 240;
 export const ROOT_TICKS = 60;
+/**
+ * 16c: Quyền sư F1 Lướt staggers the target on arrival: its move order is dropped and it can't move for this long.
+ * Lướt itself lasts 6 ticks, Quyền Liên commits at 17 → 42 leaves ~19 ticks (~0.4s real at 0.8) to press F2.
+ */
+export const LUOT_STAGGER_TICKS = 42;
 export const NINJA_STORED_TICKS = 300;
 
 /** Đao khách constants (F1 Đao Pháp + F2 Thiên Mã Quang Huyết + Nhiệt đan + Phản đòn). */

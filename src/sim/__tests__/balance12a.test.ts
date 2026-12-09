@@ -187,7 +187,7 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
       setForcedProcs([]);
     });
 
-    it('is deterministic and drops procs if F3 is cancelled before commit', () => {
+    it('is deterministic and (16c) F3 cannot be cancelled by a move order before commit', () => {
       setForcedProcs(null);
       const a = run(mk(42, 'quyenSu', 'thietThuong', 2, 1100, 1100, 5000, 5000), 80, skill('chuong'));
       const b = run(mk(42, 'quyenSu', 'thietThuong', 2, 1100, 1100, 5000, 5000), 80, skill('chuong'));
@@ -198,8 +198,9 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
       const evc = run(wc, 60, (tick) =>
         tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'chuong' }] : tick === 10 ? [{ actor: 0, type: 'move', x: -3, z: 0 }] : [],
       );
-      expect(procs(evc)).toHaveLength(0);
-      expect(hits(evc)).toHaveLength(0);
+      // 16c: Chưởng is uninterruptible — the move is remembered and the cast still lands with its proc.
+      expect(procs(evc)).toHaveLength(1);
+      expect(hits(evc)).toHaveLength(1);
       setForcedProcs([]);
     });
   });
