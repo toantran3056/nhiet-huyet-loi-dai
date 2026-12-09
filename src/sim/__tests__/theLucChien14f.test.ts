@@ -49,16 +49,16 @@ describe('14f: Thế Lực Chiến — sức mạnh theo cấp máy & hồi sinh
     setForcedProcs(null);
   });
 
-  it('maxHp của Dễ (×0.5) và Thường (×0.65) đúng hệ số trên tất cả 6 nhân vật, Khó/Người ×1, Siêu khó ×1.2; Lôi đài không áp', () => {
-    expect(TLC_EASY_HP_MULT).toBe(0.5);
-    expect(TLC_NORMAL_HP_MULT).toBe(0.65);
+  it('maxHp của Dễ (×0.4) và Thường (×0.5) đúng hệ số trên tất cả 7 nhân vật, Khó/Người ×1, Siêu khó ×1.2; Lôi đài không áp', () => {
+    expect(TLC_EASY_HP_MULT).toBe(0.4);
+    expect(TLC_NORMAL_HP_MULT).toBe(0.5);
 
-    const charIds = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach'] as const;
-    const baseHps = charIds.map((id) => getCharacter(id).maxHp); // [1000, 900, 850, 800, 1100, 1200]
+    const charIds = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach', 'daiPhu'] as const;
+    const baseHps = charIds.map((id) => getCharacter(id).maxHp); // [1000, 900, 850, 800, 1100, 1200, 900]
 
     for (const [tier, mult] of [
-      ['easy', 0.5],
-      ['normal', 0.65],
+      ['easy', 0.4],
+      ['normal', 0.5],
       ['hard', 1],
       ['human', 1],
       ['superHard', 1.2],
@@ -99,16 +99,16 @@ describe('14f: Thế Lực Chiến — sức mạnh theo cấp máy & hồi sinh
     });
     for (const f of fullWorld.fighters) {
       const base = getCharacter(f.characterId).maxHp;
-      if (f.tier === 'easy') expect(f.maxHp).toBe(Math.round(base * 0.5));
-      else if (f.tier === 'normal') expect(f.maxHp).toBe(Math.round(base * 0.65));
+      if (f.tier === 'easy') expect(f.maxHp).toBe(Math.round(base * 0.4));
+      else if (f.tier === 'normal') expect(f.maxHp).toBe(Math.round(base * 0.5));
       else if (f.tier === 'hard' || f.tier === 'human') expect(f.maxHp).toBe(base);
       else if (f.tier === 'superHard') expect(f.maxHp).toBe(Math.round(base * 1.2));
     }
   });
 
-  it('sát thương gốc gây ra: Dễ ×0.4, Thường ×0.6, Khó/Người ×1, Siêu khó ×1.15; nhân với kẹp & Nộ; Lôi đài không áp', () => {
-    expect(TLC_EASY_DMG_MULT).toBe(0.4);
-    expect(TLC_NORMAL_DMG_MULT).toBe(0.6);
+  it('sát thương gốc gây ra: Dễ ×0.3, Thường ×0.5, Khó/Người ×1, Siêu khó ×1.15; nhân với kẹp & Nộ; Lôi đài không áp', () => {
+    expect(TLC_EASY_DMG_MULT).toBe(0.3);
+    expect(TLC_NORMAL_DMG_MULT).toBe(0.5);
 
     const testCastDamage = (
       mode: 'theLucChien' | 'loiDai',
@@ -135,10 +135,10 @@ describe('14f: Thế Lực Chiến — sức mạnh theo cấp máy & hồi sinh
     };
 
     // Base Phong Lôi = [40, 40, 40, 40, 40, 80] (total 280)
-    // Easy ×0.4 -> [16, 16, 16, 16, 16, 32] (total 112, -60%)
-    expect(testCastDamage('theLucChien', 'easy')).toEqual([16, 16, 16, 16, 16, 32]);
-    // Normal ×0.6 -> [24, 24, 24, 24, 24, 48] (total 168, -40%)
-    expect(testCastDamage('theLucChien', 'normal')).toEqual([24, 24, 24, 24, 24, 48]);
+    // Easy ×0.3 -> [12, 12, 12, 12, 12, 24] (total 84, -70%)
+    expect(testCastDamage('theLucChien', 'easy')).toEqual([12, 12, 12, 12, 12, 24]);
+    // Normal ×0.5 -> [20, 20, 20, 20, 20, 40] (total 140, -50%)
+    expect(testCastDamage('theLucChien', 'normal')).toEqual([20, 20, 20, 20, 20, 40]);
     // Hard & Human ×1 -> [40, 40, 40, 40, 40, 80]
     expect(testCastDamage('theLucChien', 'hard')).toEqual([40, 40, 40, 40, 40, 80]);
     expect(testCastDamage('theLucChien', 'human')).toEqual([40, 40, 40, 40, 40, 80]);
@@ -146,11 +146,11 @@ describe('14f: Thế Lực Chiến — sức mạnh theo cấp máy & hồi sinh
     expect(testCastDamage('theLucChien', 'superHard')).toEqual([46, 46, 46, 46, 46, 92]);
 
     // Stacks with kẹp (count=2 -> ×3) and Nộ (+40% attacker, -30% defender)
-    // Easy ×0.4 × 3 (kẹp) -> [48, 48, 48, 48, 48, 96]
-    expect(testCastDamage('theLucChien', 'easy', { kepCount: 2 })).toEqual([48, 48, 48, 48, 48, 96]);
-    // Normal ×0.6 × 1.4 (Nộ) × 0.7 (def Nộ) = 0.588 -> 40*0.588 = 23.52 -> 24, 80*0.588 = 47.04 -> 47
+    // Easy ×0.3 × 3 (kẹp) -> [36, 36, 36, 36, 36, 72]
+    expect(testCastDamage('theLucChien', 'easy', { kepCount: 2 })).toEqual([36, 36, 36, 36, 36, 72]);
+    // Normal ×0.5 × 1.4 (Nộ) × 0.7 (def Nộ) = 0.49 -> 40*0.49 = 19.6 -> 20, 80*0.49 = 39.2 -> 39
     expect(testCastDamage('theLucChien', 'normal', { atkRage: true, defRage: true })).toEqual([
-      24, 24, 24, 24, 24, 47,
+      20, 20, 20, 20, 20, 39,
     ]);
 
     // Lôi đài NEVER applies tier damage multipliers
@@ -230,8 +230,8 @@ describe('14f: Thế Lực Chiến — sức mạnh theo cấp máy & hồi sinh
     });
     const easyBot = w.fighters.find((f) => f.teamId === 1 && f.tier === 'easy')!;
     const normalBot = w.fighters.find((f) => f.teamId === 1 && f.tier === 'normal')!;
-    expect(easyBot.maxHp).toBe(Math.round(getCharacter(easyBot.characterId).maxHp * 0.5));
-    expect(normalBot.maxHp).toBe(Math.round(getCharacter(normalBot.characterId).maxHp * 0.65));
+    expect(easyBot.maxHp).toBe(Math.round(getCharacter(easyBot.characterId).maxHp * 0.4));
+    expect(normalBot.maxHp).toBe(Math.round(getCharacter(normalBot.characterId).maxHp * 0.5));
 
     // Kill easyBot -> 720 respawn ticks, advance 245 ticks into respawnHidden
     w.fighters[0]!.x = 0;

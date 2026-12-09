@@ -710,6 +710,7 @@ function cloneFighter(f: FighterState): FighterState {
     suyNhuocTicks: f.suyNhuocTicks,
     suyNhuocHpCut: f.suyNhuocHpCut,
     hoiXuanTicks: f.hoiXuanTicks,
+    hoiXuanZoneTicks: f.hoiXuanZoneTicks,
     bossBuffTicks: f.bossBuffTicks,
   };
 }
@@ -1070,6 +1071,7 @@ export function hashWorld(world: World): number {
     h = fnvMixU32(h, f.suyNhuocTicks);
     h = fnvMixF64(h, f.suyNhuocHpCut);
     h = fnvMixU32(h, f.hoiXuanTicks);
+    h = fnvMixU32(h, f.hoiXuanZoneTicks);
     h = fnvMixU32(h, f.bossBuffTicks);
   }
 

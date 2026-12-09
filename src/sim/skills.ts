@@ -166,17 +166,19 @@ export const THIEN_MA_QUANG_HUYET_SKILL: SkillDef = {
   hits: [{ tick: 58, damage: THIEN_MA_BASE_DAMAGE }],
 };
 
-export const THAN_CHUONG_BASE_DAMAGE = 200;
+export const THAN_CHUONG_BASE_DAMAGE = 175;
 export const SUY_NHUOC_RADIUS = 4;
-export const SUY_NHUOC_DMG_MULT = 0.95;
-export const SUY_NHUOC_VULN_MULT = 1.05;
-export const SUY_NHUOC_MAX_HP_RATIO = 0.05;
+export const SUY_NHUOC_DMG_MULT = 0.9;
+export const SUY_NHUOC_VULN_MULT = 1.1;
+export const SUY_NHUOC_MAX_HP_RATIO = 0.1;
 export const SUY_NHUOC_DURATION = T(8);
 export const SUY_NHUOC_COOLDOWN = T(15);
 export const GIAI_DOC_RADIUS = 4;
 export const GIAI_DOC_COOLDOWN = T(12);
 export const HOI_XUAN_RADIUS = 4;
-/** Max allies one Đại phu buffs at a time (nearest first; never itself). */
+/** Consecutive ticks an ally must stay inside the 4m zone before receiving Hồi Xuân Trận. */
+export const HOI_XUAN_CHARGE_TICKS = T(1);
+/** Max allies one Đại phu buffs at a time (tier priority, nearest first; never itself). */
 export const HOI_XUAN_MAX_TARGETS = 6;
 export const HOI_XUAN_DMG_MULT = 1.08;
 export const HOI_XUAN_DEF_MULT = 0.92;
@@ -196,13 +198,15 @@ export const THAN_CHUONG_SKILL: SkillDef = {
   hits: [{ tick: 36, damage: THAN_CHUONG_BASE_DAMAGE }],
 };
 
-/** Đại phu F2: Suy Nhược (at commit, debuffs all enemies within 3m for 8s; 15s cooldown). */
+/** Đại phu F2: Suy Nhược (in-place uninterruptible AoE; debuffs all enemies within 4m at tick 90 for 8s; 15s cooldown). */
 export const SUY_NHUOC_SKILL: SkillDef = {
   id: 'suyNhuoc',
   duration: 90,
-  commitTick: 50,
+  commitTick: 90,
   range: SUY_NHUOC_RADIUS,
   fixedRange: true,
+  selfAoE: true,
+  uninterruptible: true,
   mpCost: 0,
   cooldown: SUY_NHUOC_COOLDOWN,
   canKep: false,
@@ -217,14 +221,15 @@ export const SUY_NHUOC_SKILL: SkillDef = {
   },
 };
 
-/** Đại phu F3: Giải Độc (at commit, cleanses poison from all allies incl. self within 5m; 12s cooldown not reset on death). */
+/** Đại phu F3: Giải Độc (in-place uninterruptible AoE; cleanses all debuffs from allies incl. self within 4m at tick 90; 12s cd). */
 export const GIAI_DOC_SKILL: SkillDef = {
   id: 'giaiDoc',
-  duration: 84,
-  commitTick: 46,
+  duration: 90,
+  commitTick: 90,
   range: GIAI_DOC_RADIUS,
   fixedRange: true,
   selfAoE: true,
+  uninterruptible: true,
   mpCost: 0,
   cooldown: GIAI_DOC_COOLDOWN,
   canKep: false,

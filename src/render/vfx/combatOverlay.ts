@@ -627,6 +627,7 @@ export function feedCombatOverlayEvents(
   const localFighter = world.fighters.find((f) => f.id === localId);
   const localTeamId = localFighter?.teamId ?? 0;
   const isTlc = world.config?.mode === 'theLucChien';
+  let cleansedTargets: Set<number> | null = null;
 
   for (const ev of events) {
     switch (ev.type) {
@@ -911,6 +912,9 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'cleanse': {
+        if (!cleansedTargets) cleansedTargets = new Set<number>();
+        if (cleansedTargets.has(ev.targetId)) break;
+        cleansedTargets.add(ev.targetId);
         const pos = getFighterPos(ev.targetId);
         const baseY = Math.max(
           DAMAGE_START_WORLD_Y,

@@ -14,6 +14,7 @@ import {
   QUYEN_LIEN_SKILL,
   SUY_NHUOC_RADIUS,
   SUY_NHUOC_SKILL,
+  THAN_CHUONG_BASE_DAMAGE,
   THAN_CHUONG_SKILL,
   THIEN_MA_QUANG_HUYET_SKILL,
   getSkill,
@@ -114,6 +115,7 @@ export interface AiSelfView {
   readonly nhietDan?: number;
   readonly poisonTicks?: number;
   readonly rootTicks?: number;
+  readonly suyNhuocTicks?: number;
   readonly storedBonus?: number;
   readonly storedBonusTicks?: number;
   readonly dodgeBuff?: number;
@@ -136,6 +138,7 @@ export interface AiAllyView {
   readonly combo?: number;
   readonly isPoisoned?: boolean;
   readonly isRooted?: boolean;
+  readonly isSuyNhuoc?: boolean;
 }
 
 export interface AiOpponentView {
@@ -226,6 +229,7 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
         combo: f.combo,
         isPoisoned: f.poisonTicks > 0,
         isRooted: f.rootTicks > 0,
+        isSuyNhuoc: f.suyNhuocTicks > 0,
       });
     } else {
       if (isTlc && f.state === 'respawnHidden') continue;
@@ -334,6 +338,7 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
       nhietDan: self.nhietDan,
       poisonTicks: self.poisonTicks,
       rootTicks: self.rootTicks,
+      suyNhuocTicks: self.suyNhuocTicks,
       storedBonus: self.storedBonus,
       storedBonusTicks: self.storedBonusTicks,
       dodgeBuff: self.dodgeBuff,
@@ -696,7 +701,7 @@ export function createAiController(
     },
     dist: number,
     targetPoisoned: boolean,
-    daiPhuCtx?: { readonly enemiesIn3m: number; readonly allyPoisonedIn5m: boolean }
+    daiPhuCtx?: { readonly enemiesIn4m: number; readonly allyDebuffedIn4m: boolean }
   ): { pick: string | null; ready: (id: string | null | undefined) => id is string } => {
     const charId = me.characterId ?? DEFAULT_CHARACTER_ID;
     const ready = (id: string | null | undefined): id is string =>
@@ -725,9 +730,12 @@ export function createAiController(
         }
         break;
       case 'daiPhu':
-        if (ready('giaiDoc') && (daiPhuCtx?.allyPoisonedIn5m ?? false)) {
+        if (ready('giaiDoc') && (daiPhuCtx?.allyDebuffedIn4m ?? false)) {
           pick = 'giaiDoc';
-        } else if (ready('suyNhuoc') && dist <= SUY_NHUOC_RADIUS && (daiPhuCtx?.enemiesIn3m ?? 1) >= 1) {
+        } else if (
+          ready('suyNhuoc') &&
+          (daiPhuCtx?.enemiesIn4m ?? (dist <= SUY_NHUOC_RADIUS ? 1 : 0)) >= 1
+        ) {
           pick = 'suyNhuoc';
         } else {
           pick = 'thanChuong';
@@ -772,14 +780,14 @@ export function createAiController(
     const daiPhuCtx =
       me.characterId === 'daiPhu'
         ? {
-            enemiesIn3m: enemies.filter((e) => Math.hypot(e.x - me.x, e.z - me.z) <= SUY_NHUOC_RADIUS).length,
-            allyPoisonedIn5m: world.fighters.some(
+            enemiesIn4m: enemies.filter((e) => Math.hypot(e.x - me.x, e.z - me.z) <= SUY_NHUOC_RADIUS).length,
+            allyDebuffedIn4m: world.fighters.some(
               (f) =>
                 f.teamId === me.teamId &&
                 f.state !== 'dead' &&
                 f.state !== 'respawnHidden' &&
                 f.hp > 0 &&
-                f.poisonTicks > 0 &&
+                (f.poisonTicks > 0 || f.rootTicks > 0 || f.suyNhuocTicks > 0) &&
                 (f.id === me.id || Math.hypot(f.x - me.x, f.z - me.z) <= GIAI_DOC_RADIUS)
             ),
           }
@@ -1969,30 +1977,34 @@ export function createAiController(
       return cmds;
     }
 
-    // --- E2. Đại Phu: F1 Thần Chưởng (5m, kẹp), F2 Suy Nhược (3m, ưu tiên >=2 địch), F3 Giải Độc (5m đồng đội), đứng gần đồng đội ---
+    // --- E2. Đại Phu: F1 Thần Chưởng (5m, kẹp), F2 Suy Nhược (4m, tại chỗ), F3 Giải Độc (4m đồng đội bất kỳ debuff), đứng gần đồng đội ---
     if (selfCharId === 'daiPhu') {
       const aliveAllies = obs.allies.filter((a) => a.state !== 'dead' && a.state !== 'respawnHidden' && a.hp > 0);
-      const anyPoisonedAllyIn5m =
+      const selfDebuffed =
         (self.poisonTicks ?? 0) > 0 ||
-        aliveAllies.some((a) => a.isPoisoned && Math.hypot(a.x - self.x, a.z - self.z) <= GIAI_DOC_RADIUS);
+        (self.rootTicks ?? 0) > 0 ||
+        (self.suyNhuocTicks ?? 0) > 0;
+      const anyDebuffedAllyIn4m =
+        selfDebuffed ||
+        aliveAllies.some(
+          (a) =>
+            (a.isPoisoned || a.isRooted || a.isSuyNhuoc) &&
+            Math.hypot(a.x - self.x, a.z - self.z) <= GIAI_DOC_RADIUS
+        );
 
-      if (anyPoisonedAllyIn5m && getSelfCooldown(obs, GIAI_DOC_SKILL.id) === 0) {
+      if (anyDebuffedAllyIn4m && getSelfCooldown(obs, GIAI_DOC_SKILL.id) === 0) {
         cmds.push({ actor: self.id, type: 'skill', skillId: GIAI_DOC_SKILL.id });
         return cmds;
       }
 
-      const enemiesIn3m = obs.enemies.filter(
+      const enemiesIn4m = obs.enemies.filter(
         (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && Math.hypot(e.x - self.x, e.z - self.z) <= SUY_NHUOC_RADIUS
       );
       if (
-        enemiesIn3m.length >= 1 &&
+        enemiesIn4m.length >= 1 &&
         getSelfCooldown(obs, SUY_NHUOC_SKILL.id) === 0 &&
-        (enemiesIn3m.length >= 2 || (self.kepBank === null && dist <= SUY_NHUOC_RADIUS))
+        (enemiesIn4m.length >= 2 || (self.kepBank === null && dist <= SUY_NHUOC_RADIUS))
       ) {
-        if (dist > SUY_NHUOC_RADIUS) {
-          const anchor = enemiesIn3m[0]!;
-          cmds.push({ actor: self.id, type: 'target', targetId: anchor.id, autoAttack: false });
-        }
         cmds.push({ actor: self.id, type: 'skill', skillId: SUY_NHUOC_SKILL.id });
         return cmds;
       }
@@ -2004,10 +2016,10 @@ export function createAiController(
         return cmds;
       }
 
-      // Keep inside 6m Hồi Xuân Trận radius of alive allies in team / TLC fights when not releasing kẹp.
+      // Keep inside 4m Hồi Xuân Trận radius of alive allies in team / TLC fights when not releasing kẹp.
       if (aliveAllies.length > 0 && !wantRelease && self.state !== 'move') {
         const minAllyD = minDistanceToAliveAllies(self.x, self.z, aliveAllies);
-        if (minAllyD > 4.6) {
+        if (minAllyD > 3.6) {
           let sumX = 0;
           let sumZ = 0;
           for (const a of aliveAllies) {
@@ -2036,7 +2048,9 @@ export function createAiController(
         return cmds;
       }
 
-      intendedKepNextCast = opponent.hp > 220 && (!oppProfile.hasReflect || selfHpFrac >= playbook.cautiousVsReflectHpFraction);
+      intendedKepNextCast =
+        opponent.hp > THAN_CHUONG_BASE_DAMAGE + 20 &&
+        (!oppProfile.hasReflect || selfHpFrac >= playbook.cautiousVsReflectHpFraction);
       cmds.push({ actor: self.id, type: 'skill', skillId: THAN_CHUONG_SKILL.id });
       return cmds;
     }
@@ -2552,7 +2566,7 @@ export function createAiController(
     const dist = Math.hypot(opponent.x - self.x, opponent.z - self.z);
     if (self.characterId === 'daiPhu' && obs.allies.length > 0 && self.state !== 'move') {
       const minAllyD = minDistanceToAliveAllies(self.x, self.z, obs.allies);
-      if (minAllyD > 4.8) {
+      if (minAllyD > 3.6) {
         const nearestAlly = obs.allies.reduce((best, cur) =>
           Math.hypot(cur.x - self.x, cur.z - self.z) < Math.hypot(best.x - self.x, best.z - self.z) ? cur : best
         );
@@ -2589,17 +2603,19 @@ export function createAiController(
     const daiPhuCtx =
       self.characterId === 'daiPhu'
         ? {
-            enemiesIn3m: obs.enemies.filter(
+            enemiesIn4m: obs.enemies.filter(
               (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && Math.hypot(e.x - self.x, e.z - self.z) <= SUY_NHUOC_RADIUS
             ).length,
-            allyPoisonedIn5m:
+            allyDebuffedIn4m:
               (self.poisonTicks ?? 0) > 0 ||
+              (self.rootTicks ?? 0) > 0 ||
+              (self.suyNhuocTicks ?? 0) > 0 ||
               obs.allies.some(
                 (a) =>
                   a.state !== 'dead' &&
                   a.state !== 'respawnHidden' &&
                   a.hp > 0 &&
-                  a.isPoisoned &&
+                  (a.isPoisoned || a.isRooted || a.isSuyNhuoc) &&
                   Math.hypot(a.x - self.x, a.z - self.z) <= GIAI_DOC_RADIUS
               ),
           }

@@ -1511,6 +1511,7 @@ function toSelfView(f: FighterState, out: Mutable<AiSelfView>): AiSelfView {
   out.nhietDan = f.nhietDan;
   out.poisonTicks = f.poisonTicks;
   out.rootTicks = f.rootTicks;
+  out.suyNhuocTicks = f.suyNhuocTicks;
   out.storedBonus = f.storedBonus;
   out.storedBonusTicks = f.storedBonusTicks;
   out.dodgeBuff = f.dodgeBuff;
@@ -1589,6 +1590,7 @@ function toAllyView(f: FighterState): AiAllyView {
     combo: f.combo,
     isPoisoned: f.poisonTicks > 0,
     isRooted: f.rootTicks > 0,
+    isSuyNhuoc: f.suyNhuocTicks > 0,
   };
 }
 

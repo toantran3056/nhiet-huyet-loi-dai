@@ -719,10 +719,10 @@ describe('15c: Boss trong Thế Lực Chiến (Boss Lớn + Boss Nhỏ mỗi phe
     expect(rageDamages.length).toBeGreaterThan(0);
     expect(rageDamages[0]).toBe(Math.round(baseHit * 1.4));
 
-    // 2. Boss không né và Đại phu Suy Nhược dính lên Boss (Suy Nhược commitTick=50, fixedRange=3)
+    // 2. Boss không né và Đại phu Suy Nhược dính lên Boss (Suy Nhược commitTick=90, radius=4)
     w.fighters[1]!.x = 51.8;
     w.fighters[1]!.z = 0;
-    for (let t = 0; t < 65; t += 1) {
+    for (let t = 0; t < 95; t += 1) {
       step(w, t === 0 ? [{ actor: 1, type: 'target', targetId: redLarge.id }, { actor: 1, type: 'skill', skillId: 'suyNhuoc' }] : []);
     }
     expect(redLarge.suyNhuocTicks).toBeGreaterThan(0);

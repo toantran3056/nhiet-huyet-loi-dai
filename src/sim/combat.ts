@@ -59,6 +59,7 @@ import {
   DAO_PHAP_SPLASH_MULT,
   DAO_PHAP_SPLASH_PROC,
   DAO_PHAP_SPLASH_RADIUS,
+  HOI_XUAN_CHARGE_TICKS,
   HOI_XUAN_DEF_MULT,
   HOI_XUAN_DMG_MULT,
   HOI_XUAN_LINGER_TICKS,
@@ -190,6 +191,7 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
       fighter.maxHp = Math.max(1, fighter.maxHp - HOI_XUAN_MAX_HP_BONUS);
       fighter.hoiXuanTicks = 0;
     }
+    fighter.hoiXuanZoneTicks = 0;
     if (fighter.bossBuffTicks > 0) {
       fighter.maxHp = Math.max(1, fighter.maxHp - BOSS_BUFF_MAX_HP);
       fighter.bossBuffTicks = 0;
@@ -586,13 +588,46 @@ function resolveGiaiDoc(
         status: 'poison',
       });
     }
+    if (ally.suyNhuocTicks > 0) {
+      ally.suyNhuocTicks = 0;
+      if (ally.suyNhuocHpCut > 0) {
+        ally.maxHp += ally.suyNhuocHpCut;
+        ally.suyNhuocHpCut = 0;
+      }
+      events.push({
+        type: 'cleanse',
+        tick: world.tick,
+        actor: caster.id,
+        targetId: ally.id,
+        status: 'suyNhuoc',
+      });
+    }
+    if (ally.rootTicks > 0) {
+      ally.rootTicks = 0;
+      events.push({
+        type: 'cleanse',
+        tick: world.tick,
+        actor: caster.id,
+        targetId: ally.id,
+        status: 'root',
+      });
+    }
   }
 }
 
+const HOI_XUAN_TIER_PRIORITY: Readonly<Record<FighterTier, number>> = {
+  human: 0,
+  superHard: 1,
+  hard: 2,
+  normal: 3,
+  easy: 4,
+};
+
 /**
- * Đại phu passive Hồi Xuân Trận: each alive active Đại phu buffs up to HOI_XUAN_MAX_TARGETS nearest active allies
- * (never itself) within HOI_XUAN_RADIUS, refreshing a 240-tick buff (+8% base damage, +8% base defense, +50 maxHp;
- * +50 current hp on first entry). Non-stacking: emitters (id order) pick only allies not yet covered this tick.
+ * Đại phu passive Hồi Xuân Trận: allies (never itself) must remain continuously inside an active
+ * ally Đại phu's HOI_XUAN_RADIUS (4m) zone for HOI_XUAN_CHARGE_TICKS (60) ticks before receiving
+ * the 240-tick buff (+8% dmg, +8% def, +50 maxHp/+50 hp on first entry). When > HOI_XUAN_MAX_TARGETS (6)
+ * allies qualify, priority is human -> superHard -> hard -> normal -> easy, then nearest, then lowest id.
  */
 export function updateHoiXuanAura(world: World): void {
   const emitters: FighterState[] = [];
@@ -601,18 +636,54 @@ export function updateHoiXuanAura(world: World): void {
       emitters.push(f);
     }
   }
-  if (emitters.length === 0) return;
+  const radius = HOI_XUAN_RADIUS + RANGE_EPSILON;
+  if (emitters.length === 0) {
+    for (const f of world.fighters) {
+      if (f.hoiXuanZoneTicks !== 0) f.hoiXuanZoneTicks = 0;
+    }
+    return;
+  }
+
+  for (const f of world.fighters) {
+    if (!isFighterActive(f)) {
+      f.hoiXuanZoneTicks = 0;
+      continue;
+    }
+    let inAnyZone = false;
+    for (const em of emitters) {
+      if (em.id !== f.id && em.teamId === f.teamId && distanceBetween(em, f) <= radius) {
+        inAnyZone = true;
+        break;
+      }
+    }
+    f.hoiXuanZoneTicks = inAnyZone
+      ? Math.min(HOI_XUAN_CHARGE_TICKS, f.hoiXuanZoneTicks + 1)
+      : 0;
+  }
 
   const covered = new Set<number>();
-  const radius = HOI_XUAN_RADIUS + RANGE_EPSILON;
   for (const em of emitters) {
     const inRange: { f: FighterState; d: number }[] = [];
     for (const ally of world.fighters) {
-      if (ally.id === em.id || ally.teamId !== em.teamId || covered.has(ally.id) || !isFighterActive(ally)) continue;
+      if (
+        ally.id === em.id ||
+        ally.teamId !== em.teamId ||
+        covered.has(ally.id) ||
+        !isFighterActive(ally) ||
+        ally.hoiXuanZoneTicks < HOI_XUAN_CHARGE_TICKS
+      ) {
+        continue;
+      }
       const d = distanceBetween(em, ally);
       if (d <= radius) inRange.push({ f: ally, d });
     }
-    inRange.sort((x, y) => x.d - y.d || x.f.id - y.f.id);
+    inRange.sort((x, y) => {
+      const tierDiff = HOI_XUAN_TIER_PRIORITY[x.f.tier] - HOI_XUAN_TIER_PRIORITY[y.f.tier];
+      if (tierDiff !== 0) return tierDiff;
+      const distDiff = x.d - y.d;
+      if (Math.abs(distDiff) > RANGE_EPSILON) return distDiff;
+      return x.f.id - y.f.id;
+    });
     for (let i = 0; i < inRange.length && i < HOI_XUAN_MAX_TARGETS; i += 1) {
       const ally = inRange[i]!.f;
       covered.add(ally.id);
@@ -1109,6 +1180,10 @@ export function handleMoveCommand(
 
   if (fighter.cast !== null) {
     const skill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich);
+    if (skill?.uninterruptible) {
+      fighter.rememberedMove = dest;
+      return;
+    }
     if (!skill || !skill.canKep) {
       events.push({
         type: 'cancel',
@@ -1252,6 +1327,10 @@ export function handleSkillCommand(
   }
 
   if (fighter.cast !== null) {
+    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich);
+    if (activeSkill?.uninterruptible && skillId === fighter.cast.skillId) {
+      return;
+    }
     fighter.queuedSkillId = skillId;
     fighter.rememberedMove = null;
     events.push({
@@ -1273,7 +1352,7 @@ export function handleSkillCommand(
     return;
   }
 
-  const target = resolveTarget(world, fighter);
+  const target = skill.selfAoE ? null : resolveTarget(world, fighter);
   if (!target && !skill.selfAoE) {
     return;
   }
@@ -1370,11 +1449,11 @@ export function updateFighterAction(
             fighter.chaseSkillId = null;
           }
         } else {
-          const target = resolveTarget(world, fighter);
           if (qSkill.selfAoE) {
-            startCast(world, fighter, target ?? fighter, qSkill, events);
+            startCast(world, fighter, fighter, qSkill, events);
             return;
           }
+          const target = resolveTarget(world, fighter);
           if (target) {
             if (isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
               startCast(world, fighter, target, qSkill, events);
@@ -1386,13 +1465,15 @@ export function updateFighterAction(
           }
         }
       } else if (fighter.state !== 'move') {
-        const target = resolveTarget(world, fighter);
-        if (!qSkill.selfAoE && target && !isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
-          fighter.state = 'chase';
-          stepFighterToward(world, fighter, target.x, target.z, stepDist);
-        } else {
-          fighter.state = 'idle';
+        if (!qSkill.selfAoE) {
+          const target = resolveTarget(world, fighter);
+          if (target && !isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
+            fighter.state = 'chase';
+            stepFighterToward(world, fighter, target.x, target.z, stepDist);
+            return;
+          }
         }
+        fighter.state = 'idle';
         return;
       }
     }
@@ -1492,6 +1573,7 @@ function applyDamageAndCheckDeath(
     victim.rememberedMove = null;
     victim.chaseSkillId = null;
     victim.autoAttack = false;
+    victim.hoiXuanZoneTicks = 0;
     events.push({
       type: 'death',
       tick: world.tick,

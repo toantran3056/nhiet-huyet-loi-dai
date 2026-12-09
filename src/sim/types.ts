@@ -113,8 +113,10 @@ export interface SkillDef {
   readonly range: number;
   /** Movement skills (e.g. dash) keep their own range even when the character has an attackRange override. */
   readonly fixedRange?: boolean;
-  /** True when the skill radiates around the caster without requiring an enemy within skill range (e.g. F3 Giải Độc). */
+  /** True when the skill radiates around the caster without requiring an enemy within skill range (e.g. F2 Suy Nhược, F3 Giải Độc). */
   readonly selfAoE?: boolean;
+  /** True when the cast cannot be cancelled by player commands (move/target/skill/potion); only death stops it. */
+  readonly uninterruptible?: boolean;
   readonly mpCost: number;
   readonly cooldown: number;
   readonly canKep: boolean;
@@ -266,12 +268,12 @@ export type SimEvent =
       readonly status: 'root' | 'poison' | 'suyNhuoc';
     }
   | {
-      /** A debuff status was cleansed from `targetId` (e.g. F3 Giải Độc removing poison). */
+      /** A debuff status was cleansed from `targetId` (e.g. F3 Giải Độc removing poison/suyNhuoc/root). */
       readonly type: 'cleanse';
       readonly tick: number;
       readonly actor: number;
       readonly targetId: number;
-      readonly status: 'poison';
+      readonly status: 'poison' | 'suyNhuoc' | 'root';
     }
   | {
       readonly type: 'dash';
@@ -448,12 +450,14 @@ export interface FighterState {
   tocKichGapTicks: number;
   /** Ninja Tốc Kích: true while active against `tocKichTargetId`. */
   tocKichActive: boolean;
-  /** Đại phu F2 Suy Nhược remaining ticks (>0 => -5% dmg dealt, -5% def, maxHp reduced by suyNhuocHpCut). */
+  /** Đại phu F2 Suy Nhược remaining ticks (>0 => -10% dmg dealt, -10% def, maxHp reduced by suyNhuocHpCut). */
   suyNhuocTicks: number;
   /** Exact maxHp cut currently applied by Suy Nhược while suyNhuocTicks > 0. */
   suyNhuocHpCut: number;
   /** Đại phu passive Hồi Xuân Trận remaining ticks (>0 => +8% base dmg, +8% def, +50 maxHp). */
   hoiXuanTicks: number;
+  /** Consecutive ticks spent continuously inside an active ally Đại phu's 4m Hồi Xuân Trận zone (0..60). */
+  hoiXuanZoneTicks: number;
   /** Boss Nhỏ defeat buff remaining ticks (>0 => +100 maxHp, +5% dmg, +5% def; 900 ticks). */
   bossBuffTicks: number;
 }

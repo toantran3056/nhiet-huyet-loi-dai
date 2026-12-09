@@ -661,6 +661,7 @@ export function createFighter(
     suyNhuocTicks: 0,
     suyNhuocHpCut: 0,
     hoiXuanTicks: 0,
+    hoiXuanZoneTicks: 0,
     bossBuffTicks: 0,
   };
 }
@@ -699,6 +700,7 @@ export function resetFighterForRound(
     fighter.maxHp = Math.max(1, fighter.maxHp - HOI_XUAN_MAX_HP_BONUS);
   }
   fighter.hoiXuanTicks = 0;
+  fighter.hoiXuanZoneTicks = 0;
   if (fighter.bossBuffTicks > 0) {
     fighter.maxHp = Math.max(1, fighter.maxHp - 100);
   }

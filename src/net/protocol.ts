@@ -222,8 +222,11 @@ export interface WireFighterSparse {
   readonly rg?: readonly [number, number];
   /** Ninja Tốc Kích state [targetId (-1=null), elapsedTicks, gapTicks, active 0|1] (omitted when clear). */
   readonly tk?: readonly [number, number, number, 0 | 1];
-  /** Đại phu effects + Boss Nhỏ buff [suyNhuocTicks, suyNhuocHpCut, hoiXuanTicks, bossBuffTicks?] (omitted when all 0). */
-  readonly df?: readonly [number, number, number] | readonly [number, number, number, number];
+  /** Đại phu effects + Boss Nhỏ buff [suyNhuocTicks, suyNhuocHpCut, hoiXuanTicks, bossBuffTicks?, hoiXuanZoneTicks?] (omitted when all 0). */
+  readonly df?:
+    | readonly [number, number, number]
+    | readonly [number, number, number, number]
+    | readonly [number, number, number, number, number];
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
@@ -559,10 +562,18 @@ export function compressSnapshot(
     if (f.tocKichTargetId !== null || f.tocKichElapsedTicks !== 0 || f.tocKichGapTicks !== 0 || f.tocKichActive) {
       sp.tk = [f.tocKichTargetId ?? -1, f.tocKichElapsedTicks, f.tocKichGapTicks, f.tocKichActive ? 1 : 0];
     }
-    if (f.suyNhuocTicks !== 0 || f.suyNhuocHpCut !== 0 || f.hoiXuanTicks !== 0 || f.bossBuffTicks !== 0) {
-      sp.df = f.bossBuffTicks !== 0
-        ? [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks, f.bossBuffTicks]
-        : [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks];
+    if (
+      f.suyNhuocTicks !== 0 ||
+      f.suyNhuocHpCut !== 0 ||
+      f.hoiXuanTicks !== 0 ||
+      f.bossBuffTicks !== 0 ||
+      f.hoiXuanZoneTicks !== 0
+    ) {
+      sp.df = f.hoiXuanZoneTicks !== 0
+        ? [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks, f.bossBuffTicks, f.hoiXuanZoneTicks]
+        : f.bossBuffTicks !== 0
+          ? [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks, f.bossBuffTicks]
+          : [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks];
     }
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep || f.stats.contribution) {
       sp.sk = f.stats.contribution
@@ -810,6 +821,7 @@ export function decompressSnapshot(
       suyNhuocHpCut: sp.df?.[1] ?? 0,
       hoiXuanTicks: sp.df?.[2] ?? 0,
       bossBuffTicks: sp.df?.[3] ?? 0,
+      hoiXuanZoneTicks: sp.df?.[4] ?? 0,
     };
   });
 

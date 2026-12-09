@@ -38,10 +38,10 @@ export const TLC_RESPAWN_DEAD_TICKS = 240;
 export const TLC_RESPAWN_HIDDEN_TICKS = 240;
 export const TLC_BOT_RESPAWN_HIDDEN_TICKS = 480;
 
-export const TLC_EASY_HP_MULT = 0.5;
-export const TLC_EASY_DMG_MULT = 0.4;
-export const TLC_NORMAL_HP_MULT = 0.65;
-export const TLC_NORMAL_DMG_MULT = 0.6;
+export const TLC_EASY_HP_MULT = 0.4;
+export const TLC_EASY_DMG_MULT = 0.3;
+export const TLC_NORMAL_HP_MULT = 0.5;
+export const TLC_NORMAL_DMG_MULT = 0.5;
 export const TLC_SUPER_HARD_HP_MULT = 1.2;
 export const TLC_SUPER_HARD_DMG_MULT = 1.15;
 export const TLC_SUPER_HARD_CHANCE_BONUS = 0.05;
