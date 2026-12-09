@@ -374,6 +374,25 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     expect(participants.filter((p) => p.init.teamId === 1)).toHaveLength(18);
     expect(participants.filter((p) => p.aiDifficulty === null)).toHaveLength(1);
 
+    // 16a: chỉnh quân số TLC offline (tlc-size-select) từ 1..18 -> đội hình thu nhỏ tương ứng
+    const sizeSelect = body.querySelector('[data-testid="tlc-size-select"]')!;
+    expect(sizeSelect).toBeTruthy();
+    expect(sizeSelect.value).toBe('18');
+    sizeSelect.value = '5';
+    sizeSelect.dispatch('change');
+    expect(flow.config.tlcTeamSize).toBe(5);
+    const shrunkParticipants = buildMatchParticipants(
+      flow.config,
+      'Người Chơi',
+      'Đối Thủ',
+      'crimson',
+      'azure'
+    );
+    expect(shrunkParticipants).toHaveLength(10);
+    expect(shrunkParticipants.filter((p) => p.init.teamId === 0)).toHaveLength(5);
+    expect(shrunkParticipants.filter((p) => p.init.teamId === 1)).toHaveLength(5);
+    expect(shrunkParticipants.filter((p) => p.init.tier === 'easy' || p.init.tier === 'normal')).toHaveLength(0);
+
     const localSpec = participants.find((p) => p.aiDifficulty === null)!;
     expect(localSpec.init.id).toBe(0);
     expect(localSpec.init.teamId).toBe(1);

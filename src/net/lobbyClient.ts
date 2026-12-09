@@ -7,6 +7,7 @@ import {
   MSG_C_BACK,
   MSG_C_LEAVE,
   MSG_C_LIST,
+  MSG_C_MODE,
   MSG_C_READY,
   MSG_C_REMOVE_BOT,
   MSG_C_ROOM_JOIN,
@@ -68,8 +69,10 @@ export interface LobbyClient {
   /** Runs the silence watchdog now (it also runs on its own timer). */
   watchdogTick(): void;
   list(): void;
-  /** `size` is a legacy argument the server ignores (`mode` selects 5v5 Lôi đài or 18v18 Thế Lực Chiến). */
+  /** Create a room (`size` sets initial TLC team size 1..18 when `mode === 'theLucChien'`, default 18; ignored for Lôi đài 5v5). */
   createRoom(name: string, password: string, size: number, rounds: number, mode?: LobbyGameMode): void;
+  /** Host: change room mode (`loiDai` | `theLucChien`) and/or Thế Lực Chiến team size (1..18). */
+  setRoomMode(mode: LobbyGameMode, teamSize?: number): void;
   joinRoom(id: string, password: string): void;
   leaveRoom(): void;
   /** Summary screen closed: ask the server to show THIS player the room again. */
@@ -236,6 +239,8 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
     list: () => send([MSG_C_LIST]),
     createRoom: (name, password, size, rounds, mode) =>
       send(mode ? [MSG_C_CREATE, name, password, size, rounds, mode] : [MSG_C_CREATE, name, password, size, rounds]),
+    setRoomMode: (mode, teamSize) =>
+      send(teamSize !== undefined ? [MSG_C_MODE, mode, teamSize] : [MSG_C_MODE, mode]),
     joinRoom: (id, password) => send([MSG_C_ROOM_JOIN, id, password]),
     leaveRoom: () => {
       dropMatch();

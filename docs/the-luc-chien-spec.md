@@ -26,9 +26,10 @@ Thời gian ghi theo BASE (60 nhịp = 1s).
 - Điểm cộng cho phe của kẻ ra đòn kết liễu; "điểm cống hiến" của cá nhân = tổng điểm từ các lượt hạ của người đó.
 - Bảng xếp hạng cuối trận: từng người — lượt hạ, bị hạ, sát thương gây ra, điểm cống hiến.
 
-## Đội hình (18 mỗi phe, tối đa 18 vs 18)
-1. Mặc định mỗi phe 18 máy: **1 siêu khó, 4 khó, 8 thường, 5 dễ**.
-2. Mỗi người chơi trong phe thay 1 máy khó. Hết máy khó → thay máy thường, hết thường → thay máy dễ. Tổng vẫn 18.
+## Đội hình (N = 1–18 mỗi phe, mặc định 18, tối đa 18 vs 18)
+1. Đội hình gốc 18 máy mỗi phe: **1 siêu khó, 4 khó, 8 thường, 5 dễ**. Hai phe luôn cùng quân số **N** (1–18, mặc định 18), chọn được ở màn cấu hình TLC offline và trong phòng chờ online.
+   - Với **N < 18**: bỏ bớt lần lượt **máy dễ trước, rồi thường, rồi khó, rồi siêu khó** (ví dụ N=13 → 1 siêu khó, 4 khó, 8 thường, 0 dễ; N=5 → 1 siêu khó, 4 khó; N=1 → 1 siêu khó).
+2. Sau đó áp dụng luật người chơi thay máy trên đội hình đã thu nhỏ: mỗi người chơi trong phe thay 1 máy khó (hết khó → thường → dễ → siêu khó). Tổng người + máy mỗi phe = **N**; số người mỗi phe không vượt quá **N** (không cho vào phe đã đủ N người; ở phòng online không cho giảm N dưới số người đang có ở một phe).
 3. Nếu một phe có **nhiều hơn phe kia ≥ 3 người chơi** thì phe đông hơn **không có máy siêu khó**; chỗ đó thay bằng máy khó nếu phe đó có ≤ 6 người chơi, nếu > 6 người chơi thì thay bằng máy thường, (hết thường) máy dễ. Phe ít người vẫn giữ máy siêu khó.
 4. **Sức mạnh theo cấp (chỉ áp dụng ở Thế Lực Chiến; Lôi đài không đổi)**:
    - **Máy dễ (14f)**: ×0.5 máu tối đa, ×0.4 sát thương gốc gây ra (giảm 60%).
@@ -48,7 +49,8 @@ Thời gian ghi theo BASE (60 nhịp = 1s).
 ## Giao diện & Hiển thị
 - Góc trên chính giữa: điểm 2 phe gọn, chữ đủ to + đồng hồ đếm ngược 9:00 (trong 10s chờ hiển thị đếm ngược mở cổng).
 - Kết thúc: banner chúc mừng phe thắng + bảng xếp hạng (cột: tên, nhân vật, hạ, bị hạ, sát thương, cống hiến), sắp theo cống hiến.
-- Chọn chế độ "Thế Lực Chiến" khi tạo trận offline và tạo phòng online.
+- Chọn chế độ "Thế Lực Chiến" khi tạo trận offline và tạo phòng online; cấu hình quân số mỗi phe (1–18, mặc định 18) ở màn chọn offline và ngay trong phòng chờ online.
+- **Đổi thể thức ngay trong phòng chờ online (16a)**: chủ phòng chuyển đổi qua lại Lôi đài (5v5) ↔ Thế Lực Chiến (1–18 mỗi phe) mà không cần rời phòng; huỷ trạng thái Sẵn sàng của mọi người và cập nhật sảnh; sang TLC xoá bot thủ công của Lôi đài; sang chế độ ít chỗ hơn ở một phe sẽ chuyển người thừa sang phe còn chỗ (từ chối nếu cả 2 phe không đủ chỗ).
 - **Hào quang phe theo cấp (14f)**: mỗi nhân vật đang sống (hoặc đồng đội đang `respawnHidden`) có vòng/đĩa bụi mờ dưới chân + quầng mềm quanh thân theo màu phe (Xanh xanh / Đỏ đỏ), chỉ vẽ 1 `InstancedMesh` gộp (không tạo geometry mỗi frame, nối `vfxIntensity` và `secondaryFx`). Cỡ tăng dần: Dễ < Thường < Khó < Siêu khó = Người. Khó/Siêu khó/Người có nhịp rực lửa và hạt lửa nhỏ bốc lên (bỏ hạt khi ở xa camera hoặc tắt `secondaryFx`); Dễ/Thường tĩnh nhẹ. Ẩn với đối thủ đang vô hình, mờ theo nhân vật với đồng đội vô hình.
 - **Tên trên đầu (14f)**: giữ nguyên cỡ chữ 6px, font vừa, chữ sáng gần trắng pha nhẹ màu phe + bóng tối mỏng 1px + nền viên thuốc tối bán trong suốt, tắt hiệu ứng gây nhoè/subpixel; khi chồng nhau giảm opacity tên xa camera; ẩn tên quá xa (> 26m) trừ người chơi, mục tiêu đang chọn/hover và đồng đội gần (≤ 12m). Giữ viền sáng mục tiêu 13k.
 - **Bảng xếp hạng Tab & phím Q đổi mục tiêu (14g)**: trong Thế Lực Chiến, phím **Tab** bật/tắt bảng xếp hạng tạm thời (cùng 7 cột với bảng cuối trận, điểm 2 phe ở đầu, dòng bản thân nổi bật, cập nhật trực tiếp tối đa ~4 lần/giây bằng DOM tái sử dụng; dùng được cả lúc chờ cổng, đang chết hoặc vô hình; chặn hành vi mặc định trình duyệt). Phím chuyển mục tiêu trong TLC đổi sang **Q** (Lôi đài vẫn dùng Tab) và cập nhật hướng dẫn phím trên HUD.

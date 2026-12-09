@@ -5,6 +5,7 @@ import {
   LOBBY_NICK_MAX,
   LOBBY_PASSWORD_MAX,
   LOBBY_ROOM_NAME_MAX,
+  LOBBY_TLC_TEAM_MAX,
   sanitizeNickname,
   type LobbyBotDifficulty,
   type LobbyGameMode,
@@ -225,7 +226,9 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
       const size = el(
         'span',
         styles.onlineRoomMeta,
-        isTlc ? t('online.tlcTeamsValue', { a: fc[0], b: fc[1] }) : t('online.teamsValue', { a: fc[0], b: fc[1] })
+        isTlc
+          ? t('online.tlcTeamsValue', { a: fc[0], b: fc[1], n: r.size || LOBBY_TLC_TEAM_MAX })
+          : t('online.teamsValue', { a: fc[0], b: fc[1] })
       );
       const humans = el('span', styles.onlineRoomMeta, t('online.humansOnly', { h: r.humans }));
       const status = el(
@@ -409,6 +412,7 @@ export interface OnlineRoomScreenOptions {
   readonly onRemoveBot: (slot: number) => void;
   readonly onKick: (slot: number) => void;
   readonly onCharacter: (slot: number, characterId: string) => void;
+  readonly onSetMode?: (mode: LobbyGameMode, tlcTeamSize?: number) => void;
   readonly onStart: () => void;
   readonly onLeave: () => void;
 }
@@ -428,6 +432,11 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
   let root: HTMLDivElement | null = null;
   let titleEl: HTMLElement | null = null;
   let metaEl: HTMLElement | null = null;
+  let modeLoiDaiBtn: HTMLButtonElement | null = null;
+  let modeTlcBtn: HTMLButtonElement | null = null;
+  let tlcSizeWrap: HTMLDivElement | null = null;
+  let tlcSizeSelect: HTMLSelectElement | null = null;
+  let tlcSizeOptions: HTMLOptionElement[] = [];
   let blueCol: HTMLDivElement | null = null;
   let redCol: HTMLDivElement | null = null;
   let footer: HTMLDivElement | null = null;
@@ -435,6 +444,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
   let current: LobbyRoomView | null = null;
   const staticKit = createBtnKit(opts.uiAudio);
   const dynKit = createBtnKit(opts.uiAudio);
+  let extraCleanups: Array<() => void> = [];
 
   /** Character cards for a slot (own slot / bot slot as host). Online, only `available` characters are selectable. */
   const charPicker = (s: LobbySlotView): HTMLElement =>
@@ -538,12 +548,35 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
     const room = current;
     if (!room || !blueCol || !redCol || !footer) return;
     dynKit.dispose();
-    const isTlc = room.mode === 'theLucChien';
+    const roomMode: LobbyGameMode = room.mode ?? 'loiDai';
+    const isTlc = roomMode === 'theLucChien';
+    const canEdit = room.isHost && room.stage === 'waiting' && (room.waitingBack ?? 0) === 0;
     if (titleEl) titleEl.textContent = t('online.roomTitle', { name: room.name });
     if (metaEl) {
       metaEl.textContent = isTlc
-        ? `${t('online.roomMetaTlc')} · ${room.id}`
+        ? `${t('online.roomMetaTlc', { n: room.size })} · ${room.id}`
         : `${t('online.roomMeta', { rounds: room.rounds })} · ${room.id}`;
+    }
+    if (modeLoiDaiBtn) {
+      modeLoiDaiBtn.className = cls(styles.teamSizeBtn, roomMode === 'loiDai' ? styles.teamSizeBtnActive : undefined);
+      modeLoiDaiBtn.disabled = !canEdit;
+    }
+    if (modeTlcBtn) {
+      modeTlcBtn.className = cls(styles.teamSizeBtn, roomMode === 'theLucChien' ? styles.teamSizeBtnActive : undefined);
+      modeTlcBtn.disabled = !canEdit;
+    }
+    if (tlcSizeWrap) {
+      tlcSizeWrap.style.display = isTlc ? 'inline-flex' : 'none';
+    }
+    if (tlcSizeSelect) {
+      const blueHumans = room.slots.filter((s) => s.team === 0 && s.kind === 'human').length;
+      const redHumans = room.slots.filter((s) => s.team === 1 && s.kind === 'human').length;
+      const minSize = Math.max(1, blueHumans, redHumans);
+      for (let i = 0; i < tlcSizeOptions.length; i += 1) {
+        tlcSizeOptions[i]!.disabled = i + 1 < minSize;
+      }
+      tlcSizeSelect.value = String(room.size);
+      tlcSizeSelect.disabled = !canEdit;
     }
 
     const mk = (team: 0 | 1, col: HTMLDivElement): void => {
@@ -593,7 +626,9 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       styles.onlineHint,
       waiting > 0
         ? t('online.waitingBack', { n: waiting })
-        : t(room.isHost ? (isTlc ? 'online.startHintHostTlc' : 'online.startHintHost') : 'online.startHintGuest'),
+        : t(room.isHost ? (isTlc ? 'online.startHintHostTlc' : 'online.startHintHost') : 'online.startHintGuest', {
+            n: room.size,
+          }),
       'online-start-hint'
     );
     footer.replaceChildren(...parts, hint);
@@ -613,13 +648,56 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
         titleBox,
         staticKit.button(t('online.leaveRoom'), cls(styles.btnSecondary, styles.onlineBtnSmall), 'btn-leave-room', opts.onLeave)
       );
+
+      const configBar = el('div', styles.onlineRoomConfigBar, undefined, 'room-config-bar');
+      const modeGroup = el('div', styles.teamSizeRow, undefined, 'room-mode-group');
+      modeGroup.appendChild(el('span', styles.teamSizeLabel, `${t('online.mode')}:`));
+      modeLoiDaiBtn = staticKit.button(t('online.modeLoiDai'), styles.teamSizeBtn ?? '', 'room-mode-loiDai', () => {
+        if (current && (current.mode ?? 'loiDai') !== 'loiDai') opts.onSetMode?.('loiDai');
+      });
+      modeTlcBtn = staticKit.button(t('online.modeTheLucChien'), styles.teamSizeBtn ?? '', 'room-mode-theLucChien', () => {
+        if (current && (current.mode ?? 'loiDai') !== 'theLucChien') opts.onSetMode?.('theLucChien');
+      });
+      modeGroup.append(modeLoiDaiBtn, modeTlcBtn);
+
+      tlcSizeWrap = el('div', styles.teamSizeRow, undefined, 'room-tlc-size-wrap');
+      tlcSizeWrap.style.display = 'none';
+      tlcSizeWrap.appendChild(el('span', styles.teamSizeLabel, `${t('online.tlcSizeLabel')}:`));
+      tlcSizeSelect = document.createElement('select');
+      tlcSizeSelect.className = cls(styles.botCharSelect, styles.onlineSizeSelect);
+      tlcSizeSelect.dataset.testid = 'room-tlc-size';
+      tlcSizeOptions = [];
+      for (let n = 1; n <= LOBBY_TLC_TEAM_MAX; n += 1) {
+        const opt = document.createElement('option');
+        opt.value = String(n);
+        opt.textContent = t('select.teamSizeValue', { n });
+        tlcSizeOptions.push(opt);
+        tlcSizeSelect.appendChild(opt);
+      }
+      const onSizeChange = (): void => {
+        opts.uiAudio.playClick();
+        const n = Number(tlcSizeSelect?.value);
+        if (current && Number.isInteger(n) && n >= 1 && n <= LOBBY_TLC_TEAM_MAX && n !== current.size) {
+          opts.onSetMode?.('theLucChien', n);
+        }
+      };
+      const onSizeKey = (e: KeyboardEvent): void => e.stopPropagation();
+      tlcSizeSelect.addEventListener('change', onSizeChange);
+      tlcSizeSelect.addEventListener('keydown', onSizeKey);
+      extraCleanups.push(() => {
+        tlcSizeSelect?.removeEventListener('change', onSizeChange);
+        tlcSizeSelect?.removeEventListener('keydown', onSizeKey);
+      });
+      tlcSizeWrap.appendChild(tlcSizeSelect);
+      configBar.append(modeGroup, tlcSizeWrap);
+
       const columns = el('div', styles.lobbyColumns);
       blueCol = el('div', styles.lobbyColumn, undefined, 'lobby-col-blue');
       redCol = el('div', styles.lobbyColumn, undefined, 'lobby-col-red');
       columns.append(blueCol, redCol);
       footer = el('div', styles.onlineBtnRow);
       errEl = el('p', styles.onlineError, '', 'online-error');
-      card.append(top, columns, footer, errEl);
+      card.append(top, configBar, columns, footer, errEl);
       root = backdropWith(card, 'online-room');
       container.appendChild(root);
       render();
@@ -634,9 +712,15 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
     unmount(): void {
       staticKit.dispose();
       dynKit.dispose();
+      for (const fn of extraCleanups) fn();
+      extraCleanups = [];
       root?.remove();
       root = null;
       titleEl = metaEl = null;
+      modeLoiDaiBtn = modeTlcBtn = null;
+      tlcSizeWrap = null;
+      tlcSizeSelect = null;
+      tlcSizeOptions = [];
       blueCol = redCol = null;
       footer = null;
       errEl = null;

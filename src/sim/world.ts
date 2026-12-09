@@ -63,6 +63,7 @@ export interface CreateTheLucChienWorldOptions {
   readonly seed: number;
   readonly players?: readonly TlcRosterPlayerInput[];
   readonly roster?: readonly TlcRosterSlot[];
+  readonly teamSize?: number;
   readonly config?: Partial<SimConfig>;
 }
 
@@ -116,21 +117,27 @@ export function createWorld(opts: CreateWorldOptions): World {
 }
 
 /**
- * Pure deterministic Thế Lực Chiến roster builder (18 slots per team = 36 total).
- * Follows spec Đội hình rules 1..5: default 1/4/8/5 bots, humans replace hard->normal->easy,
+ * Pure deterministic Thế Lực Chiến roster builder (`teamSize` 1..18 slots per team, default 18).
+ * Follows spec Đội hình rules 1..5: starts from 1/4/8/5, drops easy -> normal -> hard -> superHard
+ * when teamSize < 18, then humans replace hard -> normal -> easy -> superHard,
  * >=3 human lead removes superHard from larger team (replaced by hard if <=6, normal if >6, else easy),
- * and bot characters balance to 3 per character (ties broken by fixed character list order).
+ * and bot characters balance across classes with seed-based tie-breaks.
  */
 export function buildTheLucChienRoster(
   players: readonly TlcRosterPlayerInput[],
   seed: number,
+  teamSize: number = TLC_TEAM_SIZE,
 ): TlcRosterSlot[] {
+  const n = Math.floor(teamSize);
+  if (!Number.isFinite(n) || n < 1 || n > TLC_TEAM_SIZE) {
+    throw new Error(`Thế Lực Chiến team size must be between 1 and ${TLC_TEAM_SIZE} (got ${teamSize})`);
+  }
   const teamPlayers: [TlcRosterPlayerInput[], TlcRosterPlayerInput[]] = [[], []];
   for (const p of players) {
     teamPlayers[p.teamId].push(p);
   }
-  if (teamPlayers[0].length > TLC_TEAM_SIZE || teamPlayers[1].length > TLC_TEAM_SIZE) {
-    throw new Error(`Thế Lực Chiến allows at most ${TLC_TEAM_SIZE} players per team`);
+  if (teamPlayers[0].length > n || teamPlayers[1].length > n) {
+    throw new Error(`Thế Lực Chiến allows at most ${n} players per team`);
   }
 
   const charOrder = listAllCharacters().map((c) => c.id);
@@ -170,6 +177,20 @@ export function buildTheLucChienRoster(
     let hard = 4;
     let normal = 8;
     let easy = 5;
+
+    let drop = TLC_TEAM_SIZE - n;
+    const dropEasy = Math.min(easy, drop);
+    easy -= dropEasy;
+    drop -= dropEasy;
+    const dropNormal = Math.min(normal, drop);
+    normal -= dropNormal;
+    drop -= dropNormal;
+    const dropHard = Math.min(hard, drop);
+    hard -= dropHard;
+    drop -= dropHard;
+    const dropSuper = Math.min(superHard, drop);
+    superHard -= dropSuper;
+
     let rem = humans.length;
     const takeHard = Math.min(hard, rem);
     hard -= takeHard;
@@ -209,7 +230,7 @@ export function buildTheLucChienRoster(
       };
     });
 
-    const botCount = TLC_TEAM_SIZE - humans.length;
+    const botCount = n - humans.length;
     const botTiers: FighterTier[] = [];
     for (let i = 0; i < superHard; i += 1) botTiers.push('superHard');
     for (let i = 0; i < hard; i += 1) botTiers.push('hard');
@@ -287,7 +308,7 @@ export function buildTheLucChienRoster(
 
 /** Create a Thế Lực Chiến world from a roster or player list, spawning fighters around X. */
 export function createTheLucChienWorld(opts: CreateTheLucChienWorldOptions): World {
-  const roster = opts.roster ?? buildTheLucChienRoster(opts.players ?? [], opts.seed);
+  const roster = opts.roster ?? buildTheLucChienRoster(opts.players ?? [], opts.seed, opts.teamSize);
   if (roster.length < 2) {
     throw new Error(`Thế Lực Chiến roster must contain at least 2 slots (got ${roster.length})`);
   }

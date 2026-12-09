@@ -18,6 +18,7 @@ import {
   MSG_C_BACK,
   MSG_C_LEAVE,
   MSG_C_LIST,
+  MSG_C_MODE,
   MSG_C_READY,
   MSG_C_REMOVE_BOT,
   MSG_C_ROOM_JOIN,
@@ -100,10 +101,12 @@ interface LobbyRoom {
   readonly id: string;
   readonly name: string;
   readonly password: string | null;
-  readonly mode: LobbyGameMode;
-  readonly teamMax: number;
-  readonly rounds: 1 | 3 | 5;
-  readonly slots: LobbySlot[];
+  mode: LobbyGameMode;
+  teamMax: number;
+  loiDaiRounds: 1 | 3 | 5;
+  tlcTeamSize: number;
+  rounds: 1 | 3 | 5;
+  slots: LobbySlot[];
   /** Humans in the order they entered the room: the next host is the earliest connected one. */
   readonly joinOrder: Player[];
   hostPid: number | null;
@@ -357,7 +360,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         characterId: h.char,
         name: h.player.nick,
       }));
-      const tlcRoster = buildTheLucChienRoster(tlcInputs, seed);
+      const tlcRoster = buildTheLucChienRoster(tlcInputs, seed, room.teamMax);
       const t0Assigned = tlcRoster.filter((s) => s.teamId === 0 && s.isHuman);
       const t1Assigned = tlcRoster.filter((s) => s.teamId === 1 && s.isHuman);
       team0Humans.forEach((h, k) => {
@@ -542,11 +545,16 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (rooms.size >= maxRooms) return sendErr(p, 'TOO_MANY_ROOMS', 'Máy chủ đã đủ số phòng');
     const name = sanitizeText(msg[1], LOBBY_ROOM_NAME_MAX) || `Phòng của ${p.nick}`;
     const pwRaw = typeof msg[2] === 'string' ? msg[2].slice(0, LOBBY_PASSWORD_MAX) : '';
-    // msg[3] (old fixed team size) is ignored: Lôi đài max 5v5, Thế Lực Chiến max 18v18.
     const mode: LobbyGameMode = msg[5] === 'theLucChien' ? 'theLucChien' : 'loiDai';
-    const teamMax = mode === 'theLucChien' ? LOBBY_TLC_TEAM_MAX : LOBBY_TEAM_MAX;
+    const reqSize = Number(msg[3]);
+    const tlcTeamSize =
+      mode === 'theLucChien' && Number.isInteger(reqSize) && reqSize >= 1 && reqSize <= LOBBY_TLC_TEAM_MAX
+        ? reqSize
+        : LOBBY_TLC_TEAM_MAX;
+    const teamMax = mode === 'theLucChien' ? tlcTeamSize : LOBBY_TEAM_MAX;
     const roundsRaw = Number(msg[4]);
-    const rounds = (mode === 'theLucChien' ? 1 : roundsRaw === 1 || roundsRaw === 5 ? roundsRaw : 3) as 1 | 3 | 5;
+    const loiDaiRounds = (roundsRaw === 1 || roundsRaw === 5 ? roundsRaw : 3) as 1 | 3 | 5;
+    const rounds = (mode === 'theLucChien' ? 1 : loiDaiRounds) as 1 | 3 | 5;
     let id = '';
     do {
       id = randomBytes(3).toString('hex');
@@ -562,6 +570,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       password: pwRaw.length > 0 ? pwRaw : null,
       mode,
       teamMax,
+      loiDaiRounds,
+      tlcTeamSize,
       rounds,
       slots,
       joinOrder: [p],
@@ -714,6 +724,111 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (target.conn === null) dropSession(target);
   };
 
+  const onSetMode = (p: Player, msg: unknown[]): void => {
+    const room = hostRoom(p);
+    if (!room) return;
+    const nextModeRaw = msg[1];
+    if (nextModeRaw !== 'loiDai' && nextModeRaw !== 'theLucChien') return;
+    const nextMode: LobbyGameMode = nextModeRaw;
+    const hasExplicitSize = msg[2] !== undefined && msg[2] !== null;
+
+    let nextTlcSize = room.tlcTeamSize;
+    if (nextMode === 'theLucChien' && hasExplicitSize) {
+      const n = Number(msg[2]);
+      if (!Number.isInteger(n) || n < 1 || n > LOBBY_TLC_TEAM_MAX) {
+        return sendErr(p, 'INVALID_TEAM_SIZE', `Quân số Thế Lực Chiến phải từ 1 đến ${LOBBY_TLC_TEAM_MAX}`);
+      }
+      nextTlcSize = n;
+    }
+
+    const teamHumans: [Array<{ player: Player; char: string }>, Array<{ player: Player; char: string }>] = [[], []];
+    room.slots.forEach((s, i) => {
+      if (s.kind === 'human' && s.player) {
+        teamHumans[teamOfSlot(room, i)].push({ player: s.player, char: s.char });
+      }
+    });
+
+    if (nextMode === 'theLucChien' && !hasExplicitSize && nextMode !== room.mode) {
+      nextTlcSize = Math.max(room.tlcTeamSize, teamHumans[0].length, teamHumans[1].length);
+    }
+
+    const nextTeamMax = nextMode === 'theLucChien' ? nextTlcSize : LOBBY_TEAM_MAX;
+    if (nextMode === room.mode && nextTeamMax === room.teamMax) return;
+
+    if (nextMode === room.mode) {
+      if (teamHumans[0].length > nextTeamMax || teamHumans[1].length > nextTeamMax) {
+        const maxOccupied = Math.max(teamHumans[0].length, teamHumans[1].length);
+        return sendErr(
+          p,
+          'SIZE_TOO_SMALL',
+          `Không thể giảm quân số xuống ${nextTeamMax} (phe đang có ${maxOccupied} người)`
+        );
+      }
+    } else {
+      const totalHumans = teamHumans[0].length + teamHumans[1].length;
+      if (totalHumans > nextTeamMax * 2) {
+        return sendErr(
+          p,
+          'TOO_MANY_PLAYERS',
+          `Không đủ chỗ cho ${totalHumans} người (tối đa ${nextTeamMax} mỗi phe)`
+        );
+      }
+      const rebalanceExcess = (
+        src: Array<{ player: Player; char: string }>,
+        dst: Array<{ player: Player; char: string }>,
+        cap: number
+      ): void => {
+        if (src.length <= cap) return;
+        const kept: Array<{ player: Player; char: string }> = [];
+        const overflow: Array<{ player: Player; char: string }> = [];
+        for (let i = src.length - 1; i >= 0; i -= 1) {
+          const entry = src[i]!;
+          const remainingToMove = src.length - cap - overflow.length;
+          if (remainingToMove > 0 && entry.player.pid !== room.hostPid) {
+            overflow.unshift(entry);
+          } else {
+            kept.unshift(entry);
+          }
+        }
+        while (kept.length > cap) {
+          overflow.unshift(kept.pop()!);
+        }
+        src.length = 0;
+        src.push(...kept);
+        dst.push(...overflow);
+      };
+      rebalanceExcess(teamHumans[0], teamHumans[1], nextTeamMax);
+      rebalanceExcess(teamHumans[1], teamHumans[0], nextTeamMax);
+    }
+
+    const nextSlots: LobbySlot[] = Array.from({ length: nextTeamMax * 2 }, () => ({
+      kind: 'empty',
+      player: null,
+      diff: null,
+      ready: false,
+      char: DEFAULT_CHARACTER_ID,
+    }));
+    for (let i = 0; i < teamHumans[0].length; i += 1) {
+      const h = teamHumans[0][i]!;
+      nextSlots[i] = { kind: 'human', player: h.player, diff: null, ready: false, char: h.char };
+    }
+    for (let j = 0; j < teamHumans[1].length; j += 1) {
+      const h = teamHumans[1][j]!;
+      nextSlots[nextTeamMax + j] = { kind: 'human', player: h.player, diff: null, ready: false, char: h.char };
+    }
+
+    room.mode = nextMode;
+    room.teamMax = nextTeamMax;
+    if (nextMode === 'theLucChien') {
+      room.tlcTeamSize = nextTeamMax;
+      room.rounds = 1;
+    } else {
+      room.rounds = room.loiDaiRounds;
+    }
+    room.slots = nextSlots;
+    broadcastRoom(room);
+  };
+
   const onStart = (p: Player): void => {
     const room = hostRoom(p);
     if (!room) return;
@@ -764,6 +879,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         return onRemoveBot(p, msg);
       case MSG_C_KICK:
         return onKick(p, msg);
+      case MSG_C_MODE:
+        return onSetMode(p, msg);
       case MSG_C_START:
         return onStart(p);
       default:

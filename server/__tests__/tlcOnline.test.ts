@@ -567,3 +567,240 @@ describe('Thế Lực Chiến Online (14d)', () => {
     gr.dispose();
   });
 });
+
+describe('16a: Đổi thể thức trong phòng + quân số TLC 1..18', () => {
+  it('đổi Lôi đài ↔ TLC ngay trong phòng: xoá bot thủ công, huỷ sẵn sàng, cập nhật danh sách sảnh & mọi client', () => {
+    let now = 0;
+    const clock = { now: () => now };
+    const pipe = createPipe();
+    const lobby = createLobbyManager({ clock, loadWaitMs: 30, nextMatchSeed: () => 16001 });
+
+    const p1 = connectTestClient(lobby, pipe, 'Host', clock.now);
+    const p2 = connectTestClient(lobby, pipe, 'Guest', clock.now);
+    const watcher = connectTestClient(lobby, pipe, 'Watcher', clock.now);
+
+    // Tạo phòng Lôi đài 5v5 với bot + sẵn sàng
+    p1.lc.createRoom('FlexibleRoom', '', 5, 5, 'loiDai');
+    pipe.flush();
+    const roomId = p1.lc.room!.id;
+    p2.lc.joinRoom(roomId, '');
+    pipe.flush();
+
+    p1.lc.addBot(1, 'hard');
+    p1.lc.setReady(true);
+    p2.lc.setReady(true);
+    pipe.flush();
+    expect(p1.lc.room?.mode).toBe('loiDai');
+    expect(p1.lc.room?.rounds).toBe(5);
+    expect(p1.lc.room?.slots.some((s) => s.kind === 'bot')).toBe(true);
+    expect(p1.lc.room?.canStart).toBe(true);
+
+    // Guest không được đổi thể thức
+    p2.lc.setRoomMode('theLucChien');
+    pipe.flush();
+    expect(p2.errors.some((e) => e.code === 'NOT_HOST')).toBe(true);
+    expect(p1.lc.room?.mode).toBe('loiDai');
+
+    // Host đổi sang TLC: xoá bot thủ công, huỷ sẵn sàng của mọi người, sảnh thấy thể thức mới
+    p1.lc.setRoomMode('theLucChien');
+    pipe.flush();
+    expect(p1.lc.room?.mode).toBe('theLucChien');
+    expect(p1.lc.room?.size).toBe(18);
+    expect(p1.lc.room?.rounds).toBe(1);
+    expect(p1.lc.room?.slots).toHaveLength(36);
+    expect(p1.lc.room?.slots.some((s) => s.kind === 'bot')).toBe(false);
+    expect(p1.lc.room?.slots.filter((s) => s.kind === 'human').every((s) => !s.ready)).toBe(true);
+    expect(p2.lc.room?.mode).toBe('theLucChien');
+    expect(p2.lc.room?.slots[p2.lc.room.mySlot]?.ready).toBe(false);
+
+    watcher.lc.list();
+    pipe.flush();
+    expect(watcher.lc.rooms.find((r) => r.id === roomId)).toMatchObject({
+      mode: 'theLucChien',
+      size: 18,
+      slots: 36,
+      humans: 2,
+    });
+
+    // Chỉnh quân số TLC xuống N=6 -> huỷ sẵn sàng lại + cập nhật sảnh & team cap
+    p1.lc.setReady(true);
+    p2.lc.setReady(true);
+    pipe.flush();
+    expect(p1.lc.room?.canStart).toBe(true);
+
+    p1.lc.setRoomMode('theLucChien', 6);
+    pipe.flush();
+    expect(p1.lc.room?.size).toBe(6);
+    expect(p1.lc.room?.slots).toHaveLength(12);
+    expect(p1.lc.room?.slots.filter((s) => s.kind === 'human').every((s) => !s.ready)).toBe(true);
+    expect(p2.lc.room?.size).toBe(6);
+    watcher.lc.list();
+    pipe.flush();
+    expect(watcher.lc.rooms.find((r) => r.id === roomId)).toMatchObject({
+      mode: 'theLucChien',
+      size: 6,
+      slots: 12,
+    });
+
+    // Đổi về Lôi đài -> khôi phục 5v5 và số hiệp ban đầu (5 hiệp), huỷ sẵn sàng
+    p1.lc.setReady(true);
+    pipe.flush();
+    p1.lc.setRoomMode('loiDai');
+    pipe.flush();
+    expect(p1.lc.room?.mode).toBe('loiDai');
+    expect(p1.lc.room?.size).toBe(5);
+    expect(p1.lc.room?.rounds).toBe(5);
+    expect(p1.lc.room?.slots).toHaveLength(10);
+    expect(p1.lc.room?.slots.filter((s) => s.kind === 'human').every((s) => !s.ready)).toBe(true);
+    watcher.lc.list();
+    pipe.flush();
+    expect(watcher.lc.rooms.find((r) => r.id === roomId)?.mode).toBeUndefined();
+    expect(watcher.lc.rooms.find((r) => r.id === roomId)?.size).toBe(5);
+
+    lobby.dispose();
+  });
+
+  it('chuyển người thừa sang phe còn chỗ khi đổi về Lôi đài; từ chối nếu cả 2 phe quá chỗ hoặc giảm N dưới số người đang có', () => {
+    let now = 0;
+    const clock = { now: () => now };
+    const pipe = createPipe();
+    const lobby = createLobbyManager({ clock });
+
+    const host = connectTestClient(lobby, pipe, 'Host', clock.now);
+    host.lc.createRoom('OverflowRoom', '', 18, 3, 'theLucChien');
+    pipe.flush();
+    const roomId = host.lc.room!.id;
+
+    // Đưa thêm 6 người nữa vào phe Xanh (tổng 7 Xanh, 1 Đỏ = 8 người <= 10)
+    const guests: Array<ReturnType<typeof connectTestClient>> = [];
+    for (let i = 1; i <= 7; i += 1) {
+      const g = connectTestClient(lobby, pipe, `P${i}`, clock.now);
+      guests.push(g);
+      g.lc.joinRoom(roomId, '');
+      pipe.flush();
+      if (i <= 6) {
+        g.lc.switchTeam(0);
+      } else {
+        g.lc.switchTeam(1);
+      }
+      pipe.flush();
+    }
+    expect(host.lc.room!.slots.filter((s) => s.team === 0 && s.kind === 'human')).toHaveLength(7);
+    expect(host.lc.room!.slots.filter((s) => s.team === 1 && s.kind === 'human')).toHaveLength(1);
+
+    // Không cho giảm N xuống 6 khi Xanh đang có 7 người
+    host.lc.setReady(true);
+    pipe.flush();
+    host.lc.setRoomMode('theLucChien', 6);
+    pipe.flush();
+    expect(host.errors.at(-1)?.code).toBe('SIZE_TOO_SMALL');
+    expect(host.lc.room?.size).toBe(18);
+    expect(host.lc.room?.slots[host.lc.room!.mySlot]?.ready).toBe(true); // giữ nguyên khi từ chối
+
+    // N=7 hợp lệ; không cho thêm người thứ 8 vào Xanh (TEAM_FULL)
+    host.lc.setRoomMode('theLucChien', 7);
+    pipe.flush();
+    expect(host.lc.room?.size).toBe(7);
+    guests[6]!.lc.switchTeam(0);
+    pipe.flush();
+    expect(guests[6]!.errors.at(-1)?.code).toBe('TEAM_FULL');
+
+    // Đổi sang Lôi đài (5v5) với 7 Xanh + 1 Đỏ: chuyển 2 người thừa từ Xanh sang Đỏ (5 Xanh, 3 Đỏ)
+    host.lc.setRoomMode('loiDai');
+    pipe.flush();
+    expect(host.lc.room?.mode).toBe('loiDai');
+    expect(host.lc.room?.size).toBe(5);
+    expect(host.lc.room!.slots[host.lc.room!.mySlot]?.team).toBe(0); // chủ phòng giữ nguyên phe
+    expect(host.lc.room!.slots.filter((s) => s.team === 0 && s.kind === 'human')).toHaveLength(5);
+    expect(host.lc.room!.slots.filter((s) => s.team === 1 && s.kind === 'human')).toHaveLength(3);
+
+    // Đổi về TLC rồi thêm tới 11 người (6 Xanh, 5 Đỏ) -> đổi sang Lôi đài bị từ chối với TOO_MANY_PLAYERS
+    host.lc.setRoomMode('theLucChien', 18);
+    pipe.flush();
+    for (let i = 8; i <= 10; i += 1) {
+      const g = connectTestClient(lobby, pipe, `P${i}`, clock.now);
+      guests.push(g);
+      g.lc.joinRoom(roomId, '');
+      pipe.flush();
+    }
+    expect(host.lc.room!.slots.filter((s) => s.kind === 'human')).toHaveLength(11);
+    host.lc.setReady(true);
+    pipe.flush();
+    host.lc.setRoomMode('loiDai');
+    pipe.flush();
+    expect(host.errors.at(-1)?.code).toBe('TOO_MANY_PLAYERS');
+    expect(host.lc.room?.mode).toBe('theLucChien');
+    expect(host.lc.room?.slots[host.lc.room!.mySlot]?.ready).toBe(true);
+
+    lobby.dispose();
+  });
+
+  it('trận TLC N=3 qua server dựng đúng 6 đấu sĩ + 4 boss và khớp hash mọi client qua cổng mở', () => {
+    let now = 0;
+    const clock = { now: () => now };
+    const pipe = createPipe();
+    const fixedSeed = 20261603;
+    const lobby = createLobbyManager({ clock, loadWaitMs: 40, nextMatchSeed: () => fixedSeed });
+
+    const p1 = connectTestClient(lobby, pipe, 'XanhN3', clock.now);
+    const p2 = connectTestClient(lobby, pipe, 'DoN3', clock.now);
+
+    p1.lc.createRoom('TlcSmall', '', 18, 3, 'loiDai');
+    pipe.flush();
+    const roomId = p1.lc.room!.id;
+    p2.lc.joinRoom(roomId, '');
+    pipe.flush();
+
+    p1.lc.setRoomMode('theLucChien', 3);
+    pipe.flush();
+    expect(p1.lc.room?.mode).toBe('theLucChien');
+    expect(p1.lc.room?.size).toBe(3);
+
+    p1.lc.setCharacter(p1.lc.room!.mySlot, 'thietThuong');
+    p2.lc.setCharacter(p2.lc.room!.mySlot, 'daiPhu');
+    p1.lc.setReady(true);
+    p2.lc.setReady(true);
+    pipe.flush();
+    p1.lc.start();
+    pipe.flush();
+
+    const s1 = p1.lc.match?.startInfo;
+    const s2 = p2.lc.match?.startInfo;
+    expect(s1?.fighters).toHaveLength(6);
+    expect(s2?.fighters).toHaveLength(6);
+    const expectedRoster = buildTheLucChienRoster(
+      [
+        { teamId: 0, characterId: 'thietThuong', name: 'XanhN3' },
+        { teamId: 1, characterId: 'daiPhu', name: 'DoN3' },
+      ],
+      fixedSeed,
+      3
+    );
+    expect(s1!.fighters.map((f) => ({ id: f.id, teamId: f.teamId, tier: f.tier ?? 'human', characterId: f.characterId }))).toEqual(
+      expectedRoster.map((r) => ({ id: r.id, teamId: r.teamId, tier: r.tier, characterId: r.characterId }))
+    );
+
+    const stepMs = 1000 / 60;
+    const game = lobby.getGame(roomId)!;
+    for (let k = 0; k < 950; k += 1) {
+      now += stepMs;
+      lobby.update(now);
+      pipe.flush();
+      p1.lc.match?.stepPrediction(now, undefined, 8);
+      p2.lc.match?.stepPrediction(now, undefined, 8);
+      pipe.flush();
+      if (game.world!.tick >= 660) break;
+    }
+
+    expect(game.world!.tick).toBeGreaterThanOrEqual(660);
+    expect(game.world!.fighters).toHaveLength(6);
+    expect(game.world!.bosses).toHaveLength(4);
+    for (const p of [p1, p2]) {
+      const cw = p.lc.match!.confirmedWorld!;
+      expect(cw.fighters).toHaveLength(6);
+      expect(p.lc.match!.getConfirmedHash(cw.tick)).toBe(game.getHashAt(cw.tick));
+    }
+
+    lobby.dispose();
+  });
+});

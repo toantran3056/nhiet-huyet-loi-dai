@@ -72,6 +72,7 @@ export const MSG_C_KICK = 29; // [29, slot]
 export const MSG_C_START = 30; // [30]
 export const MSG_C_CHAR = 32; // [32, slot, characterId] pick a character (own slot, or host for a bot slot)
 export const MSG_C_TEAM = 33; // [33, 0|1] switch to Blue/Red (first free slot of that team, max 5 each)
+export const MSG_C_MODE = 34; // [34, mode, tlcTeamSize?] host switches room mode ('loiDai'|'theLucChien') and/or TLC size (1..18)
 export const MSG_C_BACK = 31; // [31] summary screen closed: return THIS player to the room
 export const MSG_S_HELLO = 40; // [40, token, nickname, 'none'|'room'|'match']
 export const MSG_S_ROOMS = 41; // [41, LobbyRoomSummary[]]

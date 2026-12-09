@@ -103,6 +103,8 @@ export interface OnlineController {
     readonly roomId: string | null;
     readonly mySlot: number;
     readonly nick: string;
+    readonly mode: 'loiDai' | 'theLucChien' | null;
+    readonly roomSize: number | null;
   };
   /** Confirmed-world hash the client recorded at `tick` (debug / CDP checks). */
   hashAt(tick: number): number | null;
@@ -284,6 +286,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         onCharacter: (slot, id) => lc?.setCharacter(slot, id),
         onRemoveBot: (slot) => lc?.removeBot(slot),
         onKick: (slot) => lc?.kick(slot),
+        onSetMode: (mode, tlcTeamSize) => lc?.setRoomMode(mode, tlcTeamSize),
         onStart: () => lc?.start(),
         onLeave: () => lc?.leaveRoom(),
       });
@@ -526,6 +529,8 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         roomId: room?.id ?? null,
         mySlot: room?.mySlot ?? -1,
         nick,
+        mode: room ? (room.mode ?? 'loiDai') : null,
+        roomSize: room?.size ?? null,
       };
     },
     hashAt(tick: number): number | null {

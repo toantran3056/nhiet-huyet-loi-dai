@@ -198,6 +198,130 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       expect(Object.values(counts).sort((a, b) => a - b)).toEqual([2, 2, 2, 2, 2, 3, 5]);
     });
 
+    it('16a: quân số N = 1, 5, 13, 18 bỏ máy đúng thứ tự dễ → thường → khó → siêu khó', () => {
+      const r1 = buildTheLucChienRoster([], 42, 1);
+      expect(r1).toHaveLength(2);
+      expect(countBy(r1.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({ superHard: 1 });
+      expect(countBy(r1.filter((s) => s.teamId === 1).map((s) => s.tier))).toEqual({ superHard: 1 });
+
+      const r5 = buildTheLucChienRoster([], 42, 5);
+      expect(r5).toHaveLength(10);
+      expect(countBy(r5.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({ superHard: 1, hard: 4 });
+      expect(countBy(r5.filter((s) => s.teamId === 1).map((s) => s.tier))).toEqual({ superHard: 1, hard: 4 });
+
+      const r13 = buildTheLucChienRoster([], 42, 13);
+      expect(r13).toHaveLength(26);
+      expect(countBy(r13.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({
+        superHard: 1,
+        hard: 4,
+        normal: 8,
+      });
+
+      const r18 = buildTheLucChienRoster([], 42, 18);
+      expect(r18).toHaveLength(36);
+      expect(countBy(r18.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({
+        superHard: 1,
+        hard: 4,
+        normal: 8,
+        easy: 5,
+      });
+
+      const r3 = buildTheLucChienRoster([], 42, 3);
+      expect(countBy(r3.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({ superHard: 1, hard: 2 });
+    });
+
+    it('16a: người chơi thay máy trên đội hình thu nhỏ (N=1, N=5, N=8, N=13) và chặn vượt N', () => {
+      // N=5: 2 người Xanh -> mất 2 khó, còn 1 siêu khó + 2 khó
+      const r5_2 = buildTheLucChienRoster(
+        [
+          { teamId: 0, characterId: 'thietThuong' },
+          { teamId: 0, characterId: 'kiemKhach' },
+        ],
+        7,
+        5
+      );
+      expect(countBy(r5_2.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({
+        human: 2,
+        superHard: 1,
+        hard: 2,
+      });
+
+      // N=5: 3 người Xanh vs 0 Đỏ -> hơn >= 3 người nên Xanh mất siêu khó, thay bằng khó (<= 6 người)
+      const r5_3 = buildTheLucChienRoster(
+        Array.from({ length: 3 }, () => ({ teamId: 0 as const, characterId: 'ninja' })),
+        9,
+        5
+      );
+      expect(countBy(r5_3.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({
+        human: 3,
+        hard: 2,
+      });
+      expect(countBy(r5_3.filter((s) => s.teamId === 1).map((s) => s.tier))).toEqual({
+        superHard: 1,
+        hard: 4,
+      });
+
+      // N=5: 5 người Xanh -> toàn người
+      const r5_5 = buildTheLucChienRoster(
+        Array.from({ length: 5 }, () => ({ teamId: 0 as const, characterId: 'daoKhach' })),
+        11,
+        5
+      );
+      expect(countBy(r5_5.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({ human: 5 });
+
+      // N=8: 7 người Xanh vs 0 -> >6 người, hết thường -> thay bằng dễ, tổng vẫn 8
+      const r8_7 = buildTheLucChienRoster(
+        Array.from({ length: 7 }, () => ({ teamId: 0 as const, characterId: 'cungThu' })),
+        13,
+        8
+      );
+      expect(r8_7.filter((s) => s.teamId === 0)).toHaveLength(8);
+      expect(countBy(r8_7.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({ human: 7, easy: 1 });
+
+      // N=13: 4 người Xanh vs 1 Đỏ -> Xanh hơn 3 người -> mất siêu khó thành khó (4H+1H+8N)
+      const r13_4v1 = buildTheLucChienRoster(
+        [
+          ...Array.from({ length: 4 }, () => ({ teamId: 0 as const, characterId: 'quyenSu' })),
+          { teamId: 1 as const, characterId: 'daiPhu' },
+        ],
+        15,
+        13
+      );
+      expect(countBy(r13_4v1.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({
+        human: 4,
+        hard: 1,
+        normal: 8,
+      });
+
+      // N=1: 1 người Xanh -> 1 human vs 1 superHard
+      const r1_1 = buildTheLucChienRoster([{ teamId: 0, characterId: 'daiPhu' }], 21, 1);
+      expect(countBy(r1_1.filter((s) => s.teamId === 0).map((s) => s.tier))).toEqual({ human: 1 });
+      expect(countBy(r1_1.filter((s) => s.teamId === 1).map((s) => s.tier))).toEqual({ superHard: 1 });
+
+      // N=3 tạo world có 6 đấu sĩ + 4 boss quanh X
+      const w3 = createTheLucChienWorld({
+        seed: 33,
+        teamSize: 3,
+        players: [{ teamId: 0, characterId: 'thietThuong' }],
+      });
+      expect(w3.fighters).toHaveLength(6);
+      expect(w3.bosses).toHaveLength(4);
+
+      // Vượt quá N hoặc N ngoài 1..18 phải báo lỗi
+      expect(() =>
+        buildTheLucChienRoster(
+          [
+            { teamId: 0, characterId: 'thietThuong' },
+            { teamId: 0, characterId: 'ninja' },
+          ],
+          1,
+          1
+        )
+      ).toThrow();
+      expect(() => buildTheLucChienRoster([], 1, 0)).toThrow();
+      expect(() => buildTheLucChienRoster([], 1, 19)).toThrow();
+    });
+
     it('tạo world Thế Lực Chiến từ roster: 36 fighter quanh điểm X trong khu chờ, không chồng nhau', () => {
       const players: TlcRosterPlayerInput[] = [
         { teamId: 0, characterId: 'thietThuong' },

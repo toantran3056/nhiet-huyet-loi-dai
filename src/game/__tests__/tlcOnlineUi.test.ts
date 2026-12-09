@@ -243,23 +243,28 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
     const rooms: LobbyRoomSummary[] = [
       { id: 'rLd', name: 'Phòng Lôi Đài', size: 5, humans: 2, slots: 10, fighters: [2, 1], locked: false, stage: 'waiting' },
       { id: 'rTlc', name: 'Phòng TLC', mode: 'theLucChien', size: 18, humans: 3, slots: 36, fighters: [2, 1], locked: false, stage: 'waiting' },
+      { id: 'rTlc6', name: 'Phòng TLC 6', mode: 'theLucChien', size: 6, humans: 3, slots: 12, fighters: [2, 1], locked: false, stage: 'waiting' },
     ];
     screen.setRooms(rooms);
 
     const badgeLd = el.querySelector('[data-testid="room-mode-rLd"]')!;
     const badgeTlc = el.querySelector('[data-testid="room-mode-rTlc"]')!;
     const rowTlc = el.querySelector('[data-testid="room-row-rTlc"]')!;
+    const rowTlc6 = el.querySelector('[data-testid="room-row-rTlc6"]')!;
     expect(badgeLd.textContent).toBe(t('online.modeLoiDai'));
     expect(badgeTlc.textContent).toBe(t('online.modeTheLucChien'));
     expect(rowTlc.textContent).toContain('2/18');
     expect(rowTlc.textContent).toContain('1/18');
+    expect(rowTlc6.textContent).toContain('2/6');
+    expect(rowTlc6.textContent).toContain('1/6');
 
     screen.unmount();
   });
 
-  it('OnlineRoomScreen: phòng TLC hiện 18v18 tự động thêm máy và ẩn nút thêm bot thủ công (khác Lôi đài)', () => {
+  it('OnlineRoomScreen: phòng TLC hiện 18v18 tự động thêm máy và ẩn nút thêm bot thủ công; chủ phòng đổi thể thức & quân số N=6', () => {
     const env = installDomEnv();
     restoreDom = env.restore;
+    const onSetMode = vi.fn();
     const screen = createOnlineRoomScreen({
       uiAudio: dummyUiAudio,
       onSwitchTeam: vi.fn(),
@@ -268,6 +273,7 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
       onAddBot: vi.fn(),
       onRemoveBot: vi.fn(),
       onKick: vi.fn(),
+      onSetMode,
       onStart: vi.fn(),
       onLeave: vi.fn(),
     });
@@ -306,17 +312,52 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
     expect(el.querySelector('[data-testid="team-0-add-bot"]')).toBeNull();
     expect(el.querySelector('[data-testid="team-1-add-bot"]')).toBeNull();
     expect(el.querySelector('[data-testid="btn-start-online"]')!.disabled).toBe(false);
+    expect(el.querySelector('[data-testid="room-tlc-size-wrap"]')!.style.display).not.toBe('none');
+    const sizeSelect = el.querySelector('[data-testid="room-tlc-size"]')!;
+    expect(sizeSelect.value).toBe('18');
+    sizeSelect.value = '6';
+    sizeSelect.dispatch('change');
+    expect(onSetMode).toHaveBeenCalledWith('theLucChien', 6);
 
-    // Chuyển sang Lôi đài 5v5: nút thêm bot thủ công xuất hiện bình thường
+    // Chuyển sang phòng TLC N=6 có 2 người Xanh: "+ k máy tự động" đúng theo 6 và option <2 bị khoá
+    const tlc6Room: LobbyRoomView = {
+      ...tlcRoom,
+      size: 6,
+      slots: Array.from({ length: 12 }, (_, idx) => ({
+        slot: idx,
+        team: (idx < 6 ? 0 : 1) as 0 | 1,
+        kind: idx < 2 ? ('human' as const) : ('empty' as const),
+        name: idx < 2 ? `P${idx}` : '',
+        diff: null,
+        ready: false,
+        connected: true,
+        onSummary: false,
+        isHost: idx === 0,
+        char: 'thietThuong',
+      })),
+    };
+    screen.setRoom(tlc6Room);
+    expect(el.querySelector('[data-testid="room-meta"]')!.textContent).toContain('6v6');
+    expect(el.querySelector('[data-testid="team-0-auto-bots"]')!.textContent).toBe(t('online.tlcAutoBots', { n: 4 }));
+    expect(el.querySelector('[data-testid="team-1-auto-bots"]')!.textContent).toBe(t('online.tlcAutoBots', { n: 6 }));
+    expect(sizeSelect.children[0]!.disabled).toBe(true); // 1v1 khoá vì Xanh đang có 2 người
+    expect(sizeSelect.children[1]!.disabled).toBe(false); // 2v2 hợp lệ
+
+    // Chủ phòng bấm chuyển sang Lôi đài
+    el.querySelector('[data-testid="room-mode-loiDai"]')!.click();
+    expect(onSetMode).toHaveBeenCalledWith('loiDai');
+
+    // Chuyển sang Lôi đài 5v5: nút thêm bot thủ công xuất hiện bình thường, ô quân số TLC ẩn đi
     const ldRoom: LobbyRoomView = {
       id: 'ld1',
       name: 'LoiDai',
+      mode: 'loiDai',
       size: 5,
       rounds: 3,
       locked: false,
       stage: 'waiting',
-      isHost: true,
-      mySlot: 0,
+      isHost: false,
+      mySlot: 1,
       canStart: false,
       slots: Array.from({ length: 10 }, (_, idx) => ({
         slot: idx,
@@ -333,8 +374,15 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
     };
     screen.setRoom(ldRoom);
     expect(el.querySelector('[data-testid="team-0-auto-bots"]')).toBeNull();
+    expect(el.querySelector('[data-testid="team-0-add-bot"]')).toBeNull(); // guest không thấy nút +
+    expect(el.querySelector('[data-testid="room-tlc-size-wrap"]')!.style.display).toBe('none');
+    expect(el.querySelector('[data-testid="room-mode-loiDai"]')!.disabled).toBe(true);
+    expect(el.querySelector('[data-testid="room-mode-theLucChien"]')!.disabled).toBe(true);
+
+    screen.setRoom({ ...ldRoom, isHost: true, mySlot: 0 });
     expect(el.querySelector('[data-testid="team-0-add-bot"]')).toBeTruthy();
     expect(el.querySelector('[data-testid="team-1-add-bot"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="room-mode-theLucChien"]')!.disabled).toBe(false);
 
     screen.unmount();
   });

@@ -923,6 +923,154 @@ async function main() {
       lobby.dispose();
       for (const p of players) p.lc?.dispose();
     }
+
+    // ---------- (g) TLC N=3 (2 humans + 4 bots + 4 bosses), switch mode/size in room, 80±30ms 1% loss ----------
+    if (only === '' || only.includes('g')) {
+      const { createLobbyManager } = await vite.ssrLoadModule('/server/lobby.ts');
+      const { createLobbyClient } = await vite.ssrLoadModule('/src/net/lobbyClient.ts');
+      const sim = { now: 0 };
+      const clock = { now: () => sim.now };
+      const lobby = createLobbyManager({ clock, nextMatchSeed: () => 20261603 });
+      const NET = { lagMs: 80, jitterMs: 30, loss: 0.01 };
+
+      const players = [
+        { i: 0, nick: 'SmallB', team: 0, char: 'thietThuong' },
+        { i: 1, nick: 'SmallR', team: 1, char: 'daiPhu' },
+      ].map((cfg) => ({
+        ...cfg,
+        lc: null,
+        link: null,
+        match: null,
+        runner: createHumanDriver(1600 + cfg.i),
+      }));
+
+      for (const p of players) {
+        const link = createLink(sim, { ...NET, loss: 0 }, 2600 + p.i * 19);
+        lobby.connect(link.server);
+        p.link = link;
+        const lc = createLobbyClient({
+          url: 'sim',
+          nickname: p.nick,
+          connection: link.client,
+          now: () => sim.now,
+        });
+        p.lc = lc;
+        lc.setHandlers({
+          onMatch: (mc) => {
+            p.match = mc;
+            if (mc.startInfo) mc.markLoaded();
+            mc.onMatchStart(() => mc.markLoaded());
+          },
+        });
+      }
+
+      let phase = 0;
+      let roomId = null;
+      let nextFrame = 0;
+      const END = 22_000;
+      while (sim.now < END) {
+        sim.now += STEP_MS;
+        for (const p of players) p.link.pump(sim.now);
+        lobby.update(sim.now);
+
+        if (phase === 0 && sim.now > 200) {
+          players[0].lc.createRoom('TLC N=3', '', 5, 3, 'loiDai');
+          phase = 1;
+        } else if (phase === 1 && players[0].lc.room) {
+          roomId = players[0].lc.room.id;
+          players[1].lc.joinRoom(roomId, '');
+          phase = 2;
+        } else if (phase === 2 && players.every((p) => p.lc.room)) {
+          players[0].lc.setRoomMode('theLucChien', 3);
+          phase = 3;
+        } else if (phase === 3 && players.every((p) => p.lc.room?.mode === 'theLucChien' && p.lc.room?.size === 3)) {
+          for (const p of players) {
+            p.lc.setCharacter(p.lc.room.mySlot, p.char);
+            p.lc.setReady(true);
+          }
+          phase = 4;
+        } else if (phase === 4 && players[0].lc.room?.canStart) {
+          players[0].lc.start();
+          phase = 5;
+        } else if (phase === 5 && players.every((p) => p.match?.startInfo)) {
+          for (const p of players) p.link.setLoss(NET.loss);
+          phase = 6;
+        }
+
+        if (sim.now >= nextFrame) {
+          nextFrame += FRAME_MS;
+          for (const p of players) {
+            if (p.match) {
+              p.match.stepPrediction(
+                sim.now,
+                { produceLocalCommands: (w) => p.runner.nextCommands(w, p.match.localFighterId) },
+                8
+              );
+            }
+          }
+        }
+      }
+
+      for (const p of players) p.link.setLoss(0);
+      const settleEnd = sim.now + 3000;
+      while (sim.now < settleEnd) {
+        sim.now += STEP_MS;
+        for (const p of players) p.link.pump(sim.now);
+        lobby.update(sim.now);
+        if (sim.now >= nextFrame) {
+          nextFrame += FRAME_MS;
+          for (const p of players) {
+            if (p.match) {
+              p.match.stepPrediction(
+                sim.now,
+                { produceLocalCommands: (w) => p.runner.nextCommands(w, p.match.localFighterId) },
+                8
+              );
+            }
+          }
+        }
+      }
+
+      const game = lobby.getGame(roomId);
+      const gs = game?.getStats();
+      const srvTick = game?.world?.tick ?? 0;
+      const fighterCount = game?.world?.fighters.length ?? 0;
+      const bossCount = game?.world?.bosses?.length ?? 0;
+      let hashOk = true;
+      let why = '';
+      for (const p of players) {
+        const cw = p.match?.confirmedWorld;
+        if (!cw || !game) {
+          hashOk = false;
+          why = `no world for ${p.nick}`;
+          continue;
+        }
+        const mine = p.match.getConfirmedHash(cw.tick);
+        const srv = game.getHashAt(cw.tick);
+        if (mine === undefined || srv === undefined || mine !== srv) {
+          hashOk = false;
+          why = `${p.nick} hash ${mine} vs ${srv} @${cw.tick}`;
+        }
+      }
+      const stats = players.map((p) => p.match.getDebugStats(sim.now));
+      const unrec = stats.reduce((a, s) => a + s.unrecoveredDesyncs, 0);
+      const desyncs = stats.reduce((a, s) => a + s.desyncCount, 0);
+      const dur = sim.now / 1000;
+      const pass = hashOk && fighterCount === 6 && bossCount === 4 && srvTick >= 1000 && unrec === 0;
+      if (!pass) failed = true;
+      rows.push({
+        name: `(g) TLC N=3 + 4 bosses 80±30ms 1% loss (tick ${srvTick})`,
+        rtt: Math.round(stats.reduce((a, s) => a + s.rttMs, 0) / stats.length),
+        kep: '-',
+        rbps: (stats.reduce((a, s) => a + s.rollbackTotal, 0) / stats.length / dur).toFixed(2),
+        maxResim: Math.max(gs?.maxResimTicks ?? 0, ...stats.map((s) => s.maxResimTicks)),
+        desync: `${desyncs} (unrec ${unrec}, final ${hashOk ? 'ok' : 'BAD ' + why})`,
+        kbs: `${(stats.reduce((a, s) => a + s.bytesInNormal, 0) / stats.length / 1024 / dur).toFixed(2)}↓ ${(stats.reduce((a, s) => a + s.bytesOutTotal, 0) / stats.length / 1024 / dur).toFixed(2)}↑`,
+        pass,
+      });
+      lobby.dispose();
+      for (const p of players) p.lc?.dispose();
+    }
   } finally {
     await vite.close();
   }

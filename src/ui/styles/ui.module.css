@@ -1459,6 +1459,15 @@
   border-color: var(--gold-bright);
 }
 
+.teamSizeBtn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.teamSizeBtnActive:disabled {
+  opacity: 0.92;
+}
+
 .lobbyColumns {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -2495,6 +2504,39 @@
   font-size: 0.8rem;
   line-height: 1.45;
   color: var(--ink-primary);
+}
+
+.tlcSizeSelect {
+  padding: 0.34rem 0.55rem;
+  border-radius: 0.38rem;
+  border: 1.5px solid rgba(185, 140, 52, 0.65);
+  background: rgba(255, 250, 240, 0.94);
+  color: var(--ink-primary);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.onlineRoomConfigBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.9rem;
+  padding: 0.38rem 0.55rem;
+  border-radius: 0.42rem;
+  border: 1px solid rgba(207, 160, 69, 0.45);
+  background: rgba(255, 250, 240, 0.72);
+}
+
+.onlineSizeSelect {
+  flex: none;
+  width: auto;
+  min-width: 5.2rem;
+  padding: 0.24rem 0.45rem;
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
 }
 
 /* ==================== THẾ LỰC CHIẾN LIVE TAB SCOREBOARD (14g / 15a) ==================== */

@@ -712,6 +712,9 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
                 mode: 'theLucChien' as const,
                 playerTeam: (searchParams.get('team') === '1' ? 1 : 0) as 0 | 1,
                 playerVariant: (searchParams.get('team') === '1' ? 'crimson' : 'azure') as 'azure' | 'crimson',
+                ...(searchParams.has('size')
+                  ? { tlcTeamSize: Math.max(1, Math.min(18, Math.round(parseNumberParam(searchParams, 'size', 18)))) }
+                  : {}),
               }
             : {}),
       },

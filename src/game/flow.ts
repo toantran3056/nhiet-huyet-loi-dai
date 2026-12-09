@@ -1,5 +1,6 @@
 import type { CharacterVariant } from '../render/character';
 import { DEFAULT_CHARACTER_ID, isCharacterSelectable } from '../sim/characters';
+import { TLC_TEAM_SIZE } from '../sim/config';
 import type { FighterTier } from '../sim/types';
 
 export type ScreenState = 'title' | 'select' | 'loading' | 'match' | 'paused' | 'result';
@@ -26,6 +27,8 @@ export interface MatchConfig {
   readonly mode: MatchMode;
   readonly playerTeam: 0 | 1;
   readonly teamSize: TeamSizeOption;
+  /** Per-team fighter count in Thế Lực Chiến (1..18, default 18). */
+  readonly tlcTeamSize?: number;
   readonly blueAiDifficulties: readonly AiDifficulty[];
   readonly redAiDifficulties: readonly AiDifficulty[];
   /** Sim character per blue bot slot (slots 2..N, so 4 entries) and per red slot (5 entries). */
@@ -100,6 +103,7 @@ export const DEFAULT_MATCH_CONFIG: MatchConfig = {
   mode: 'solo',
   playerTeam: 0,
   teamSize: 5,
+  tlcTeamSize: TLC_TEAM_SIZE,
   blueAiDifficulties: ['normal', 'normal', 'normal', 'normal'],
   redAiDifficulties: ['normal', 'normal', 'normal', 'normal', 'normal'],
   playerCharacter: 'thietThuong',
@@ -206,6 +210,11 @@ function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): Ma
           ? 'solo'
           : base.mode;
   const playerTeam: 0 | 1 = partial.playerTeam === 1 ? 1 : partial.playerTeam === 0 ? 0 : base.playerTeam;
+  const rawTlcSize = partial.tlcTeamSize ?? base.tlcTeamSize ?? TLC_TEAM_SIZE;
+  const tlcTeamSize =
+    Number.isFinite(rawTlcSize)
+      ? Math.max(1, Math.min(TLC_TEAM_SIZE, Math.round(rawTlcSize)))
+      : TLC_TEAM_SIZE;
   return {
     characterId: partial.characterId ?? base.characterId,
     playerCharacter: pickCharacter(partial.playerCharacter ?? base.playerCharacter),
@@ -219,6 +228,7 @@ function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): Ma
     mode,
     playerTeam,
     teamSize,
+    tlcTeamSize,
     blueAiDifficulties: normalizeDifficultyList(partial.blueAiDifficulties, base.blueAiDifficulties, 4),
     redAiDifficulties: normalizeDifficultyList(partial.redAiDifficulties, base.redAiDifficulties, 5),
     blueBotCharacters: normalizeCharacterList(partial.blueBotCharacters, base.blueBotCharacters, 4),

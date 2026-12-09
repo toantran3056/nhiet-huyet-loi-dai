@@ -9,6 +9,7 @@ import type {
 import { getOpponentVariant } from '../game/flow';
 import { t } from '../i18n';
 import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable } from '../sim/characters';
+import { TLC_TEAM_SIZE } from '../sim/config';
 import { createBotCharSelect, createCharacterPicker } from './CharacterPicker';
 import type { CharacterVariant } from '../render/character';
 import styles from './styles/ui.module.css';
@@ -517,7 +518,46 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       tlcRedBtn.textContent = t('select.tlcTeamRed');
       const tlcInfo = document.createElement('div');
       tlcInfo.className = styles.tlcInfoBox ?? '';
-      tlcInfo.textContent = t('select.tlcDesc');
+
+      const tlcSizeHdr = document.createElement('div');
+      tlcSizeHdr.className = styles.optionLabelRow ?? '';
+      const tlcSizeLabel = document.createElement('span');
+      tlcSizeLabel.textContent = t('select.tlcSizeLabel');
+      const tlcSizeNote = document.createElement('span');
+      tlcSizeNote.className = styles.optionSubNote ?? '';
+      tlcSizeHdr.append(tlcSizeLabel, tlcSizeNote);
+
+      const tlcSizeSelect = document.createElement('select');
+      tlcSizeSelect.className = styles.tlcSizeSelect ?? '';
+      tlcSizeSelect.dataset.testid = 'tlc-size-select';
+      for (let n = 1; n <= TLC_TEAM_SIZE; n += 1) {
+        const opt = document.createElement('option');
+        opt.value = String(n);
+        opt.textContent = t('select.teamSizeValue', { n });
+        tlcSizeSelect.appendChild(opt);
+      }
+
+      const syncTlcSizeUi = (n: number) => {
+        tlcSizeSelect.value = String(n);
+        tlcSizeNote.textContent = t('select.teamSizeValue', { n });
+        tlcInfo.textContent = t('select.tlcDesc', { n });
+      };
+      syncTlcSizeUi(currentConfig.tlcTeamSize ?? TLC_TEAM_SIZE);
+
+      const onTlcSizeChange = () => {
+        opts.uiAudio.playClick();
+        const raw = Number(tlcSizeSelect.value);
+        const n = Number.isFinite(raw) ? Math.max(1, Math.min(TLC_TEAM_SIZE, Math.round(raw))) : TLC_TEAM_SIZE;
+        updateCfg({ tlcTeamSize: n });
+        syncTlcSizeUi(n);
+      };
+      const onTlcSizeKey = (e: KeyboardEvent) => e.stopPropagation();
+      tlcSizeSelect.addEventListener('change', onTlcSizeChange);
+      tlcSizeSelect.addEventListener('keydown', onTlcSizeKey);
+      cleanups.push(() => {
+        tlcSizeSelect.removeEventListener('change', onTlcSizeChange);
+        tlcSizeSelect.removeEventListener('keydown', onTlcSizeKey);
+      });
 
       const syncTlcTeamUi = (team: 0 | 1) => {
         tlcBlueBtn.className = `${styles.segBtn ?? ''} ${team === 0 ? (styles.segBtnActive ?? '') : ''}`;
@@ -544,7 +584,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         }
       );
       tlcTeamRow.append(tlcBlueBtn, tlcRedBtn);
-      tlcGroup.append(tlcTeamHdr, tlcTeamRow, tlcInfo);
+      tlcGroup.append(tlcTeamHdr, tlcTeamRow, tlcSizeHdr, tlcSizeSelect, tlcInfo);
 
       const syncModeUi = (mode: MatchMode) => {
         soloBtn.className = `${styles.modeBtn ?? ''} ${mode === 'solo' ? (styles.modeBtnActive ?? '') : ''}`;
@@ -564,6 +604,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         tlcGroup.style.display = isTlc ? 'flex' : 'none';
         if (isTlc) {
           syncTlcTeamUi(currentConfig.playerTeam);
+          syncTlcSizeUi(currentConfig.tlcTeamSize ?? TLC_TEAM_SIZE);
         }
         syncOpponentUi(currentConfig.opponentKind);
       };

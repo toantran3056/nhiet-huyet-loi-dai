@@ -27,7 +27,7 @@ import {
   type RoomInfoPayload,
   type WireFighterInit,
 } from '../net';
-import { DEFAULT_GAME_SPEED, SIM_TICK_RATE, WARMUP_TICKS, getGameSpeed, setGameSpeed } from '../sim/config';
+import { DEFAULT_GAME_SPEED, SIM_TICK_RATE, TLC_TEAM_SIZE, WARMUP_TICKS, getGameSpeed, setGameSpeed } from '../sim/config';
 import { pAdd, pNow, perf } from './perfProbe';
 import {
   buildTheLucChienRoster,
@@ -389,9 +389,11 @@ export function buildMatchParticipants(
   const botChar = (team: 0 | 1, slot: number): string =>
     pick(team === 0 ? config.blueBotCharacters[slot] : config.redBotCharacters[slot]);
   if (config.mode === 'theLucChien') {
+    const tlcSize = Math.max(1, Math.min(TLC_TEAM_SIZE, Math.round(config.tlcTeamSize ?? TLC_TEAM_SIZE)));
     const roster = buildTheLucChienRoster(
       [{ id: 0, teamId: config.playerTeam, characterId: player, name: playerDisplayName }],
-      config.seed
+      config.seed,
+      tlcSize
     );
     return roster.map((slot) => ({
       init: {
@@ -526,7 +528,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
   const localPlayerId = online ? online.localFighterId : 0;
   const isTlcMode = online ? online.config.mode === 'theLucChien' : config.mode === 'theLucChien';
-  const isTeamMode = online ? online.fighters.length > 2 : config.mode === 'team' || isTlcMode;
+  const isTeamMode = online ? online.fighters.length > 2 || isTlcMode : config.mode === 'team' || isTlcMode;
   const localMeta = online?.fighters.find((f) => f.id === localPlayerId);
   const localTeamId: TeamId = localMeta?.teamId ?? (isTlcMode ? config.playerTeam : 0);
 
