@@ -18,20 +18,23 @@ export function rageAdjustedChance(
 /** 16d: bot-tier scale for proc chances. 'damage' = procs that add damage (crit, multi-hit, hút máu); 'avoid' = dodge/reflect. */
 export type ProcChanceKind = 'damage' | 'avoid';
 
-/** Relative multiplier (not absolute): human/hard/superHard unchanged; normal/easy bots proc and avoid less. */
-export function procChanceScale(fighter: { readonly tier?: FighterTier }, kind: ProcChanceKind): number {
-  if (fighter.tier === 'normal') return 0.85;
-  if (fighter.tier === 'easy') return kind === 'damage' ? 0.75 : 0.7;
-  return 1;
+/**
+ * Absolute percentage-point penalty (16d rev): normal bots −15 points on damage and avoid chances;
+ * easy bots −25 points on damage, −30 points on avoid. human/hard/superHard unchanged.
+ */
+export function procChancePenalty(fighter: { readonly tier?: FighterTier }, kind: ProcChanceKind): number {
+  if (fighter.tier === 'normal') return 0.15;
+  if (fighter.tier === 'easy') return kind === 'damage' ? 0.25 : 0.3;
+  return 0;
 }
 
-/** Rage/superHard-adjusted chance times the tier scale, clamped to [0, 1]. */
+/** Rage/superHard-adjusted chance minus the tier penalty (percentage points), clamped to [0, 1]. */
 export function scaledProcChance(
   baseChance: number,
   fighter: Pick<FighterState, 'rageTicks'> & { readonly tier?: FighterTier },
   kind: ProcChanceKind,
 ): number {
-  return Math.max(0, Math.min(1, rageAdjustedChance(baseChance, fighter) * procChanceScale(fighter, kind)));
+  return Math.max(0, Math.min(1, rageAdjustedChance(baseChance, fighter) - procChancePenalty(fighter, kind)));
 }
 
 /** Debug-only: force these proc ids on every roll (offline `?forceProc=`); never set online. */

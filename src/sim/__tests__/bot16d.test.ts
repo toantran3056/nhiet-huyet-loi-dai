@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { PHONG_LOI_SKILL } from '../skills';
-import { procChanceScale, rollProcs, scaledProcChance, setForcedProcs } from '../procs';
+import { procChancePenalty, rollProcs, scaledProcChance, setForcedProcs } from '../procs';
 import { createWorld, step } from '../world';
 import type { Command, FighterTier, SimEvent, World } from '../types';
 
@@ -43,27 +43,28 @@ describe('16d: Thiết Thương F1 is 3 hits, same 280 total', () => {
 });
 
 describe('16d: bot proc scale by tier', () => {
-  it('procChanceScale values', () => {
+  it('procChancePenalty values (absolute points)', () => {
     for (const t of [undefined, 'human', 'superHard', 'hard'] as const) {
-      expect(procChanceScale({ tier: t }, 'damage')).toBe(1);
-      expect(procChanceScale({ tier: t }, 'avoid')).toBe(1);
+      expect(procChancePenalty({ tier: t }, 'damage')).toBe(0);
+      expect(procChancePenalty({ tier: t }, 'avoid')).toBe(0);
     }
-    expect(procChanceScale({ tier: 'normal' }, 'damage')).toBe(0.85);
-    expect(procChanceScale({ tier: 'normal' }, 'avoid')).toBe(0.85);
-    expect(procChanceScale({ tier: 'easy' }, 'damage')).toBe(0.75);
-    expect(procChanceScale({ tier: 'easy' }, 'avoid')).toBe(0.7);
+    expect(procChancePenalty({ tier: 'normal' }, 'damage')).toBe(0.15);
+    expect(procChancePenalty({ tier: 'normal' }, 'avoid')).toBe(0.15);
+    expect(procChancePenalty({ tier: 'easy' }, 'damage')).toBe(0.25);
+    expect(procChancePenalty({ tier: 'easy' }, 'avoid')).toBe(0.3);
   });
 
-  it('scaledProcChance is relative, applied after rage/superHard bonus, clamped', () => {
-    expect(scaledProcChance(0.2, { rageTicks: 0, tier: 'normal' }, 'damage')).toBeCloseTo(0.17, 9);
-    expect(scaledProcChance(0.2, { rageTicks: 0, tier: 'easy' }, 'damage')).toBeCloseTo(0.15, 9);
-    expect(scaledProcChance(0.3, { rageTicks: 0, tier: 'easy' }, 'avoid')).toBeCloseTo(0.21, 9);
-    expect(scaledProcChance(0.2, { rageTicks: 100, tier: 'normal' }, 'damage')).toBeCloseTo(0.25 * 0.85, 9);
+  it('scaledProcChance subtracts points after rage/superHard bonus, clamped at 0', () => {
+    expect(scaledProcChance(0.2, { rageTicks: 0, tier: 'normal' }, 'damage')).toBeCloseTo(0.05, 9);
+    expect(scaledProcChance(0.2, { rageTicks: 0, tier: 'easy' }, 'damage')).toBe(0);
+    expect(scaledProcChance(0.35, { rageTicks: 0, tier: 'easy' }, 'damage')).toBeCloseTo(0.1, 9);
+    expect(scaledProcChance(0.3, { rageTicks: 0, tier: 'easy' }, 'avoid')).toBeCloseTo(0, 9);
+    expect(scaledProcChance(0.2, { rageTicks: 100, tier: 'normal' }, 'damage')).toBeCloseTo(0.1, 9);
     expect(scaledProcChance(0.2, { rageTicks: 0, tier: 'hard' }, 'damage')).toBeCloseTo(0.2, 9);
     expect(scaledProcChance(0.2, { rageTicks: 0, tier: 'superHard' }, 'damage')).toBeCloseTo(0.25, 9);
   });
 
-  it('damage proc roll (Bạo Kích 25%) uses the scaled chance for normal / easy bots', () => {
+  it('damage proc roll (Bạo Kích 25%) uses the reduced chance for normal / easy bots', () => {
     setForcedProcs(null);
     const rate = (tier: FighterTier | undefined): number => {
       const N = 4000;
@@ -75,8 +76,8 @@ describe('16d: bot proc scale by tier', () => {
       return n / N;
     };
     expect(Math.abs(rate('human') - 0.25)).toBeLessThan(0.03);
-    expect(Math.abs(rate('normal') - 0.2125)).toBeLessThan(0.03);
-    expect(Math.abs(rate('easy') - 0.1875)).toBeLessThan(0.03);
+    expect(Math.abs(rate('normal') - 0.1)).toBeLessThan(0.03);
+    expect(rate('easy')).toBeLessThan(0.01);
   });
 
   it('status-only proc (Khóa Chân root 15%) is NOT scaled', () => {
@@ -90,7 +91,7 @@ describe('16d: bot proc scale by tier', () => {
     expect(Math.abs(n / N - 0.15)).toBeLessThan(0.03);
   });
 
-  it('avoid roll (Ninja cast dodge 30%) uses the scaled chance on easy / normal bots', () => {
+  it('avoid roll (Ninja cast dodge 30%) uses the reduced chance on easy / normal bots', () => {
     setForcedProcs([]);
     const dodgeRate = (tier: FighterTier | undefined): number => {
       const N = 700;
@@ -103,7 +104,7 @@ describe('16d: bot proc scale by tier', () => {
       return d / N;
     };
     expect(Math.abs(dodgeRate('human') - 0.3)).toBeLessThan(0.055);
-    expect(Math.abs(dodgeRate('normal') - 0.255)).toBeLessThan(0.055);
-    expect(Math.abs(dodgeRate('easy') - 0.21)).toBeLessThan(0.055);
+    expect(Math.abs(dodgeRate('normal') - 0.15)).toBeLessThan(0.055);
+    expect(dodgeRate('easy')).toBeLessThan(0.01);
   });
 });
