@@ -351,8 +351,7 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
       if (reflects(ev).some((e) => e.reflectedStatus === 'root')) {
         rootReflected = true;
         expect(w.fighters[0].rootTicks).toBeGreaterThan(0);
-        // 16c: the 60-tick root is reflected; only Lướt's short stagger (42 ticks, not reflectable) stays on the target.
-        expect(w.fighters[1].rootTicks).toBeLessThanOrEqual(42 - 19);
+        expect(w.fighters[1].rootTicks).toBe(0);
         break;
       }
     }

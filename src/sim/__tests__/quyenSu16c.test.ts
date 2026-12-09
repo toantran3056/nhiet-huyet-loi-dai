@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createWorld, step } from '../world';
 
-import { CHUONG_SKILL, LUOT_STAGGER_TICKS, QUYEN_LIEN_SKILL } from '../skills';
+import { CHUONG_SKILL, QUYEN_LIEN_SKILL } from '../skills';
+import { setForcedProcs } from '../procs';
 import type { Command, SimEvent, World } from '../types';
 
 function mk(dist: number): World {
@@ -35,20 +36,52 @@ describe('16c Quyền sư', () => {
     expect(ev.filter((e) => e.type === 'hit' && e.actor === 0).length).toBeGreaterThan(0);
   });
 
-  it('F1 Lướt staggers target: drops move, pins it, F2 commits while pinned', () => {
+  it("16e: F1 Lướt drops a moving target's click (no pin) and the Quyền sư does not auto-attack after", () => {
     const w = mk(6);
-    const ev = run(w, 40, (t) => {
-      const c: Command[] = [];
-      // target keeps clicking to run away
-      c.push({ actor: 1, type: 'move', x: 20, z: 0 });
-      if (t === 2) c.push({ actor: 0, type: 'skill', skillId: 'luot' });
-      if (t === 9) c.push({ actor: 0, type: 'skill', skillId: 'quyenLien' });
-      return c;
-    });
-    const stag = ev.find((e) => e.type === 'status' && e.status === 'stagger');
-    expect(stag).toBeDefined();
-    const hit = ev.find((e) => e.type === 'hit' && e.actor === 0 && e.skillId === 'quyenLien');
-    expect(hit).toBeDefined();
-    expect(hit!.tick - stag!.tick).toBeLessThan(LUOT_STAGGER_TICKS);
+    // Quyền sư has an auto-attack target selected beforehand.
+    w.fighters[0]!.targetId = 1;
+    w.fighters[0]!.autoAttack = true;
+    const ev = run(w, 4, (t) => (t === 1 ? [{ actor: 1, type: 'move', x: 20, z: 0 }, { actor: 0, type: 'skill', skillId: 'luot' }] : []));
+    expect(ev.some((e) => e.type === 'status' && e.status === 'stagger')).toBe(true);
+    const tgt = w.fighters[1]!;
+    expect(tgt.moveTarget).toBeNull();
+    expect(tgt.rootTicks).toBe(0);
+    const x0 = tgt.x;
+    // A new click moves again right away.
+    run(w, 3, (t) => (t === 0 ? [{ actor: 1, type: 'move', x: 20, z: 0 }] : []));
+    expect(w.fighters[1]!.x).toBeGreaterThan(x0);
+    // No normal attack from the Quyền sư after the dash.
+    const after = run(w, 60);
+    expect(after.some((e) => e.type === 'castStart' && e.actor === 0)).toBe(false);
+    expect(w.fighters[0]!.cast).toBeNull();
+  });
+
+  it('16e: Lướt on an idle target emits no stagger', () => {
+    const w = mk(6);
+    const ev = run(w, 10, (t) => (t === 1 ? [{ actor: 0, type: 'skill', skillId: 'luot' }] : []));
+    expect(ev.some((e) => e.type === 'status' && e.status === 'stagger')).toBe(false);
+  });
+});
+
+describe('16e Quyền Liên bonus', () => {
+  const total = (tier?: 'easy' | 'normal' | 'hard') => {
+    const w = createWorld({
+      seed: 3,
+      config: { countdownTicks: 0 },
+      fighters: [
+        { id: 0, teamId: 0, characterId: 'quyenSu', x: 0, z: 0 },
+        { id: 1, teamId: 1, characterId: 'thietThuong', x: 1.2, z: 0, ...(tier ? { tier } : {}) },
+      ],
+    } as never);
+    setForcedProcs([]);
+    const ev = run(w, 60, (t) => (t === 1 ? [{ actor: 0, type: 'skill', skillId: 'quyenLien' }] : []));
+    setForcedProcs(null);
+    return ev.filter((e) => e.type === 'hit' && e.actor === 0).reduce((a, e) => a + (e as { dmg: number }).dmg, 0);
+  };
+  it('combo 1: 150 + 50 vs human/hard, 150 + 120 vs normal/easy bots', () => {
+    expect(total()).toBe(200);
+    expect(total('hard')).toBe(200);
+    expect(total('normal')).toBe(270);
+    expect(total('easy')).toBe(270);
   });
 });

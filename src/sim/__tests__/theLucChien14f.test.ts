@@ -49,15 +49,15 @@ describe('14f: Thế Lực Chiến — sức mạnh theo cấp máy & hồi sinh
     setForcedProcs(null);
   });
 
-  it('maxHp của Dễ (×0.4) và Thường (×0.5) đúng hệ số trên tất cả 7 nhân vật, Khó/Người ×1, Siêu khó ×1.2; Lôi đài không áp', () => {
-    expect(TLC_EASY_HP_MULT).toBe(0.4);
+  it('maxHp của Dễ (×0.3) và Thường (×0.5) đúng hệ số trên tất cả 7 nhân vật, Khó/Người ×1, Siêu khó ×1.2; Lôi đài không áp', () => {
+    expect(TLC_EASY_HP_MULT).toBe(0.3);
     expect(TLC_NORMAL_HP_MULT).toBe(0.5);
 
     const charIds = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach', 'daiPhu'] as const;
     const baseHps = charIds.map((id) => getCharacter(id).maxHp); // [1000, 900, 850, 800, 1100, 1200, 900]
 
     for (const [tier, mult] of [
-      ['easy', 0.4],
+      ['easy', 0.3],
       ['normal', 0.5],
       ['hard', 1],
       ['human', 1],
@@ -99,7 +99,7 @@ describe('14f: Thế Lực Chiến — sức mạnh theo cấp máy & hồi sinh
     });
     for (const f of fullWorld.fighters) {
       const base = getCharacter(f.characterId).maxHp;
-      if (f.tier === 'easy') expect(f.maxHp).toBe(Math.round(base * 0.4));
+      if (f.tier === 'easy') expect(f.maxHp).toBe(Math.round(base * 0.3));
       else if (f.tier === 'normal') expect(f.maxHp).toBe(Math.round(base * 0.5));
       else if (f.tier === 'hard' || f.tier === 'human') expect(f.maxHp).toBe(base);
       else if (f.tier === 'superHard') expect(f.maxHp).toBe(Math.round(base * 1.2));
@@ -230,7 +230,7 @@ describe('14f: Thế Lực Chiến — sức mạnh theo cấp máy & hồi sinh
     });
     const easyBot = w.fighters.find((f) => f.teamId === 1 && f.tier === 'easy')!;
     const normalBot = w.fighters.find((f) => f.teamId === 1 && f.tier === 'normal')!;
-    expect(easyBot.maxHp).toBe(Math.round(getCharacter(easyBot.characterId).maxHp * 0.4));
+    expect(easyBot.maxHp).toBe(Math.round(getCharacter(easyBot.characterId).maxHp * 0.3));
     expect(normalBot.maxHp).toBe(Math.round(getCharacter(normalBot.characterId).maxHp * 0.5));
 
     // Kill easyBot -> 720 respawn ticks, advance 245 ticks into respawnHidden

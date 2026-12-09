@@ -123,7 +123,7 @@ describe('9k characters: procs & passives', () => {
     expect(hits(run(mk(1, 'ninja'), 80, skill('nhatKich'))).reduce((a, e) => a + e.dmg, 0)).toBe(800);
     setForcedProcs(['noChuong']);
     expect(hits(run(mk(1, 'quyenSu'), 160, skill('chuong'))).reduce((a, e) => a + e.dmg, 0)).toBe(500);
-    expect(hits(run(mk(1, 'quyenSu'), 160, skill('quyenLien'))).reduce((a, e) => a + e.dmg, 0)).toBe(300);
+    expect(hits(run(mk(1, 'quyenSu'), 160, skill('quyenLien'))).reduce((a, e) => a + e.dmg, 0)).toBe(400);
     setForcedProcs(null);
     const rate = (c: string, s: string, id: string): number => {
       let n = 0;
@@ -389,14 +389,14 @@ describe('9q: Quyền Liên damage by stack, Nộ Chưởng chance', () => {
       expect(h[0]!.dmg).toBe(h[1]!.dmg);
       totals.push(h.reduce((a, e) => a + e.dmg, 0));
     }
-    expect(totals).toEqual([150, 200, 250, 300, 400, 400]);
+    expect(totals).toEqual([200, 250, 300, 350, 450, 450]);
   });
   it('F2 stays base damage: nộ chưởng +100% doubles the stack damage', () => {
     setForcedProcs(['noChuong']);
     const w = mk(1, 'quyenSu');
     w.fighters[0].combo = 2;
     w.fighters[0].comboTicks = 200;
-    expect(hits(run(w, 80, skill('quyenLien'))).reduce((a, e) => a + e.dmg, 0)).toBe(500);
+    expect(hits(run(w, 80, skill('quyenLien'))).reduce((a, e) => a + e.dmg, 0)).toBe(600);
     setForcedProcs([]);
   });
   it('Nộ Chưởng on F3: 65% with stack 4-5, else 35%', () => {
@@ -469,12 +469,12 @@ describe('9p: multi-proc, Bạo Độc bonus, ninja normal/dash, combo event', (
     setForcedProcs([]);
     const w = mk(1, 'thietThuong', 'kiemKhach');
     const clean = hits(run(mk(1, 'quyenSu', 'cungThu'), 160, skill('quyenLien'))).reduce((a, e) => a + e.dmg, 0);
-    expect(clean).toBe(150);
+    expect(clean).toBe(200);
     const p = mk(1, 'quyenSu', 'cungThu');
     p.fighters[1].poisonTicks = 300;
     const h = hits(run(p, 160, skill('quyenLien')));
-    expect(h.reduce((a, e) => a + e.dmg, 0)).toBe(250);
-    expect(h.map((e) => e.dmg)).toEqual([125, 125]);
+    expect(h.reduce((a, e) => a + e.dmg, 0)).toBe(300);
+    expect(h.map((e) => e.dmg)).toEqual([150, 150]);
     // normal attack too
     const n = mk(1, 'thietThuong', 'cungThu');
     n.fighters[1].poisonTicks = 300;

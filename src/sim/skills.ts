@@ -117,6 +117,9 @@ export const CHUONG_SKILL: SkillDef = {
 export const CHUONG_COMBO_BONUS: Readonly<Record<number, number>> = { 2: 0.5, 3: 1.2, 4: 1.6, 5: 2.4 };
 /** Quyền Liên base total by the combo stack the cast produces (1..5); split evenly over its 2 hits. */
 export const QUYEN_LIEN_DAMAGE: Readonly<Record<number, number>> = { 1: 150, 2: 200, 3: 250, 4: 300, 5: 400 };
+/** 16e: flat bonus added to every combo level's Quyền Liên total (+120 instead when the target is a normal/easy bot). */
+export const QUYEN_LIEN_BONUS = 50;
+export const QUYEN_LIEN_BONUS_VS_WEAK_BOT = 120;
 export const NO_CHUONG_CHANCE_HIGH = 0.65;
 export const NO_CHUONG_HIGH_COMBO = 4;
 export const CHUONG_DODGE_REDUCE_COMBO = 3;
@@ -124,11 +127,6 @@ export const CHUONG_REDUCED_DODGE_CHANCE = 0.1;
 export const COMBO_MAX = 5;
 export const COMBO_EXPIRE_TICKS = 240;
 export const ROOT_TICKS = 60;
-/**
- * 16c: Quyền sư F1 Lướt staggers the target on arrival: its move order is dropped and it can't move for this long.
- * Lướt itself lasts 6 ticks, Quyền Liên commits at 17 → 42 leaves ~19 ticks (~0.4s real at 0.8) to press F2.
- */
-export const LUOT_STAGGER_TICKS = 42;
 export const NINJA_STORED_TICKS = 300;
 
 /** Đao khách constants (F1 Đao Pháp + F2 Thiên Mã Quang Huyết + Nhiệt đan + Phản đòn). */

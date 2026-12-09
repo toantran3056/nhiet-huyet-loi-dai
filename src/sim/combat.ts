@@ -67,9 +67,10 @@ import {
   HOI_XUAN_MAX_TARGETS,
   HOI_XUAN_RADIUS,
   NHIET_DAN_MAX,
+  QUYEN_LIEN_BONUS,
+  QUYEN_LIEN_BONUS_VS_WEAK_BOT,
   QUYEN_LIEN_DAMAGE,
   NINJA_STORED_TICKS,
-  LUOT_STAGGER_TICKS,
   ROOT_TICKS,
   SUY_NHUOC_DMG_MULT,
   SUY_NHUOC_VULN_MULT,
@@ -757,7 +758,12 @@ export function triggerCommit(
       : skill;
   const dmgTiming = dmgSkill === skill ? timing : skillTiming(dmgSkill, fighter.cast.variant);
   // Quyền Liên: base damage depends on the combo stack this cast produces (capped at COMBO_MAX), split evenly over its hits.
-  const comboBase = dmgSkill.combo === 'build' ? QUYEN_LIEN_DAMAGE[fighter.combo] : undefined;
+  // 16e: +50 per combo level, or +120 against normal/easy bots.
+  const comboBase =
+    dmgSkill.combo === 'build'
+      ? QUYEN_LIEN_DAMAGE[fighter.combo]! +
+        (!isBossActor(target) && (target.tier === 'normal' || target.tier === 'easy') ? QUYEN_LIEN_BONUS_VS_WEAK_BOT : QUYEN_LIEN_BONUS)
+      : undefined;
   const baseTotal = thienMaBase ?? comboBase ?? skillBaseTotal(dmgSkill, fighter.cast.variant);
   const procs = fighter.cast.procs;
   const procDefs = getCharacter(fighter.characterId).procs.filter((p) => p.skillId === skill.id);
@@ -788,13 +794,17 @@ export function triggerCommit(
       fighter.x = pos.x;
       fighter.z = pos.z;
     }
-    // 16c: Quyền sư Lướt staggers an enemy fighter (not bosses): drop its move order and pin it briefly.
-    if (skill.id === 'luot' && !isBossActor(target) && target.teamId !== fighter.teamId) {
-      target.rootTicks = Math.max(target.rootTicks, LUOT_STAGGER_TICKS);
-      target.moveTarget = null;
-      target.rememberedMove = null;
-      if (target.state === 'move') target.state = 'idle';
-      events.push({ type: 'status', tick: world.tick, actor: fighter.id, targetId, status: 'stagger' });
+    if (skill.id === 'luot') {
+      // 16e: Lướt only dashes — no auto normal attack after arriving (F2/F3 must be pressed).
+      fighter.autoAttack = false;
+      // 16e: a moving enemy fighter (not bosses) loses its current move click and stops where it is; no pin —
+      // a new click moves again immediately.
+      if (!isBossActor(target) && target.teamId !== fighter.teamId && (target.moveTarget !== null || target.rememberedMove !== null)) {
+        target.moveTarget = null;
+        target.rememberedMove = null;
+        if (target.state === 'move') target.state = 'idle';
+        events.push({ type: 'status', tick: world.tick, actor: fighter.id, targetId, status: 'stagger' });
+      }
     }
     if (!skill.selfAoE) {
     fighter.facing = facingToward(fighter.x, fighter.z, target.x, target.z, fighter.facing);
