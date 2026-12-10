@@ -7,6 +7,7 @@ import { createSpearVfx, type SpearTarget } from './spears';
 import { createSwordVfx } from './swordFx';
 import {
   getSecondaryFxEnabled,
+  getVfxIntensity,
   onSecondaryFxChange,
   onVfxIntensityChange,
 } from '../../game/fxSettings';
@@ -273,6 +274,8 @@ export interface VfxSystemHandle {
   ): void;
   triggerDeathDissolve(x: number, z: number): void;
   triggerFootstep(x: number, z: number, facingRad: number): void;
+  /** 16f Kinh Công: soft brown-grey dust puffs behind both feet while sprinting (call every frame; rate-limited, pooled). */
+  emitKinhCongDust(fighterId: number, x: number, z: number, facingRad: number, deltaSeconds: number): void;
   resetRound(): void;
   update(deltaSeconds: number, camera?: THREE.Camera): void;
   getStats(): VfxStatsSnapshot;
@@ -1175,6 +1178,35 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         kind: 0,
       });
     }
+  };
+
+  // 16f Kinh Công sprint dust: per-fighter emission accumulators (index = fighter id), no per-frame allocation.
+  const KINH_CONG_DUST_RATE_PER_FOOT = 7; // puffs / second / foot at full intensity
+  const kinhCongDustAcc: number[] = [];
+  const emitKinhCongPuff = (x: number, z: number, fwdX: number, fwdZ: number, side: number): void => {
+    _tmpColor.setHex(0x8a7f72);
+    const sx = -fwdZ * side; // lateral axis (perpendicular to facing)
+    const sz = fwdX * side;
+    const back = 0.5 + rand() * 0.5;
+    const out = 0.12 + rand() * 0.22;
+    spawnParticle({
+      x: x - fwdX * 0.25 + sx * 0.16,
+      y: 0.07 + rand() * 0.06,
+      z: z - fwdZ * 0.25 + sz * 0.16,
+      vx: -fwdX * back + sx * out,
+      vy: 0.12 + rand() * 0.16,
+      vz: -fwdZ * back + sz * out,
+      gravity: 0,
+      drag: 2.4,
+      duration: 0.6 + rand() * 0.4,
+      sizeStart: 0.3 + rand() * 0.12,
+      sizeEnd: 0.85 + rand() * 0.3,
+      r: _tmpColor.r,
+      g: _tmpColor.g,
+      b: _tmpColor.b,
+      alphaMax: 0.58,
+      kind: 0,
+    });
   };
 
   // =========================================================================
@@ -2636,6 +2668,20 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       fp.facingRad = facingRad;
 
       spawnSnowDust(x, 0.01, z, 3, 0.55);
+    },
+    emitKinhCongDust(fighterId: number, x: number, z: number, facingRad: number, deltaSeconds: number): void {
+      if (!secondaryFx || fighterId < 0 || fighterId > 255) return;
+      // Scale with the "Độ đậm hiệu ứng" setting (0.2..1.0, default 0.5 -> ~1x).
+      const rate = KINH_CONG_DUST_RATE_PER_FOOT * 2 * Math.min(1, getVfxIntensity() * 2);
+      while (kinhCongDustAcc.length <= fighterId) kinhCongDustAcc.push(0);
+      let acc = (kinhCongDustAcc[fighterId] ?? 0) + Math.min(0.1, Math.max(0, deltaSeconds)) * rate;
+      const fwdX = Math.sin(facingRad);
+      const fwdZ = Math.cos(facingRad);
+      while (acc >= 1) {
+        acc -= 1;
+        emitKinhCongPuff(x, z, fwdX, fwdZ, rand() < 0.5 ? 1 : -1);
+      }
+      kinhCongDustAcc[fighterId] = acc;
     },
     triggerSpearLaunch(owner, x, z, facingRad, count, colorHex, accentHex, landSeconds, targets, converge): void {
       spears.launch(owner, x, z, facingRad, count, colorHex, accentHex, landSeconds, targets, converge);

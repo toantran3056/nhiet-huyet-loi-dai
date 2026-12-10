@@ -385,6 +385,14 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
     );
     return svg;
   },
+  kinhCong: () => {
+    const svg = skillIconBase('#c9b79c', 'rgba(201,183,156,0.2)');
+    svg.append(
+      el('path', { d: 'M6 14h12M4 21h14M8 28h10', stroke: '#e7dccb', 'stroke-width': '2', ...STROKE }),
+      el('path', { d: 'M22 12l8 7-5 2 6 9-9-5-1 5-3-10z', fill: '#f3e9d6', stroke: '#6b5a44', 'stroke-width': '1.2' })
+    );
+    return svg;
+  },
   giaiDoc: () => {
     const svg = skillIconBase('#22c55e', 'rgba(34,197,94,0.22)');
     svg.append(

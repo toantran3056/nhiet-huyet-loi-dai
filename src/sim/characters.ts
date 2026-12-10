@@ -15,7 +15,7 @@ export const THIET_THUONG: CharacterDef = {
   maxHp: 1000,
   attackRange: 2.2,
   /** Skill ids for slots F1..F5 (null = empty slot). */
-  skills: ['phongLoi', null, null, null, null],
+  skills: ['phongLoi', null, null, null, 'kinhCong'],
   passives: [],
   procs: THIET_THUONG_PROCS,
   available: true,
@@ -26,7 +26,7 @@ const px = (id: string, skillId: string, chance: number, bonusPct: number): Proc
 
 export const KIEM_KHACH: CharacterDef = {
   id: 'kiemKhach', nameKey: 'char.kiemKhach', maxHp: 900, attackRange: 1.3,
-  skills: ['kiemPhap', null, null, null, null], passives: ['ne', 'hutMau'],
+  skills: ['kiemPhap', null, null, null, 'kinhCong'], passives: ['ne', 'hutMau'],
   procs: [px('baoKiem', 'kiemPhap', 0.3, 2.5)],
   dodge: { mode: 'hit', chance: 0.4 },
   lifesteal: { chance: 0.2, damageMult: 2 },
@@ -35,14 +35,14 @@ export const KIEM_KHACH: CharacterDef = {
 
 export const CUNG_THU: CharacterDef = {
   id: 'cungThu', nameKey: 'char.cungThu', maxHp: 850, attackRange: 11,
-  skills: ['lienTien', null, null, null, null], passives: [],
+  skills: ['lienTien', null, null, null, 'kinhCong'], passives: [],
   procs: [px('xaTien', 'lienTien', 0.2, 0.35), px('baoTien', 'lienTien', 0.5, 0.9), px('hoaTien', 'lienTien', 0.35, 0.65)],
   available: true,
 };
 
 export const NINJA: CharacterDef = {
   id: 'ninja', nameKey: 'char.ninja', maxHp: 800, attackRange: 1.3,
-  skills: ['nhatKich', 'baoDoc', 'luotNinja', null, null], passives: ['neChieu'],
+  skills: ['nhatKich', 'baoDoc', 'luotNinja', null, 'kinhCong'], passives: ['neChieu'],
   normal: { duration: 30, commitTick: 12, hits: [{ tick: 12, damage: 50 }] },
   autoRepeatF1: true,
   procs: [
@@ -55,7 +55,7 @@ export const NINJA: CharacterDef = {
 
 export const QUYEN_SU: CharacterDef = {
   id: 'quyenSu', nameKey: 'char.quyenSu', maxHp: 1100, attackRange: 1.3,
-  skills: ['luot', 'quyenLien', 'chuong', null, null], passives: [],
+  skills: ['luot', 'quyenLien', 'chuong', null, 'kinhCong'], passives: [],
   procs: [
     { id: 'khoaChan', skillId: 'luot', chance: 0.15, group: 'independent', status: 'root' },
     px('noChuong', 'quyenLien', 0.35, 1.0),
@@ -85,7 +85,7 @@ export const DAO_KHACH: CharacterDef = {
       { animId: 'daoNormalB', commitTick: 24, hits: [{ tick: 24, damage: 50 }] },
     ],
   },
-  skills: ['daoPhap', 'thienMaQuangHuyet', null, null, null],
+  skills: ['daoPhap', 'thienMaQuangHuyet', null, null, 'kinhCong'],
   passives: ['phanDon'],
   procs: [...DAO_KHACH_PROCS('daoPhap'), ...DAO_KHACH_PROCS('thienMaQuangHuyet')],
   reflect: { chance: 0.3 },
@@ -97,7 +97,7 @@ export const DAI_PHU: CharacterDef = {
   nameKey: 'char.daiPhu',
   maxHp: 900,
   attackRange: 5,
-  skills: ['thanChuong', 'suyNhuoc', 'giaiDoc', null, null],
+  skills: ['thanChuong', 'suyNhuoc', 'giaiDoc', null, 'kinhCong'],
   passives: ['hoiXuanTran'],
   procs: [
     px('daiChanVu', 'thanChuong', 0.2, 3.0),

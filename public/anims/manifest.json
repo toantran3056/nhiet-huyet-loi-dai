@@ -1,6 +1,15 @@
 {
   "clips": [
     {
+      "name": "kinhCong",
+      "sourceFile": "F5.fbx",
+      "file": "kinhCong.json",
+      "duration": 0.5667,
+      "fps": 30,
+      "frameCount": 18,
+      "mappedBones": 19
+    },
+    {
       "name": "back_flip",
       "sourceFile": "back_flip.fbx",
       "file": "back_flip.json",

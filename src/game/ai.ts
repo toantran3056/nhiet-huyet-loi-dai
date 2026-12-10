@@ -2713,6 +2713,44 @@ export function createAiController(
     },
   });
 
+  const baseNextCommands = (world: World): Command[] => {
+    if (world.config.mode === 'theLucChien') {
+      return tlcBrain.nextCommands(world);
+    }
+    if (difficulty !== 'hard') {
+      const me = world.fighters.find((f) => f.id === actorId);
+      if (me && me.characterId !== DEFAULT_CHARACTER_ID) return simpleCharacterCommands(world, me);
+    }
+    const obs = extractAiObservation(world, actorId);
+    if (!obs) return [];
+    return nextCommandsFromObs(obs);
+  };
+
+  /**
+   * 16f F5 Kinh Công: sprint when travelling/chasing a far enemy (> 8m) or running away at low HP (< 30%) with an
+   * enemy close. Deterministic (no RNG); instant buff so it never disturbs the bot's other commands. TLC normal/easy
+   * bots are not allowed (the sim ignores the command too).
+   */
+  const kinhCongCommand = (world: World): Command | null => {
+    if (world.phase !== 'fighting') return null;
+    const me = world.fighters[actorId]?.id === actorId ? world.fighters[actorId] : world.fighters.find((f) => f.id === actorId);
+    if (!me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0) return null;
+    if (me.kinhCongTicks > 0 || (me.cooldowns.kinhCong ?? 0) > 0) return null;
+    if (!getCharacter(me.characterId).skills.includes('kinhCong')) return null;
+    if (world.config.mode === 'theLucChien' && (me.tier === 'normal' || me.tier === 'easy')) return null;
+    if (me.state !== 'move' && me.state !== 'chase') return null;
+    let nearest = Infinity;
+    for (const f of world.fighters) {
+      if (f.teamId === me.teamId || f.state === 'dead' || f.state === 'respawnHidden' || f.hp <= 0) continue;
+      const d = Math.hypot(f.x - me.x, f.z - me.z);
+      if (d < nearest) nearest = d;
+    }
+    if (nearest === Infinity) return null;
+    const fleeing = me.hp < me.maxHp * 0.3 && nearest < 8;
+    if (nearest > 8 || fleeing) return { actor: me.id, type: 'skill', skillId: 'kinhCong' };
+    return null;
+  };
+
   return {
     difficulty,
     actorId,
@@ -2732,16 +2770,10 @@ export function createAiController(
       }
     },
     nextCommands(world: World): Command[] {
-      if (world.config.mode === 'theLucChien') {
-        return tlcBrain.nextCommands(world);
-      }
-      if (difficulty !== 'hard') {
-        const me = world.fighters.find((f) => f.id === actorId);
-        if (me && me.characterId !== DEFAULT_CHARACTER_ID) return simpleCharacterCommands(world, me);
-      }
-      const obs = extractAiObservation(world, actorId);
-      if (!obs) return [];
-      return nextCommandsFromObs(obs);
+      const cmds = baseNextCommands(world);
+      const kc = kinhCongCommand(world);
+      if (kc) cmds.push(kc);
+      return cmds;
     },
     nextCommandsFromObs,
     getMetrics(): AiDecisionMetrics {

@@ -76,6 +76,7 @@ import {
   SUY_NHUOC_VULN_MULT,
   THIEN_MA_BASE_DAMAGE,
   THIEN_MA_NHIET_DAN_BONUS_PCT,
+  KINH_CONG_SPEED_MULT,
   NHAT_KICH_SKILL,
   NHAT_KICH_TOC_KICH_SKILL,
   getSkillFor,
@@ -194,6 +195,8 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
       fighter.hoiXuanTicks = 0;
     }
     fighter.hoiXuanZoneTicks = 0;
+    fighter.kinhCongTicks = 0;
+    delete fighter.cooldowns.kinhCong; // 16f: TLC respawn makes Kinh Công ready again
     if (fighter.bossBuffTicks > 0) {
       fighter.maxHp = Math.max(1, fighter.maxHp - BOSS_BUFF_MAX_HP);
       fighter.bossBuffTicks = 0;
@@ -317,6 +320,7 @@ export function tickFighterTimers(fighter: FighterState, tick = 0, events?: SimE
     fighter.hitReactTicks -= 1;
   }
   if (fighter.rootTicks > 0) fighter.rootTicks -= 1;
+  if (fighter.kinhCongTicks > 0) fighter.kinhCongTicks -= 1;
   if (fighter.poisonTicks > 0) {
     fighter.poisonTicks -= 1;
     if (fighter.poisonTicks === 0) fighter.maxHp += POISON_CUT;
@@ -1345,6 +1349,23 @@ export function handleSkillCommand(
     return;
   }
 
+  if (skill.instantBuff) {
+    // 16f F5 Kinh Công: instant self-buff. Never touches cast/move/target/chase state, never queued.
+    if (
+      getSkillCooldown(fighter, skillId) > 0 ||
+      fighter.mp < skill.mpCost ||
+      (world.config.mode === 'theLucChien' && (fighter.tier === 'normal' || fighter.tier === 'easy'))
+    ) {
+      return;
+    }
+    if (skill.effect?.type === 'kinhCong') {
+      fighter.kinhCongTicks = skill.effect.durationTicks;
+    }
+    fighter.mp -= skill.mpCost;
+    fighter.cooldowns[skillId] = skill.cooldown;
+    return;
+  }
+
   if (fighter.cast !== null) {
     const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich);
     if (activeSkill?.uninterruptible && skillId === fighter.cast.skillId) {
@@ -1446,7 +1467,11 @@ export function updateFighterAction(
     return;
   }
 
-  const stepDist = fighter.rootTicks > 0 ? 0 : fighter.moveSpeed / world.config.tickRate;
+  const stepDist =
+    fighter.rootTicks > 0
+      ? 0
+      : (fighter.kinhCongTicks > 0 ? fighter.moveSpeed * KINH_CONG_SPEED_MULT : fighter.moveSpeed) /
+        world.config.tickRate;
 
   if (fighter.queuedSkillId !== null) {
     const qSkill = getSkillFor(fighter, fighter.queuedSkillId);
@@ -1593,6 +1618,7 @@ function applyDamageAndCheckDeath(
     victim.chaseSkillId = null;
     victim.autoAttack = false;
     victim.hoiXuanZoneTicks = 0;
+    victim.kinhCongTicks = 0;
     events.push({
       type: 'death',
       tick: world.tick,

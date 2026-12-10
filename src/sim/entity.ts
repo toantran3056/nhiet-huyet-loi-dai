@@ -663,6 +663,7 @@ export function createFighter(
     hoiXuanTicks: 0,
     hoiXuanZoneTicks: 0,
     bossBuffTicks: 0,
+    kinhCongTicks: 0,
   };
 }
 
@@ -705,6 +706,7 @@ export function resetFighterForRound(
     fighter.maxHp = Math.max(1, fighter.maxHp - 100);
   }
   fighter.bossBuffTicks = 0;
+  fighter.kinhCongTicks = 0;
   fighter.hp = fighter.maxHp;
   fighter.mp = fighter.maxMp;
   fighter.state = 'idle';

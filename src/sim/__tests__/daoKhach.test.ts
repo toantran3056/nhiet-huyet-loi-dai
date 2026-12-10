@@ -76,7 +76,7 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
     const def = getCharacter('daoKhach');
     expect(def.maxHp).toBe(1200);
     expect(def.attackRange).toBe(1.3);
-    expect(def.skills).toEqual(['daoPhap', 'thienMaQuangHuyet', null, null, null]);
+    expect(def.skills).toEqual(['daoPhap', 'thienMaQuangHuyet', null, null, 'kinhCong']);
     expect(listAvailableCharacters().some((c) => c.id === 'daoKhach')).toBe(true);
     expect(pickUnusedCharacter(['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu'])).toBe('daoKhach');
     expect(assignDistinctCharacters(['daoKhach'], [], 5)).toEqual([

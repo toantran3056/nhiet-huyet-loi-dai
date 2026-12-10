@@ -104,7 +104,8 @@ export type SkillEffect =
       readonly vulnMult: number;
       readonly maxHpRatio: number;
     }
-  | { readonly type: 'giaiDoc'; readonly radius: number };
+  | { readonly type: 'giaiDoc'; readonly radius: number }
+  | { readonly type: 'kinhCong'; readonly durationTicks: number; readonly speedMult: number };
 
 export interface SkillDef {
   readonly id: string;
@@ -117,6 +118,8 @@ export interface SkillDef {
   readonly selfAoE?: boolean;
   /** True when the cast cannot be cancelled by player commands (move/target/skill/potion); only death stops it. */
   readonly uninterruptible?: boolean;
+  /** 16f: instant self-buff applied on the command (no cast, no movement interruption; e.g. F5 Kinh Công). */
+  readonly instantBuff?: boolean;
   readonly mpCost: number;
   readonly cooldown: number;
   readonly canKep: boolean;
@@ -460,6 +463,8 @@ export interface FighterState {
   hoiXuanZoneTicks: number;
   /** Boss Nhỏ defeat buff remaining ticks (>0 => +100 maxHp, +5% dmg, +5% def; 900 ticks). */
   bossBuffTicks: number;
+  /** 16f F5 Kinh Công: remaining ticks of the x1.4 move-speed buff (0 = inactive). */
+  kinhCongTicks: number;
 }
 
 export interface FighterStats {

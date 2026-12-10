@@ -762,6 +762,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       } else if (action) {
         pendingCommands.push({ actor: playerId, type: 'skill', skillId: action });
         const ch = getCharacter(me.characterId);
+        if (action === 'kinhCong') return; // instant buff: never cancels F1 auto-repeat / movement
         repeat = ch.autoRepeatF1 && action === ch.skills[0] ? { skillId: action, phase: 'pending', since: latestTickSeen } : null;
       }
     }

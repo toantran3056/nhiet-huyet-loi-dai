@@ -94,7 +94,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(c.id).toBe('daiPhu');
     expect(c.maxHp).toBe(900);
     expect(c.attackRange).toBe(5);
-    expect(c.skills).toEqual(['thanChuong', 'suyNhuoc', 'giaiDoc', null, null]);
+    expect(c.skills).toEqual(['thanChuong', 'suyNhuoc', 'giaiDoc', null, 'kinhCong']);
     expect(c.passives).toEqual(['hoiXuanTran']);
     expect(c.available).toBe(true);
     expect(listAvailableCharacters().some((x) => x.id === 'daiPhu')).toBe(true);

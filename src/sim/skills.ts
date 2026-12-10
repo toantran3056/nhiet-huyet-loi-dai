@@ -240,6 +240,23 @@ export const GIAI_DOC_SKILL: SkillDef = {
   effect: { type: 'giaiDoc', radius: GIAI_DOC_RADIUS },
 };
 
+/** 16f F5 Kinh Công (all characters): instant self-buff, move speed x1.4 for 8s, 60s cooldown, no MP, no cast. */
+export const KINH_CONG_DURATION_TICKS = T(8);
+export const KINH_CONG_SPEED_MULT = 1.4;
+export const KINH_CONG_COOLDOWN = T(60);
+export const KINH_CONG_SKILL: SkillDef = {
+  id: 'kinhCong',
+  duration: 0,
+  commitTick: 0,
+  range: 0,
+  instantBuff: true,
+  mpCost: 0,
+  cooldown: KINH_CONG_COOLDOWN,
+  canKep: false,
+  hits: [],
+  effect: { type: 'kinhCong', durationTicks: KINH_CONG_DURATION_TICKS, speedMult: KINH_CONG_SPEED_MULT },
+};
+
 export const SKILLS: Readonly<Record<string, SkillDef>> = {
   normal: NORMAL_SKILL,
   phongLoi: PHONG_LOI_SKILL,
@@ -256,6 +273,7 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
   thanChuong: THAN_CHUONG_SKILL,
   suyNhuoc: SUY_NHUOC_SKILL,
   giaiDoc: GIAI_DOC_SKILL,
+  kinhCong: KINH_CONG_SKILL,
 };
 
 /** Effective commit tick / hits for a cast (applies the random variant if the skill has any). */

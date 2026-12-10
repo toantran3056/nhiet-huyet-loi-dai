@@ -56,6 +56,10 @@ function sanitize(raw: unknown, characterId: string): HotbarLayout {
     const v = (raw as Record<string, unknown>)[s];
     out[s] = typeof v === 'string' ? v : null;
   }
+  // 16f: layouts saved before F5 Kinh Công existed get it in the empty F5 slot.
+  if (getCharacter(characterId).skills.includes('kinhCong') && out.f5 === null && !ALL_SLOTS.some((s) => out[s] === 'kinhCong')) {
+    out.f5 = 'kinhCong';
+  }
   return out;
 }
 

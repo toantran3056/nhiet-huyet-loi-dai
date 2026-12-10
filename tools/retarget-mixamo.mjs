@@ -37,6 +37,8 @@ export const MIXAMO_CLIP_SPECS = Object.freeze({
     minLegRangeDeg: 15,
   },
   'walk.fbx': { name: 'walk', fps: 30, trimLoop: true, minLegRangeDeg: 15 },
+  // 16f F5 Kinh Cong (light-foot sprint): shared by every character, replaces the run clip while the buff is active.
+  'f5.fbx': { name: 'kinhCong', fps: 30, trimLoop: true, minLegRangeDeg: 15 },
   'hit.fbx': { name: 'normal', fps: 60, retimeTicks: 60, commitTick: 24, minLegRangeDeg: 15 },
   'victory.fbx': { name: 'victory', fps: 30, minLegRangeDeg: 10, minAnyBoneRangeDeg: 30 },
   'stance_charge.fbx': {

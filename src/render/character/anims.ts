@@ -236,6 +236,8 @@ export interface CharacterAnimController {
   cut(nextAnim?: 'idle' | 'run'): void;
   update(deltaSeconds: number): void;
   setOverrideClip(name: CharacterAnimName, clip: THREE.AnimationClip | null): void;
+  /** 16f: swaps the `run` clip for the model's Kinh Công sprint clip (true) or back to the normal run clip (false). */
+  setKinhCongRun(on: boolean): void;
   measureGrip(): HandGripMetrics;
   dispose(): void;
 }
@@ -3998,6 +4000,9 @@ export function createCharacterAnimController(
     }
   }
 
+  /** Saved normal run clip while the Kinh Công sprint clip is swapped in under the `run` name. */
+  let runBase: { clip: THREE.AnimationClip; override: boolean } | null = null;
+
   const springs = new SecondarySpringRig(model);
 
   const restCharWorldQuats = (() => {
@@ -4847,6 +4852,7 @@ export function createCharacterAnimController(
       }
     },
     setOverrideClip(name: CharacterAnimName, clip: THREE.AnimationClip | null): void {
+      if (name === 'run') runBase = null;
       clearAppliedOverlayState(model, overlayState);
       if (clip) {
         const prepared = clipKeepsArms(name, clip) ? clip : stripArmTracksForWeaponLayer(clip);
@@ -4860,6 +4866,20 @@ export function createCharacterAnimController(
       if (currentAnim === name || (name === 'idle' && currentAnim === 'phongLoi')) {
         applyExactTick(currentAnim, currentTick, true);
       }
+    },
+    setKinhCongRun(on: boolean): void {
+      const kc = model.kinhCongRunClip;
+      if (!kc || on === (runBase !== null)) return;
+      clearAppliedOverlayState(model, overlayState);
+      if (on) {
+        runBase = { clip: actions.run.getClip(), override: hasOverride.has('run') };
+        registerClipAction('run', clipKeepsArms('run', kc) ? kc : stripArmTracksForWeaponLayer(kc), true);
+      } else {
+        const base = runBase!;
+        runBase = null;
+        registerClipAction('run', base.clip, base.override);
+      }
+      if (currentAnim === 'run') applyExactTick('run', currentTick, true);
     },
     measureGrip(): HandGripMetrics {
       const { rightY, leftY } = getActiveGripOffsets();

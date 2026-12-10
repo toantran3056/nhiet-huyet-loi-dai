@@ -1468,10 +1468,15 @@ export function createMatchPresenter(
             v.controller.setTick(animTick);
           }
         } else if (f.state === 'move' || f.state === 'chase') {
+          // 16f: Kinh Công swaps the run clip for the sprint clip (same 'run' state, so arms/weapon handling is unchanged).
+          v.controller.setKinhCongRun(f.kinhCongTicks > 0);
           if (v.controller.currentAnim !== 'run') {
             v.controller.play('run');
           }
           v.controller.update(animDt);
+          if (f.kinhCongTicks > 0 && !tlcFarSkip) {
+            vfx.emitKinhCongDust(f.id, v.renderX, v.renderZ, v.renderFacing, animDt);
+          }
         } else {
           if (
             v.controller.currentAnim === 'hit' &&

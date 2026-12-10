@@ -80,6 +80,8 @@ export interface CharacterModelHandle {
   readonly backWeapons: BackWeaponArrayHandle;
   readonly weaponTip: THREE.Object3D;
   readonly defaultOverrideClips?: Partial<Record<CharacterAnimName, THREE.AnimationClip>>;
+  /** 16f F5 Kinh Công sprint clip used in place of `run` while the buff is active (optional: missing = plain run). */
+  readonly kinhCongRunClip?: THREE.AnimationClip;
   readonly defaultPhongLoiSourceClips?: Partial<
     Record<PhongLoiSourceClipName, ParsedRetargetedClipBundle>
   >;
@@ -127,6 +129,9 @@ const PHONG_LOI_SOURCE_URLS: ReadonlyArray<readonly [PhongLoiSourceClipName, str
 ];
 
 interface LoadedMixamoClipsResult {
+  /** 16f Kinh Công run clip, arms stripped (procedural weapon arms) / arms kept (own-mocap characters). */
+  kinhCongStrip?: THREE.AnimationClip;
+  kinhCongKeep?: THREE.AnimationClip;
   overrideClips: Partial<Record<CharacterAnimName, THREE.AnimationClip>>;
   phongLoiSourceClips: Partial<Record<PhongLoiSourceClipName, ParsedRetargetedClipBundle>>;
 }
@@ -166,7 +171,20 @@ function loadDefaultMixamoClips(): Promise<LoadedMixamoClipsResult> {
           }
         }),
       ]);
-      return { overrideClips, phongLoiSourceClips };
+      let kinhCongStrip: THREE.AnimationClip | undefined;
+      let kinhCongKeep: THREE.AnimationClip | undefined;
+      try {
+        const resp = await fetch(assetUrl('/anims/kinhCong.json'));
+        if (resp.ok) {
+          const json = (await resp.json()) as Record<string, unknown>;
+          kinhCongStrip = parseRetargetedClipJson(json, true);
+          kinhCongKeep = parseRetargetedClipJson(json, false);
+          setClipUserData(kinhCongKeep, { keepArms: true });
+        }
+      } catch {
+        // Kinh Công keeps the normal run clip when its asset is unavailable
+      }
+      return { overrideClips, phongLoiSourceClips, kinhCongStrip, kinhCongKeep };
     })();
   }
   return mixamoClipsPromise;
@@ -510,6 +528,11 @@ export async function createCharacterModel(
     shouldLoadMixamo ? loadCharacterClips(cfg) : Promise.resolve({}),
   ]);
   const defaultOverrideClips = { ...mixamoLoaded.overrideClips, ...charClips };
+  // Characters with their own run mocap (keepArms) get the arms-kept sprint; the spear hero uses the weapon-layer arms.
+  const loadedKc: LoadedMixamoClipsResult = mixamoLoaded;
+  const kinhCongRunClip = (charClips as Partial<Record<CharacterAnimName, THREE.AnimationClip>>).run
+    ? loadedKc.kinhCongKeep
+    : loadedKc.kinhCongStrip;
   const defaultPhongLoiSourceClips = mixamoLoaded.phongLoiSourceClips;
 
   const textures = getCharacterTextureBundle(variant);
@@ -643,6 +666,7 @@ export async function createCharacterModel(
     backWeapons,
     weaponTip: weapon.weaponTip,
     defaultOverrideClips,
+    kinhCongRunClip,
     defaultPhongLoiSourceClips,
     stats,
     bodyLodLevels: bodyLods ? bodyLods.geometries.length : 1,
