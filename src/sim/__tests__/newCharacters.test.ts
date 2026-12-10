@@ -363,7 +363,7 @@ describe('9k characters: status skills', () => {
     expect(w.fighters[0].combo).toBe(5);
     run(w, 2);
     expect(w.fighters[0].combo).toBe(0);
-    const expected: Record<number, number> = { 0: 250, 1: 250, 2: 375, 3: 550, 4: 650, 5: 850 };
+    const expected: Record<number, number> = { 0: 250, 1: 350, 2: 450, 3: 575, 4: 750, 5: 1000 };
     for (const c of [0, 1, 2, 3, 4, 5]) {
       const x = mk(2, 'quyenSu');
       x.fighters[0].combo = c;
@@ -372,7 +372,7 @@ describe('9k characters: status skills', () => {
       expect(d).toBe(expected[c]);
       expect(x.fighters[0].combo).toBe(0);
     }
-    expect(CHUONG_COMBO_BONUS[5]).toBe(2.4);
+    expect(CHUONG_COMBO_BONUS[5]).toBe(3.0);
   });
 });
 
@@ -539,7 +539,7 @@ describe('9p: multi-proc, Bạo Độc bonus, ninja normal/dash, combo event', (
     expect(castTicks).toBeGreaterThanOrEqual(54);
     expect(castTicks).toBeLessThanOrEqual(55);
     const d = hits(run(w, 160, skill('chuong'))).reduce((a, e) => a + e.dmg, 0);
-    expect(d).toBe(250 + 300);
+    expect(d).toBe(250 + 325);
     expect(w.fighters[0].combo).toBe(0);
   });
 });

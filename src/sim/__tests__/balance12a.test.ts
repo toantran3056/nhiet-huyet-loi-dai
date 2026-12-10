@@ -177,13 +177,13 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
       const wCombo3 = mk(1, 'quyenSu', 'thietThuong', 2, 1100, 1100, 5000, 5000);
       wCombo3.fighters[0].combo = 3;
       wCombo3.fighters[0].comboTicks = 240;
-      expect(hits(run(wCombo3, 80, skill('chuong')))[0]!.dmg).toBe(1050); // 250 * (1 + 1.2 + 2.0)
+      expect(hits(run(wCombo3, 80, skill('chuong')))[0]!.dmg).toBe(1075); // 250 * (1 + 1.3 + 2.0)
 
       setForcedProcs(['quyenChanVu', 'noChuong']);
       const wMax = mk(1, 'quyenSu', 'thietThuong', 2, 1100, 1100, 5000, 5000);
       wMax.fighters[0].combo = 5;
       wMax.fighters[0].comboTicks = 240;
-      expect(hits(run(wMax, 80, skill('chuong')))[0]!.dmg).toBe(1600); // 250 * (1 + 2.4 + 1.0 + 2.0)
+      expect(hits(run(wMax, 80, skill('chuong')))[0]!.dmg).toBe(1750); // 250 * (1 + 3.0 + 1.0 + 2.0)
       setForcedProcs([]);
     });
 

@@ -116,7 +116,7 @@ export const CHUONG_SKILL: SkillDef = {
 };
 
 /** Combo -> F3 bonus fraction of the 250 base. */
-export const CHUONG_COMBO_BONUS: Readonly<Record<number, number>> = { 2: 0.5, 3: 1.2, 4: 1.6, 5: 2.4 };
+export const CHUONG_COMBO_BONUS: Readonly<Record<number, number>> = { 0: 0, 1: 0.4, 2: 0.8, 3: 1.3, 4: 2.0, 5: 3.0 };
 /** Quyền Liên base total by the combo stack the cast produces (1..5); split evenly over its 2 hits. */
 export const QUYEN_LIEN_DAMAGE: Readonly<Record<number, number>> = { 1: 150, 2: 200, 3: 250, 4: 300, 5: 400 };
 /** 16e: flat bonus added to every combo level's Quyền Liên total (+120 instead when the target is a normal/easy bot). */
