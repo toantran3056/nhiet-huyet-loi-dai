@@ -465,6 +465,8 @@ export interface FighterState {
   bossBuffTicks: number;
   /** 16f F5 Kinh Công: remaining ticks of the x1.4 move-speed buff (0 = inactive). */
   kinhCongTicks: number;
+  /** 16o Bách Phong: lowest HP seen since the current F1/F2 cast began (0 = not tracking); HP lost is read from it at commit. */
+  bpLowHp: number;
 }
 
 export interface FighterStats {

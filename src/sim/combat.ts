@@ -765,8 +765,11 @@ export function triggerCommit(
   // 16l Bách Phong: base damage depends on the HP lost at commit. F2 first pays 400 HP (only when HP > 450):
   // a direct HP subtraction — no defence/dodge/Bất tử/rage, cannot kill (HP stays > 50).
   let bachBase: number | undefined;
+  // 16o: HP lost = maxHp - the lowest HP since the cast began (the 0.6s before the strike), not the HP at commit.
+  const bpLow = (hpNow: number): number => Math.min(fighter.bpLowHp > 0 ? fighter.bpLowHp : hpNow, hpNow);
   if (skill.id === 'bachPhongF1') {
-    bachBase = BACH_PHONG_F1_BASE_DAMAGE + Math.max(0, fighter.maxHp - fighter.hp);
+    bachBase = BACH_PHONG_F1_BASE_DAMAGE + Math.max(0, fighter.maxHp - bpLow(fighter.hp));
+    fighter.bpLowHp = 0;
   } else if (skill.id === 'bachPhongF2') {
     if (fighter.hp > BACH_PHONG_F2_SELF_THRESHOLD) {
       fighter.hp -= BACH_PHONG_F2_SELF_COST;
@@ -779,7 +782,8 @@ export function triggerCommit(
         dmg: BACH_PHONG_F2_SELF_COST,
       });
     }
-    bachBase = BACH_PHONG_F2_BASE_DAMAGE + Math.max(0, fighter.maxHp - fighter.hp);
+    bachBase = BACH_PHONG_F2_BASE_DAMAGE + Math.max(0, fighter.maxHp - bpLow(fighter.hp));
+    fighter.bpLowHp = 0;
   }
 
   const timing = skillTiming(skill, fighter.cast.variant);
@@ -1092,6 +1096,8 @@ export function startCast(
     variant,
     ...(castTocKich ? { tocKich: true } : {}),
   };
+  // 16o Bách Phong: start tracking the lowest HP (cast start -> commit = 36 ticks = 0.6s).
+  fighter.bpLowHp = skill.id === 'bachPhongF1' || skill.id === 'bachPhongF2' ? Math.max(1, fighter.hp) : 0;
 
   events.push({
     type: 'castStart',
@@ -1127,6 +1133,7 @@ export function advanceCast(
   }
 
   fighter.cast.tick += 1;
+  if (fighter.bpLowHp > 0 && fighter.hp > 0 && fighter.hp < fighter.bpLowHp) fighter.bpLowHp = fighter.hp;
   if (!fighter.cast.committed && fighter.cast.tick === skillTiming(skill, fighter.cast.variant).commitTick) {
     triggerCommit(world, fighter, skill, events);
   }

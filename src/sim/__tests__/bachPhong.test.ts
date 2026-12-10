@@ -83,6 +83,36 @@ describe('16l Bách Phong (bachPhong)', () => {
     expect(hits(run(w2, 120, cast('bachPhongF1')))[0]!.dmg).toBe(300);
   });
 
+  it('16o: HP lost uses the lowest HP in the 0.6s before the strike, not the HP at commit (F1 and F2)', () => {
+    setForcedProcs([]);
+    const w = mkDuel(11, 'bachPhong', 'thietThuong', 4.5);
+    w.fighters[1]!.hp = w.fighters[1]!.maxHp = 5000;
+    const ev = run(w, 10, cast('bachPhongF1'));
+    expect(w.fighters[0]!.cast?.skillId).toBe('bachPhongF1');
+    w.fighters[0]!.hp = 300; // dipped (e.g. hit) during the cast ...
+    ev.push(...run(w, 5));
+    w.fighters[0]!.hp = 700; // ... then healed back before the strike
+    ev.push(...run(w, 110));
+    expect(hits(ev)[0]!.dmg).toBe(300 + (850 - 300));
+
+    // A dip before the cast began does not count.
+    const w0 = mkDuel(13, 'bachPhong', 'thietThuong', 4.5, 300);
+    w0.fighters[1]!.hp = w0.fighters[1]!.maxHp = 5000;
+    w0.fighters[0]!.hp = 700;
+    expect(hits(run(w0, 120, cast('bachPhongF1')))[0]!.dmg).toBe(300 + 150);
+
+    // F2 at 850 dips to 300 mid-cast, back to 850: still pays 400 at commit (850 > 450 -> 450), and HP lost uses min(300, 450) = 300.
+    const w2 = mkDuel(12, 'bachPhong', 'thietThuong', 4.5);
+    w2.fighters[1]!.hp = w2.fighters[1]!.maxHp = 5000;
+    const ev2 = run(w2, 10, cast('bachPhongF2'));
+    w2.fighters[0]!.hp = 300;
+    ev2.push(...run(w2, 5));
+    w2.fighters[0]!.hp = 850;
+    ev2.push(...run(w2, 110));
+    expect(w2.fighters[0]!.hp).toBe(450);
+    expect(hits(ev2)[0]!.dmg).toBe(250 + (850 - 300));
+  });
+
   it('F1 uses the actual maxHp (not a hardcoded 850) for HP lost', () => {
     setForcedProcs([]);
     const w = mkDuel(3, 'bachPhong', 'thietThuong', 4.5);
