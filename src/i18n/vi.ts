@@ -120,7 +120,7 @@ export const vi: Record<string, string> = {
   'skilldesc.thanChuong': 'Phóng Thần Chưởng tầm 5m gây 175 sát thương (3s, kẹp được); 20% Chân Vũ (×4) và 35% Bạo Kích (+30%), có thể cùng nổ (×4,3).',
   'skilldesc.suyNhuoc': 'Ra chiêu ngay tại chỗ (1,5s, không bị ngắt): sau 1,5s mọi địch quanh 4m bị −10% sát thương, −10% phòng thủ (+10% sát thương nhận), −10% HP tối đa trong 8s. Hồi chiêu 15 giây.',
   'skilldesc.giaiDoc': 'Ra chiêu ngay tại chỗ (1,5s, không bị ngắt): sau 1,5s gỡ mọi hiệu ứng bất lợi (độc, Suy Nhược, trói) cho đồng đội (gồm bản thân) quanh 4m. Hồi chiêu 12 giây (không reset khi chết).',
-  'skilldesc.kinhCong': 'Vận khinh công: tăng 40% tốc độ di chuyển trong 8 giây, dùng được ngay cả khi đang chạy, không tốn nội lực. Hồi chiêu 60 giây. Trong Thế Lực Chiến, bot dễ/thường không dùng được.',
+  'skilldesc.kinhCong': 'Vận khinh công: tăng 60% tốc độ di chuyển trong 8 giây, dùng được ngay cả khi đang chạy, không tốn nội lực. Hồi chiêu 60 giây. Trong Thế Lực Chiến, bot dễ/thường không dùng được.',
   'skilldesc.hpPotion': 'Hồi 200 máu. Hồi chiêu ngắn, không giới hạn số lượng.',
   'hud.hotbarReset': 'Mặc định',
   'hud.hotbarResetTitle': 'Đặt lại thanh kỹ năng về mặc định',

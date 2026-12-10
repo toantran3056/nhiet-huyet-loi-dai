@@ -33,7 +33,7 @@ describe('16f F5 Kinh Công', () => {
     expect(KINH_CONG_DURATION_TICKS).toBe(480);
   });
 
-  it('speed x1.4 for exactly 480 ticks, never stops movement, cooldown 3600', () => {
+  it('speed x1.6 for exactly 480 ticks, never stops movement, cooldown 3600', () => {
     for (const charId of Object.keys(CHARACTERS)) {
       const w = mk({ charA: charId });
       step(w, [{ actor: 0, type: 'move', x: 30, z: 0 }]);
@@ -63,7 +63,7 @@ describe('16f F5 Kinh Công', () => {
       }
       expect(castTick).toBeGreaterThanOrEqual(0);
       expect(stepsBuffed.length).toBeGreaterThan(100);
-      for (const d of stepsBuffed) expect(d).toBeCloseTo((BASE_SPEED_STEP * 1.4), 6);
+      for (const d of stepsBuffed) expect(d).toBeCloseTo((BASE_SPEED_STEP * 1.6), 6);
       for (const d of stepsAfter) expect(d).toBeCloseTo(BASE_SPEED_STEP, 6);
       expect(f.kinhCongTicks).toBe(0);
     }

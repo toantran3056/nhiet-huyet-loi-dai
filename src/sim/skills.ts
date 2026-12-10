@@ -240,9 +240,9 @@ export const GIAI_DOC_SKILL: SkillDef = {
   effect: { type: 'giaiDoc', radius: GIAI_DOC_RADIUS },
 };
 
-/** 16f F5 Kinh Công (all characters): instant self-buff, move speed x1.4 for 8s, 60s cooldown, no MP, no cast. */
+/** 16f F5 Kinh Công (all characters): instant self-buff, move speed x1.6 for 8s, 60s cooldown, no MP, no cast. */
 export const KINH_CONG_DURATION_TICKS = T(8);
-export const KINH_CONG_SPEED_MULT = 1.4;
+export const KINH_CONG_SPEED_MULT = 1.6;
 export const KINH_CONG_COOLDOWN = T(60);
 export const KINH_CONG_SKILL: SkillDef = {
   id: 'kinhCong',
