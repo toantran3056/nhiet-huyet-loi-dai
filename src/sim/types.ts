@@ -494,7 +494,7 @@ export interface PendingHit {
   /** Non-release daoPhap cast id: awards +1 Nhiệt đan once when any hit lands non-evaded. */
   grantGroupId?: number;
   /** Optional per-hit character dodge chance override (e.g. Quyền sư F3 combo >= 3 reduces dodge to 15%). */
-  dodgeChance?: number;
+  dodgeMult?: number;
   /** Shared cast group id for Kiếm khách Hút Máu (rolled once on the first landed hit of a cast). */
   hutMauGroupId?: number;
   /** Side-target ids that already rolled Hút Máu for this Ngũ Tinh cast. */

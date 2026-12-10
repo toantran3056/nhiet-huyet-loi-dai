@@ -469,7 +469,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     expect(amAnh / N).toBeGreaterThan(0.23);
     expect(amAnh / N).toBeLessThan(0.27);
 
-    // 3. Ninja dodge (30%->35%), Ninja dodge vs combo-4 Chưởng (10%->15%), Kiếm khách Hút Máu (20%->25%), Đao khách Phản đòn (30%->35%)
+    // 3. Ninja dodge (30%->35%), Ninja dodge vs combo-4 Chưởng ((30%+5)×⅓), Kiếm khách Hút Máu (20%->25%), Đao khách Phản đòn (30%->35%)
     setForcedProcs([]);
     const M = 1000;
     let ninjaDodged = 0;
@@ -514,8 +514,8 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     }
     expect(ninjaDodged / M).toBeGreaterThan(0.31);
     expect(ninjaDodged / M).toBeLessThan(0.39);
-    expect(ninjaChuongDodged / M).toBeGreaterThan(0.115);
-    expect(ninjaChuongDodged / M).toBeLessThan(0.185);
+    expect(ninjaChuongDodged / M).toBeGreaterThan(0.08); // 16k: (30% + 5) × ⅓ ≈ 11.7%;
+    expect(ninjaChuongDodged / M).toBeLessThan(0.155);
     expect(kiemDodged / M).toBeGreaterThan(0.41);
     expect(kiemDodged / M).toBeLessThan(0.49);
     const kiemLanded = M - kiemDodged;

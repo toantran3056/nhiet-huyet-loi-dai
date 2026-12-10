@@ -74,7 +74,7 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
   });
 
   describe('1. Quyền sư F3 (chuong) — dodge reduction at combo 3..5', () => {
-    it('reduces Ninja cast-dodge from 30% (combo 0-2) to 10% (combo 3-5)', () => {
+    it('reduces Ninja cast-dodge from 30% (combo 0-2) to ½ / ⅓ / 1/10 (combo 3/4/5)', () => {
       setForcedProcs([]);
       const N = 800;
       const measureNinjaDodge = (combo: number): number => {
@@ -96,14 +96,14 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
         expect(r).toBeGreaterThan(0.23);
         expect(r).toBeLessThan(0.37);
       }
-      for (const c of [3, 4, 5]) {
+      // 16k: combo 3/4/5 -> ½, ⅓, 1/10 of the usual 30%.
+      for (const [c, m] of [[3, 1 / 2], [4, 1 / 3], [5, 1 / 10]] as const) {
         const r = measureNinjaDodge(c);
-        expect(r).toBeGreaterThan(0.04);
-        expect(r).toBeLessThan(0.16);
+        expect(Math.abs(r - 0.3 * m)).toBeLessThan(0.06);
       }
     });
 
-    it('reduces Kiếm khách hit-dodge from 40% (combo 0-2) to 10% (combo 3-5)', () => {
+    it('reduces Kiếm khách hit-dodge from 40% (combo 0-2) to ½ / ⅓ / 1/10 (combo 3/4/5)', () => {
       setForcedProcs([]);
       const N = 800;
       const measureKiemDodge = (combo: number): number => {
@@ -126,10 +126,10 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
         expect(r).toBeGreaterThan(0.33);
         expect(r).toBeLessThan(0.47);
       }
-      for (const c of [3, 4, 5]) {
+      // 16k: combo 3/4/5 -> ½, ⅓, 1/10 of the usual 40%.
+      for (const [c, m] of [[3, 1 / 2], [4, 1 / 3], [5, 1 / 10]] as const) {
         const r = measureKiemDodge(c);
-        expect(r).toBeGreaterThan(0.04);
-        expect(r).toBeLessThan(0.16);
+        expect(Math.abs(r - 0.4 * m)).toBeLessThan(0.06);
       }
     });
 
@@ -559,14 +559,14 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
       expect(active.some((s) => s.kind === 'proc' && s.text === 'Ám Ảnh Sát Kích')).toBe(true);
     });
 
-    it('mid-cast PendingHit (hutMauGroupId, dodgeChance, hutMauSideExcluded) stays bit-exact across snapshot/hash/wire', () => {
+    it('mid-cast PendingHit (hutMauGroupId, dodgeMult, hutMauSideExcluded) stays bit-exact across snapshot/hash/wire', () => {
       const w = mk(7, 'kiemKhach', 'thietThuong', 1.2, 600, 900, 5000, 5000);
       w.fighters[1].evadeChance = 1;
       // Run past commit (tick 30) so hit 0 is evaded and hits 1..2 retain hutMauGroupId
       run(w, 32, skill('kiemPhap'));
       w.fighters[1].evadeChance = 0;
       expect(w.pendingHits.some((h) => h.hutMauGroupId !== undefined)).toBe(true);
-      w.pendingHits[0]!.dodgeChance = 0.15;
+      w.pendingHits[0]!.dodgeMult = 0.15;
       w.pendingHits[0]!.hutMauSideExcluded = [2, 3];
 
       const snap = snapshotWorld(w);

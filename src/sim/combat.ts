@@ -52,7 +52,7 @@ import {
   BAO_DOC_SKILL,
   CHUONG_COMBO_BONUS,
   CHUONG_DODGE_REDUCE_COMBO,
-  CHUONG_REDUCED_DODGE_CHANCE,
+  CHUONG_DODGE_MULT_BY_COMBO,
   COMBO_EXPIRE_TICKS,
   COMBO_MAX,
   DAO_PHAP_SPLASH_KEP_MAX_TARGETS,
@@ -380,11 +380,11 @@ export const POISON_BASE_BONUS = 100;
 export const POISON_CUT = (BAO_DOC_SKILL.effect as { maxHpCut: number }).maxHpCut;
 
 /** Roll the target's dodge passive once (any mode), with optional chance override. Returns false when it has none. */
-function rollDodge(world: World, target: FighterState, chanceOverride?: number): boolean {
+function rollDodge(world: World, target: FighterState, chanceMult?: number): boolean {
   const d = getCharacter(target.characterId).dodge;
   if (!d) return false;
-  const baseChance = chanceOverride !== undefined ? chanceOverride : d.chance;
-  const chance = scaledProcChance(baseChance, target, 'avoid');
+  // 16k: chanceMult scales the target's usual (rage/tier-adjusted) dodge chance, e.g. Quyền sư F3 at combo 3..5.
+  const chance = scaledProcChance(d.chance, target, 'avoid') * (chanceMult ?? 1);
   const roll = nextRandom(world.rngState);
   world.rngState = roll.nextState;
   return roll.value < chance;
@@ -817,10 +817,10 @@ export function triggerCommit(
   }
   }
 
-  // Quyền sư F3 (chuong) at combo 3..5 lowers Ninja/Kiếm khách dodge chance to 15% for that cast.
+  // 16k: Quyền sư F3 (chuong) at combo 3/4/5 cuts every dodger's usual chance to 1/2, 1/3, 1/10 for that cast.
   const chuongDodgeChance =
     skill.id === 'chuong' && fighter.combo >= CHUONG_DODGE_REDUCE_COMBO
-      ? CHUONG_REDUCED_DODGE_CHANCE
+      ? CHUONG_DODGE_MULT_BY_COMBO[Math.min(fighter.combo, 5)]
       : undefined;
 
   // Ninja-style passive: one dodge roll per incoming cast.
@@ -979,7 +979,7 @@ export function triggerCommit(
           : [],
       ...(castDodged ? { noDodge: true } : {}),
       ...(grantGroupId !== undefined ? { grantGroupId } : {}),
-      ...(chuongDodgeChance !== undefined ? { dodgeChance: chuongDodgeChance } : {}),
+      ...(chuongDodgeChance !== undefined ? { dodgeMult: chuongDodgeChance } : {}),
       ...(hutMauGroupId !== undefined ? { hutMauGroupId } : {}),
     });
     world.nextHitId += 1;
@@ -997,7 +997,7 @@ export function triggerCommit(
         bonus: hitBonus * castDamageScale,
         procs: ['nguTinh'],
         nguTinhOnly: true,
-        ...(chuongDodgeChance !== undefined ? { dodgeChance: chuongDodgeChance } : {}),
+        ...(chuongDodgeChance !== undefined ? { dodgeMult: chuongDodgeChance } : {}),
       });
       world.nextHitId += 1;
     }
@@ -1017,7 +1017,7 @@ export function triggerCommit(
       bonus: NHAT_DIEM_BONUS * castDamageScale,
       procs: [],
       proc: 'nhatDiem',
-      ...(chuongDodgeChance !== undefined ? { dodgeChance: chuongDodgeChance } : {}),
+      ...(chuongDodgeChance !== undefined ? { dodgeMult: chuongDodgeChance } : {}),
       ...(hutMauGroupId !== undefined ? { hutMauGroupId } : {}),
     });
     world.nextHitId += 1;
@@ -1794,7 +1794,7 @@ export function dealHitOutcome(
 
     const dodgeDef = getCharacter(target.characterId).dodge;
     if (!evaded && dodgeDef && dodgeDef.mode === 'hit') {
-      if (rollDodge(world, target, hit.dodgeChance)) {
+      if (rollDodge(world, target, hit.dodgeMult)) {
         evaded = true;
         applyDodgeReward(target, hit.baseDamage);
       }
@@ -2051,7 +2051,7 @@ function resolveSplashCastDodge(
   const alreadyPassed = hit.nguTinhPassedIds?.includes(target.id) ?? false;
   let dodged = alreadyDodged;
   if (!alreadyDodged && !alreadyPassed) {
-    dodged = rollDodge(world, target, hit.dodgeChance);
+    dodged = rollDodge(world, target, hit.dodgeMult);
     markNguTinhCastOutcome(world, hit, target.id, dodged);
     if (dodged) {
       applyDodgeReward(target, castDodgeRewardDamage);

@@ -125,7 +125,8 @@ export const QUYEN_LIEN_BONUS_VS_WEAK_BOT = 120;
 export const NO_CHUONG_CHANCE_HIGH = 0.65;
 export const NO_CHUONG_HIGH_COMBO = 4;
 export const CHUONG_DODGE_REDUCE_COMBO = 3;
-export const CHUONG_REDUCED_DODGE_CHANCE = 0.1;
+/** 16k: F3 Chưởng multiplier on the target's usual dodge chance by spent combo (3 → ½, 4 → ⅓, 5 → 1/10). */
+export const CHUONG_DODGE_MULT_BY_COMBO: Readonly<Record<number, number>> = { 3: 1 / 2, 4: 1 / 3, 5: 1 / 10 };
 export const COMBO_MAX = 5;
 export const COMBO_EXPIRE_TICKS = 240;
 export const ROOT_TICKS = 60;

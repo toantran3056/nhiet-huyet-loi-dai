@@ -187,7 +187,7 @@ export type WirePendingHit = readonly [
   bonus?: number,
   procs?: readonly string[],
   grantGroupId?: number | null,
-  dodgeChance?: number | null,
+  dodgeMult?: number | null,
   hutMauGroupId?: number | null,
   hutMauSideExcluded?: readonly number[] | null,
   noDodge?: 0 | 1 | null,
@@ -660,7 +660,7 @@ export function compressSnapshot(
       const hasNguTinhOnly = h.nguTinhOnly === true;
       if (
         h.grantGroupId !== undefined ||
-        h.dodgeChance !== undefined ||
+        h.dodgeMult !== undefined ||
         h.hutMauGroupId !== undefined ||
         hasSideEx ||
         hasNoDodge ||
@@ -671,7 +671,7 @@ export function compressSnapshot(
       ) {
         const tail: unknown[] = [...base, h.multiplier, h.bonus, h.procs, h.grantGroupId ?? null];
         if (
-          h.dodgeChance !== undefined ||
+          h.dodgeMult !== undefined ||
           h.hutMauGroupId !== undefined ||
           hasSideEx ||
           hasNoDodge ||
@@ -680,7 +680,7 @@ export function compressSnapshot(
           hasProc ||
           hasNguTinhOnly
         ) {
-          tail.push(h.dodgeChance ?? null);
+          tail.push(h.dodgeMult ?? null);
         }
         if (
           h.hutMauGroupId !== undefined ||
@@ -878,7 +878,7 @@ export function decompressSnapshot(
     bonus: arr[8] ?? 0,
     procs: arr[9] ? [...arr[9]] : [],
     ...(arr[10] !== undefined && arr[10] !== null ? { grantGroupId: arr[10] } : {}),
-    ...(arr[11] !== undefined && arr[11] !== null ? { dodgeChance: arr[11] } : {}),
+    ...(arr[11] !== undefined && arr[11] !== null ? { dodgeMult: arr[11] } : {}),
     ...(arr[12] !== undefined && arr[12] !== null ? { hutMauGroupId: arr[12] } : {}),
     ...(arr[13] !== undefined && arr[13] !== null && arr[13].length > 0
       ? { hutMauSideExcluded: [...arr[13]] }
