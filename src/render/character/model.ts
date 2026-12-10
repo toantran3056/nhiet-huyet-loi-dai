@@ -12,6 +12,7 @@ import {
   parseRetargetedClipBundle,
   parseRetargetedClipJson,
   rescaleClipDuration,
+  getClipUserData,
   setClipUserData,
   type CharacterAnimName,
   type ParsedRetargetedClipBundle,
@@ -205,10 +206,11 @@ function loadCharacterClips(cfg: CharacterModelConfig): Promise<Partial<Record<C
             const resp = await fetch(url);
             if (!resp.ok) return;
             const json = (await resp.json()) as Record<string, unknown>;
-            const clip = parseRetargetedClipJson(json, false);
+            const parsed = parseRetargetedClipJson(json, false);
             // 16n: one JSON file may back two anim names (Bách Phong F1/F2). The mixer caches actions by clip uuid,
-            // so both names would share one action and playing one stops the other; give every clip its own uuid.
-            clip.uuid = THREE.MathUtils.generateUUID();
+            // so both names would share one action and playing one stops the other; rebuild so each clip has its own uuid.
+            const clip = new THREE.AnimationClip(parsed.name, parsed.duration, parsed.tracks, parsed.blendMode);
+            setClipUserData(clip, getClipUserData(parsed));
             if (animName === 'daoPhap') {
               rescaleClipDuration(clip, DAO_PHAP_SKILL.duration / SIM_TICK_RATE);
             } else if (animName === 'chuong') {
