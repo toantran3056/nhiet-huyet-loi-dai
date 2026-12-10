@@ -26,9 +26,9 @@ const skill = (id: string, actor = 0) => (t: number): Command[] => (t === 0 ? [{
 const hits = (ev: SimEvent[]) => ev.filter((e): e is Extract<SimEvent, { type: 'hit' }> => e.type === 'hit');
 
 describe('9k characters: registry & timings', () => {
-  it('all 7 characters are playable; maxHp per character', () => {
-    expect(listAvailableCharacters().map((c) => c.id)).toEqual(['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach', 'daiPhu']);
-    expect([getCharacter('kiemKhach').maxHp, getCharacter('cungThu').maxHp, getCharacter('ninja').maxHp, getCharacter('quyenSu').maxHp, getCharacter('daoKhach').maxHp, getCharacter('daiPhu').maxHp]).toEqual([900, 850, 800, 1100, 1200, 900]);
+  it('all 8 characters are playable; maxHp per character', () => {
+    expect(listAvailableCharacters().map((c) => c.id)).toEqual(['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach', 'daiPhu', 'bachPhong']);
+    expect([getCharacter('kiemKhach').maxHp, getCharacter('cungThu').maxHp, getCharacter('ninja').maxHp, getCharacter('quyenSu').maxHp, getCharacter('daoKhach').maxHp, getCharacter('daiPhu').maxHp, getCharacter('bachPhong').maxHp]).toEqual([900, 850, 800, 1100, 1200, 900, 850]);
     expect(mk(1, 'ninja').fighters[0].maxHp).toBe(800);
   });
   it('Kiếm khách F1: 60/60/80 at 0.50/0.65/0.85s; kẹp window 14 (shared); cannot cast foreign skills', () => {

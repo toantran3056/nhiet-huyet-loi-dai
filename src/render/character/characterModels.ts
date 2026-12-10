@@ -164,6 +164,20 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
       DEATH_CLIP,
     ],
   },
+  bachPhong: {
+    id: 'bachPhong',
+    bodyUrl: assetUrl('/models/bach-phong.glb'),
+    spear: false,
+    weapons: [],
+    anims: [
+      ['idle', clip('bachPhong', 'idle')],
+      ['run', clip('bachPhong', 'run')],
+      ['normal', clip('bachPhong', 'normal')],
+      ['bachPhongF1', clip('bachPhong', 'bachPhongF1')],
+      ['bachPhongF2', clip('bachPhong', 'bachPhongF1')],
+      DEATH_CLIP,
+    ],
+  },
 };
 
 export function getCharacterModelConfig(characterId: string | undefined): CharacterModelConfig {

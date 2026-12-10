@@ -16,6 +16,7 @@ import {
   RAGE_HIT_THRESHOLD,
   TLC_RESPAWN_DEAD_TICKS,
   TLC_TIER_DMG_MULT,
+  TLC_TIER_HP_MULT,
   TLC_TIER_POINTS,
   TOC_KICH_MAX_GAP_TICKS,
   TOC_KICH_MIN_DURATION_TICKS,
@@ -49,6 +50,12 @@ import {
 } from './procs';
 import { nextRandom } from './rng';
 import {
+  BACH_PHONG_F1_BASE_DAMAGE,
+  BACH_PHONG_F2_BASE_DAMAGE,
+  BACH_PHONG_F2_SELF_COST,
+  BACH_PHONG_F2_SELF_THRESHOLD,
+  BACH_PHONG_SELF_CUT_PROC,
+  BACH_PHONG_UNDYING_PROC,
   BAO_DOC_SKILL,
   CHUONG_COMBO_BONUS,
   CHUONG_DODGE_REDUCE_COMBO,
@@ -755,6 +762,26 @@ export function triggerCommit(
     return;
   }
 
+  // 16l Bách Phong: base damage depends on the HP lost at commit. F2 first pays 400 HP (only when HP > 450):
+  // a direct HP subtraction — no defence/dodge/Bất tử/rage, cannot kill (HP stays > 50).
+  let bachBase: number | undefined;
+  if (skill.id === 'bachPhongF1') {
+    bachBase = BACH_PHONG_F1_BASE_DAMAGE + Math.max(0, fighter.maxHp - fighter.hp);
+  } else if (skill.id === 'bachPhongF2') {
+    if (fighter.hp > BACH_PHONG_F2_SELF_THRESHOLD) {
+      fighter.hp -= BACH_PHONG_F2_SELF_COST;
+      events.push({
+        type: 'proc',
+        tick: world.tick,
+        actor: fighter.id,
+        procId: BACH_PHONG_SELF_CUT_PROC,
+        targetId: fighter.id,
+        dmg: BACH_PHONG_F2_SELF_COST,
+      });
+    }
+    bachBase = BACH_PHONG_F2_BASE_DAMAGE + Math.max(0, fighter.maxHp - fighter.hp);
+  }
+
   const timing = skillTiming(skill, fighter.cast.variant);
   const dmgSkill =
     fighter.cast.tocKich && !isTocKichBoosted(fighter, skill.id, targetId)
@@ -768,7 +795,7 @@ export function triggerCommit(
       ? QUYEN_LIEN_DAMAGE[fighter.combo]! +
         (!isBossActor(target) && (target.tier === 'normal' || target.tier === 'easy') ? QUYEN_LIEN_BONUS_VS_WEAK_BOT : QUYEN_LIEN_BONUS)
       : undefined;
-  const baseTotal = thienMaBase ?? comboBase ?? skillBaseTotal(dmgSkill, fighter.cast.variant);
+  const baseTotal = thienMaBase ?? comboBase ?? bachBase ?? skillBaseTotal(dmgSkill, fighter.cast.variant);
   const procs = fighter.cast.procs;
   const procDefs = getCharacter(fighter.characterId).procs.filter((p) => p.skillId === skill.id);
 
@@ -950,7 +977,9 @@ export function triggerCommit(
     const hitBase =
       (thienMaBase !== undefined
         ? thienMaBase
-        : comboBase !== undefined
+        : bachBase !== undefined
+          ? bachBase
+          : comboBase !== undefined
           ? Math.floor((comboBase * (hitIndex + 1)) / hitCount) - Math.floor((comboBase * hitIndex) / hitCount)
           : dmgHitDef.damage) +
       Math.floor((poisonBase * (hitIndex + 1)) / hitCount) -
@@ -1334,15 +1363,22 @@ export function handleTargetCommand(
 }
 
 /** Apply skill command: queue during cast/cooldown, chase if out of range, or cast immediately. */
+/** Skill id cast by auto attack / the 'normal' command: F1 for `normalIsF1` characters (Bách Phong), else 'normal'. */
+export function normalSkillIdOf(fighter: { readonly characterId?: string | null }): string {
+  const ch = getCharacter(fighter.characterId);
+  return ch.normalIsF1 ? (ch.skills[0] ?? 'normal') : 'normal';
+}
+
 export function handleSkillCommand(
   world: World,
   fighter: FighterState,
-  skillId: string,
+  skillIdIn: string,
   events: SimEvent[],
 ): void {
   if (!isFighterActive(fighter) || world.phase === 'tlcWait') {
     return;
   }
+  const skillId = skillIdIn === 'normal' ? normalSkillIdOf(fighter) : skillIdIn;
   const skill = getSkillFor(fighter, skillId);
   if (!skill) {
     return;
@@ -1566,7 +1602,7 @@ export function updateFighterAction(
   }
 
   if (fighter.state === 'idle' && fighter.autoAttack && fighter.targetId !== null) {
-    const normalSkill = getSkillFor(fighter, 'normal');
+    const normalSkill = getSkillFor(fighter, normalSkillIdOf(fighter));
     const target = resolveTarget(world, fighter);
     if (!normalSkill || !target) {
       return;
@@ -1599,6 +1635,24 @@ function applyDamageAndCheckDeath(
   const attacker = findFighter(world, attackerId);
   if (attacker) {
     attacker.stats.damage += dmg;
+  }
+
+  // 16l Bách Phong passive Bất tử: a lethal hit is survived at `undying.hp` (tier-scaled) with a Nộ/tier-adjusted roll.
+  const undying = victim.hp <= 0 ? getCharacter(victim.characterId).undying : undefined;
+  if (undying && victim.hp <= 0) {
+    const roll = nextRandom(world.rngState);
+    world.rngState = roll.nextState;
+    if (roll.value < scaledProcChance(undying.chance, victim, 'avoid')) {
+      const hpMult = world.config.mode === 'theLucChien' ? TLC_TIER_HP_MULT[victim.tier] : 1;
+      victim.hp = Math.max(1, Math.min(victim.maxHp, Math.round(undying.hp * hpMult)));
+      events.push({
+        type: 'proc',
+        tick: world.tick,
+        actor: victim.id,
+        procId: BACH_PHONG_UNDYING_PROC,
+        targetId: victim.id,
+      });
+    }
   }
 
   if (victim.hp <= 0) {

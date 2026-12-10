@@ -35,8 +35,30 @@ export interface SkillFxHandle {
     hoiXuanBuff?: boolean,
     hoiXuanAura?: boolean
   ): void;
+  /**
+   * 16l Bách Phong F1/F2 (call every frame per caster; `progress` = cast tick / hit tick, 1 = embers land):
+   * aura around the caster + 6 embers rising from the ground around the feet, then shooting into the target's chest.
+   * Green for F1, red for F2. Inactive calls hide the effect.
+   */
+  setBachPhongCast(fighterId: number, active: boolean, progress: number, targetId: number, red: boolean, x: number, z: number): void;
   update(dt: number, getTargetChest: (id: number) => THREE.Vector3 | null): void;
   dispose(): void;
+}
+
+const BP_EMBERS = 6;
+/** Fraction of the cast-to-hit time the embers spend rising before they shoot at the target. */
+const BP_RISE_FRAC = 0.55;
+interface BachPhongFx {
+  aura: THREE.Mesh;
+  embers: THREE.Mesh[];
+  auraMat: THREE.MeshBasicMaterial;
+  emberMat: THREE.MeshBasicMaterial;
+  active: boolean;
+  progress: number;
+  targetId: number;
+  red: boolean;
+  x: number;
+  z: number;
 }
 
 interface Arrow {
@@ -128,6 +150,39 @@ export function createSkillFx(): SkillFxHandle {
   const _dir = new THREE.Vector3();
   let clock = 0;
 
+  // 16l Bách Phong: one pooled aura + ember set per caster, created on first cast (shared geometry, 2 materials each).
+  const bpAuraGeo = new THREE.CylinderGeometry(0.85, 0.6, 2.1, 20, 1, true);
+  const bpEmberGeo = new THREE.SphereGeometry(0.09, 8, 6);
+  const bpFx = new Map<number, BachPhongFx>();
+  const _bpA = new THREE.Vector3();
+  const _bpB = new THREE.Vector3();
+  const _bpC = new THREE.Vector3();
+  const BP_GREEN = 0x4ade80;
+  const BP_RED = 0xef4444;
+  const bpHide = (b: BachPhongFx): void => {
+    b.aura.visible = false;
+    for (const e of b.embers) e.visible = false;
+  };
+  const bpEnsure = (id: number): BachPhongFx => {
+    let b = bpFx.get(id);
+    if (b) return b;
+    const auraMat = new THREE.MeshBasicMaterial({ color: BP_GREEN, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const emberMat = new THREE.MeshBasicMaterial({ color: BP_GREEN, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+    const aura = new THREE.Mesh(bpAuraGeo, auraMat);
+    aura.visible = false;
+    group.add(aura);
+    const embers: THREE.Mesh[] = [];
+    for (let i = 0; i < BP_EMBERS; i += 1) {
+      const m = new THREE.Mesh(bpEmberGeo, emberMat);
+      m.visible = false;
+      group.add(m);
+      embers.push(m);
+    }
+    b = { aura, embers, auraMat, emberMat, active: false, progress: 0, targetId: -1, red: false, x: 0, z: 0 };
+    bpFx.set(id, b);
+    return b;
+  };
+
   const addTimed = (
     obj: THREE.Object3D,
     mat: Timed['mat'],
@@ -166,6 +221,10 @@ export function createSkillFx(): SkillFxHandle {
         tm.mat.dispose();
       }
       timed.length = 0;
+      for (const b of bpFx.values()) {
+        b.active = false;
+        bpHide(b);
+      }
       for (const r of rings.values()) {
         r.root.visible = false;
         r.poison.visible = false;
@@ -207,6 +266,20 @@ export function createSkillFx(): SkillFxHandle {
       mesh.lookAt(b);
       addTimed(mesh, mat, baseOpacity, 0.25);
     },
+    setBachPhongCast(id, active, progress, targetId, red, x, z): void {
+      let b = bpFx.get(id);
+      if (!b) {
+        if (!active) return;
+        b = bpEnsure(id);
+      }
+      b.active = active;
+      b.progress = progress;
+      b.targetId = targetId;
+      b.red = red;
+      b.x = x;
+      b.z = z;
+      if (!active) bpHide(b);
+    },
     setStatus(id, x, z, root, poison, suyNhuoc = false, hoiXuanBuff = false, hoiXuanAura = false): void {
       let r = rings.get(id);
       if (!r && !root && !poison && !suyNhuoc && !hoiXuanBuff && !hoiXuanAura) return;
@@ -245,6 +318,50 @@ export function createSkillFx(): SkillFxHandle {
     update(dt, getTargetChest): void {
       clock += dt;
       if (fancy) fireballs.update(dt, undefined, getTargetChest, (at, sc) => impactHandler?.(at, sc));
+      for (const b of bpFx.values()) {
+        if (!b.active) continue;
+        const p = b.progress;
+        const color = b.red ? BP_RED : BP_GREEN;
+        b.auraMat.color.setHex(color);
+        b.emberMat.color.setHex(color);
+        // Aura: fades in while charging, holds, then fades out shortly after the hit.
+        const auraA = p < 0.15 ? p / 0.15 : p <= 1 ? 1 : Math.max(0, 1 - (p - 1) / 0.45);
+        b.auraMat.opacity = 0.32 * auraA * intensity;
+        b.aura.visible = auraA > 0.01;
+        b.aura.position.set(b.x, 1.05, b.z);
+        b.aura.rotation.y = clock * 2.2;
+        b.aura.scale.setScalar(1 + 0.06 * Math.sin(clock * 9));
+        const tgt = fancy && p < 1 ? getTargetChest(b.targetId) : null;
+        if (!tgt) {
+          for (const e of b.embers) e.visible = false;
+          if (p >= 1.45) b.active = false;
+          continue;
+        }
+        b.emberMat.opacity = 0.95 * intensity;
+        for (let i = 0; i < b.embers.length; i += 1) {
+          const e = b.embers[i]!;
+          const ang = (i * Math.PI * 2) / BP_EMBERS + p * 2.4;
+          const peakY = 1.5 + 0.14 * (i % 3);
+          const ox = Math.cos(ang) * 0.75;
+          const oz = Math.sin(ang) * 0.75;
+          if (p < BP_RISE_FRAC) {
+            const u = p / BP_RISE_FRAC;
+            const rise = 1 - (1 - u) * (1 - u);
+            e.position.set(b.x + ox, 0.08 + (peakY - 0.08) * rise, b.z + oz);
+            e.scale.setScalar(0.7 + 0.5 * u);
+          } else {
+            const v = Math.min(1, (p - BP_RISE_FRAC) / (1 - BP_RISE_FRAC));
+            _bpA.set(b.x + ox, peakY, b.z + oz);
+            _bpB.copy(tgt);
+            const k = v * v;
+            _bpC.copy(_bpA).lerp(_bpB, k);
+            e.position.copy(_bpC);
+            e.lookAt(_bpB);
+            e.scale.set(1.1, 1.1, 1.1 + 2.2 * Math.min(1, v * 2));
+          }
+          e.visible = true;
+        }
+      }
       for (let i = arrows.length - 1; i >= 0; i -= 1) {
         const a = arrows[i]!;
         if (a.delay > 0) {
@@ -298,6 +415,13 @@ export function createSkillFx(): SkillFxHandle {
       hoiXuanBuffMat.dispose();
       hoiXuanAuraRimMat.dispose();
       hoiXuanAuraFillMat.dispose();
+      for (const b of bpFx.values()) {
+        b.auraMat.dispose();
+        b.emberMat.dispose();
+      }
+      bpFx.clear();
+      bpAuraGeo.dispose();
+      bpEmberGeo.dispose();
       for (const tm of timed) {
         (tm.obj as THREE.Mesh).geometry?.dispose();
         tm.mat.dispose();

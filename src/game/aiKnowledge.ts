@@ -28,7 +28,8 @@ export type CharacterArchetype =
   | 'assassin_poison'
   | 'combo_brawler'
   | 'counter_bruiser'
-  | 'support_mage';
+  | 'support_mage'
+  | 'hp_gambler';
 
 export type PositioningBias =
   | 'edge'
@@ -183,6 +184,24 @@ export const CHARACTER_PLAYBOOKS: Readonly<Record<string, CharacterPlaybook>> = 
     snipeNhietDanThreshold: 3,
     baoDocMinClusterInTeam: 0,
   },
+  bachPhong: {
+    characterId: 'bachPhong',
+    archetype: 'hp_gambler',
+    preferredRange: [3.2, 4.4],
+    kiteTriggerRange: 0,
+    kepSkillId: null,
+    kepTargetTick: 0,
+    defaultKepStacks: [0, 0],
+    lowHpAggroFraction: 0,
+    cautiousVsReflectHpFraction: 0.4,
+    positioningBias: 'close_pressure',
+    minComboToSpendVsDodge: 0,
+    minComboToSpendNormal: 0,
+    idealComboToSpend: 0,
+    highNhietDanThreshold: 0,
+    snipeNhietDanThreshold: 0,
+    baoDocMinClusterInTeam: 0,
+  },
   daiPhu: {
     characterId: 'daiPhu',
     archetype: 'support_mage',
@@ -230,6 +249,7 @@ const TEAM_THREAT_WEIGHTS: Readonly<Record<string, number>> = {
   thietThuong: 145,
   daoKhach: 115,
   daiPhu: 140,
+  bachPhong: 135,
   ninja: 120,
   kiemKhach: 80,
 };

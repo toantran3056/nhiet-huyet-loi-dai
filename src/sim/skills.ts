@@ -243,6 +243,42 @@ export const GIAI_DOC_SKILL: SkillDef = {
   effect: { type: 'giaiDoc', radius: GIAI_DOC_RADIUS },
 };
 
+/** 16l Bách Phong: F1 = 300 + HP lost at commit; F2 pays 400 HP at commit (only when HP > 450) and deals 250 + HP lost afterwards. */
+export const BACH_PHONG_BASE_MAX_HP = 850;
+export const BACH_PHONG_F1_BASE_DAMAGE = 300;
+export const BACH_PHONG_F2_BASE_DAMAGE = 250;
+export const BACH_PHONG_F2_SELF_COST = 400;
+export const BACH_PHONG_F2_SELF_THRESHOLD = 450;
+export const BACH_PHONG_UNDYING_HP = 450;
+export const BACH_PHONG_SELF_CUT_PROC = 'bachPhongSelfCut';
+export const BACH_PHONG_UNDYING_PROC = 'batTu';
+
+/** Bách Phong F1 (114 ticks = 1.9s, double-palm push hit/commit at tick 36). `hits[0].damage` is the flat part only. */
+export const BACH_PHONG_F1_SKILL: SkillDef = {
+  id: 'bachPhongF1',
+  duration: 114,
+  commitTick: 36,
+  range: 5,
+  mpCost: 0,
+  cooldown: 0,
+  canKep: true,
+  visual: 'beam',
+  hits: [{ tick: 36, damage: BACH_PHONG_F1_BASE_DAMAGE }],
+};
+
+/** Bách Phong F2 (same clip/timing as F1; single cast, no auto repeat). */
+export const BACH_PHONG_F2_SKILL: SkillDef = {
+  id: 'bachPhongF2',
+  duration: 114,
+  commitTick: 36,
+  range: 5,
+  mpCost: 0,
+  cooldown: 0,
+  canKep: true,
+  visual: 'beam',
+  hits: [{ tick: 36, damage: BACH_PHONG_F2_BASE_DAMAGE }],
+};
+
 /** 16f F5 Kinh Công (all characters): instant self-buff, move speed x1.6 for 8s, 60s cooldown, no MP, no cast. */
 export const KINH_CONG_DURATION_TICKS = T(8);
 export const KINH_CONG_SPEED_MULT = 1.6;
@@ -277,6 +313,8 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
   suyNhuoc: SUY_NHUOC_SKILL,
   giaiDoc: GIAI_DOC_SKILL,
   kinhCong: KINH_CONG_SKILL,
+  bachPhongF1: BACH_PHONG_F1_SKILL,
+  bachPhongF2: BACH_PHONG_F2_SKILL,
 };
 
 /** Effective commit tick / hits for a cast (applies the random variant if the skill has any). */

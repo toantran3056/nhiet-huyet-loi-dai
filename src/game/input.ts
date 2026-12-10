@@ -701,11 +701,13 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         const hitOpponent = pickOpponentAt(e.clientX, e.clientY);
         if (hitOpponent) {
           setHoveredTarget(hitOpponent.id);
+          // 16l: characters without a normal attack of their own (Bách Phong) attack with F1 on a right click too.
+          const meChar = getWorld().fighters.find((f) => f.id === playerId)?.characterId;
           pendingCommands.push({
             actor: playerId,
             type: 'target',
             targetId: hitOpponent.id,
-            autoAttack: false,
+            autoAttack: getCharacter(meChar).normalIsF1 === true,
           });
         }
       }

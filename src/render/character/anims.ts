@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { DEFAULT_CONFIG, SIM_TICK_RATE } from '../../sim/config';
-import { CHUONG_SKILL, DAO_PHAP_SKILL, GIAI_DOC_SKILL, NORMAL_SKILL, PHONG_LOI_SKILL, SUY_NHUOC_SKILL, THAN_CHUONG_SKILL } from '../../sim/skills';
+import { BACH_PHONG_F1_SKILL, BACH_PHONG_F2_SKILL, CHUONG_SKILL, DAO_PHAP_SKILL, GIAI_DOC_SKILL, NORMAL_SKILL, PHONG_LOI_SKILL, SUY_NHUOC_SKILL, THAN_CHUONG_SKILL } from '../../sim/skills';
 import type { CharacterModelHandle } from './model';
 import {
   GRIP_LEFT_LOCAL_Y,
@@ -52,7 +52,9 @@ export type CharacterAnimName =
   | 'suyNhuoc'
   | 'giaiDoc'
   | 'longNham'
-  | 'bangPhien';
+  | 'bangPhien'
+  | 'bachPhongF1'
+  | 'bachPhongF2';
 
 /** Skill animations of the 9n/11a/15b characters: mocap arms are kept (weapon follows the mocap hand when armed). */
 export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
@@ -72,6 +74,8 @@ export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
   'thanChuong',
   'suyNhuoc',
   'giaiDoc',
+  'bachPhongF1',
+  'bachPhongF2',
   'longNham',
   'bangPhien',
 ];
@@ -104,6 +108,8 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   giaiDoc: GIAI_DOC_SKILL.duration,
   longNham: 180,
   bangPhien: 180,
+  bachPhongF1: BACH_PHONG_F1_SKILL.duration,
+  bachPhongF2: BACH_PHONG_F2_SKILL.duration,
 };
 
 /**
@@ -3221,6 +3227,8 @@ function createAllCharacterClips(
     thanChuong: normalClip.clone(),
     suyNhuoc: normalClip.clone(),
     giaiDoc: normalClip.clone(),
+    bachPhongF1: normalClip.clone(),
+    bachPhongF2: normalClip.clone(),
     longNham: normalClip.clone(),
     bangPhien: normalClip.clone(),
     thienMaQuangHuyet: buildClipFromKeyframes(

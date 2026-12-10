@@ -393,6 +393,22 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
     );
     return svg;
   },
+  bachPhongF1: () => {
+    const svg = skillIconBase('#4ade80', 'rgba(74,222,128,0.2)');
+    svg.append(
+      el('path', { d: 'M10 30c0-6 2-10 6-13 0 4 3 5 3 9 3-3 3-8 1-13 7 3 12 9 12 17', fill: 'rgba(134,239,172,0.35)', stroke: '#86efac', 'stroke-width': '1.8', 'stroke-linejoin': 'round' }),
+      el('path', { d: 'M9 31h24', stroke: '#dcfce7', 'stroke-width': '2.4', ...STROKE })
+    );
+    return svg;
+  },
+  bachPhongF2: () => {
+    const svg = skillIconBase('#ef4444', 'rgba(239,68,68,0.22)');
+    svg.append(
+      el('path', { d: 'M10 30c0-6 2-10 6-13 0 4 3 5 3 9 3-3 3-8 1-13 7 3 12 9 12 17', fill: 'rgba(252,165,165,0.35)', stroke: '#fca5a5', 'stroke-width': '1.8', 'stroke-linejoin': 'round' }),
+      el('path', { d: 'M21 7c3 4 5 6 5 9a5 5 0 0 1-10 0c0-3 2-5 5-9z', fill: '#f87171', stroke: '#7f1d1d', 'stroke-width': '1.2' })
+    );
+    return svg;
+  },
   giaiDoc: () => {
     const svg = skillIconBase('#22c55e', 'rgba(34,197,94,0.22)');
     svg.append(

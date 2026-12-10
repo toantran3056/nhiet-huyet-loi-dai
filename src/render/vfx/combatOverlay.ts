@@ -46,6 +46,9 @@ export const PROC_COLORS: Readonly<Record<string, string>> = {
   daiChanVu: '#38bdf8',
   daiBaoKich: '#fde047',
   quyenChanVu: '#ef4444',
+  bachPhongChanVu: '#4ade80',
+  batTu: '#fbbf24',
+  bachPhongSelfCut: '#f87171',
   amAnhSatKich: '#c084fc',
   hutMau: '#4ade80',
 };

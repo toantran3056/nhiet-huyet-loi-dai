@@ -310,6 +310,8 @@ const SKILL_ANIMS: Readonly<Record<string, CharacterAnimName>> = {
   thanChuong: 'thanChuong',
   suyNhuoc: 'suyNhuoc',
   giaiDoc: 'giaiDoc',
+  bachPhongF1: 'bachPhongF1',
+  bachPhongF2: 'bachPhongF2',
 };
 
 function skillToAnim(fighter: { readonly characterId?: string | null } | undefined, skillId: string, variant = 0): CharacterAnimName {
@@ -1782,6 +1784,19 @@ export function createMatchPresenter(
         const v = findVisual(f.id);
         if (v) {
           const aliveVis = f.state !== 'dead' && f.state !== 'respawnHidden';
+          if (f.characterId === 'bachPhong') {
+            const bpSkill = f.cast !== null && aliveVis ? getSkillFor(f, f.cast.skillId) : undefined;
+            const bpOn = bpSkill !== undefined && (f.cast!.skillId === 'bachPhongF1' || f.cast!.skillId === 'bachPhongF2');
+            skillFx.setBachPhongCast(
+              f.id,
+              bpOn,
+              bpOn ? (f.cast!.tick + alpha) / Math.max(1, bpSkill!.commitTick) : 0,
+              bpOn ? f.cast!.targetId : -1,
+              bpOn && f.cast!.skillId === 'bachPhongF2',
+              v.renderX,
+              v.renderZ
+            );
+          }
           skillFx.setStatus(
             f.id,
             v.renderX,

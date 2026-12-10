@@ -41,6 +41,8 @@ const SPECS: Readonly<Record<string, RecolorSpec>> = {
   daoKhach: { bands: [{ center: 228, half: 38, sMin: 0.22, vMin: 0.12 }], keep: 'azure' },
   daiPhu: { bands: [{ center: 220, half: 40, sMin: 0.22, vMin: 0.12 }], keep: 'azure' },
   daiPhuFan: { bands: [{ center: 210, half: 45, sMin: 0.18, vMin: 0.08 }], keep: 'azure' },
+  // crimson / magenta robe (hue ~290-360); gold trim, skin, hair untouched
+  bachPhong: { bands: [{ center: 330, half: 40, sMin: 0.3, vMin: 0.1 }] },
   bossTo: { bands: [{ center: 353, half: 18, sMin: 0.52, vMin: 0.10 }], keep: 'crimson' },
   bossToWeapon: { bands: [{ center: 355, half: 20, sMin: 0.55, vMin: 0.15 }], keep: 'crimson' },
   bossNho: { bands: [{ center: 353, half: 16, sMin: 0.58, vMin: 0.12 }], keep: 'crimson' },

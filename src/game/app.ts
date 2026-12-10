@@ -410,7 +410,9 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
           previewCtrl.setSkillTarget(1.25);
           const chId = flow.config.playerCharacter ?? 'thietThuong';
           const previewAnim =
-            chId === 'daiPhu'
+            chId === 'bachPhong'
+              ? 'bachPhongF1'
+              : chId === 'daiPhu'
               ? 'thanChuong'
               : chId === 'daoKhach'
                 ? 'daoPhap'

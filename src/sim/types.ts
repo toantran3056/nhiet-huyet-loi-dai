@@ -576,6 +576,10 @@ export interface CharacterDef {
   };
   /** Client input hint: after an F1 cast ends the local player re-casts it until any other input (Ninja). */
   readonly autoRepeatF1?: boolean;
+  /** 16l: the character has no normal attack of its own — auto attack / right-click / 'normal' commands cast F1 (Bách Phong). */
+  readonly normalIsF1?: boolean;
+  /** 16l: Bất tử passive — a lethal hit is survived with `hp` (scaled by the tier HP multiplier) at `chance` (Nộ/tier adjusted). */
+  readonly undying?: { readonly chance: number; readonly hp: number };
   /** Skill ids for slots F1..F5 (null = empty). */
   readonly skills: readonly (string | null)[];
   readonly passives: readonly string[];

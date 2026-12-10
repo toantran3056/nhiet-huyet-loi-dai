@@ -190,12 +190,12 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
 
       const t0 = rA.filter((s) => s.teamId === 0);
       expect(t0).toHaveLength(18);
-      // 5 Ninja humans + 13 bots filling the 6 non-ninja classes (incl. daiPhu):
-      // 1 random non-ninja class gets 3, 5 random non-ninja classes get 2 each.
+      // 5 Ninja humans + 13 bots filling the 7 non-ninja classes (incl. daiPhu, bachPhong):
+      // 1 random non-ninja class gets 1, 6 random non-ninja classes get 2 each.
       const counts = countBy(t0.map((s) => s.characterId));
       expect(counts.ninja).toBe(5);
       expect(counts.daiPhu).toBeGreaterThanOrEqual(2);
-      expect(Object.values(counts).sort((a, b) => a - b)).toEqual([2, 2, 2, 2, 2, 3, 5]);
+      expect(Object.values(counts).sort((a, b) => a - b)).toEqual([1, 2, 2, 2, 2, 2, 2, 5]);
     });
 
     it('16a: quân số N = 1, 5, 13, 18 bỏ máy đúng thứ tự dễ → thường → khó → siêu khó', () => {

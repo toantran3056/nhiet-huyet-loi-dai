@@ -114,6 +114,19 @@ export const CHAR_CLIP_SPECS = {
       { file: 'F3skill.fbx', name: 'giaiDoc', warp: { totalTicks: 84, knots: [[0, 0], [46, 1.82], [84, 3.2667]] } },
     ],
   },
+  bachphong: {
+    dir: 'bachphong',
+    prefix: 'bachPhong',
+    files: [
+      { file: 'idle.fbx', ...IDLE },
+      { file: 'run.fbx', ...RUN },
+      // Fallback normal (never cast: auto attack casts F1): same palm push, 60 ticks, hit at tick 24
+      { file: 'F1skill.fbx', name: 'normal', warp: { totalTicks: 60, knots: [[0, 0], [24, 1.03], [32, 3.15], [60, 4.30]] } },
+      // F1/F2 Bach Phong (16l): 114 ticks (1.9s), double-palm push contact (peak hand speed ~1.0s) at tick 36.
+      // F1skill.fbx and F2skill.fbx are byte-identical, so F2 reuses this clip.
+      { file: 'F1skill.fbx', name: 'bachPhongF1', warp: { totalTicks: 114, knots: [[0, 0], [36, 1.03], [78, 3.15], [114, 4.30]] } },
+    ],
+  },
   bossto: {
     dir: 'bossto',
     prefix: 'bossTo',

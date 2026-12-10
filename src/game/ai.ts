@@ -1,6 +1,10 @@
 import { DEFAULT_CHARACTER_ID, effectiveRange, getCharacter } from '../sim/characters';
 import { NGU_TINH_RADIUS } from '../sim/procs';
 import {
+  BACH_PHONG_F1_BASE_DAMAGE,
+  BACH_PHONG_F1_SKILL,
+  BACH_PHONG_F2_SELF_THRESHOLD,
+  BACH_PHONG_F2_SKILL,
   BAO_DOC_SKILL,
   CHUONG_SKILL,
   DAO_PHAP_SKILL,
@@ -728,6 +732,10 @@ export function createAiController(
         } else {
           pick = 'daoPhap';
         }
+        break;
+      case 'bachPhong':
+        // F2 pays 400 HP (only above 450) for +350 net damage; keep F1 (free) once HP is low.
+        pick = me.hp >= 600 && ready('bachPhongF2') ? 'bachPhongF2' : 'bachPhongF1';
         break;
       case 'daiPhu':
         if (ready('giaiDoc') && (daiPhuCtx?.allyDebuffedIn4m ?? false)) {
@@ -1974,6 +1982,24 @@ export function createAiController(
       // Direct cast finishes <= 480 HP targets quickly using Liên Tiễn's strong proc bonuses
       intendedKepNextCast = opponent.hp > 480;
       cmds.push({ actor: self.id, type: 'skill', skillId: LIEN_TIEN_SKILL.id });
+      return cmds;
+    }
+
+    // --- E3. Bách Phong: 5m palm pushes; F1 (free, 300 + HP lost) as the main attack, F2 only when HP allows paying 400 ---
+    if (selfCharId === 'bachPhong') {
+      if (dist > 4.6) {
+        const approach = pickDirectionalPoint(obs, 3.8, tlcPers ? tlcPers.flankSign * 0.3 : 0, clampPoint);
+        cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
+        actionWaitTicks = Math.min(5, sampleReaction());
+        return cmds;
+      }
+      const lostNow = Math.max(0, self.maxHp - self.hp);
+      const f1Dmg = BACH_PHONG_F1_BASE_DAMAGE + lostNow;
+      const canPay = self.hp > BACH_PHONG_F2_SELF_THRESHOLD + 150;
+      const f1Kills = opponent.hp <= f1Dmg * (oppProfile.hasDodge ? 0.75 : 1);
+      const reflectDanger = oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction;
+      const useF2 = canPay && !f1Kills && !reflectDanger && (selfHpFrac >= 0.7 || opponent.hp >= 500);
+      cmds.push({ actor: self.id, type: 'skill', skillId: useF2 ? BACH_PHONG_F2_SKILL.id : BACH_PHONG_F1_SKILL.id });
       return cmds;
     }
 

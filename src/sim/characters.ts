@@ -106,6 +106,25 @@ export const DAI_PHU: CharacterDef = {
   available: true,
 };
 
+/** 16l Bách Phong: HP gambler. F1 = 300 + HP lost, F2 = pay 400 HP then 250 + HP lost; 25% cast dodge, 20% Bất tử, 30% Chân Vũ. */
+export const BACH_PHONG: CharacterDef = {
+  id: 'bachPhong',
+  nameKey: 'char.bachPhong',
+  maxHp: 850,
+  attackRange: 5,
+  skills: ['bachPhongF1', 'bachPhongF2', null, null, 'kinhCong'],
+  passives: ['batTu'],
+  procs: [
+    px('bachPhongChanVu', 'bachPhongF1', 0.3, 1.0),
+    px('bachPhongChanVu', 'bachPhongF2', 0.3, 1.0),
+  ],
+  dodge: { mode: 'cast', chance: 0.25 },
+  undying: { chance: 0.2, hp: 450 },
+  autoRepeatF1: true,
+  normalIsF1: true,
+  available: true,
+};
+
 /** Registry of all characters; add new characters here (set `available: true` until playable). */
 export const CHARACTERS: Readonly<Record<string, CharacterDef>> = {
   thietThuong: THIET_THUONG,
@@ -115,6 +134,7 @@ export const CHARACTERS: Readonly<Record<string, CharacterDef>> = {
   quyenSu: QUYEN_SU,
   daoKhach: DAO_KHACH,
   daiPhu: DAI_PHU,
+  bachPhong: BACH_PHONG,
 };
 
 /** Dev-only (`?unlockAll=1`, offline): treat locked characters as playable. */

@@ -64,6 +64,8 @@ const ANIM_LIST: readonly CharacterAnimName[] = [
   'thanChuong',
   'suyNhuoc',
   'giaiDoc',
+  'bachPhongF1',
+  'bachPhongF2',
   'longNham',
   'bangPhien',
 ];
@@ -94,6 +96,8 @@ const ANIM_LABELS: Record<CharacterAnimName, string> = {
   thanChuong: 'Đại phu F1',
   suyNhuoc: 'Đại phu F2',
   giaiDoc: 'Đại phu F3',
+  bachPhongF1: 'Bách Phong F1',
+  bachPhongF2: 'Bách Phong F2',
   longNham: 'Boss Lớn Long Nham (180t)',
   bangPhien: 'Boss Nhỏ Băng Phiến (180t)',
 };
@@ -540,7 +544,7 @@ function mountCharacterFilmstripViewer(
  * Mounts the `?view=char` interactive character & animation showcase on the Snow Citadel arena.
  */
 
-const LINEUP_IDS = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach', 'daiPhu'] as const;
+const LINEUP_IDS = ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach', 'daiPhu', 'bachPhong'] as const;
 
 /**
  * `?view=char&lineup=1[&ids=a,b][&anim=idle][&tick=N][&yaw=0][&dist=7][&pitch=6][&spacing=1.5]`:
