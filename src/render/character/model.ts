@@ -206,6 +206,9 @@ function loadCharacterClips(cfg: CharacterModelConfig): Promise<Partial<Record<C
             if (!resp.ok) return;
             const json = (await resp.json()) as Record<string, unknown>;
             const clip = parseRetargetedClipJson(json, false);
+            // 16n: one JSON file may back two anim names (Bách Phong F1/F2). The mixer caches actions by clip uuid,
+            // so both names would share one action and playing one stops the other; give every clip its own uuid.
+            clip.uuid = THREE.MathUtils.generateUUID();
             if (animName === 'daoPhap') {
               rescaleClipDuration(clip, DAO_PHAP_SKILL.duration / SIM_TICK_RATE);
             } else if (animName === 'chuong') {
