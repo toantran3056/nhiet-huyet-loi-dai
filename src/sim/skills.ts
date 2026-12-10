@@ -191,12 +191,12 @@ export const HOI_XUAN_DEF_MULT = 0.92;
 export const HOI_XUAN_MAX_HP_BONUS = 50;
 export const HOI_XUAN_LINGER_TICKS = T(4);
 
-/** Đại phu F1: Thần Chưởng (ranged 5m double-palm energy blast matching CHUONG_SKILL.range, kẹp-capable). */
+/** Đại phu F1: Thần Chưởng (ranged 6m double-palm energy blast matching CHUONG_SKILL.range, kẹp-capable). */
 export const THAN_CHUONG_SKILL: SkillDef = {
   id: 'thanChuong',
   duration: T(3),
   commitTick: 36,
-  range: 5,
+  range: 6,
   mpCost: 0,
   cooldown: 0,
   canKep: true,
@@ -258,7 +258,7 @@ export const BACH_PHONG_F1_SKILL: SkillDef = {
   id: 'bachPhongF1',
   duration: 114,
   commitTick: 36,
-  range: 5,
+  range: 6,
   mpCost: 0,
   cooldown: 0,
   canKep: true,
@@ -271,7 +271,7 @@ export const BACH_PHONG_F2_SKILL: SkillDef = {
   id: 'bachPhongF2',
   duration: 114,
   commitTick: 36,
-  range: 5,
+  range: 6,
   mpCost: 0,
   cooldown: 0,
   canKep: true,

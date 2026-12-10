@@ -40,7 +40,7 @@ describe('16l Bách Phong (bachPhong)', () => {
     const c = getCharacter('bachPhong');
     expect(c.id).toBe('bachPhong');
     expect(c.maxHp).toBe(850);
-    expect(c.attackRange).toBe(5);
+    expect(c.attackRange).toBe(6);
     expect(c.skills).toEqual(['bachPhongF1', 'bachPhongF2', null, null, 'kinhCong']);
     expect(c.dodge).toEqual({ mode: 'cast', chance: 0.25 });
     expect(c.undying).toEqual({ chance: 0.2, hp: 450 });

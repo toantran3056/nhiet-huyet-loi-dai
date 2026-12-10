@@ -1985,10 +1985,10 @@ export function createAiController(
       return cmds;
     }
 
-    // --- E3. Bách Phong: 5m palm pushes; F1 (free, 300 + HP lost) as the main attack, F2 only when HP allows paying 400 ---
+    // --- E3. Bách Phong: 6m palm pushes; F1 (free, 300 + HP lost) as the main attack, F2 only when HP allows paying 400 ---
     if (selfCharId === 'bachPhong') {
-      if (dist > 4.6) {
-        const approach = pickDirectionalPoint(obs, 3.8, tlcPers ? tlcPers.flankSign * 0.3 : 0, clampPoint);
+      if (dist > 5.6) {
+        const approach = pickDirectionalPoint(obs, 4.8, tlcPers ? tlcPers.flankSign * 0.3 : 0, clampPoint);
         cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
         actionWaitTicks = Math.min(5, sampleReaction());
         return cmds;
@@ -2003,7 +2003,7 @@ export function createAiController(
       return cmds;
     }
 
-    // --- E2. Đại Phu: F1 Thần Chưởng (5m, kẹp), F2 Suy Nhược (4m, tại chỗ), F3 Giải Độc (4m đồng đội bất kỳ debuff), đứng gần đồng đội ---
+    // --- E2. Đại Phu: F1 Thần Chưởng (6m, kẹp), F2 Suy Nhược (4m, tại chỗ), F3 Giải Độc (4m đồng đội bất kỳ debuff), đứng gần đồng đội ---
     if (selfCharId === 'daiPhu') {
       const aliveAllies = obs.allies.filter((a) => a.state !== 'dead' && a.state !== 'respawnHidden' && a.hp > 0);
       const selfDebuffed =
@@ -2036,7 +2036,7 @@ export function createAiController(
       }
 
       const wantRelease = shouldHardReleaseKepBank(obs, THAN_CHUONG_SKILL.id, opponent);
-      if (wantRelease && dist <= 5.0) {
+      if (wantRelease && dist <= 6.0) {
         intendedKepNextCast = false;
         cmds.push({ actor: self.id, type: 'skill', skillId: THAN_CHUONG_SKILL.id });
         return cmds;
@@ -2061,8 +2061,8 @@ export function createAiController(
         }
       }
 
-      if (dist > 4.85) {
-        const approach = pickDirectionalPoint(obs, 3.8, tlcPers ? tlcPers.flankSign * 0.3 : 0, clampPoint);
+      if (dist > 5.85) {
+        const approach = pickDirectionalPoint(obs, 4.8, tlcPers ? tlcPers.flankSign * 0.3 : 0, clampPoint);
         cmds.push({ actor: self.id, type: 'move', x: approach.x, z: approach.z });
         actionWaitTicks = Math.min(5, sampleReaction());
         return cmds;

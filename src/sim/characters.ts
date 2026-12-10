@@ -96,7 +96,7 @@ export const DAI_PHU: CharacterDef = {
   id: 'daiPhu',
   nameKey: 'char.daiPhu',
   maxHp: 900,
-  attackRange: 5,
+  attackRange: 6,
   skills: ['thanChuong', 'suyNhuoc', 'giaiDoc', null, 'kinhCong'],
   passives: ['hoiXuanTran'],
   procs: [
@@ -111,7 +111,7 @@ export const BACH_PHONG: CharacterDef = {
   id: 'bachPhong',
   nameKey: 'char.bachPhong',
   maxHp: 850,
-  attackRange: 5,
+  attackRange: 6,
   skills: ['bachPhongF1', 'bachPhongF2', null, null, 'kinhCong'],
   passives: ['batTu'],
   procs: [

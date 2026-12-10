@@ -93,7 +93,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     const c = getCharacter('daiPhu');
     expect(c.id).toBe('daiPhu');
     expect(c.maxHp).toBe(900);
-    expect(c.attackRange).toBe(5);
+    expect(c.attackRange).toBe(6);
     expect(c.skills).toEqual(['thanChuong', 'suyNhuoc', 'giaiDoc', null, 'kinhCong']);
     expect(c.passives).toEqual(['hoiXuanTran']);
     expect(c.available).toBe(true);
@@ -114,7 +114,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(THAN_CHUONG_SKILL.canKep).toBe(true);
     expect(THAN_CHUONG_SKILL.hits[0]!.tick).toBeGreaterThanOrEqual(24);
     expect(THAN_CHUONG_SKILL.hits[0]!.damage).toBe(175);
-    expect(THAN_CHUONG_SKILL.range).toBe(5);
+    expect(THAN_CHUONG_SKILL.range).toBe(6);
 
     expect(SUY_NHUOC_SKILL.duration).toBe(90);
     expect(SUY_NHUOC_SKILL.commitTick).toBe(90);
