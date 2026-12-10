@@ -13,6 +13,7 @@ export interface SnowCitadelArenaHandle {
   group: THREE.Group;
   readonly mode: SimMatchMode;
   setGatesOpen(open: boolean, instant?: boolean): void;
+  setGateElapsed(realSecondsSinceOpen: number | null): void;
   update(elapsedSeconds: number, cameraFocus: THREE.Vector3, deltaSeconds?: number): void;
   dispose(disposeTextures?: boolean): void;
 }
@@ -47,6 +48,9 @@ export function createSnowCitadelArena(
       mode,
       setGatesOpen(open: boolean, instant = false): void {
         tlc.setGatesOpen(open, instant);
+      },
+      setGateElapsed(realSecondsSinceOpen: number | null): void {
+        tlc.setGateElapsed(realSecondsSinceOpen);
       },
       update(elapsedSeconds: number, cameraFocus: THREE.Vector3, deltaSeconds = 0): void {
         tlc.update(elapsedSeconds, deltaSeconds);
@@ -90,6 +94,9 @@ export function createSnowCitadelArena(
     group,
     mode,
     setGatesOpen(): void {
+      // No-op in Lôi Đài
+    },
+    setGateElapsed(): void {
       // No-op in Lôi Đài
     },
     update(elapsedSeconds: number, cameraFocus: THREE.Vector3): void {

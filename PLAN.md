@@ -306,3 +306,4 @@ Archetype: **võ tướng dùng trường binh (thương/kích cán dài)**, uy 
 - 16g: Quyền sư F1 Lướt dừng cách mục tiêu 0.7m (trước 1.2m, sát thêm 0.5m); Ninja Lướt giữ 1.2m.
 - 16h: Quyền sư F3 Chưởng cộng theo combo: 0 +0%, 1 +40%, 2 +80%, 3 +130%, 4 +200%, 5 +300% (trước: 2 +50%, 3 +120%, 4 +160%, 5 +240%).
 - 16i: Quyền sư F1 Lướt khi đang có combo làm mới thời gian giữ combo (240 nhịp), không cộng thêm combo.
+- 16j: cửa TLC tính theo thời gian trận mỗi khung hình (đóng khi chờ; mở 1.05s rồi mờ 1.5s và ẩn) thay cho theo sự kiện — sửa lỗi trận có trận không ẩn (online rollback/snapshot/vào giữa trận).

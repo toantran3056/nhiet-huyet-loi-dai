@@ -53,6 +53,7 @@ export interface ArenaSceneHandle {
   setArenaMode(mode: SimMatchMode): void;
   getArenaMode(): SimMatchMode;
   setTlcGatesOpen(open: boolean, instant?: boolean): void;
+  setTlcGateElapsed(realSecondsSinceOpen: number | null): void;
   getQuality(): RenderQuality;
   getShadowMapSize(): number;
   isSsaoEnabled(): boolean;
@@ -296,6 +297,9 @@ export function createArenaScene(
     },
     setTlcGatesOpen(open: boolean, instant = false): void {
       arena.setGatesOpen(open, instant);
+    },
+    setTlcGateElapsed(realSecondsSinceOpen: number | null): void {
+      arena.setGateElapsed(realSecondsSinceOpen);
     },
     getQuality(): RenderQuality {
       return post.getQuality();

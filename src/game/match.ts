@@ -657,9 +657,20 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     online ? (online.client.confirmedWorld ?? getWorld()) : offlineWorld!;
 
   const initWorld = getWorld();
+  /** 16j: gate swing + fade follow match time (same result after rollback, snapshots, late join). */
+  const syncTlcGateVisual = (w: World): void => {
+    const sinceOpenTicks = !isGateOpen(w)
+      ? null
+      : w.phase === 'fighting'
+        ? Math.max(0, w.config.tlcMatchTicks - w.phaseTicksLeft)
+        : Number.MAX_SAFE_INTEGER;
+    sceneHandle.setTlcGateElapsed(
+      sinceOpenTicks === null ? null : sinceOpenTicks / (SIM_TICK_RATE * Math.max(0.01, getGameSpeed())),
+    );
+  };
   let lastVisualGateOpen = isTlcMode ? isGateOpen(initWorld) : true;
   if (isTlcMode) {
-    sceneHandle.setTlcGatesOpen(lastVisualGateOpen, true);
+    syncTlcGateVisual(initWorld);
   }
   const initLocalFighter =
     initWorld.fighters.find((f) => f.id === localPlayerId) ?? initWorld.fighters[0];
@@ -1085,7 +1096,6 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
     for (const ev of filtered) {
       if (ev.type === 'gateOpen') {
-        sceneHandle.setTlcGatesOpen(true);
         fightBannerTimer = 0.85;
         uiAudio?.playCountdownStep(true);
       } else if (ev.type === 'kep' && ev.actor === localPlayerId) {
@@ -1100,9 +1110,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
   const syncPhaseAndInput = (w: World): void => {
     const gateOpenNow = isGateOpen(w);
-    if (isTlcMode && gateOpenNow !== lastVisualGateOpen) {
+    if (isTlcMode) {
       lastVisualGateOpen = gateOpenNow;
-      sceneHandle.setTlcGatesOpen(gateOpenNow);
+      syncTlcGateVisual(w);
     }
     if ((prevPhase === 'warmup' || prevPhase === 'tlcWait') && w.phase === 'fighting') {
       fightBannerTimer = prevPhase === 'tlcWait' ? 0.85 : 0.65;
@@ -1189,7 +1199,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           prevPhase = confWorld.phase;
           if (isTlcMode) {
             lastVisualGateOpen = isGateOpen(confWorld);
-            sceneHandle.setTlcGatesOpen(lastVisualGateOpen, true);
+            syncTlcGateVisual(confWorld);
           }
           for (let i = 0; i < confWorld.fighters.length; i += 1) {
             const f = confWorld.fighters[i]!;

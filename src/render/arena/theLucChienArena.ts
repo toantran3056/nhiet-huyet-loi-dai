@@ -32,6 +32,12 @@ import { createWallGableRoofParts } from './walls';
 export interface TheLucChienArenaHandle {
   readonly group: THREE.Group;
   setGatesOpen(open: boolean, instant?: boolean): void;
+  /**
+   * 16j: drive the gate visuals from match time instead of events: `null` = closed (waiting phase),
+   * otherwise real seconds since the gate opened (leaves swing open, then fade out and hide).
+   * Once called, update() no longer animates the gates on its own.
+   */
+  setGateElapsed(realSecondsSinceOpen: number | null): void;
   isGatesOpen(): boolean;
   update(elapsedSeconds: number, deltaSeconds?: number): void;
   dispose(): void;
@@ -862,6 +868,8 @@ uniform sampler2D uMedallionMap;`
   let openProgress = 0;
   /** 0 = fully visible, 1 = faded out and hidden. Only advances once the leaves are fully open. */
   let fadeProgress = 0;
+  /** 16j: true once match time drives the gates (setGateElapsed); update() then leaves them alone. */
+  let timeDriven = false;
   const leafPivots = [westNorthLeaf, westSouthLeaf, eastNorthLeaf, eastSouthLeaf];
 
   const syncLeafFade = (): void => {
@@ -917,10 +925,27 @@ uniform sampler2D uMedallionMap;`
       if (!open || instant) fadeProgress = open ? 1 : 0;
       syncLeafFade();
     },
+    setGateElapsed(realSecondsSinceOpen: number | null): void {
+      timeDriven = true;
+      const open = realSecondsSinceOpen !== null && realSecondsSinceOpen >= 0;
+      targetOpen = open;
+      const s = open ? realSecondsSinceOpen : 0;
+      const nextOpen = open ? Math.min(1, s / GATE_ANIM_SECONDS) : 0;
+      const nextFade = open ? Math.max(0, Math.min(1, (s - GATE_ANIM_SECONDS) / GATE_FADE_SECONDS)) : 0;
+      if (nextOpen !== openProgress) {
+        openProgress = nextOpen;
+        syncLeafRotations();
+      }
+      if (nextFade !== fadeProgress) {
+        fadeProgress = nextFade;
+        syncLeafFade();
+      }
+    },
     isGatesOpen(): boolean {
       return targetOpen;
     },
     update(_elapsedSeconds: number, deltaSeconds = 0): void {
+      if (timeDriven) return;
       const targetVal = targetOpen ? 1 : 0;
       if (Math.abs(openProgress - targetVal) > 1e-4) {
         const step = Math.max(1e-4, deltaSeconds / GATE_ANIM_SECONDS);

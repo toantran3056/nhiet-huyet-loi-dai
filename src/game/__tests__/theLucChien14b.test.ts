@@ -710,6 +710,24 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     expect(wnLeaf.rotation.y).toBeCloseTo(1.62, 2);
     expect(enLeaf.rotation.y).toBeCloseTo(-1.62, 2);
 
+    // 16j: time-driven gates — closed while waiting, swing open, then fade and hide; same result at any frame order.
+    arena.setGateElapsed(null);
+    expect(wnLeaf.rotation.y).toBeCloseTo(0, 6);
+    expect(wnLeaf.visible).toBe(true);
+    arena.setGateElapsed(0.5);
+    expect(Math.abs(wnLeaf.rotation.y)).toBeGreaterThan(0.3);
+    expect(wnLeaf.visible).toBe(true);
+    arena.setGateElapsed(1.8);
+    expect(wnLeaf.rotation.y).toBeCloseTo(1.62, 2);
+    expect(wnLeaf.visible).toBe(true);
+    arena.setGateElapsed(10);
+    expect(wnLeaf.visible).toBe(false);
+    arena.update(0, 1); // update() no longer touches time-driven gates
+    expect(wnLeaf.visible).toBe(false);
+    arena.setGateElapsed(null); // new match
+    expect(wnLeaf.visible).toBe(true);
+    expect(wnLeaf.rotation.y).toBeCloseTo(0, 6);
+
     arena.dispose();
   });
 });
