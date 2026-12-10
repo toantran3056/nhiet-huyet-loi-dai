@@ -801,6 +801,8 @@ export function triggerCommit(
     if (skill.id === 'luot') {
       // 16e: Lướt only dashes — no auto normal attack after arriving (F2/F3 must be pressed).
       fighter.autoAttack = false;
+      // 16i: Lướt refreshes an existing combo's expiry timer (does not add a stack).
+      if (fighter.combo > 0) fighter.comboTicks = COMBO_EXPIRE_TICKS;
       // 16e: a moving enemy fighter (not bosses) loses its current move click and stops where it is; no pin —
       // a new click moves again immediately.
       if (!isBossActor(target) && target.teamId !== fighter.teamId && (target.moveTarget !== null || target.rememberedMove !== null)) {

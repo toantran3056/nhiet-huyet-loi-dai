@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createWorld, step } from '../world';
 
-import { CHUONG_SKILL, QUYEN_LIEN_SKILL } from '../skills';
+import { CHUONG_SKILL, COMBO_EXPIRE_TICKS, QUYEN_LIEN_SKILL } from '../skills';
 import { setForcedProcs } from '../procs';
 import type { Command, SimEvent, World } from '../types';
 
@@ -83,5 +83,19 @@ describe('16e Quyền Liên bonus', () => {
     expect(total('hard')).toBe(200);
     expect(total('normal')).toBe(270);
     expect(total('easy')).toBe(270);
+  });
+});
+
+describe('16i Lướt refreshes combo timer', () => {
+  it('keeps the stack, resets comboTicks to COMBO_EXPIRE_TICKS; no combo -> stays 0', () => {
+    const w = mk(6);
+    w.fighters[0]!.combo = 3;
+    w.fighters[0]!.comboTicks = 20;
+    run(w, 3, (t) => (t === 1 ? [{ actor: 0, type: 'skill', skillId: 'luot' }] : []));
+    expect(w.fighters[0]!.combo).toBe(3);
+    expect(w.fighters[0]!.comboTicks).toBeGreaterThan(COMBO_EXPIRE_TICKS - 5);
+    const w2 = mk(6);
+    run(w2, 3, (t) => (t === 1 ? [{ actor: 0, type: 'skill', skillId: 'luot' }] : []));
+    expect(w2.fighters[0]!.combo).toBe(0);
   });
 });
