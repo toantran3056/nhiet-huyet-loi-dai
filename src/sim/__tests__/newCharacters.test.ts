@@ -316,7 +316,7 @@ describe('9k characters: status skills', () => {
     const w = mk(1, 'quyenSu', 'thietThuong', 6.9);
     const ev = run(w, 3, skill('luot'));
     expect(ev.some((e) => e.type === 'dash')).toBe(true);
-    expect(Math.abs(w.fighters[1].x - w.fighters[0].x)).toBeCloseTo(1.2, 2);
+    expect(Math.abs(w.fighters[1].x - w.fighters[0].x)).toBeCloseTo(0.7, 2);
     expect(w.fighters[0].cooldowns.luot).toBeGreaterThan(50);
     expect(w.fighters[1].rootTicks).toBeGreaterThan(50);
     const x0 = w.fighters[1].x;

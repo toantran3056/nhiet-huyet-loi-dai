@@ -88,11 +88,13 @@ export const BAO_DOC_SKILL: SkillDef = {
 /** Quyền sư F1 Lướt: instant dash to a target within 8m. */
 export const LUOT_SKILL: SkillDef = {
   id: 'luot', duration: 6, commitTick: 0, range: 8, fixedRange: true, mpCost: 0, cooldown: T(1), canKep: false,
-  hits: [], effect: { type: 'dash', stopDistance: 1.2 },
+  hits: [], effect: { type: 'dash', stopDistance: 0.7 }, // 16g: 0.5m closer (was 1.2)
 };
 
 /** Ninja F3 Lướt: same dash as Quyền sư, up to 7m, 8s cooldown, no damage (no root proc for the ninja). */
-export const LUOT_NINJA_SKILL: SkillDef = { ...LUOT_SKILL, id: 'luotNinja', range: 7, cooldown: T(8) };
+export const LUOT_NINJA_SKILL: SkillDef = {
+  ...LUOT_SKILL, id: 'luotNinja', range: 7, cooldown: T(8), effect: { type: 'dash', stopDistance: 1.2 },
+};
 
 /** Quyền sư F2: two hits, +1 combo. */
 export const QUYEN_LIEN_SKILL: SkillDef = {
