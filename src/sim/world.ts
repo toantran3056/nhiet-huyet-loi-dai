@@ -11,6 +11,7 @@ import {
   resolvePendingHits,
   syncTocKichTargets,
   tickFighterTimers,
+  trackBachPhongHp,
   tickKepBanks,
   tickTlcRespawn,
   updateFighterAction,
@@ -456,6 +457,7 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
   syncTocKichTargets(world, events);
   for (const fighter of world.fighters) {
     tickFighterTimers(fighter, world.tick, events);
+    trackBachPhongHp(world, fighter);
   }
   for (const fighter of world.fighters) {
     autoDrinkPotion(world, fighter, events);
@@ -714,6 +716,7 @@ function cloneFighter(f: FighterState): FighterState {
     bossBuffTicks: f.bossBuffTicks,
     kinhCongTicks: f.kinhCongTicks,
     bpLowHp: f.bpLowHp,
+    bpHpHist: f.bpHpHist.slice(),
   };
 }
 
@@ -1077,6 +1080,8 @@ export function hashWorld(world: World): number {
     h = fnvMixU32(h, f.bossBuffTicks);
     h = fnvMixU32(h, f.kinhCongTicks);
     h = fnvMixU32(h, f.bpLowHp);
+    h = fnvMixU32(h, f.bpHpHist.length);
+    for (const v of f.bpHpHist) h = fnvMixU32(h, v);
   }
 
   h = fnvMixU32(h, world.bosses.length);

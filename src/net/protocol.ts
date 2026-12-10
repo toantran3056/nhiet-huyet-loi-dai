@@ -231,6 +231,8 @@ export interface WireFighterSparse {
   readonly kc?: number;
   /** 16o Bách Phong lowest HP in the open F1/F2 window. */
   readonly bl?: number;
+  /** 16p Bách Phong HP history min-queue [tick, hp, ...]. */
+  readonly bh?: readonly number[];
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
@@ -581,6 +583,7 @@ export function compressSnapshot(
     }
     if (f.kinhCongTicks !== 0) sp.kc = f.kinhCongTicks;
     if (f.bpLowHp !== 0) sp.bl = f.bpLowHp;
+    if (f.bpHpHist.length > 0) sp.bh = f.bpHpHist.slice();
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep || f.stats.contribution) {
       sp.sk = f.stats.contribution
         ? [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep, f.stats.contribution]
@@ -830,6 +833,7 @@ export function decompressSnapshot(
       hoiXuanZoneTicks: sp.df?.[4] ?? 0,
       kinhCongTicks: sp.kc ?? 0,
       bpLowHp: sp.bl ?? 0,
+      bpHpHist: sp.bh ? sp.bh.slice() : [],
     };
   });
 

@@ -304,6 +304,25 @@ function recordNinjaTocKichStrike(
   }
 }
 
+/** 16p Bách Phong: HP is looked at over 0.5s before the F1/F2 cast starts and 0.5s after it starts. */
+export const BACH_PHONG_LOW_HP_TICKS = 30;
+
+/** 16p: keep the last 30 ticks of Bách Phong HP as a rising min-queue (front = lowest). */
+export function trackBachPhongHp(world: World, fighter: FighterState): void {
+  if (fighter.characterId !== 'bachPhong') return;
+  const q = fighter.bpHpHist;
+  if (fighter.hp <= 0) {
+    if (q.length > 0) fighter.bpHpHist = [];
+    return;
+  }
+  while (q.length > 0 && q[q.length - 1]! >= fighter.hp) q.length -= 2;
+  q.push(world.tick, fighter.hp);
+  const oldest = world.tick - BACH_PHONG_LOW_HP_TICKS + 1;
+  let drop = 0;
+  while (drop < q.length && q[drop]! < oldest) drop += 2;
+  if (drop > 0) q.splice(0, drop);
+}
+
 /** Decrement active cooldowns and visual hit-reaction timers by 1 tick. */
 export function tickFighterTimers(fighter: FighterState, tick = 0, events?: SimEvent[]): void {
   for (const key of Object.keys(fighter.cooldowns)) {
@@ -765,10 +784,11 @@ export function triggerCommit(
   // 16l Bách Phong: base damage depends on the HP lost at commit. F2 first pays 400 HP (only when HP > 450):
   // a direct HP subtraction — no defence/dodge/Bất tử/rage, cannot kill (HP stays > 50).
   let bachBase: number | undefined;
-  // 16o: HP lost = maxHp - the lowest HP since the cast began (the 0.6s before the strike), not the HP at commit.
-  const bpLow = (hpNow: number): number => Math.min(fighter.bpLowHp > 0 ? fighter.bpLowHp : hpNow, hpNow);
+  // 16p: HP lost = maxHp - the lowest HP from 0.5s before the cast start to 0.5s after it (not the HP at the strike).
+  // F2 also counts the HP left after its own 400 cut.
+  const lowSeen = fighter.bpLowHp > 0 ? fighter.bpLowHp : fighter.hp;
   if (skill.id === 'bachPhongF1') {
-    bachBase = BACH_PHONG_F1_BASE_DAMAGE + Math.max(0, fighter.maxHp - bpLow(fighter.hp));
+    bachBase = BACH_PHONG_F1_BASE_DAMAGE + Math.max(0, fighter.maxHp - lowSeen);
     fighter.bpLowHp = 0;
   } else if (skill.id === 'bachPhongF2') {
     if (fighter.hp > BACH_PHONG_F2_SELF_THRESHOLD) {
@@ -782,7 +802,7 @@ export function triggerCommit(
         dmg: BACH_PHONG_F2_SELF_COST,
       });
     }
-    bachBase = BACH_PHONG_F2_BASE_DAMAGE + Math.max(0, fighter.maxHp - bpLow(fighter.hp));
+    bachBase = BACH_PHONG_F2_BASE_DAMAGE + Math.max(0, fighter.maxHp - Math.min(lowSeen, fighter.hp));
     fighter.bpLowHp = 0;
   }
 
@@ -1096,8 +1116,11 @@ export function startCast(
     variant,
     ...(castTocKich ? { tocKich: true } : {}),
   };
-  // 16o Bách Phong: start tracking the lowest HP (cast start -> commit = 36 ticks = 0.6s).
-  fighter.bpLowHp = skill.id === 'bachPhongF1' || skill.id === 'bachPhongF2' ? Math.max(1, fighter.hp) : 0;
+  // 16p Bách Phong: lowest HP starts from the last 0.5s before this cast (then cast ticks 1..30 are added in advanceCast).
+  fighter.bpLowHp =
+    skill.id === 'bachPhongF1' || skill.id === 'bachPhongF2'
+      ? Math.max(1, Math.min(fighter.hp, fighter.bpHpHist.length > 1 ? fighter.bpHpHist[1]! : fighter.hp))
+      : 0;
 
   events.push({
     type: 'castStart',
@@ -1133,7 +1156,14 @@ export function advanceCast(
   }
 
   fighter.cast.tick += 1;
-  if (fighter.bpLowHp > 0 && fighter.hp > 0 && fighter.hp < fighter.bpLowHp) fighter.bpLowHp = fighter.hp;
+  if (
+    fighter.bpLowHp > 0 &&
+    fighter.cast.tick <= BACH_PHONG_LOW_HP_TICKS &&
+    fighter.hp > 0 &&
+    fighter.hp < fighter.bpLowHp
+  ) {
+    fighter.bpLowHp = fighter.hp;
+  }
   if (!fighter.cast.committed && fighter.cast.tick === skillTiming(skill, fighter.cast.variant).commitTick) {
     triggerCommit(world, fighter, skill, events);
   }

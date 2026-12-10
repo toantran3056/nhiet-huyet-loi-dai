@@ -312,3 +312,4 @@ Archetype: **võ tướng dùng trường binh (thương/kích cán dài)**, uy 
 - 16m: tầm đánh Đại Phu (Thần Chưởng) 5m → 6m; Bách Phong F1/F2 cũng 6m; AI hai nhân vật tiến lại theo tầm mới.
 - 16n: sửa F1 Bách Phong không chạy động tác (F1/F2 chung file JSON → chung uuid clip → mixer gộp 1 action, play F1 bị stop khi duyệt tới F2); mỗi clip nhân vật nay có uuid riêng.
 - 16o: Bách Phong F1/F2 tính "HP mất" theo mức HP thấp nhất từ lúc bắt đầu ra chiêu tới lúc chưởng trúng (36 nhịp = 0,6s), không lấy HP ngay lúc trúng; trường bpLowHp (wire "bl").
+- 16p: Bách Phong "HP mất" lấy mức HP thấp nhất trong 1s: 30 nhịp (0,5s) trước lúc bắt đầu ra F1/F2 + 30 nhịp đầu của chiêu; F2 tính thêm HP sau khi tự trừ 400. Lịch sử HP là hàng đợi min (bpHpHist, wire "bh").

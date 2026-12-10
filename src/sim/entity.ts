@@ -665,6 +665,7 @@ export function createFighter(
     bossBuffTicks: 0,
     kinhCongTicks: 0,
     bpLowHp: 0,
+    bpHpHist: [],
   };
 }
 
@@ -709,6 +710,7 @@ export function resetFighterForRound(
   fighter.bossBuffTicks = 0;
   fighter.kinhCongTicks = 0;
   fighter.bpLowHp = 0;
+  fighter.bpHpHist = [];
   fighter.hp = fighter.maxHp;
   fighter.mp = fighter.maxMp;
   fighter.state = 'idle';
