@@ -575,7 +575,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const trailPct = Math.max(hpPct, Math.min(100, (card.trailHp / maxHp) * 100));
     const mpPct = Math.max(0, Math.min(100, (f.mp / maxMp) * 100));
 
-    const maxShield = f.characterId ? maxShieldOf(world.config, f.characterId, f.tier) : 0;
+    const maxShield = f.characterId ? maxShieldOf(world.config, f.characterId, f.tier, (f.rageTicks ?? 0) > 0) : 0;
     if (maxShield > 0) {
       const shieldPct = Math.max(0, Math.min(100, ((f.shield ?? 0) / maxShield) * 100));
       setStyle(card.shieldFill, 'display', 'block');

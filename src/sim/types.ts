@@ -273,7 +273,7 @@ export type SimEvent =
       readonly tick: number;
       readonly actor: number;
       readonly targetId: number;
-      readonly status: 'root' | 'poison' | 'suyNhuoc' | 'stagger';
+      readonly status: 'root' | 'poison' | 'suyNhuoc' | 'stagger' | V2Debuff;
     }
   | {
       /** A debuff status was cleansed from `targetId` (e.g. F3 Giải Độc removing poison/suyNhuoc/root). */
@@ -281,7 +281,7 @@ export type SimEvent =
       readonly tick: number;
       readonly actor: number;
       readonly targetId: number;
-      readonly status: 'poison' | 'suyNhuoc' | 'root';
+      readonly status: 'poison' | 'suyNhuoc' | 'root' | V2Debuff;
     }
   | {
       readonly type: 'dash';
@@ -338,6 +338,9 @@ export type SimEvent =
       readonly x: number;
       readonly z: number;
     };
+
+/** 16s v2 debuffs (status / cleanse events). */
+export type V2Debuff = 'camDuoc' | 'phaKhi' | 'phaThe' | 'chayMau';
 
 export type BossKind = 'large' | 'small';
 export type BossPhaseState = 'idle' | 'move' | 'attack' | 'skill' | 'dead';
@@ -478,8 +481,31 @@ export interface FighterState {
   shield: number;
   /** 16r v2 Cung thủ Uất Khí points (0..3). */
   uatKhi: number;
-  /** 16r v2 Kiếm khách Tụ Kiếm stacks (0..3). */
+  /** 16r v2 Kiếm khách Tụ Kiếm dodges stored (0..3). 16s: with `tuKiemAmt` / `tuKiemTicks`. */
   tuKiem: number;
+  /** 16s v2 Tụ Kiếm: flat damage stored from dodged hits (cap 600), spent by the first hit of the next cast. */
+  tuKiemAmt: number;
+  /** 16s v2 Tụ Kiếm: ticks until the stored amount expires (480, refreshed by each dodge). */
+  tuKiemTicks: number;
+  /** 16s v2 Cấm Dược: ticks left during which HP potions cannot be drunk (manual or automatic). */
+  camDuocTicks: number;
+  /** 16s v2 Phá Khí: ticks left with every passive / proc ability switched off. */
+  phaKhiTicks: number;
+  /** 16s v2 Phá Thể: ticks left with +15% damage taken. */
+  phaTheTicks: number;
+  /** 16s v2 Chiến Hồn: ticks left with +10% damage dealt and -10% damage taken. */
+  chienHonTicks: number;
+  /** 16s v2 Nộ tạm (from Khích Nộ): ticks left with +25% damage dealt and -25% damage taken. */
+  noTamTicks: number;
+  /** 16s v2 Thiết Thương Tụ Lực: ticks left with +15% base damage dealt. */
+  tuLucTicks: number;
+  /** 16s v2 Chảy Máu: ticks left, HP lost every 60 ticks, and the fighter id credited with it. */
+  bleedTicks: number;
+  bleedDps: number;
+  bleedSrc: number;
+  /** 16s v2 Ninja Ấn Sát marks (0..5) and ticks until they expire (360). */
+  anSat: number;
+  anSatTicks: number;
 }
 
 export interface FighterStats {
@@ -524,6 +550,8 @@ export interface PendingHit {
   proc?: string;
   /** True when this pending hit only triggers resolveNguTinh at spear touch (never damages hit.targetId). */
   nguTinhOnly?: boolean;
+  /** 16s v2: shared id of the cast whose once-per-cast on-hit abilities (Cấm Dược, Phá Khí, ...) are still unrolled. */
+  fxGroupId?: number;
 }
 
 export type MatchPhase = 'countdown' | 'warmup' | 'tlcWait' | 'fighting' | 'roundEnd' | 'matchEnd';
@@ -587,6 +615,17 @@ export interface ProcDef {
   readonly vsChar?: string;
   /** 16r: Nhất Điểm spear bonus as a fraction of the cast's base total (replaces the fixed v1 constant). */
   readonly spearBonusPct?: number;
+  /** 16s: committing the cast with this proc gives the caster a damage buff (Thiết Thương Tụ Lực). */
+  readonly selfBuff?: { readonly ticks: number; readonly dmgPct: number };
+}
+
+/** 16s v2: ability rolled once per cast on its first landed hit (see onCastLanded in combat.ts). */
+export interface OnHitFxDef {
+  readonly id: 'camDuoc' | 'phaKhi' | 'phaThe' | 'chienHon' | 'khichNo' | 'anSat';
+  /** Base chance (0..1); `anSat` ignores it (a guaranteed mark). */
+  readonly chance: number;
+  /** Only casts of this skill roll it (Ấn Sát: 'nhatKich'). */
+  readonly skillId?: string;
 }
 
 /** 16r: incoming-damage passive. `mult` multiplies the hit (0 = immune). Rolled after evasion, in list order. */
@@ -641,6 +680,8 @@ export interface CharacterDef {
     readonly chance: number;
     /** 16r: what a dodge gives. 'dodgeBuff' (default) = v1 +30% next hit; 'tuKiem' = Tụ Kiếm stack; 'none'. */
     readonly reward?: 'dodgeBuff' | 'tuKiem' | 'none';
+    /** 16s: fraction of the dodged cast's damage stored for the next hit (cast-mode dodges; default 1). */
+    readonly storeMult?: number;
     /** 16r: also pop this proc text on a dodge (Ảo Ảnh). */
     readonly procId?: string;
   };
@@ -649,6 +690,8 @@ export interface CharacterDef {
     readonly chance: number;
     /** 16r Phản Chấn: when a reflect fires, `chance` to multiply the reflected damage by `mult`. */
     readonly boost?: { readonly id: string; readonly chance: number; readonly mult: number };
+    /** 16s: when a hit is reflected the reflector still takes this fraction of it (Đao khách v2: 0.5). */
+    readonly selfTakeMult?: number;
   };
   /** 16r: shield pool (Cung thủ). `maxShield` is scaled by the TLC tier HP multiplier. */
   readonly maxShield?: number;
@@ -659,7 +702,12 @@ export interface CharacterDef {
     readonly regenPerSec: number;
     readonly rageRegenMult: number;
     readonly refill: { readonly id: string; readonly chance: number; readonly belowFrac: number };
+    /** 16s: while in Nộ the shield cap is multiplied by `rageMaxMult`; `rageBurst` (x tier HP mult) is added on entering Nộ. */
+    readonly rageMaxMult?: number;
+    readonly rageBurst?: number;
   };
+  /** 16s v2: once-per-cast abilities rolled on the first landed hit of every cast. */
+  readonly onHit?: readonly OnHitFxDef[];
   /** 16r: incoming-damage passives (immune / % reductions). */
   readonly defenses?: readonly DefenseDef[];
   /** 16r: heal after being hit. */

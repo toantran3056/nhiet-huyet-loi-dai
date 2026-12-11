@@ -44,6 +44,10 @@ let forcedProcs: readonly string[] | null = null;
 export function setForcedProcs(ids: readonly string[] | null): void {
   forcedProcs = ids;
 }
+/** 16s: the forced list (null = normal rolling), so once-per-cast abilities outside rollProcs honour it too. */
+export function getForcedProcs(): readonly string[] | null {
+  return forcedProcs;
+}
 
 /**
  * Roll a character's procs for `skillId`. Consumes exactly one RNG draw per exclusive group,
@@ -53,6 +57,8 @@ export function setForcedProcs(ids: readonly string[] | null): void {
 export function rollProcs(world: World, fighter: FighterState, skillId: string, targetId?: number): string[] {
   const procs = getCharacter(fighter.characterId, world.config.balance).procs.filter((p) => p.skillId === skillId);
   if (procs.length === 0) return [];
+  // 16s v2 Phá Khí: every attack proc / passive of the fighter is off (no draws are consumed).
+  if (fighter.phaKhiTicks > 0) return [];
   const out: string[] = [];
 
   const exclusive = procs.filter((p) => p.group === 'exclusive' && p.upgradeOf === undefined);

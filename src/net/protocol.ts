@@ -201,6 +201,8 @@ export type WirePendingHit = readonly [
   nguTinhPassedIds?: readonly number[] | null,
   proc?: string | null,
   nguTinhOnly?: 0 | 1 | null,
+  /** 16s v2: once-per-cast on-hit ability group id. */
+  fxGroupId?: number | null,
 ];
 
 export interface WireFighterSparse {
@@ -243,8 +245,14 @@ export interface WireFighterSparse {
   readonly sh?: number;
   /** 16r v2 Uất Khí points (omitted when 0). */
   readonly uk?: number;
-  /** 16r v2 Tụ Kiếm stacks (omitted when 0). */
-  readonly tq?: number;
+  /** 16r v2 Tụ Kiếm [dodges stored, damage stored, ticks left] (omitted when 0; a bare number = dodges only, old format). */
+  readonly tq?: number | readonly [number, number, number];
+  /** 16s v2 timed effects [camDuoc, phaKhi, phaThe, chienHon, noTam, tuLuc] ticks (omitted when all 0). */
+  readonly v2?: readonly [number, number, number, number, number, number];
+  /** 16s v2 Chảy Máu [ticks left, HP per second, source fighter id] (omitted when not bleeding). */
+  readonly bd?: readonly [number, number, number];
+  /** 16s v2 Ấn Sát [marks, ticks left] (omitted when 0). */
+  readonly an?: readonly [number, number];
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
@@ -600,7 +608,12 @@ export function compressSnapshot(
     if (f.kinhCongTicks !== 0) sp.kc = f.kinhCongTicks;
     if (f.shield !== maxShieldOf(cfg, f.characterId, f.tier)) sp.sh = f.shield;
     if (f.uatKhi !== 0) sp.uk = f.uatKhi;
-    if (f.tuKiem !== 0) sp.tq = f.tuKiem;
+    if (f.tuKiem !== 0 || f.tuKiemAmt !== 0 || f.tuKiemTicks !== 0) sp.tq = [f.tuKiem, f.tuKiemAmt, f.tuKiemTicks];
+    if (f.camDuocTicks || f.phaKhiTicks || f.phaTheTicks || f.chienHonTicks || f.noTamTicks || f.tuLucTicks) {
+      sp.v2 = [f.camDuocTicks, f.phaKhiTicks, f.phaTheTicks, f.chienHonTicks, f.noTamTicks, f.tuLucTicks];
+    }
+    if (f.bleedTicks !== 0) sp.bd = [f.bleedTicks, f.bleedDps, f.bleedSrc];
+    if (f.anSat !== 0 || f.anSatTicks !== 0) sp.an = [f.anSat, f.anSatTicks];
     if (f.bpLowHp !== 0) sp.bl = f.bpLowHp;
     if (f.bpHpHist.length > 0) sp.bh = f.bpHpHist.slice();
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep || f.stats.contribution) {
@@ -683,60 +696,35 @@ export function compressSnapshot(
       const hasNgPassed = h.nguTinhPassedIds !== undefined && h.nguTinhPassedIds.length > 0;
       const hasProc = h.proc !== undefined;
       const hasNguTinhOnly = h.nguTinhOnly === true;
-      if (
-        h.grantGroupId !== undefined ||
-        h.dodgeMult !== undefined ||
-        h.hutMauGroupId !== undefined ||
-        hasSideEx ||
-        hasNoDodge ||
-        hasNgDodged ||
-        hasNgPassed ||
-        hasProc ||
-        hasNguTinhOnly
-      ) {
-        const tail: unknown[] = [...base, h.multiplier, h.bonus, h.procs, h.grantGroupId ?? null];
-        if (
-          h.dodgeMult !== undefined ||
-          h.hutMauGroupId !== undefined ||
-          hasSideEx ||
-          hasNoDodge ||
-          hasNgDodged ||
-          hasNgPassed ||
-          hasProc ||
-          hasNguTinhOnly
-        ) {
-          tail.push(h.dodgeMult ?? null);
-        }
-        if (
-          h.hutMauGroupId !== undefined ||
-          hasSideEx ||
-          hasNoDodge ||
-          hasNgDodged ||
-          hasNgPassed ||
-          hasProc ||
-          hasNguTinhOnly
-        ) {
-          tail.push(h.hutMauGroupId ?? null);
-        }
-        if (hasSideEx || hasNoDodge || hasNgDodged || hasNgPassed || hasProc || hasNguTinhOnly) {
-          tail.push(hasSideEx ? [...h.hutMauSideExcluded!] : null);
-        }
-        if (hasNoDodge || hasNgDodged || hasNgPassed || hasProc || hasNguTinhOnly) {
-          tail.push(hasNoDodge ? 1 : 0);
-        }
-        if (hasNgDodged || hasNgPassed || hasProc || hasNguTinhOnly) {
-          tail.push(hasNgDodged ? [...h.nguTinhDodgedIds!] : null);
-        }
-        if (hasNgPassed || hasProc || hasNguTinhOnly) {
-          tail.push(hasNgPassed ? [...h.nguTinhPassedIds!] : null);
-        }
-        if (hasProc || hasNguTinhOnly) {
-          tail.push(h.proc ?? null);
-        }
-        if (hasNguTinhOnly) {
-          tail.push(1);
-        }
-        return tail as unknown as WirePendingHit;
+      // Optional tail (indices 10..19), written up to the last index that is not at its default (same layout as before 16s).
+      const extra: unknown[] = [
+        h.grantGroupId ?? null,
+        h.dodgeMult ?? null,
+        h.hutMauGroupId ?? null,
+        hasSideEx ? [...h.hutMauSideExcluded!] : null,
+        hasNoDodge ? 1 : 0,
+        hasNgDodged ? [...h.nguTinhDodgedIds!] : null,
+        hasNgPassed ? [...h.nguTinhPassedIds!] : null,
+        h.proc ?? null,
+        hasNguTinhOnly ? 1 : null,
+        h.fxGroupId ?? null, // 16s v2
+      ];
+      const used = [
+        h.grantGroupId !== undefined,
+        h.dodgeMult !== undefined,
+        h.hutMauGroupId !== undefined,
+        hasSideEx,
+        hasNoDodge,
+        hasNgDodged,
+        hasNgPassed,
+        hasProc,
+        hasNguTinhOnly,
+        h.fxGroupId !== undefined,
+      ];
+      let last = -1;
+      for (let i = 0; i < used.length; i += 1) if (used[i]) last = i;
+      if (last >= 0) {
+        return [...base, h.multiplier, h.bonus, h.procs, ...extra.slice(0, last + 1)] as unknown as WirePendingHit;
       }
       if (h.procs.length > 0) return [...base, h.multiplier, h.bonus, h.procs] as const;
       if (h.bonus !== 0) return [...base, h.multiplier, h.bonus] as const;
@@ -855,7 +843,20 @@ export function decompressSnapshot(
       bpHpHist: sp.bh ? sp.bh.slice() : [],
       shield: sp.sh ?? maxShieldOf(config, characterId, tier),
       uatKhi: sp.uk ?? 0,
-      tuKiem: sp.tq ?? 0,
+      tuKiem: typeof sp.tq === 'number' ? sp.tq : (sp.tq?.[0] ?? 0),
+      tuKiemAmt: typeof sp.tq === 'number' ? 0 : (sp.tq?.[1] ?? 0),
+      tuKiemTicks: typeof sp.tq === 'number' ? 0 : (sp.tq?.[2] ?? 0),
+      camDuocTicks: sp.v2?.[0] ?? 0,
+      phaKhiTicks: sp.v2?.[1] ?? 0,
+      phaTheTicks: sp.v2?.[2] ?? 0,
+      chienHonTicks: sp.v2?.[3] ?? 0,
+      noTamTicks: sp.v2?.[4] ?? 0,
+      tuLucTicks: sp.v2?.[5] ?? 0,
+      bleedTicks: sp.bd?.[0] ?? 0,
+      bleedDps: sp.bd?.[1] ?? 0,
+      bleedSrc: sp.bd?.[2] ?? 0,
+      anSat: sp.an?.[0] ?? 0,
+      anSatTicks: sp.an?.[1] ?? 0,
     };
   });
 
@@ -922,6 +923,7 @@ export function decompressSnapshot(
       : {}),
     ...(arr[17] !== undefined && arr[17] !== null ? { proc: arr[17] } : {}),
     ...(arr[18] === 1 ? { nguTinhOnly: true } : {}),
+    ...(arr[19] !== undefined && arr[19] !== null ? { fxGroupId: arr[19] } : {}),
   }));
 
   return {

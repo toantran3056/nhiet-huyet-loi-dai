@@ -226,19 +226,19 @@ describe('16r balance v2', () => {
       setForcedProcs(['baoKich']);
       expect(totalDmg(run(setup(), 200, cast('phongLoi')))).toBe(280 + 168);
     });
-    it('procs: 35% / 25% exclusive, 25% Bạo Kích, Liệt Phong only after Ngũ Tinh', () => {
+    it('procs: 38% / 27% exclusive (16s), 25% Bạo Kích, Liệt Phong only after Ngũ Tinh', () => {
       const def = getCharacter('thietThuong', 'v2');
       const by = (id: string) => def.procs.find((p) => p.id === id)!;
-      expect(by('nguTinh').chance).toBe(0.35);
-      expect(by('nhatDiem').chance).toBe(0.25);
+      expect(by('nguTinh').chance).toBe(0.38);
+      expect(by('nhatDiem').chance).toBe(0.27);
       expect(by('nguTinh').group).toBe('exclusive');
       expect(by('nhatDiem').group).toBe('exclusive');
       expect(by('baoKich').chance).toBe(0.25);
       expect(by('lietPhong').upgradeOf).toBe('nguTinh');
       const w = setup();
       setForcedProcs(null);
-      rolls(0.1); // exclusive roll 0.1 -> Ngũ Tinh; independent 0.1 -> Bạo Kích; upgrade 0.1 -> Liệt Phong
-      expect(rollProcs(w, w.fighters[0]!, 'phongLoi')).toEqual(['nguTinh', 'baoKich', 'lietPhong']);
+      rolls(0.1); // exclusive roll 0.1 -> Ngũ Tinh; independent 0.1 -> Bạo Kích + Tụ Lực (16s); upgrade 0.1 -> Liệt Phong
+      expect(rollProcs(w, w.fighters[0]!, 'phongLoi')).toEqual(['nguTinh', 'baoKich', 'tuLuc', 'lietPhong']);
       rolls(0.95); // nothing fires; the upgrade draw is still consumed
       const before = w.rngState;
       expect(rollProcs(w, w.fighters[0]!, 'phongLoi')).toEqual([]);
@@ -270,6 +270,7 @@ describe('16r balance v2', () => {
           ['daoPhaGiap', 0.3, 0.3],
           ['daoBaoKich', 0.2, 0.45],
           ['chanVu', 0.15, 0.6],
+          ['longNo', 0.15, 0.5], // 16s Long Nộ
         ]);
         expect(ps.every((p) => p.group === 'independent')).toBe(true);
       }
@@ -283,19 +284,19 @@ describe('16r balance v2', () => {
       setForcedProcs(['chanVu']);
       expect(totalDmg(run(setup(), 200, cast('thienMaQuangHuyet')))).toBe(550 + 330);
     });
-    it('Phản đòn 25%; Phản Chấn 20% doubles the reflected damage', () => {
-      expect(getCharacter('daoKhach', 'v2').reflect?.chance).toBe(0.25);
+    it('Phản đòn 28% (16s: Đao khách still takes 50%); Phản Chấn 20% doubles the reflected damage', () => {
+      expect(getCharacter('daoKhach', 'v2').reflect?.chance).toBe(0.28);
       const w = mk('bachPhong', 'daoKhach');
       rolls(0, NEVER); // reflect fires, Phản Chấn does not
       const e1 = hitNow(w, 0, 1, 100);
       expect(w.fighters[0]!.hp).toBe(850 - 100);
-      expect(w.fighters[1]!.hp).toBe(1200);
+      expect(w.fighters[1]!.hp).toBe(1200 - 50);
       expect(procEvents(e1, 'phanChan')).toHaveLength(0);
       const w2 = mk('bachPhong', 'daoKhach');
       rolls(0, 0); // both fire
       const e2 = hitNow(w2, 0, 1, 100);
       expect(w2.fighters[0]!.hp).toBe(850 - 200);
-      expect(w2.fighters[1]!.hp).toBe(1200);
+      expect(w2.fighters[1]!.hp).toBe(1200 - 50);
       expect(procEvents(e2, 'phanChan')).toHaveLength(1);
     });
   });
@@ -320,7 +321,7 @@ describe('16r balance v2', () => {
       setForcedProcs(['baoKiem', 'kiemKhi']);
       expect(totalDmg(run(mkTarget(), 200, cast('kiemPhap')))).toBe(200 + 310);
     });
-    it('Tụ Kiếm: +1 stack per dodge (max 3), +25% per stack on the next cast, then cleared', () => {
+    it('Tụ Kiếm (16s): each dodge (max 3) stores 35% of the dodged damage, added flat to the next cast, then cleared', () => {
       const w = mk('thietThuong', 'kiemKhach');
       w.fighters[0]!.hp = w.fighters[0]!.maxHp = 9999;
       rolls(0); // dodge always succeeds
@@ -330,7 +331,7 @@ describe('16r balance v2', () => {
       rolls(NEVER);
       // The Kiếm khách now casts F1 at the Thiết Thương (id 0): swap roles by casting from actor 1.
       const out = run(w, 200, (k) => (k === 0 ? [{ actor: 1, type: 'skill', skillId: 'kiemPhap' }] : []));
-      expect(totalDmg(out, 1)).toBe(200 + 150);
+      expect(totalDmg(out, 1)).toBe(200 + 3 * 35);
       expect(w.fighters[1]!.tuKiem).toBe(0);
     });
     it('Hộ Thể 25% for -50%', () => {
@@ -377,19 +378,19 @@ describe('16r balance v2', () => {
   });
 
   describe('Cung thủ', () => {
-    it('Khiên Khí absorbs 35% of damage, the overflow goes to HP', () => {
+    it('Khiên Khí absorbs 40% of damage (16s), the overflow goes to HP', () => {
       const w = mk('thietThuong', 'cungThu');
       rolls(NEVER);
       const e = hitNow(w, 0, 1, 100);
       const a = w.fighters[1]!;
-      expect(a.shield).toBe(350 - 35);
-      expect(a.hp).toBe(750 - 65);
+      expect(a.shield).toBe(350 - 40);
+      expect(a.hp).toBe(750 - 60);
       expect(hitEvents(e)[0]!.dmg).toBe(100);
-      expect(procEvents(e, 'khienKhi')[0]!.dmg).toBe(35);
+      expect(procEvents(e, 'khienKhi')[0]!.dmg).toBe(40);
       a.shield = 10;
       hitNow(w, 0, 1, 100);
       expect(a.shield).toBe(0);
-      expect(a.hp).toBe(750 - 65 - 90);
+      expect(a.hp).toBe(750 - 60 - 90);
       const hp = a.hp;
       hitNow(w, 0, 1, 100);
       expect(a.hp).toBe(hp - 100); // no shield: all to HP
@@ -404,6 +405,7 @@ describe('16r balance v2', () => {
       a.rageTicks = 600;
       run(w, 60);
       expect(a.shield).toBeCloseTo(30, 6);
+      a.rageTicks = 0;
       a.shield = 349.9;
       run(w, 60);
       expect(a.shield).toBe(350);
@@ -420,7 +422,7 @@ describe('16r balance v2', () => {
       rolls(0);
       const e2 = hitNow(w, 0, 1, 100);
       expect(procEvents(e2, 'hoiKhien')).toHaveLength(0);
-      expect(a.shield).toBe(165);
+      expect(a.shield).toBe(160);
     });
     it('Hồi Huyết: below 50% HP, 20% to heal 50% of the damage taken (max 300)', () => {
       const w = mk('thietThuong', 'cungThu');
@@ -428,7 +430,7 @@ describe('16r balance v2', () => {
       a.hp = 300;
       rolls(0);
       hitNow(w, 0, 1, 100);
-      expect(a.hp).toBe(300 - 65 + 50);
+      expect(a.hp).toBe(300 - 60 + 50);
       const w2 = mk('thietThuong', 'cungThu');
       const b = w2.fighters[1]!;
       b.maxHp = 5000;
@@ -440,7 +442,7 @@ describe('16r balance v2', () => {
       w3.fighters[1]!.hp = 600; // >= 50%: nothing
       rolls(0);
       hitNow(w3, 0, 1, 100);
-      expect(w3.fighters[1]!.hp).toBe(600 - 65);
+      expect(w3.fighters[1]!.hp).toBe(600 - 60);
     });
     it('Uất Khí: +1 point per 40% on being hit (max 3); 3 points are spent by the next cast for +40%', () => {
       const w = mk('thietThuong', 'cungThu');
@@ -734,8 +736,10 @@ describe('16r balance v2', () => {
   });
 
   describe('Bách Phong and v1 stay the same', () => {
-    it('Bách Phong is the same object in both sets', () => {
-      expect(getCharacter('bachPhong', 'v2')).toBe(getCharacter('bachPhong', 'v1'));
+    it('Bách Phong is the v1 definition plus Cấm Dược (16s) in v2', () => {
+      const { onHit, ...rest } = getCharacter('bachPhong', 'v2');
+      expect(onHit?.map((d) => d.id)).toEqual(['camDuoc']);
+      expect(rest).toEqual(getCharacter('bachPhong', 'v1'));
     });
     it('v1 characters have none of the v2 fields', () => {
       for (const id of ['thietThuong', 'kiemKhach', 'cungThu', 'ninja', 'quyenSu', 'daoKhach', 'daiPhu', 'bachPhong']) {
@@ -783,6 +787,7 @@ describe('16r balance v2', () => {
         if (c.reflect?.boost) ids.add(c.reflect.boost.id);
         if (c.undying) ids.add(c.undying.procId ?? 'batTu');
         if (c.dodge?.procId) ids.add(c.dodge.procId);
+        c.onHit?.forEach((d) => ids.add(d.id)); // 16s
       }
       for (const id of ids) {
         expect(t(`proc.${id}`), id).not.toBe(`proc.${id}`);
@@ -798,8 +803,9 @@ describe('16r balance v2', () => {
       expect(tBalance('skilldesc.thanChuong', undefined)).toContain('175');
       expect(tBalance('charinfo.cungThu.pass', 'v2')).toContain('Khiên Khí');
       expect(tBalance('charinfo.cungThu.pass', 'v1')).not.toContain('Khiên Khí');
-      // lines without a v2 entry fall back to the v1 text (Bách Phong is identical in both sets)
-      expect(tBalance('charinfo.bachPhong.pass', 'v2')).toBe(t('charinfo.bachPhong.pass'));
+      // lines without a v2 entry fall back to the v1 text (16s: Bách Phong's passive line now also mentions Cấm Dược)
+      expect(tBalance('charinfo.bachPhong.pass', 'v2')).toContain('Cấm Dược');
+      expect(tBalance('charinfo.bachPhong.f1', 'v2')).toBe(t('charinfo.bachPhong.f1'));
     });
   });
 });

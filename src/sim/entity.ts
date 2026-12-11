@@ -668,7 +668,38 @@ export function createFighter(
     shield: maxShieldOf(config, character.id, tier),
     uatKhi: 0,
     tuKiem: 0,
+    tuKiemAmt: 0,
+    tuKiemTicks: 0,
+    camDuocTicks: 0,
+    phaKhiTicks: 0,
+    phaTheTicks: 0,
+    chienHonTicks: 0,
+    noTamTicks: 0,
+    tuLucTicks: 0,
+    bleedTicks: 0,
+    bleedDps: 0,
+    bleedSrc: 0,
+    anSat: 0,
+    anSatTicks: 0,
   };
+}
+
+/** 16s: clear every v2 timed effect (round reset / TLC respawn). Does not touch shield or Uất Khí. */
+export function clearV2Effects(f: FighterState): void {
+  f.tuKiem = 0;
+  f.tuKiemAmt = 0;
+  f.tuKiemTicks = 0;
+  f.camDuocTicks = 0;
+  f.phaKhiTicks = 0;
+  f.phaTheTicks = 0;
+  f.chienHonTicks = 0;
+  f.noTamTicks = 0;
+  f.tuLucTicks = 0;
+  f.bleedTicks = 0;
+  f.bleedDps = 0;
+  f.bleedSrc = 0;
+  f.anSat = 0;
+  f.anSatTicks = 0;
 }
 
 /** Reset a fighter to round-start defaults (full HP/MP/potions, opposing-rank spawn positions). */
@@ -715,7 +746,7 @@ export function resetFighterForRound(
   fighter.bpHpHist = [];
   fighter.shield = maxShieldOf(config, fighter.characterId, fighter.tier);
   fighter.uatKhi = 0;
-  fighter.tuKiem = 0;
+  clearV2Effects(fighter);
   fighter.hp = fighter.maxHp;
   fighter.mp = fighter.maxMp;
   fighter.state = 'idle';

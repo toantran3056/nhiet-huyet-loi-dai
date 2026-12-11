@@ -1,5 +1,5 @@
 import { TLC_TIER_HP_MULT } from './config';
-import type { BalanceId, CharacterDef, FighterTier, ProcDef } from './types';
+import type { BalanceId, CharacterDef, FighterTier, OnHitFxDef, ProcDef } from './types';
 
 export const DEFAULT_CHARACTER_ID = 'thietThuong';
 
@@ -154,13 +154,49 @@ export function hoiXuanBonusOf(balance: BalanceId | undefined): number {
 /** 16r v2 per-skill base damage overrides (single-hit skills). Đại phu Thần Chưởng 175 -> 200. */
 export const SKILL_BASE_DAMAGE_V2: Readonly<Record<string, number>> = { thanChuong: 200 };
 
-/** 16r Tụ Kiếm: +25% per stack (max 3) on the next landed cast. */
+/** 16s Tụ Kiếm (redone): each dodge stores 35% of the dodged hit's incoming damage (max 3 dodges, cap 600, kept 480 ticks). */
 export const TU_KIEM_MAX = 3;
-export const TU_KIEM_BONUS_PCT = 0.25;
+export const TU_KIEM_STORE_RATIO = 0.35;
+export const TU_KIEM_CAP = 600;
+export const TU_KIEM_TICKS = 480;
+
+/** 16s v2 common effects. */
+export const CAM_DUOC_TICKS = 90;
+export const PHA_KHI_TICKS = 180;
+export const PHA_THE_TICKS = 300;
+export const PHA_THE_VULN_MULT = 1.15;
+export const CHIEN_HON_TICKS = 300;
+export const CHIEN_HON_RADIUS = 5;
+export const CHIEN_HON_DEALT_MULT = 1.1;
+export const CHIEN_HON_TAKEN_MULT = 0.9;
+export const NO_TAM_TICKS = 300;
+export const NO_TAM_RADIUS = 5;
+export const NO_TAM_MAX_ALLIES = 5;
+export const NO_TAM_DEALT_MULT = 1.25;
+export const NO_TAM_TAKEN_MULT = 0.75;
+/** 16s Thiết Thương Tụ Lực: +15% base damage dealt for 300 ticks. */
+export const TU_LUC_DMG_MULT = 1.15;
+/** 16s Ninja Ấn Sát / Chảy Máu. */
+export const AN_SAT_MAX = 5;
+export const AN_SAT_TICKS = 360;
+export const AN_SAT_BURST_PER_MARK = 60;
+export const CHAY_MAU_BASE = 25;
+export const CHAY_MAU_PER_MARK = 10;
+export const CHAY_MAU_TICKS = 300;
+export const CHAY_MAU_INTERVAL = 60;
+/** 16s Đại Phu v2: Hồi Xuân Trận regen (HP per second) and Giải Độc instant heal. */
+export const HOI_XUAN_REGEN_PER_SEC_V2 = 25;
+export const GIAI_DOC_HEAL_V2 = 150;
 /** 16r Bạo Độc v2: poisoned targets take +7% damage while poisoned. */
 export const BAO_DOC_V2_VULN_MULT = 1.07;
-/** Khiên Khí: 35% of damage goes to the shield first. */
-export const SHIELD_ABSORB = 0.35;
+/** Khiên Khí: 40% of damage goes to the shield first (16s: 35% -> 40%). */
+export const SHIELD_ABSORB = 0.4;
+const onHit = (...defs: OnHitFxDef[]): readonly OnHitFxDef[] => defs;
+const CAM_DUOC_FX: OnHitFxDef = { id: 'camDuoc', chance: 0.06 };
+const PHA_KHI_FX: OnHitFxDef = { id: 'phaKhi', chance: 0.1 };
+const CHIEN_HON_FX: OnHitFxDef = { id: 'chienHon', chance: 0.1 };
+const KHICH_NO_FX: OnHitFxDef = { id: 'khichNo', chance: 0.06 };
+const PHA_THE_FX: OnHitFxDef = { id: 'phaThe', chance: 0.12 };
 
 const pxv = (id: string, skillId: string, chance: number, bonusPct: number, extra: Partial<ProcDef> = {}): ProcDef =>
   ({ id, skillId, chance, bonusPct, group: 'independent', ...extra });
@@ -169,12 +205,15 @@ export const THIET_THUONG_V2: CharacterDef = {
   ...THIET_THUONG,
   maxHp: 950,
   procs: [
-    { id: 'nguTinh', skillId: 'phongLoi', chance: 0.35, group: 'exclusive', bonusPct: 0.2 },
-    { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.25, group: 'exclusive', spearBonusPct: 1.0 },
+    { id: 'nguTinh', skillId: 'phongLoi', chance: 0.38, group: 'exclusive', bonusPct: 0.2 },
+    { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.27, group: 'exclusive', spearBonusPct: 1.0 },
     pxv('baoKich', 'phongLoi', 0.25, 0.6),
     pxv('lietPhong', 'phongLoi', 0.25, 0.8, { upgradeOf: 'nguTinh' }),
+    // 16s Tụ Lực: +15% base damage for 300 ticks (refreshed), no direct bonus.
+    pxv('tuLuc', 'phongLoi', 0.2, 0, { selfBuff: { ticks: 300, dmgPct: 0.15 } }),
   ],
   defenses: [{ id: 'thietBich', chance: 0.2, mult: 0.75 }],
+  onHit: onHit(CAM_DUOC_FX, PHA_KHI_FX, CHIEN_HON_FX),
 };
 
 const { lifesteal: _kiemLifestealV1, ...KIEM_KHACH_BASE } = KIEM_KHACH;
@@ -188,6 +227,7 @@ export const KIEM_KHACH_V2: CharacterDef = {
   leech: { chance: 0.25, ratio: 0.5 },
   undying: { chance: 0.15, hp: 100, procId: 'taiSinh' },
   rageGain: { id: 'khiNo', chance: 0.2, hits: 2 },
+  onHit: onHit(CAM_DUOC_FX, PHA_KHI_FX, CHIEN_HON_FX),
 };
 
 export const CUNG_THU_V2: CharacterDef = {
@@ -200,7 +240,10 @@ export const CUNG_THU_V2: CharacterDef = {
     regenPerSec: 25,
     rageRegenMult: 1.2,
     refill: { id: 'hoiKhien', chance: 0.2, belowFrac: 0.5 },
+    rageMaxMult: 1.2,
+    rageBurst: 70,
   },
+  onHit: onHit(CAM_DUOC_FX, KHICH_NO_FX, PHA_THE_FX),
   procs: [
     pxv('cuongTien', 'lienTien', 0.35, 0.4),
     pxv('loiTien', 'lienTien', 0.25, 0.4),
@@ -224,6 +267,10 @@ export const NINJA_V2: CharacterDef = {
   ],
   defenses: [{ id: 'nhuThan', chance: 0.2, mult: 0.7 }],
   healOnHit: [{ id: 'hoiKhi', chance: 0.15, ratio: 0.2 }],
+  // 16s: Né Chiêu stores 50% of the dodged cast; each hit taken counts 1.25 toward Nộ; Ấn Sát marks on F1.
+  dodge: { mode: 'cast', chance: 0.3, storeMult: 0.5 },
+  rage: { hitWeight: 1.25, dealtMult: 1, takenMult: 1 },
+  onHit: onHit(CAM_DUOC_FX, KHICH_NO_FX, PHA_THE_FX, { id: 'anSat', chance: 1, skillId: 'nhatKich' }),
 };
 
 export const QUYEN_SU_V2: CharacterDef = {
@@ -243,18 +290,23 @@ export const QUYEN_SU_V2: CharacterDef = {
     { id: 'hoThe', chance: 0.15, mult: 0.8 },
   ],
   rage: { hitWeight: 1.5, dealtMult: 1.1, takenMult: 0.9 },
+  onHit: onHit(CAM_DUOC_FX, PHA_KHI_FX, CHIEN_HON_FX),
 };
 
 const DAO_KHACH_PROCS_V2 = (skillId: string): readonly ProcDef[] => [
   pxv('daoPhaGiap', skillId, 0.3, 0.3),
   pxv('daoBaoKich', skillId, 0.2, 0.45),
   pxv('chanVu', skillId, 0.15, 0.6),
+  // 16s Long Nộ: 4th independent proc, +50% (+75% while in Nộ).
+  pxv('longNo', skillId, 0.15, 0.5, { rageBonusPct: 0.75 }),
 ];
 
 export const DAO_KHACH_V2: CharacterDef = {
   ...DAO_KHACH,
   procs: [...DAO_KHACH_PROCS_V2('daoPhap'), ...DAO_KHACH_PROCS_V2('thienMaQuangHuyet')],
-  reflect: { chance: 0.25, boost: { id: 'phanChan', chance: 0.2, mult: 2 } },
+  // 16s Phản Đòn (redone): 28%; Đao khách still takes 50% of the hit and the attacker takes 100% (200% with Phản Chấn).
+  reflect: { chance: 0.28, selfTakeMult: 0.5, boost: { id: 'phanChan', chance: 0.2, mult: 2 } },
+  onHit: onHit(CAM_DUOC_FX, PHA_KHI_FX, CHIEN_HON_FX),
 };
 
 export const DAI_PHU_V2: CharacterDef = {
@@ -266,7 +318,11 @@ export const DAI_PHU_V2: CharacterDef = {
   ],
   dodge: { mode: 'hit', chance: 0.15, reward: 'none', procId: 'aoAnh' },
   rageOnHit: { id: 'tinhNo', chance: 0.08 },
+  onHit: onHit(CAM_DUOC_FX, KHICH_NO_FX),
 };
+
+/** 16s: Bách Phong is the v1 definition plus Cấm Dược. */
+export const BACH_PHONG_V2: CharacterDef = { ...BACH_PHONG, onHit: onHit(CAM_DUOC_FX) };
 
 /** 16r: v2 character table (same ids as `CHARACTERS`). */
 export const CHARACTERS_V2: Readonly<Record<string, CharacterDef>> = {
@@ -277,7 +333,7 @@ export const CHARACTERS_V2: Readonly<Record<string, CharacterDef>> = {
   quyenSu: QUYEN_SU_V2,
   daoKhach: DAO_KHACH_V2,
   daiPhu: DAI_PHU_V2,
-  bachPhong: BACH_PHONG,
+  bachPhong: BACH_PHONG_V2,
 };
 
 /** Character table of a balance set ('v1' when omitted). */
@@ -327,11 +383,26 @@ export function maxShieldOf(
   config: { readonly balance?: BalanceId; readonly mode?: string },
   characterId: string | undefined | null,
   tier: FighterTier | undefined,
+  raging = false,
 ): number {
-  const base = getCharacter(characterId, config.balance).maxShield ?? 0;
+  const def = getCharacter(characterId, config.balance);
+  let base = def.maxShield ?? 0;
   if (base <= 0) return 0;
   const hpMult = config.mode === 'theLucChien' && tier !== undefined ? TLC_TIER_HP_MULT[tier] : 1;
-  return hpMult === 1 ? base : Math.round(base * hpMult);
+  if (raging && def.shield?.rageMaxMult !== undefined) base *= def.shield.rageMaxMult; // 16s: 350 -> 420 in Nộ
+  return hpMult === 1 ? Math.round(base) : Math.round(base * hpMult);
+}
+
+/** 16s: shield added on entering Nộ (70 x tier HP mult), 0 when the character has none. */
+export function rageShieldBurstOf(
+  config: { readonly balance?: BalanceId; readonly mode?: string },
+  characterId: string | undefined | null,
+  tier: FighterTier | undefined,
+): number {
+  const burst = getCharacter(characterId, config.balance).shield?.rageBurst ?? 0;
+  if (burst <= 0) return 0;
+  const hpMult = config.mode === 'theLucChien' && tier !== undefined ? TLC_TIER_HP_MULT[tier] : 1;
+  return Math.round(burst * hpMult);
 }
 
 /** First selectable character not in `used`; when all are used, the least-used one (ties by registry order). */

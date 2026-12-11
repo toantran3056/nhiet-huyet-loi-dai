@@ -80,6 +80,17 @@ export const PROC_COLORS: Readonly<Record<string, string>> = {
   hoiKhi: '#4ade80',
   kimThan: '#fbbf24',
   thietCot: '#e2e8f0',
+  // 16s
+  camDuoc: '#fb7185',
+  phaKhi: '#a78bfa',
+  chienHon: '#f59e0b',
+  khichNo: '#fb923c',
+  phaThe: '#f472b6',
+  tuLuc: '#fcd34d',
+  anSat: '#e11d48',
+  longNo: '#ef4444',
+  chayMau: '#dc2626',
+  giaiDoc: '#4ade80',
 };
 export const KEP_LOST_POPUP_DURATION = 0.8;
 export const ROUND_BANNER_DURATION = 2.0;
@@ -143,6 +154,8 @@ export interface NametagSlotState {
   comboSeconds: number;
   suyNhuoc?: boolean;
   hoiXuan?: boolean;
+  /** 16s v2 debuff bits shown like Suy Nhược: 1 Cấm Dược, 2 Phá Khí, 4 Phá Thể, 8 Chảy Máu (0 = none). */
+  fxBits?: number;
   worldX: number;
   worldY: number;
   worldZ: number;
@@ -595,7 +608,7 @@ export function syncNametagPoolState(
       slot.isSelected = isSelected;
       slot.isHovered = isHovered;
       slot.hpRatio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
-      const maxShield = maxShieldOf(world.config ?? {}, f.characterId, f.tier);
+      const maxShield = maxShieldOf(world.config ?? {}, f.characterId, f.tier, f.rageTicks > 0);
       slot.shieldRatio = maxShield > 0 ? Math.max(0, Math.min(1, f.shield / maxShield)) : 0;
       slot.combo = f.combo;
       slot.comboSeconds = f.comboTicks / 60;
@@ -603,6 +616,9 @@ export function syncNametagPoolState(
       const showStatus = f.id === playerId || isSelected;
       slot.suyNhuoc = showStatus && f.suyNhuocTicks > 0;
       slot.hoiXuan = showStatus && f.hoiXuanTicks > 0;
+      slot.fxBits = showStatus
+        ? (f.camDuocTicks > 0 ? 1 : 0) | (f.phaKhiTicks > 0 ? 2 : 0) | (f.phaTheTicks > 0 ? 4 : 0) | (f.bleedTicks > 0 ? 8 : 0)
+        : 0;
       slot.worldX = pos.x;
       slot.worldY = headTopY + NAMETAG_HEAD_OFFSET_M;
       slot.worldZ = pos.z;
@@ -1645,9 +1661,10 @@ export function createCombatOverlay(
         // Everything below only changes on events (name/team/target/zoom/combo/status), not per frame.
         const hx = tag.hoiXuan ? 1 : 0;
         const sn = tag.suyNhuoc ? 1 : 0;
+        const fxb = tag.fxBits ?? 0;
         const isBoss = tag.isBoss === true;
         const teamFlag = tag.teamId ?? 0;
-        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}${isBoss ? 1 : 0}${teamFlag}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}`;
+        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}${isBoss ? 1 : 0}${teamFlag}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}|${fxb}`;
         if (staticKey === dom.lastStaticKey) continue;
         dom.lastStaticKey = staticKey;
 
@@ -1657,14 +1674,18 @@ export function createCombatOverlay(
         dom.root.dataset.hovered = tag.isHovered ? 'true' : 'false';
         dom.root.dataset.fontPx = String(fontSize);
 
-        if (hx || sn) {
+        if (hx || sn || fxb) {
           const badges: string[] = [];
           if (hx) badges.push(`+${t('status.hoiXuan')}`);
           if (sn) badges.push(`-${t('status.suyNhuoc')}`);
+          if (fxb & 1) badges.push(`-${t('status.camDuoc')}`);
+          if (fxb & 2) badges.push(`-${t('status.phaKhi')}`);
+          if (fxb & 4) badges.push(`-${t('status.phaThe')}`);
+          if (fxb & 8) badges.push(`-${t('status.chayMau')}`);
           const badgeText = badges.join(' · ');
           dom.statusEl.style.display = 'block';
-          dom.statusEl.style.color = sn && !hx ? '#d8b4fe' : hx && !sn ? '#6ee7b7' : '#fde68a';
-          dom.statusEl.style.borderColor = sn && !hx ? 'rgba(192, 132, 252, 0.5)' : 'rgba(52, 211, 153, 0.5)';
+          dom.statusEl.style.color = fxb ? '#fca5a5' : sn && !hx ? '#d8b4fe' : hx && !sn ? '#6ee7b7' : '#fde68a';
+          dom.statusEl.style.borderColor = fxb ? 'rgba(248, 113, 113, 0.5)' : sn && !hx ? 'rgba(192, 132, 252, 0.5)' : 'rgba(52, 211, 153, 0.5)';
           if (dom.statusEl.textContent !== badgeText) dom.statusEl.textContent = badgeText;
         } else if (dom.statusEl.style.display !== 'none') {
           dom.statusEl.style.display = 'none';

@@ -11,6 +11,7 @@ import {
   resolvePendingHits,
   syncTocKichTargets,
   tickFighterTimers,
+  tickV2Effects,
   trackBachPhongHp,
   tickKepBanks,
   tickTlcRespawn,
@@ -494,6 +495,7 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
   }
 
   updateHoiXuanAura(world);
+  tickV2Effects(world, events);
 
   stepBosses(world, events);
 
@@ -720,6 +722,19 @@ function cloneFighter(f: FighterState): FighterState {
     shield: f.shield,
     uatKhi: f.uatKhi,
     tuKiem: f.tuKiem,
+    tuKiemAmt: f.tuKiemAmt,
+    tuKiemTicks: f.tuKiemTicks,
+    camDuocTicks: f.camDuocTicks,
+    phaKhiTicks: f.phaKhiTicks,
+    phaTheTicks: f.phaTheTicks,
+    chienHonTicks: f.chienHonTicks,
+    noTamTicks: f.noTamTicks,
+    tuLucTicks: f.tuLucTicks,
+    bleedTicks: f.bleedTicks,
+    bleedDps: f.bleedDps,
+    bleedSrc: f.bleedSrc,
+    anSat: f.anSat,
+    anSatTicks: f.anSatTicks,
   };
 }
 
@@ -809,6 +824,7 @@ function clonePendingHit(h: PendingHit): PendingHit {
       : {}),
     ...(h.proc !== undefined ? { proc: h.proc } : {}),
     ...(h.nguTinhOnly ? { nguTinhOnly: true } : {}),
+    ...(h.fxGroupId !== undefined ? { fxGroupId: h.fxGroupId } : {}),
   };
 }
 
@@ -1093,6 +1109,20 @@ export function hashWorld(world: World): number {
       h = fnvMixF64(h, f.shield);
       h = fnvMixU32(h, f.uatKhi);
       h = fnvMixU32(h, f.tuKiem);
+      // 16s v2 additions (all zero by default).
+      h = fnvMixF64(h, f.tuKiemAmt);
+      h = fnvMixU32(h, f.tuKiemTicks);
+      h = fnvMixU32(h, f.camDuocTicks);
+      h = fnvMixU32(h, f.phaKhiTicks);
+      h = fnvMixU32(h, f.phaTheTicks);
+      h = fnvMixU32(h, f.chienHonTicks);
+      h = fnvMixU32(h, f.noTamTicks);
+      h = fnvMixU32(h, f.tuLucTicks);
+      h = fnvMixU32(h, f.bleedTicks);
+      h = fnvMixF64(h, f.bleedDps);
+      h = fnvMixF64(h, f.bleedSrc);
+      h = fnvMixU32(h, f.anSat);
+      h = fnvMixU32(h, f.anSatTicks);
     }
   }
 
@@ -1166,6 +1196,7 @@ export function hashWorld(world: World): number {
     }
     h = fnvMixNullableStr(h, hit.proc ?? null);
     h = fnvMixBool(h, hit.nguTinhOnly === true);
+    if (v2) h = fnvMixNullableF64(h, hit.fxGroupId ?? null); // 16s (v2 only, v1 hashes stay as before)
   }
 
   return h >>> 0;
