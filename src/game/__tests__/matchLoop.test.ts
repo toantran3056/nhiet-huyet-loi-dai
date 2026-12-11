@@ -13,6 +13,7 @@ import {
   advanceCombatOverlayState,
   computeNametagFontSizePx,
   createCombatOverlayState,
+  OWN_NUMBER_FONT_SCALE,
   feedCombatOverlayEvents,
   syncNametagPoolState,
 } from '../../render/vfx';
@@ -326,7 +327,8 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
     for (const s of releaseSlots) {
       expect(s.badgeText).toBe('×5');
       expect(s.fontSizePx).toBeGreaterThan(BASE_DAMAGE_FONT_PX);
-      expect(s.fontSizePx).toBeLessThanOrEqual(BASE_DAMAGE_FONT_PX * MAX_RELEASE_FONT_SCALE);
+      // 16t: the local player (actor 0) numbers are drawn ×OWN_NUMBER_FONT_SCALE.
+      expect(s.fontSizePx).toBeLessThanOrEqual(BASE_DAMAGE_FONT_PX * MAX_RELEASE_FONT_SCALE * OWN_NUMBER_FONT_SCALE);
       expect(s.worldY).toBeGreaterThan(NAMETAG_WORLD_Y);
     }
     // Every older slot was pushed strictly higher than newer ones (distinct stackPushPxY values)

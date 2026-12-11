@@ -134,6 +134,8 @@ export interface CombatPopupSlotState {
   color: string;
   strokeCss: string;
   textShadow: string;
+  /** 16t: 0 = normal; 1 = effect name of the local player (×1.5); 2 = local player damage/HP number (×2, drawn on top). */
+  ownEmphasis: number;
 }
 
 export interface NametagSlotState {
@@ -240,6 +242,7 @@ function createEmptySlot(): CombatPopupSlotState {
     color: '#ff6b2b',
     strokeCss: '3px #140804',
     textShadow: '',
+    ownEmphasis: 0,
   };
 }
 
@@ -425,6 +428,19 @@ const TLC_RELEASE_OUTLINE_SHADOW =
 
 type PopupStyleKind = 'dark' | 'proc' | 'kep' | 'kepLost' | 'heal' | 'release';
 
+// 16t: local player id and the current event actor, set by feedCombatOverlayEvents for applyPopupTypography.
+let popupLocalId = -1;
+let popupEventActor = -1;
+export const OWN_EFFECT_FONT_SCALE = 1.5;
+export const OWN_NUMBER_FONT_SCALE = 2;
+
+/** 16t: marks popups caused by or shown over the local player and returns the font multiplier. */
+function applyOwnEmphasis(slot: CombatPopupSlotState, isNumberPopup: boolean): number {
+  const own = popupLocalId >= 0 && (popupEventActor === popupLocalId || slot.targetId === popupLocalId);
+  slot.ownEmphasis = own ? (isNumberPopup ? 2 : 1) : 0;
+  return own ? (isNumberPopup ? OWN_NUMBER_FONT_SCALE : OWN_EFFECT_FONT_SCALE) : 1;
+}
+
 function applyPopupTypography(
   slot: CombatPopupSlotState,
   baseFontPx: number,
@@ -432,6 +448,7 @@ function applyPopupTypography(
   isTlc: boolean,
   styleKind: PopupStyleKind
 ): void {
+  baseFontPx *= applyOwnEmphasis(slot, isNumberPopup);
   if (!isTlc) {
     slot.fontSizePx = baseFontPx;
     switch (styleKind) {
@@ -685,7 +702,10 @@ export function feedCombatOverlayEvents(
   const isTlc = world.config?.mode === 'theLucChien';
   let cleansedTargets: Set<number> | null = null;
 
+  popupLocalId = localId;
   for (const ev of events) {
+    const evActor = (ev as { actor?: unknown }).actor;
+    popupEventActor = typeof evActor === 'number' ? evActor : -1;
     switch (ev.type) {
       case 'roundStart': {
         state.kepCombo = 0;
@@ -1822,7 +1842,7 @@ export function createCombatOverlay(
         const screenY = (-projVec.y * 0.5 + 0.5) * viewportHeight - slot.stackPushPxY + shakeY;
 
         dom.root.style.display = 'block';
-        dom.root.style.zIndex = String(slot.priority * 4);
+        dom.root.style.zIndex = String(slot.ownEmphasis === 2 ? 100 : slot.ownEmphasis === 1 ? 50 + slot.priority : slot.priority * 4);
         dom.root.dataset.kind = slot.kind;
         dom.root.dataset.multiplier = String(slot.multiplier);
         dom.root.dataset.screenX = screenX.toFixed(1);
