@@ -381,6 +381,275 @@ export function findLocalHardSquad(
   return outSquad;
 }
 
+// ---------------------------------------------------------------------------
+// 16q: backline hunters. Hard / SuperHard groups detach 1-2 mobile fighters to kill outer-ring ranged "cannons".
+// Everything below is a pure function of the visible world state (no RNG, no kepBank / future commands) so every
+// member of a group derives the same assignment. Hysteresis comes from visible state: a group member whose
+// `targetId` already is the shooter stays a hunter until a drop condition fires.
+// ---------------------------------------------------------------------------
+export const TLC_HUNTER_CLUSTER_RADIUS = 6.0;
+export const TLC_HUNTER_CLUSTER_MIN = 4;
+export const TLC_HUNTER_CLUSTER_KEEP_MIN = 3;
+export const TLC_HUNTER_CLUSTER_MAX_GROUP_DIST = 12.0;
+export const TLC_HUNTER_MIN_RANGE = 5;
+export const TLC_HUNTER_OUTER_DIST = 5.0;
+export const TLC_HUNTER_KEEP_OUTER_DIST = 3.5;
+export const TLC_HUNTER_REACH_MARGIN = 3.0;
+export const TLC_HUNTER_GROUP_RADIUS = 18.0;
+export const TLC_HUNTER_START_DIST = 16.0;
+export const TLC_HUNTER_DROP_DIST = 18.0;
+export const TLC_HUNTER_START_HP = 0.5;
+export const TLC_HUNTER_DROP_HP = 0.35;
+export const TLC_HUNTER_DETOUR_RADIUS = 7.5;
+export const TLC_HUNTER_AVOID_RADIUS = 5.8;
+/** Minimum hold (ticks at 30 Hz, ~3s) a bot keeps hunting before the brain accepts a re-plan that drops it. */
+export const TLC_HUNTER_MIN_HOLD_TICKS = 90;
+
+const TLC_HUNTER_MOBILE_IDS: ReadonlySet<string> = new Set([
+  'ninja',
+  'kiemKhach',
+  'quyenSu',
+  'thietThuong',
+  'daoKhach',
+]);
+
+export interface TlcBacklineHunt {
+  readonly shooterId: number;
+  readonly hunterIds: readonly number[];
+  readonly centerX: number;
+  readonly centerZ: number;
+}
+
+const hGroupScratch: FighterState[] = [];
+const hCandScratch: FighterState[] = [];
+const hVisitedScratch = new Set<number>();
+const hHunterScratch: FighterState[] = [];
+
+function fighterAttackRange(f: FighterState): number {
+  return getCharacter(f.characterId).attackRange ?? 2.5;
+}
+
+function hunterRank(a: FighterState, b: FighterState, sx: number, sz: number): number {
+  const ca = TLC_HUNTER_MOBILE_IDS.has(a.characterId) ? 0 : 1;
+  const cb = TLC_HUNTER_MOBILE_IDS.has(b.characterId) ? 0 : 1;
+  if (ca !== cb) return ca - cb;
+  const da = Math.hypot(a.x - sx, a.z - sz);
+  const db = Math.hypot(b.x - sx, b.z - sz);
+  if (Math.abs(da - db) > 1e-6) return da - db;
+  return a.id - b.id;
+}
+
+/**
+ * Pure backline-hunter assignment for the Hard / SuperHard group around `self` (connected within 18m).
+ * Returns null when nothing should be detached. All members of the same group get the same answer.
+ */
+export function computeTlcBacklineHunt(
+  self: FighterState,
+  world: World,
+  abandonedUntil?: ReadonlyMap<number, number>
+): TlcBacklineHunt | null {
+  const fighters = world.fighters;
+
+  // Cheap early exit: any living enemy with a long attack range?
+  let anyRanged = false;
+  for (let i = 0; i < fighters.length; i += 1) {
+    const f = fighters[i]!;
+    if (f.teamId !== self.teamId && isTlcFighterActive(f) && fighterAttackRange(f) >= TLC_HUNTER_MIN_RANGE) {
+      anyRanged = true;
+      break;
+    }
+  }
+  if (!anyRanged) return null;
+
+  const group = findLocalHardSquad(
+    self,
+    fighters,
+    TLC_HUNTER_GROUP_RADIUS,
+    hGroupScratch,
+    hCandScratch,
+    hVisitedScratch
+  );
+  const cap = group.length >= 5 ? 2 : group.length >= 3 ? 1 : 0;
+  if (cap === 0) return null;
+
+  // Cluster: >= 4 fighters (both teams, ignoring enemy ranged shooters) within 6m of a fighter, nearest to the group.
+  const rSq = TLC_HUNTER_CLUSTER_RADIUS * TLC_HUNTER_CLUSTER_RADIUS;
+  const maxGroupSq = TLC_HUNTER_CLUSTER_MAX_GROUP_DIST * TLC_HUNTER_CLUSTER_MAX_GROUP_DIST;
+  let strictD = Infinity;
+  let strictX = 0;
+  let strictZ = 0;
+  let keepD = Infinity;
+  let keepX = 0;
+  let keepZ = 0;
+  for (let i = 0; i < fighters.length; i += 1) {
+    const a = fighters[i]!;
+    if (!isTlcFighterActive(a)) continue;
+    if (a.teamId !== self.teamId && fighterAttackRange(a) >= TLC_HUNTER_MIN_RANGE) continue;
+    let n = 0;
+    let sx = 0;
+    let sz = 0;
+    let allies = 0;
+    let foes = 0;
+    for (let j = 0; j < fighters.length; j += 1) {
+      const b = fighters[j]!;
+      if (!isTlcFighterActive(b)) continue;
+      const bIsFoe = b.teamId !== self.teamId;
+      if (bIsFoe && fighterAttackRange(b) >= TLC_HUNTER_MIN_RANGE) continue;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      if (dx * dx + dz * dz > rSq) continue;
+      n += 1;
+      sx += b.x;
+      sz += b.z;
+      if (bIsFoe) foes += 1;
+      else allies += 1;
+    }
+    if (n < TLC_HUNTER_CLUSTER_KEEP_MIN || allies === 0 || foes === 0) continue;
+    const cx = sx / n;
+    const cz = sz / n;
+    let gd = Infinity;
+    for (let g = 0; g < group.length; g += 1) {
+      const m = group[g]!;
+      const d2 = (m.x - cx) * (m.x - cx) + (m.z - cz) * (m.z - cz);
+      if (d2 < gd) gd = d2;
+    }
+    if (gd > maxGroupSq) continue;
+    if (n >= TLC_HUNTER_CLUSTER_MIN && gd < strictD - 1e-9) {
+      strictD = gd;
+      strictX = cx;
+      strictZ = cz;
+    }
+    if (gd < keepD - 1e-9) {
+      keepD = gd;
+      keepX = cx;
+      keepZ = cz;
+    }
+  }
+  const hasStrict = Number.isFinite(strictD);
+  if (!hasStrict && !Number.isFinite(keepD)) return null;
+
+  // Shooter candidates
+  const enemyTeam = self.teamId === 0 ? 1 : 0;
+  const waitBlocked = isEnemyWaitZonePushBlocked(world);
+  let best: FighterState | null = null;
+  let bestScore = -Infinity;
+  let bestCx = 0;
+  let bestCz = 0;
+  for (let i = 0; i < fighters.length; i += 1) {
+    const e = fighters[i]!;
+    if (e.teamId === self.teamId || !isTlcFighterActive(e)) continue;
+    const range = fighterAttackRange(e);
+    if (range < TLC_HUNTER_MIN_RANGE) continue;
+    if (abandonedUntil !== undefined && (abandonedUntil.get(e.id) ?? -1) > world.tick) continue;
+    if (waitBlocked && isPointInWaitZone(enemyTeam, e.x, e.z)) continue;
+
+    let incumbent = false;
+    for (let g = 0; g < group.length; g += 1) {
+      if (group[g]!.targetId === e.id) {
+        incumbent = true;
+        break;
+      }
+    }
+    // Relaxed cluster only counts for a shooter we are already hunting (keeps the hold through a single death).
+    const cx = hasStrict ? strictX : incumbent ? keepX : NaN;
+    const cz = hasStrict ? strictZ : incumbent ? keepZ : NaN;
+    if (Number.isNaN(cx)) continue;
+    const d = Math.hypot(e.x - cx, e.z - cz);
+    if (d <= (incumbent ? TLC_HUNTER_KEEP_OUTER_DIST : TLC_HUNTER_OUTER_DIST)) continue;
+
+    const castAlly = e.cast !== null ? findFighterFast(fighters, e.cast.targetId) : undefined;
+    const tgtAlly = e.targetId !== null ? findFighterFast(fighters, e.targetId) : undefined;
+    const shootsAlly =
+      (castAlly !== undefined && castAlly.teamId === self.teamId) ||
+      (tgtAlly !== undefined && tgtAlly.teamId === self.teamId && isTlcFighterActive(tgtAlly));
+    if (d > range + TLC_HUNTER_REACH_MARGIN && !shootsAlly) continue;
+
+    const score =
+      (TLC_TIER_POINTS[e.tier] ?? 5) * 4 +
+      Math.min(240, e.stats.damage / 25) +
+      (shootsAlly ? 120 : 0) +
+      (incumbent ? 220 : 0) -
+      d * 4;
+    if (score > bestScore + 1e-6 || (Math.abs(score - bestScore) <= 1e-6 && best !== null && e.id < best.id)) {
+      best = e;
+      bestScore = score;
+      bestCx = cx;
+      bestCz = cz;
+    }
+  }
+  if (best === null) return null;
+
+  // Hunters: incumbents (already targeting the shooter) keep their slot, then fresh healthy volunteers.
+  const hunters = hHunterScratch;
+  hunters.length = 0;
+  const sx = best.x;
+  const sz = best.z;
+  const dropSq = TLC_HUNTER_DROP_DIST * TLC_HUNTER_DROP_DIST;
+  const startSq = TLC_HUNTER_START_DIST * TLC_HUNTER_START_DIST;
+  for (let g = 0; g < group.length; g += 1) {
+    const m = group[g]!;
+    if (m.targetId !== best.id) continue;
+    if (m.hp / Math.max(1, m.maxHp) < TLC_HUNTER_DROP_HP) continue;
+    if ((m.x - sx) * (m.x - sx) + (m.z - sz) * (m.z - sz) > dropSq) continue;
+    hunters.push(m);
+  }
+  hunters.sort((a, b) => hunterRank(a, b, sx, sz));
+  if (hunters.length > cap) hunters.length = cap;
+  if (hunters.length < cap) {
+    const fresh: FighterState[] = [];
+    for (let g = 0; g < group.length; g += 1) {
+      const m = group[g]!;
+      if (m.kepBank !== null || hunters.includes(m)) continue;
+      if (m.hp / Math.max(1, m.maxHp) < TLC_HUNTER_START_HP) continue;
+      if ((m.x - sx) * (m.x - sx) + (m.z - sz) * (m.z - sz) > startSq) continue;
+      fresh.push(m);
+    }
+    fresh.sort((a, b) => hunterRank(a, b, sx, sz));
+    for (let i = 0; i < fresh.length && hunters.length < cap; i += 1) hunters.push(fresh[i]!);
+  }
+  if (hunters.length === 0) return null;
+  const hunterIds: number[] = [];
+  for (let i = 0; i < hunters.length; i += 1) hunterIds.push(hunters[i]!.id);
+  return { shooterId: best.id, hunterIds, centerX: bestCx, centerZ: bestCz };
+}
+
+/**
+ * Waypoint that walks around the rim of the fight cluster toward `target` instead of straight through the crowd.
+ * Returns null when the straight line already stays clear of the cluster.
+ */
+export function computeTlcHunterDetour(
+  sx: number,
+  sz: number,
+  tx: number,
+  tz: number,
+  cx: number,
+  cz: number,
+  preferSign: 1 | -1
+): { x: number; z: number } | null {
+  const dx = tx - sx;
+  const dz = tz - sz;
+  const len2 = dx * dx + dz * dz;
+  if (len2 < 1e-6) return null;
+  const t = clamp(((cx - sx) * dx + (cz - sz) * dz) / len2, 0, 1);
+  if (Math.hypot(sx + dx * t - cx, sz + dz * t - cz) >= TLC_HUNTER_AVOID_RADIUS) return null;
+  const rs = Math.hypot(sx - cx, sz - cz);
+  const as = Math.atan2(sz - cz, sx - cx);
+  const at = Math.atan2(tz - cz, tx - cx);
+  let delta = at - as;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+  let dir: number = Math.sign(delta);
+  if (dir === 0 || Math.abs(Math.abs(delta) - Math.PI) < 0.35) dir = preferSign;
+  const R = Math.max(TLC_HUNTER_DETOUR_RADIUS, Math.min(rs, 10));
+  // Still inside the crowd: mostly step radially out first, then slide along the rim.
+  const step = Math.min(Math.abs(delta), rs < R - 1.0 ? 0.35 : 0.9);
+  const ang = as + dir * step;
+  const wx = cx + Math.cos(ang) * R;
+  const wz = cz + Math.sin(ang) * R;
+  if (Math.hypot(wx - sx, wz - sz) < 1.0) return null;
+  return { x: wx, z: wz };
+}
+
 export interface TlcHardEnemyScore {
   readonly enemyId: number;
   readonly score: number;
@@ -732,6 +1001,8 @@ export interface TlcHardPlanResult {
   readonly mode: 'combat' | 'travel';
   readonly targetId: number | null;
   readonly travelDest: { x: number; z: number } | null;
+  /** 16q: set for backline hunters: centre of the fight cluster to walk around. */
+  readonly huntCenter?: { x: number; z: number } | null;
 }
 
 /**
@@ -806,6 +1077,26 @@ export function planTlcHardLocalDecision(params: {
     }
   }
 
+  // 16q: backline hunters (detach 1-2 mobile fighters to kill outer-ring ranged shooters)
+  const hunt = computeTlcBacklineHunt(self, world, abandonedUntil);
+  if (hunt !== null && hunt.hunterIds.includes(self.id)) {
+    return {
+      mode: 'combat',
+      targetId: hunt.shooterId,
+      travelDest: null,
+      huntCenter: { x: hunt.centerX, z: hunt.centerZ },
+    };
+  }
+  if (hunt !== null) {
+    // Everyone else keeps fighting the cluster: the shooter is not their business.
+    for (let i = enemies.length - 1; i >= 0; i -= 1) {
+      if (enemies[i]!.id === hunt.shooterId) enemies.splice(i, 1);
+    }
+    if (enemies.length === 0) {
+      return { mode: 'travel', targetId: null, travelDest: arenaCenterSpread(self.id) };
+    }
+  }
+
   const squadIds = params.visitedScratch ?? new Set<number>();
   const squad = findLocalHardSquad(
     self,
@@ -815,6 +1106,15 @@ export function planTlcHardLocalDecision(params: {
     params.candidatesScratch,
     squadIds
   );
+  if (hunt !== null) {
+    for (let i = squad.length - 1; i >= 0; i -= 1) {
+      const m = squad[i]!;
+      if (m.id !== self.id && hunt.hunterIds.includes(m.id)) {
+        squad.splice(i, 1);
+        squadIds.delete(m.id);
+      }
+    }
+  }
 
   // Collect local enemies within 14m of at least one squad member
   const localRSq = TLC_HARD_LOCAL_ENEMY_RADIUS * TLC_HARD_LOCAL_ENEMY_RADIUS;
@@ -1609,6 +1909,8 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
   let cachedTargetId: number | null = null;
   let cachedTravelDest: { x: number; z: number } | null = null;
   let targetSwitchedTick = -100;
+  let cachedHuntCenter: { x: number; z: number } | null = null;
+  let cachedHuntTargetId: number | null = null;
 
   let isFleeing = false;
   let fleeHoldTicks = 0;
@@ -1652,6 +1954,8 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     cachedMode = null;
     cachedTargetId = null;
     cachedTravelDest = null;
+    cachedHuntCenter = null;
+    cachedHuntTargetId = null;
     targetSwitchedTick = -100;
     isFleeing = false;
     fleeHoldTicks = 0;
@@ -2182,6 +2486,8 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           cachedTargetId = plan.targetId;
         }
         cachedTravelDest = plan.travelDest;
+        cachedHuntCenter = plan.huntCenter ?? null;
+        cachedHuntTargetId = plan.huntCenter ? plan.targetId : null;
         resolvedTarget =
           cachedTargetId !== null
             ? (findFighterFast(world.fighters, cachedTargetId) ?? null)
@@ -2232,6 +2538,8 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         resolvedTarget = bossCand;
         cachedMode = 'combat';
         cachedTravelDest = null;
+        cachedHuntCenter = null;
+        cachedHuntTargetId = null;
       } else if (
         resolvedTarget !== null &&
         !isBossActor(resolvedTarget) &&
@@ -2268,7 +2576,38 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       self.state !== 'chase' &&
       self.kepBank === null;
 
-    if (gateWp !== null || farTravelForStandard) {
+    // 16q: backline hunter walks around the rim of the fight instead of through the crowd; sprints (F5) when far.
+    let huntWp: { x: number; z: number } | null = null;
+    let huntSprint = false;
+    if (
+      cachedHuntCenter !== null &&
+      cachedHuntTargetId === resolvedTarget.id &&
+      !isBossActor(resolvedTarget) &&
+      gateWp === null &&
+      self.cast === null &&
+      self.kepBank === null
+    ) {
+      const tDist = Math.sqrt(distSqToTarget);
+      if (tDist > (getCharacter(self.characterId).attackRange ?? 2.5) + 0.5) {
+        huntWp = computeTlcHunterDetour(
+          self.x,
+          self.z,
+          resolvedTarget.x,
+          resolvedTarget.z,
+          cachedHuntCenter.x,
+          cachedHuntCenter.z,
+          self.id % 2 === 0 ? 1 : -1
+        );
+      }
+      huntSprint =
+        tDist > 8 &&
+        self.kinhCongTicks <= 0 &&
+        (self.cooldowns.kinhCong ?? 0) <= 0 &&
+        (self.state === 'move' || self.state === 'chase') &&
+        getCharacter(self.characterId).skills.includes('kinhCong');
+    }
+
+    if (gateWp !== null || farTravelForStandard || huntWp !== null) {
       const cmds: Command[] = [];
       if (self.targetId !== resolvedTarget.id && self.state !== 'chase') {
         cmds.push({ actor: self.id, type: 'target', targetId: resolvedTarget.id, autoAttack: false });
@@ -2279,15 +2618,19 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         world
       );
       if (pot) cmds.push(pot);
-      const rawPt = gateWp ?? resolvedTarget;
+      const rawPt = gateWp ?? huntWp ?? resolvedTarget;
       const movePt = clampWaitDestIfNeeded(world, self.teamId, rawPt.x, rawPt.z, allowEnemyWaitZone) ?? rawPt;
       issueTravelMove(self, world, movePt, cmds);
+      if (huntSprint) cmds.push({ actor: self.id, type: 'skill', skillId: 'kinhCong' });
       return cmds;
     }
 
     // --- Execute character combat using shared 12c / standard playbooks ---
     const obs = buildCombatObs(self, resolvedTarget, world);
     const cmds = execCombat(obs);
+    if (huntSprint && !cmds.some((c) => c.type === 'skill')) {
+      cmds.push({ actor: self.id, type: 'skill', skillId: 'kinhCong' });
+    }
 
     // Gentle teammate separation nudge on move/idle when stacked < 1.6m (never interrupts casts or kẹp cancel)
     if (self.cast === null && self.state !== 'chase') {

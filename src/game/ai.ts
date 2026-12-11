@@ -2798,7 +2798,7 @@ export function createAiController(
     nextCommands(world: World): Command[] {
       const cmds = baseNextCommands(world);
       const kc = kinhCongCommand(world);
-      if (kc) cmds.push(kc);
+      if (kc && !cmds.some((c) => c.type === 'skill' && c.skillId === 'kinhCong')) cmds.push(kc);
       return cmds;
     },
     nextCommandsFromObs,
