@@ -5,7 +5,16 @@ import {
   isBossActor,
   recordBossDamaged,
 } from './boss';
-import { effectiveRange, getCharacter } from './characters';
+import {
+  BAO_DOC_V2_VULN_MULT,
+  SKILL_BASE_DAMAGE_V2,
+  TU_KIEM_BONUS_PCT,
+  TU_KIEM_MAX,
+  effectiveRange,
+  getCharacter,
+  hoiXuanBonusOf,
+  maxShieldOf,
+} from './characters';
 import {
   BOSS_BUFF_DEF_MULT,
   BOSS_BUFF_DMG_MULT,
@@ -70,7 +79,6 @@ import {
   HOI_XUAN_DEF_MULT,
   HOI_XUAN_DMG_MULT,
   HOI_XUAN_LINGER_TICKS,
-  HOI_XUAN_MAX_HP_BONUS,
   HOI_XUAN_MAX_TARGETS,
   HOI_XUAN_RADIUS,
   NHIET_DAN_MAX,
@@ -94,6 +102,7 @@ import {
 } from './skills';
 import type {
   ActiveCast,
+  BalanceId,
   BossState,
   CombatTarget,
   FighterState,
@@ -198,7 +207,7 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
       fighter.suyNhuocHpCut = 0;
     }
     if (fighter.hoiXuanTicks > 0) {
-      fighter.maxHp = Math.max(1, fighter.maxHp - HOI_XUAN_MAX_HP_BONUS);
+      fighter.maxHp = Math.max(1, fighter.maxHp - hoiXuanBonusOf(world.config.balance));
       fighter.hoiXuanTicks = 0;
     }
     fighter.hoiXuanZoneTicks = 0;
@@ -219,6 +228,9 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
     // TLC 14e: Nộ count & timer persist across death/respawn (ticked down cleanly by tickFighterTimers)
     fighter.hp = fighter.maxHp;
     fighter.mp = fighter.maxMp;
+    fighter.shield = maxShieldOf(world.config, fighter.characterId, fighter.tier); // 16r: respawn = full shield
+    fighter.uatKhi = 0;
+    fighter.tuKiem = 0;
     fighter.hpPotions = world.config.hpPotionsPerRound;
     fighter.mpPotions = world.config.mpPotionsPerRound;
     fighter.hpPotionCd = 0;
@@ -324,7 +336,12 @@ export function trackBachPhongHp(world: World, fighter: FighterState): void {
 }
 
 /** Decrement active cooldowns and visual hit-reaction timers by 1 tick. */
-export function tickFighterTimers(fighter: FighterState, tick = 0, events?: SimEvent[]): void {
+export function tickFighterTimers(
+  fighter: FighterState,
+  tick = 0,
+  events?: SimEvent[],
+  cfg?: { readonly balance?: BalanceId; readonly mode?: string },
+): void {
   for (const key of Object.keys(fighter.cooldowns)) {
     const val = fighter.cooldowns[key];
     if (val === undefined || val <= 1) {
@@ -361,7 +378,7 @@ export function tickFighterTimers(fighter: FighterState, tick = 0, events?: SimE
   if (fighter.hoiXuanTicks > 0) {
     fighter.hoiXuanTicks -= 1;
     if (fighter.hoiXuanTicks === 0) {
-      fighter.maxHp = Math.max(1, fighter.maxHp - HOI_XUAN_MAX_HP_BONUS);
+      fighter.maxHp = Math.max(1, fighter.maxHp - hoiXuanBonusOf(cfg?.balance));
       fighter.hp = Math.min(fighter.hp, fighter.maxHp);
     }
   }
@@ -379,6 +396,17 @@ export function tickFighterTimers(fighter: FighterState, tick = 0, events?: SimE
   if (fighter.comboTicks > 0) {
     fighter.comboTicks -= 1;
     if (fighter.comboTicks === 0) fighter.combo = 0;
+  }
+  // 16r v2 Khiên Khí: the shield refills 25/s of base time (x1.2 in Nộ) while the fighter is alive.
+  if (cfg?.balance === 'v2' && fighter.hp > 0 && fighter.state !== 'dead' && fighter.state !== 'respawnHidden') {
+    const sh = getCharacter(fighter.characterId, cfg.balance).shield;
+    if (sh) {
+      const max = maxShieldOf(cfg, fighter.characterId, fighter.tier);
+      if (fighter.shield < max) {
+        const perTick = (sh.regenPerSec * (fighter.rageTicks > 0 ? sh.rageRegenMult : 1)) / 60;
+        fighter.shield = Math.min(max, fighter.shield + perTick);
+      }
+    }
   }
   if (fighter.rageTicks > 0) {
     fighter.rageTicks -= 1;
@@ -407,7 +435,7 @@ export const POISON_CUT = (BAO_DOC_SKILL.effect as { maxHpCut: number }).maxHpCu
 
 /** Roll the target's dodge passive once (any mode), with optional chance override. Returns false when it has none. */
 function rollDodge(world: World, target: FighterState, chanceMult?: number): boolean {
-  const d = getCharacter(target.characterId).dodge;
+  const d = getCharacter(target.characterId, world.config.balance).dodge;
   if (!d) return false;
   // 16k: chanceMult scales the target's usual (rage/tier-adjusted) dodge chance, e.g. Quyền sư F3 at combo 3..5.
   const chance = scaledProcChance(d.chance, target, 'avoid') * (chanceMult ?? 1);
@@ -418,7 +446,7 @@ function rollDodge(world: World, target: FighterState, chanceMult?: number): boo
 
 /** Roll the target's Phản đòn passive once. Returns false when target has no reflect passive. */
 function rollReflect(world: World, target: FighterState): boolean {
-  const r = getCharacter(target.characterId).reflect;
+  const r = getCharacter(target.characterId, world.config.balance).reflect;
   if (!r) return false;
   const chance = scaledProcChance(r.chance, target, 'avoid');
   const roll = nextRandom(world.rngState);
@@ -482,11 +510,28 @@ function resolveBaoDoc(
     }
   }
 }
-function applyDodgeReward(target: FighterState, skillBaseDamage: number): void {
-  const d = getCharacter(target.characterId).dodge;
+function applyDodgeReward(
+  world: World,
+  target: FighterState,
+  skillBaseDamage: number,
+  events?: SimEvent[],
+): void {
+  const d = getCharacter(target.characterId, world.config.balance).dodge;
   if (!d) return;
+  if (d.procId !== undefined && events) {
+    events.push({ type: 'proc', tick: world.tick, actor: target.id, procId: d.procId, targetId: target.id });
+  }
   if (d.mode === 'hit') {
-    target.dodgeBuff = 0.3;
+    const reward = d.reward ?? 'dodgeBuff';
+    if (reward === 'dodgeBuff') {
+      target.dodgeBuff = 0.3;
+    } else if (reward === 'tuKiem') {
+      // 16r Tụ Kiếm: +1 stack per successful dodge (max 3).
+      target.tuKiem = Math.min(TU_KIEM_MAX, target.tuKiem + 1);
+      if (events) {
+        events.push({ type: 'proc', tick: world.tick, actor: target.id, procId: 'tuKiem', targetId: target.id });
+      }
+    }
   } else if (skillBaseDamage > 0) {
     target.storedBonus = skillBaseDamage;
     target.storedBonusTicks = NINJA_STORED_TICKS;
@@ -720,8 +765,9 @@ export function updateHoiXuanAura(world: World): void {
       const ally = inRange[i]!.f;
       covered.add(ally.id);
       if (ally.hoiXuanTicks === 0) {
-        ally.maxHp += HOI_XUAN_MAX_HP_BONUS;
-        ally.hp = Math.min(ally.maxHp, ally.hp + HOI_XUAN_MAX_HP_BONUS);
+        const bonus = hoiXuanBonusOf(world.config.balance);
+        ally.maxHp += bonus;
+        ally.hp = Math.min(ally.maxHp, ally.hp + bonus);
       }
       ally.hoiXuanTicks = HOI_XUAN_LINGER_TICKS;
     }
@@ -819,9 +865,12 @@ export function triggerCommit(
       ? QUYEN_LIEN_DAMAGE[fighter.combo]! +
         (!isBossActor(target) && (target.tier === 'normal' || target.tier === 'easy') ? QUYEN_LIEN_BONUS_VS_WEAK_BOT : QUYEN_LIEN_BONUS)
       : undefined;
-  const baseTotal = thienMaBase ?? comboBase ?? bachBase ?? skillBaseTotal(dmgSkill, fighter.cast.variant);
+  // 16r v2: per-skill base damage override (Thần Chưởng 175 -> 200).
+  const v2Base = world.config.balance === 'v2' ? SKILL_BASE_DAMAGE_V2[skill.id] : undefined;
+  const baseTotal = thienMaBase ?? comboBase ?? bachBase ?? v2Base ?? skillBaseTotal(dmgSkill, fighter.cast.variant);
   const procs = fighter.cast.procs;
-  const procDefs = getCharacter(fighter.characterId).procs.filter((p) => p.skillId === skill.id);
+  const fighterDef = getCharacter(fighter.characterId, world.config.balance);
+  const procDefs = fighterDef.procs.filter((p) => p.skillId === skill.id);
 
   if (skill.effect?.type === 'dash') {
     const dx = target.x - fighter.x;
@@ -877,11 +926,11 @@ export function triggerCommit(
   // Ninja-style passive: one dodge roll per incoming cast.
   // If a kẹp release onto Ninja is dodged, only the releasing cast's own damage is dodged;
   // accumulated kẹp damage from previous kẹps still lands across its scheduled hits without another dodge roll.
-  const castDodge = isBossActor(target) ? undefined : getCharacter(target.characterId).dodge;
+  const castDodge = isBossActor(target) ? undefined : getCharacter(target.characterId, world.config.balance).dodge;
   const castDodged =
     !isBossActor(target) && castDodge?.mode === 'cast' && rollDodge(world, target, chuongDodgeChance);
   if (castDodged && !isBossActor(target)) {
-    applyDodgeReward(target, baseTotal);
+    applyDodgeReward(world, target, baseTotal, events);
     events.push({
       type: 'hit',
       tick: world.tick,
@@ -893,6 +942,7 @@ export function triggerCommit(
       hitIndex: 0,
       multiplier: 1,
     });
+    onAttackDodged(world, fighter, target, events);
   }
 
   let multiplier = 1;
@@ -958,24 +1008,60 @@ export function triggerCommit(
   const hasHits = timing.hits.length > 0;
   // Flat bonuses on the cast's BASE total (never multiplied by kẹp), split evenly over the hits.
   let pct = 0;
+  let flatExtra = 0;
   let flatTotal = 0;
   let stored = 0;
   if (!castDodged) {
     for (const p of procDefs) {
-      if (procs.includes(p.id) && p.bonusPct !== undefined) pct += p.bonusPct;
+      if (!procs.includes(p.id)) continue;
+      // 16r: an upgrade proc (Liệt Phong, Song Diệu, Liên Sát) replaces its parent's bonus instead of adding to it.
+      if (procDefs.some((u) => u.upgradeOf === p.id && procs.includes(u.id))) continue;
+      if (p.vsChar !== undefined && target.characterId !== p.vsChar) continue;
+      if (p.bonusPct !== undefined) {
+        pct += fighter.rageTicks > 0 && p.rageBonusPct !== undefined ? p.rageBonusPct : p.bonusPct;
+      }
+      if (p.maxHpPct !== undefined) flatExtra += Math.round(fighter.maxHp * p.maxHpPct);
     }
     if (hasHits && fighter.dodgeBuff > 0) {
       pct += fighter.dodgeBuff;
       fighter.dodgeBuff = 0;
+    }
+    if (hasHits && fighter.tuKiem > 0) {
+      // 16r Tụ Kiếm: +25% per stack on the next landed cast, then cleared.
+      pct += TU_KIEM_BONUS_PCT * fighter.tuKiem;
+      fighter.tuKiem = 0;
+    }
+    if (hasHits && fighterDef.uatKhi && fighter.uatKhi >= fighterDef.uatKhi.max) {
+      // 16r Uất Khí: full points are spent by the next damaging cast for +40% base damage.
+      pct += fighterDef.uatKhi.bonusPct;
+      fighter.uatKhi = 0;
+      events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId: fighterDef.uatKhi.id, targetId });
+    }
+    if (hasHits && fighterDef.quanChien) {
+      // 16r Quần Chiến: +6% base damage per living enemy within 7m (max 5 enemies = +30%).
+      const qc = fighterDef.quanChien;
+      let n = 0;
+      for (const f of world.fighters) {
+        if (f.teamId !== fighter.teamId && isFighterActive(f) && distanceBetween(fighter, f) <= qc.radius + RANGE_EPSILON) n += 1;
+      }
+      for (const b of world.bosses) {
+        if (b.teamId !== fighter.teamId && isBossActive(b) && distanceBetween(fighter, b) <= qc.radius + RANGE_EPSILON) n += 1;
+      }
+      n = Math.min(qc.maxEnemies, n);
+      if (n > 0) {
+        pct += qc.perEnemy * n;
+        events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId: qc.id, targetId });
+      }
     }
     if (skill.combo === 'spend') {
       pct += CHUONG_COMBO_BONUS[fighter.combo] ?? 0;
       fighter.combo = 0;
       fighter.comboTicks = 0;
     }
-    flatTotal =
-      (procs.includes('baoKich') ? BAO_KICH_BONUS : 0) +
-      Math.round(baseTotal * pct + 1e-9);
+    // v1 Bạo Kích is the fixed 224; the v2 def carries its own bonusPct (summed into pct above).
+    const baoKichFixed =
+      procs.includes('baoKich') && !procDefs.some((p) => p.id === 'baoKich' && p.bonusPct !== undefined) ? BAO_KICH_BONUS : 0;
+    flatTotal = baoKichFixed + flatExtra + Math.round(baseTotal * pct + 1e-9);
     if (hasHits && fighter.storedBonus > 0) {
       stored = fighter.storedBonus;
       fighter.storedBonus = 0;
@@ -989,7 +1075,7 @@ export function triggerCommit(
   const grantGroupId = !castDodged && skill.id === 'daoPhap' && multiplier === 1 && hitCount > 0 ? world.nextHitId : undefined;
   const castDamageScale = !castDodged && procs.includes('amAnhSatKich') ? 2 : 1;
   const hasLifestealInMatch =
-    hitCount > 0 && world.fighters.some((f) => getCharacter(f.characterId).lifesteal !== undefined);
+    hitCount > 0 && world.fighters.some((f) => getCharacter(f.characterId, world.config.balance).lifesteal !== undefined);
   const hutMauGroupId = hasLifestealInMatch ? world.nextHitId : undefined;
   const effectiveMultiplier = castDodged ? multiplier - 1 : multiplier;
 
@@ -1003,6 +1089,8 @@ export function triggerCommit(
         ? thienMaBase
         : bachBase !== undefined
           ? bachBase
+          : v2Base !== undefined
+            ? v2Base
           : comboBase !== undefined
           ? Math.floor((comboBase * (hitIndex + 1)) / hitCount) - Math.floor((comboBase * hitIndex) / hitCount)
           : dmgHitDef.damage) +
@@ -1056,8 +1144,10 @@ export function triggerCommit(
     }
   }
 
-  // Nhất Điểm Ngũ Thành spears launch at commit and deal +560 at the exact spear touch tick (SPEAR_FLIGHT_TICKS).
+  // Nhất Điểm Ngũ Thành spears launch at commit and deal +560 (v2: +100% of the cast base) at the exact spear touch tick (SPEAR_FLIGHT_TICKS).
   if (!castDodged && procs.includes('nhatDiem') && hitCount > 0) {
+    const spearPct = procDefs.find((p) => p.id === 'nhatDiem')?.spearBonusPct;
+    const nhatDiemBonus = spearPct !== undefined ? Math.round(baseTotal * spearPct) : NHAT_DIEM_BONUS;
     world.pendingHits.push({
       id: world.nextHitId,
       attackerId: fighter.id,
@@ -1067,7 +1157,7 @@ export function triggerCommit(
       triggerTick: world.tick + SPEAR_FLIGHT_TICKS,
       baseDamage: 0,
       multiplier: 1,
-      bonus: NHAT_DIEM_BONUS * castDamageScale,
+      bonus: nhatDiemBonus * castDamageScale,
       procs: [],
       proc: 'nhatDiem',
       ...(chuongDodgeChance !== undefined ? { dodgeMult: chuongDodgeChance } : {}),
@@ -1112,7 +1202,7 @@ export function startCast(
     targetId: target.id,
     tick: 0,
     committed: false,
-    procs: rollProcs(world, fighter, skill.id),
+    procs: rollProcs(world, fighter, skill.id, target.id),
     variant,
     ...(castTocKich ? { tocKich: true } : {}),
   };
@@ -1318,7 +1408,7 @@ export function handleMoveCommand(
       const target = findCombatTarget(world, castTargetId);
       if (target && !isBossActor(target) && isFighterActive(target) && rollDodge(world, target)) {
         // Dodged kẹp attempt: does not count, bank neither grows nor is lost.
-        applyDodgeReward(target, skillBaseTotal(skill, 0));
+        applyDodgeReward(world, target, skillBaseTotal(skill, 0), events);
         events.push({
           type: 'kepDodge',
           tick: world.tick,
@@ -1401,8 +1491,8 @@ export function handleTargetCommand(
 
 /** Apply skill command: queue during cast/cooldown, chase if out of range, or cast immediately. */
 /** Skill id cast by auto attack / the 'normal' command: F1 for `normalIsF1` characters (Bách Phong), else 'normal'. */
-export function normalSkillIdOf(fighter: { readonly characterId?: string | null }): string {
-  const ch = getCharacter(fighter.characterId);
+export function normalSkillIdOf(fighter: { readonly characterId?: string | null }, balance?: BalanceId): string {
+  const ch = getCharacter(fighter.characterId, balance);
   return ch.normalIsF1 ? (ch.skills[0] ?? 'normal') : 'normal';
 }
 
@@ -1415,12 +1505,12 @@ export function handleSkillCommand(
   if (!isFighterActive(fighter) || world.phase === 'tlcWait') {
     return;
   }
-  const skillId = skillIdIn === 'normal' ? normalSkillIdOf(fighter) : skillIdIn;
+  const skillId = skillIdIn === 'normal' ? normalSkillIdOf(fighter, world.config.balance) : skillIdIn;
   const skill = getSkillFor(fighter, skillId);
   if (!skill) {
     return;
   }
-  if (skillId !== 'normal' && !getCharacter(fighter.characterId).skills.includes(skillId)) {
+  if (skillId !== 'normal' && !getCharacter(fighter.characterId, world.config.balance).skills.includes(skillId)) {
     return;
   }
 
@@ -1491,7 +1581,7 @@ export function handleSkillCommand(
   fighter.moveTarget = null;
   fighter.rememberedMove = null;
 
-  if (skill.selfAoE || (target && isInRange(fighter, target, effectiveRange(fighter, skill)))) {
+  if (skill.selfAoE || (target && isInRange(fighter, target, effectiveRange(fighter, skill, world.config.balance)))) {
     startCast(world, fighter, target ?? fighter, skill, events);
   } else {
     fighter.chaseSkillId = skillId;
@@ -1574,7 +1664,7 @@ export function updateFighterAction(
           }
           const target = resolveTarget(world, fighter);
           if (target) {
-            if (isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
+            if (isInRange(fighter, target, effectiveRange(fighter, qSkill, world.config.balance))) {
               startCast(world, fighter, target, qSkill, events);
               return;
             }
@@ -1586,7 +1676,7 @@ export function updateFighterAction(
       } else if (fighter.state !== 'move') {
         if (!qSkill.selfAoE) {
           const target = resolveTarget(world, fighter);
-          if (target && !isInRange(fighter, target, effectiveRange(fighter, qSkill))) {
+          if (target && !isInRange(fighter, target, effectiveRange(fighter, qSkill, world.config.balance))) {
             fighter.state = 'chase';
             stepFighterToward(world, fighter, target.x, target.z, stepDist);
             return;
@@ -1627,36 +1717,63 @@ export function updateFighterAction(
       fighter.state = 'idle';
       return;
     }
-    if (isInRange(fighter, target, effectiveRange(fighter, skill))) {
+    if (isInRange(fighter, target, effectiveRange(fighter, skill, world.config.balance))) {
       attemptCastOrStop(world, fighter, target, skill, events);
       return;
     }
     stepFighterToward(world, fighter, target.x, target.z, stepDist);
-    if (isInRange(fighter, target, effectiveRange(fighter, skill))) {
+    if (isInRange(fighter, target, effectiveRange(fighter, skill, world.config.balance))) {
       attemptCastOrStop(world, fighter, target, skill, events);
     }
     return;
   }
 
   if (fighter.state === 'idle' && fighter.autoAttack && fighter.targetId !== null) {
-    const normalSkill = getSkillFor(fighter, normalSkillIdOf(fighter));
+    const normalSkill = getSkillFor(fighter, normalSkillIdOf(fighter, world.config.balance));
     const target = resolveTarget(world, fighter);
     if (!normalSkill || !target) {
       return;
     }
-    if (isInRange(fighter, target, effectiveRange(fighter, normalSkill))) {
+    if (isInRange(fighter, target, effectiveRange(fighter, normalSkill, world.config.balance))) {
       attemptCastOrStop(world, fighter, target, normalSkill, events);
       return;
     }
     fighter.state = 'chase';
     fighter.chaseSkillId = normalSkill.id;
     stepFighterToward(world, fighter, target.x, target.z, stepDist);
-    if (isInRange(fighter, target, effectiveRange(fighter, normalSkill))) {
+    if (isInRange(fighter, target, effectiveRange(fighter, normalSkill, world.config.balance))) {
       attemptCastOrStop(world, fighter, target, normalSkill, events);
     }
   }
 }
 
+/** Enter Nộ right away (hit counter reset, 30s timer). */
+function startRage(world: World, f: FighterState, events: SimEvent[]): void {
+  f.rageHits = 0;
+  f.rageTicks = RAGE_DURATION_TICKS;
+  events.push({ type: 'rageStart', tick: world.tick, actor: f.id });
+}
+
+/** Add `amount` hits to the Nộ counter (only while not raging); reaching the threshold starts Nộ. */
+function addRageHits(world: World, f: FighterState, amount: number, events: SimEvent[]): void {
+  if (f.rageTicks > 0) return;
+  f.rageHits += amount;
+  if (f.rageHits >= RAGE_HIT_THRESHOLD) startRage(world, f, events);
+}
+
+/** One RNG draw against `chance` (already rage/tier adjusted by the caller). */
+function rollChance(world: World, chance: number): boolean {
+  const roll = nextRandom(world.rngState);
+  world.rngState = roll.nextState;
+  return roll.value < chance;
+}
+
+/**
+ * Damage taken by a fighter. 16r order inside this function (v2 passives; v1 characters have none of them):
+ * 1. shield absorbs `absorb` (35%) of the damage, the rest (and any overflow) goes to HP;
+ * 2. lethal -> Bất Tử / Tái Sinh roll;
+ * 3. survivors: Hồi Khiên, Hồi Huyết / Hồi Khí heals, Uất Khí points, then the Nộ counter (hit weight) and Tỉnh Nộ.
+ */
 function applyDamageAndCheckDeath(
   world: World,
   victim: FighterState,
@@ -1664,7 +1781,26 @@ function applyDamageAndCheckDeath(
   dmg: number,
   events: SimEvent[],
 ): void {
-  victim.hp = Math.max(0, victim.hp - dmg);
+  const victimDef = getCharacter(victim.characterId, world.config.balance);
+  const preHp = victim.hp;
+  const preShield = victim.shield;
+  let hpDmg = dmg;
+  if (victimDef.shield && dmg > 0 && victim.shield >= 1) {
+    const absorbed = Math.min(Math.floor(victim.shield), Math.round(dmg * victimDef.shield.absorb));
+    if (absorbed > 0) {
+      victim.shield = Math.max(0, victim.shield - absorbed);
+      hpDmg = dmg - absorbed;
+      events.push({
+        type: 'proc',
+        tick: world.tick,
+        actor: victim.id,
+        procId: victimDef.shield.id,
+        targetId: victim.id,
+        dmg: absorbed,
+      });
+    }
+  }
+  victim.hp = Math.max(0, victim.hp - hpDmg);
   if (world.config.hitReactTicks > 0) {
     victim.hitReactTicks = world.config.hitReactTicks;
   }
@@ -1674,8 +1810,9 @@ function applyDamageAndCheckDeath(
     attacker.stats.damage += dmg;
   }
 
-  // 16l Bách Phong passive Bất tử: a lethal hit is survived at `undying.hp` (tier-scaled) with a Nộ/tier-adjusted roll.
-  const undying = victim.hp <= 0 ? getCharacter(victim.characterId).undying : undefined;
+  // 16l Bách Phong passive Bất tử (16r: Kiếm khách v2 Tái Sinh): a lethal hit is survived at `undying.hp`
+  // (tier-scaled) with a Nộ/tier-adjusted roll.
+  const undying = victim.hp <= 0 ? victimDef.undying : undefined;
   if (undying && victim.hp <= 0) {
     const roll = nextRandom(world.rngState);
     world.rngState = roll.nextState;
@@ -1686,7 +1823,7 @@ function applyDamageAndCheckDeath(
         type: 'proc',
         tick: world.tick,
         actor: victim.id,
-        procId: BACH_PHONG_UNDYING_PROC,
+        procId: undying.procId ?? BACH_PHONG_UNDYING_PROC,
         targetId: victim.id,
       });
     }
@@ -1738,13 +1875,91 @@ function applyDamageAndCheckDeath(
         }
       }
     }
-  } else if (dmg > 0 && victim.rageTicks === 0) {
-    victim.rageHits += 1;
-    if (victim.rageHits >= RAGE_HIT_THRESHOLD) {
-      victim.rageHits = 0;
-      victim.rageTicks = RAGE_DURATION_TICKS;
-      events.push({ type: 'rageStart', tick: world.tick, actor: victim.id });
+  } else if (dmg > 0) {
+    // 16r: v2 reactions to being hit (all no-ops for v1 characters, which define none of them).
+    if (victimDef.shield) {
+      const max = maxShieldOf(world.config, victim.characterId, victim.tier);
+      const rf = victimDef.shield.refill;
+      if (max > 0 && preShield < max * rf.belowFrac && rollChance(world, scaledProcChance(rf.chance, victim, 'avoid'))) {
+        victim.shield = max;
+        events.push({ type: 'proc', tick: world.tick, actor: victim.id, procId: rf.id, targetId: victim.id });
+      }
     }
+    if (victimDef.healOnHit) {
+      for (const h of victimDef.healOnHit) {
+        if (h.belowHpFrac !== undefined && !(preHp < victim.maxHp * h.belowHpFrac)) continue;
+        if (!rollChance(world, scaledProcChance(h.chance, victim, 'avoid'))) continue;
+        const heal = Math.min(h.maxHeal ?? Infinity, Math.round(dmg * h.ratio));
+        const healed = Math.max(0, Math.min(victim.maxHp - victim.hp, heal));
+        victim.hp += healed;
+        events.push({ type: 'proc', tick: world.tick, actor: victim.id, procId: h.id, targetId: victim.id, heal: healed });
+      }
+    }
+    if (victimDef.uatKhi && victim.uatKhi < victimDef.uatKhi.max && rollChance(world, scaledProcChance(victimDef.uatKhi.chance, victim, 'avoid'))) {
+      victim.uatKhi += 1;
+      events.push({ type: 'proc', tick: world.tick, actor: victim.id, procId: victimDef.uatKhi.id, targetId: victim.id });
+    }
+    if (victim.rageTicks === 0) {
+      addRageHits(world, victim, victimDef.rage?.hitWeight ?? 1, events);
+      if (victim.rageTicks === 0 && victimDef.rageOnHit && rollChance(world, scaledProcChance(victimDef.rageOnHit.chance, victim, 'avoid'))) {
+        events.push({ type: 'proc', tick: world.tick, actor: victim.id, procId: victimDef.rageOnHit.id, targetId: victim.id });
+        startRage(world, victim, events);
+      }
+    }
+  }
+}
+
+/** 16r: when an attack of `attacker` is dodged, Quyền sư Khóa Chân may root the dodger. */
+function onAttackDodged(world: World, attacker: FighterState, target: FighterState, events: SimEvent[]): void {
+  const punish = getCharacter(attacker.characterId, world.config.balance).dodgePunish;
+  if (!punish || !isFighterActive(attacker) || !isFighterActive(target)) return;
+  if (!rollChance(world, scaledProcChance(punish.chance, attacker, 'damage'))) return;
+  target.rootTicks = Math.max(target.rootTicks, punish.rootTicks);
+  events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: punish.id, targetId: target.id });
+  events.push({ type: 'status', tick: world.tick, actor: attacker.id, targetId: target.id, status: 'root' });
+}
+
+/**
+ * 16r damage-reduction order for one landed hit (dodge/evade already failed):
+ * 1. reflect (Phản đòn) is decided first on the full damage (done by the caller);
+ * 2. immunity (Thiết Cốt, mult 0) ends the hit;
+ * 3. every other percent reduction (Kim Thân, Hộ Thể, Thiết Bích, Nhu Thân, Khắc Chế) rolls in the character's list order
+ *    and multiplies together (thresholds like Kim Thân use the unreduced incoming damage);
+ * 4. then, in applyDamageAndCheckDeath: shield (35%) -> HP.
+ */
+function applyDefensePassives(
+  world: World,
+  target: FighterState,
+  attacker: FighterState | undefined,
+  dmg: number,
+  events: SimEvent[],
+): number {
+  const defs = getCharacter(target.characterId, world.config.balance).defenses;
+  if (!defs || dmg <= 0) return dmg;
+  let mult = 1;
+  for (const d of defs) {
+    if (d.vsChar !== undefined && attacker?.characterId !== d.vsChar) continue;
+    if (d.minDmgHpFrac !== undefined && !(dmg > target.hp * d.minDmgHpFrac)) continue;
+    if (!rollChance(world, scaledProcChance(d.chance, target, 'avoid'))) continue;
+    events.push({ type: 'proc', tick: world.tick, actor: target.id, procId: d.id, targetId: attacker ? attacker.id : target.id });
+    if (d.mult <= 0) return 0;
+    mult *= d.mult;
+  }
+  return mult === 1 ? dmg : Math.round(dmg * mult);
+}
+
+/** 16r: effects on the attacker of a landed damaging hit (v2 Kiếm khách Hút Máu and Khí Nộ). */
+function onHitLanded(world: World, attacker: FighterState, targetId: number, dmg: number, events: SimEvent[]): void {
+  if (!isFighterActive(attacker)) return;
+  const def = getCharacter(attacker.characterId, world.config.balance);
+  if (def.leech && rollChance(world, scaledProcChance(def.leech.chance, attacker, 'damage'))) {
+    const healed = Math.max(0, Math.min(attacker.maxHp - attacker.hp, Math.round(dmg * def.leech.ratio)));
+    attacker.hp += healed;
+    events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: 'hutMau', targetId, heal: healed });
+  }
+  if (def.rageGain && attacker.rageTicks === 0 && rollChance(world, scaledProcChance(def.rageGain.chance, attacker, 'damage'))) {
+    events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: def.rageGain.id, targetId });
+    addRageHits(world, attacker, def.rageGain.hits, events);
   }
 }
 
@@ -1797,7 +2012,7 @@ function tryTriggerHutMau(
   events: SimEvent[],
 ): void {
   if (world.phase === 'tlcWait' || !kiem || !isFighterActive(kiem)) return;
-  const ls = getCharacter(kiem.characterId).lifesteal;
+  const ls = getCharacter(kiem.characterId, world.config.balance).lifesteal;
   if (!ls) return;
   const chance = scaledProcChance(ls.chance, kiem, 'damage');
   const roll = nextRandom(world.rngState);
@@ -1883,11 +2098,11 @@ export function dealHitOutcome(
       evaded = roll.value < evadeChance;
     }
 
-    const dodgeDef = getCharacter(target.characterId).dodge;
+    const dodgeDef = getCharacter(target.characterId, world.config.balance).dodge;
     if (!evaded && dodgeDef && dodgeDef.mode === 'hit') {
       if (rollDodge(world, target, hit.dodgeMult)) {
         evaded = true;
-        applyDodgeReward(target, hit.baseDamage);
+        applyDodgeReward(world, target, hit.baseDamage, events);
       }
     }
   }
@@ -1905,6 +2120,10 @@ export function dealHitOutcome(
       multiplier: hit.multiplier,
       ...(proc ? { proc } : {}),
     });
+    if (!isReflected) {
+      const dodgedAttacker = findFighter(world, hit.attackerId);
+      if (dodgedAttacker) onAttackDodged(world, dodgedAttacker, target, events);
+    }
     if (!isReflected && !hit.noDodge && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
       recordNinjaTocKichStrike(world, findFighter(world, hit.attackerId), target, events);
     }
@@ -1943,6 +2162,8 @@ export function dealHitOutcome(
     }
     if (attacker && attacker.rageTicks > 0) {
       baseDamage *= RAGE_DAMAGE_DEALT_MULT;
+      const atkRage = getCharacter(attacker.characterId, world.config.balance).rage;
+      if (atkRage) baseDamage *= atkRage.dealtMult; // 16r Quyền sư v2: +10% dealt in Nộ
     }
     if (attacker && attacker.hoiXuanTicks > 0) {
       baseDamage *= HOI_XUAN_DMG_MULT;
@@ -1959,6 +2180,8 @@ export function dealHitOutcome(
     if (!targetIsBoss) {
       if (target.rageTicks > 0) {
         baseDamage *= RAGE_DAMAGE_TAKEN_MULT;
+        const tgtRage = getCharacter(target.characterId, world.config.balance).rage;
+        if (tgtRage) baseDamage *= tgtRage.takenMult; // 16r Quyền sư v2: -10% taken in Nộ
       }
       if (target.hoiXuanTicks > 0) {
         baseDamage *= HOI_XUAN_DEF_MULT;
@@ -1970,8 +2193,12 @@ export function dealHitOutcome(
     if (target.suyNhuocTicks > 0) {
       baseDamage *= SUY_NHUOC_VULN_MULT;
     }
+    // 16r Ninja Bạo Độc (v2): poisoned targets take +7% damage while poisoned.
+    if (world.config.balance === 'v2' && target.poisonTicks > 0) {
+      baseDamage *= BAO_DOC_V2_VULN_MULT;
+    }
   }
-  const dmg = Math.round(baseDamage * hit.multiplier + hit.bonus);
+  const incomingDmg = Math.round(baseDamage * hit.multiplier + hit.bonus);
 
   // Grant +1 Nhiệt đan once per landed non-kẹp daoPhap cast before reflect check.
   if (!evaded && !isReflected && hit.grantGroupId !== undefined) {
@@ -1988,12 +2215,19 @@ export function dealHitOutcome(
 
   const isBossAoE = hit.skillId === 'longNham' || hit.skillId === 'bangPhien';
   if (!targetIsBoss && !isBossAoE && !evaded && !isReflected && rollReflect(world, target)) {
+    // 16r Phản Chấn: a fired reflect may double the reflected damage.
+    let reflectedDmg = incomingDmg;
+    const boost = getCharacter(target.characterId, world.config.balance).reflect?.boost;
+    if (boost && rollChance(world, scaledProcChance(boost.chance, target, 'avoid'))) {
+      reflectedDmg = Math.round(incomingDmg * boost.mult);
+      events.push({ type: 'proc', tick: world.tick, actor: target.id, procId: boost.id, targetId: hit.attackerId });
+    }
     events.push({
       type: 'reflect',
       tick: world.tick,
       actor: target.id,
       attackerId: hit.attackerId,
-      dmg,
+      dmg: reflectedDmg,
     });
     dealHitOutcome(
       world,
@@ -2004,7 +2238,7 @@ export function dealHitOutcome(
         skillId: hit.skillId,
         hitIndex: hit.hitIndex,
         triggerTick: hit.triggerTick,
-        baseDamage: dmg,
+        baseDamage: reflectedDmg,
         multiplier: 1,
         bonus: 0,
         procs: [],
@@ -2016,6 +2250,13 @@ export function dealHitOutcome(
     if (!hit.noDodge && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
       recordNinjaTocKichStrike(world, attacker, target, events);
     }
+    return { landed: false, evaded: false, targetActive: true };
+  }
+
+  // 16r: v2 defensive passives (Thiết Cốt / Kim Thân / Hộ Thể / Thiết Bích / Nhu Thân / Khắc Chế), then shield -> HP below.
+  const dmg = !targetIsBoss && !isReflected ? applyDefensePassives(world, target, attacker, incomingDmg, events) : incomingDmg;
+  if (dmg === 0 && incomingDmg > 0) {
+    // Thiết Cốt: the hit is ignored completely (no hit event, no damage, no reaction).
     return { landed: false, evaded: false, targetActive: true };
   }
 
@@ -2047,6 +2288,10 @@ export function dealHitOutcome(
         recordNinjaTocKichStrike(world, attacker, target, events);
       }
     }
+  }
+
+  if (!evaded && !isReflected && attacker && dmg > 0) {
+    onHitLanded(world, attacker, hit.targetId, dmg, events);
   }
 
   if (!evaded && !isReflected && hit.hutMauGroupId !== undefined) {
@@ -2134,7 +2379,7 @@ function resolveSplashCastDodge(
   if (isBossActor(target)) {
     return { skip: false, multiplier: sideHitMult, bonus: sideHitBonus, noDodge: hit.noDodge };
   }
-  const sideDodge = getCharacter(target.characterId).dodge;
+  const sideDodge = getCharacter(target.characterId, world.config.balance).dodge;
   if (sideDodge?.mode !== 'cast') {
     return { skip: false, multiplier: sideHitMult, bonus: sideHitBonus, noDodge: hit.noDodge };
   }
@@ -2145,7 +2390,7 @@ function resolveSplashCastDodge(
     dodged = rollDodge(world, target, hit.dodgeMult);
     markNguTinhCastOutcome(world, hit, target.id, dodged);
     if (dodged) {
-      applyDodgeReward(target, castDodgeRewardDamage);
+      applyDodgeReward(world, target, castDodgeRewardDamage, events);
       events.push({
         type: 'hit',
         tick: world.tick,
@@ -2185,7 +2430,7 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
   candidates.slice(0, NGU_TINH_MAX_TARGETS).forEach((f) => {
     const sideNeedsHutMau =
       !isBossActor(f) &&
-      getCharacter(f.characterId).lifesteal !== undefined &&
+      getCharacter(f.characterId, world.config.balance).lifesteal !== undefined &&
       !(hit.hutMauSideExcluded?.includes(f.id));
     const dodgeRes = resolveSplashCastDodge(
       world,
@@ -2247,7 +2492,7 @@ function resolveDaoPhapSplash(world: World, hit: PendingHit, events: SimEvent[])
 
     const sideNeedsHutMau =
       !isBossActor(f) &&
-      getCharacter(f.characterId).lifesteal !== undefined &&
+      getCharacter(f.characterId, world.config.balance).lifesteal !== undefined &&
       !(hit.hutMauSideExcluded?.includes(f.id));
     const rawSideMult = isKepRelease && idx < DAO_PHAP_SPLASH_KEP_MAX_TARGETS ? hit.multiplier : 1;
     const dodgeRes = resolveSplashCastDodge(

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { t } from '../../i18n';
+import { maxShieldOf } from '../../sim/characters';
 import type { SimEvent, World } from '../../sim/types';
 import styles from '../../ui/styles/ui.module.css';
 
@@ -51,6 +52,34 @@ export const PROC_COLORS: Readonly<Record<string, string>> = {
   bachPhongSelfCut: '#f87171',
   amAnhSatKich: '#c084fc',
   hutMau: '#4ade80',
+  // 16r: balance v2 abilities
+  lietPhong: '#22d3ee',
+  thietBich: '#94a3b8',
+  chanVu: '#ef4444',
+  phanChan: '#fb7185',
+  kiemKhi: '#a5b4fc',
+  tuKiem: '#fde68a',
+  hoThe: '#94a3b8',
+  taiSinh: '#fbbf24',
+  khiNo: '#f43f5e',
+  khienKhi: '#60a5fa',
+  hoiKhien: '#38bdf8',
+  hoiHuyet: '#4ade80',
+  uatKhi: '#f97316',
+  quanChien: '#facc15',
+  cuongTien: '#86efac',
+  loiTien: '#67e8f9',
+  huyetTien: '#f87171',
+  khacChe: '#c4b5fd',
+  dieuThu: '#fde047',
+  songDieu: '#f0abfc',
+  aoAnh: '#e2e8f0',
+  tinhNo: '#f43f5e',
+  lienSat: '#e11d48',
+  nhuThan: '#94a3b8',
+  hoiKhi: '#4ade80',
+  kimThan: '#fbbf24',
+  thietCot: '#e2e8f0',
 };
 export const KEP_LOST_POPUP_DURATION = 0.8;
 export const ROUND_BANNER_DURATION = 2.0;
@@ -107,6 +136,8 @@ export interface NametagSlotState {
   isSelected: boolean;
   isHovered: boolean;
   hpRatio: number;
+  /** 16r v2: Khiên Khí fill 0..1 (0 = no shield). */
+  shieldRatio?: number;
   /** Quyền sư combo stack (0 = none) and seconds until it expires. */
   combo: number;
   comboSeconds: number;
@@ -517,7 +548,10 @@ function setRoundBanner(
  */
 export function syncNametagPoolState(
   state: CombatOverlayState,
-  world: Pick<World, 'fighters'> & { readonly bosses?: World['bosses'] },
+  world: Pick<World, 'fighters'> & {
+    readonly bosses?: World['bosses'];
+    readonly config?: Pick<World['config'], 'balance' | 'mode'>;
+  },
   getFighterPos: FighterPosResolver,
   playerId: number = 0,
   hoveredFighterId: number | null = null
@@ -561,6 +595,8 @@ export function syncNametagPoolState(
       slot.isSelected = isSelected;
       slot.isHovered = isHovered;
       slot.hpRatio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
+      const maxShield = maxShieldOf(world.config ?? {}, f.characterId, f.tier);
+      slot.shieldRatio = maxShield > 0 ? Math.max(0, Math.min(1, f.shield / maxShield)) : 0;
       slot.combo = f.combo;
       slot.comboSeconds = f.comboTicks / 60;
       // Status badges only on self and the selected target, to keep crowded TLC fights readable.
@@ -606,6 +642,7 @@ export function syncNametagPoolState(
     slot.isSelected = !isAlly && selectedTargetId === b.id;
     slot.isHovered = !isAlly && hoveredFighterId === b.id;
     slot.hpRatio = Math.max(0, Math.min(1, b.hp / Math.max(1, b.maxHp)));
+    slot.shieldRatio = 0;
     slot.combo = 0;
     slot.comboSeconds = 0;
     slot.suyNhuoc = b.suyNhuocTicks > 0;
@@ -785,7 +822,7 @@ export function feedCombatOverlayEvents(
         applyPopupTypography(slot, ev.type === 'nhietDan' ? 21 : 30, false, isTlc, 'proc');
         stackPopupOnTarget(state, ev.actor, slot, isTlc);
 
-        if (ev.type === 'proc' && ev.procId === 'hutMau') {
+        if (ev.type === 'proc' && (ev.procId === 'hutMau' || (ev.heal !== undefined && ev.heal > 0))) {
           if (ev.heal !== undefined && ev.heal > 0) {
             const healSlot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
             healSlot.active = true;
@@ -1173,6 +1210,7 @@ interface NametagSlotDom {
   readonly nameEl: HTMLDivElement;
   readonly hpBarEl: HTMLDivElement;
   readonly hpFillEl: HTMLDivElement;
+  readonly shieldEl: HTMLDivElement;
   readonly comboEl: HTMLDivElement;
   readonly statusEl: HTMLDivElement;
 }
@@ -1299,6 +1337,12 @@ export function createCombatOverlay(
     hpFillEl.style.background = 'linear-gradient(90deg, #ef4444 0%, #ff7a6b 100%)';
 
     hpBarEl.appendChild(hpFillEl);
+    hpBarEl.style.position = 'relative';
+    const shieldEl = document.createElement('div');
+    shieldEl.dataset.testid = 'nametag-shield-fill';
+    shieldEl.style.cssText =
+      'position:absolute;left:0;bottom:0;height:2px;width:0%;display:none;background:#7dd3fc;pointer-events:none;';
+    hpBarEl.appendChild(shieldEl);
     const comboEl = document.createElement('div');
     comboEl.dataset.testid = 'nametag-combo';
     comboEl.style.display = 'none';
@@ -1334,6 +1378,7 @@ export function createCombatOverlay(
       nameEl,
       hpBarEl,
       hpFillEl,
+      shieldEl,
       comboEl,
       statusEl,
     });
@@ -1581,6 +1626,11 @@ export function createCombatOverlay(
           if (dom.hpFillEl.style.width !== hpWidth) {
             dom.hpFillEl.style.width = hpWidth;
           }
+          const shieldRatio = tag.shieldRatio ?? 0;
+          const shieldDisplay = shieldRatio > 0 ? 'block' : 'none';
+          if (dom.shieldEl.style.display !== shieldDisplay) dom.shieldEl.style.display = shieldDisplay;
+          const shieldWidth = `${(shieldRatio * 100).toFixed(1)}%`;
+          if (dom.shieldEl.style.width !== shieldWidth) dom.shieldEl.style.width = shieldWidth;
           const teamGrad =
             tag.teamId === 0
               ? 'linear-gradient(90deg, #0284c7 0%, #38bdf8 100%)'

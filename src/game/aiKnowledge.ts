@@ -1,4 +1,5 @@
 import { DEFAULT_CHARACTER_ID, effectiveRange, getCharacter } from '../sim/characters';
+import type { BalanceId } from '../sim/types';
 import {
   BAO_DOC_SKILL,
   CHUONG_COMBO_BONUS,
@@ -238,6 +239,10 @@ export interface OpponentProfile {
   readonly reflectChance: number;
   readonly hasLifesteal: boolean;
   readonly lifestealChance: number;
+  /** 16r v2: Cung thủ Khiên Khí pool (0 = none). */
+  readonly maxShield: number;
+  /** 16r v2: has incoming-damage passives (immunity / % reductions) or heals on being hit. */
+  readonly hasDefensePassives: boolean;
   readonly attackRange: number;
   readonly maxThreatRange: number;
   readonly teamThreatWeight: number;
@@ -258,35 +263,40 @@ const OPPONENT_PROFILE_CACHE = new Map<string, OpponentProfile>();
 
 /**
  * Derives opponent passive/range/threat profile strictly from static `characters.ts` & `skills.ts` data.
+ * 16r: `balance` selects the character table the match runs on ('v1' when omitted).
  */
-export function getOpponentProfile(characterId: string | undefined | null): OpponentProfile {
-  const resolvedId = getCharacter(characterId).id;
-  const cached = OPPONENT_PROFILE_CACHE.get(resolvedId);
+export function getOpponentProfile(characterId: string | undefined | null, balance?: BalanceId): OpponentProfile {
+  const resolvedId = getCharacter(characterId, balance).id;
+  const cacheKey = balance === 'v2' ? `v2:${resolvedId}` : resolvedId;
+  const cached = OPPONENT_PROFILE_CACHE.get(cacheKey);
   if (cached) return cached;
 
-  const def = getCharacter(resolvedId);
+  const def = getCharacter(resolvedId, balance);
   let maxThreatRange = def.attackRange ?? 2.5;
   for (const sid of def.skills) {
     if (!sid) continue;
     const sk = getSkill(sid);
     if (!sk) continue;
-    maxThreatRange = Math.max(maxThreatRange, effectiveRange({ characterId: resolvedId }, sk));
+    maxThreatRange = Math.max(maxThreatRange, effectiveRange({ characterId: resolvedId }, sk, balance));
   }
 
   const profile: OpponentProfile = {
     characterId: resolvedId,
-    hasDodge: def.dodge !== undefined,
+    // 16r: a weak dodge (v2 Dai Phu Ao Anh 15%) does not make the AI treat the target as a dodger (v1 dodges are all >= 25%).
+    hasDodge: def.dodge !== undefined && def.dodge.chance >= 0.2,
     dodgeMode: def.dodge?.mode ?? null,
     dodgeChance: def.dodge?.chance ?? 0,
     hasReflect: def.reflect !== undefined,
     reflectChance: def.reflect?.chance ?? 0,
-    hasLifesteal: def.lifesteal !== undefined,
-    lifestealChance: def.lifesteal?.chance ?? 0,
+    hasLifesteal: def.lifesteal !== undefined || def.leech !== undefined,
+    lifestealChance: def.lifesteal?.chance ?? def.leech?.chance ?? 0,
+    maxShield: def.maxShield ?? 0,
+    hasDefensePassives: (def.defenses?.length ?? 0) > 0 || (def.healOnHit?.length ?? 0) > 0,
     attackRange: def.attackRange ?? 2.5,
     maxThreatRange,
     teamThreatWeight: TEAM_THREAT_WEIGHTS[resolvedId] ?? 110,
   };
-  OPPONENT_PROFILE_CACHE.set(resolvedId, profile);
+  OPPONENT_PROFILE_CACHE.set(cacheKey, profile);
   return profile;
 }
 

@@ -7,6 +7,7 @@ import {
   getVfxIntensity,
   setVfxIntensity,
 } from '../game/fxSettings';
+import { getBalanceSetting, setBalanceSetting } from '../game/balanceSettings';
 import type { SettingsStore } from '../game/settings';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
@@ -284,6 +285,50 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
       cleanups.push(() => langSelect.removeEventListener('change', onLangChange));
       langRow.append(langLbl, langSelect);
       displayGroup.appendChild(langRow);
+
+      // 16r: offline balance set ("Bộ thông số": Hiện tại / Mới (thử nghiệm))
+      const balWrap = document.createElement('div');
+      balWrap.className = styles.optionGroup ?? '';
+      const balHeader = document.createElement('div');
+      balHeader.className = styles.optionLabelRow ?? '';
+      const balLabel = document.createElement('span');
+      balLabel.textContent = t('settings.balance');
+      const balNote = document.createElement('span');
+      balNote.className = styles.optionSubNote ?? '';
+      balNote.textContent = t('settings.balanceNote');
+      balHeader.append(balLabel, balNote);
+      const balSegs = document.createElement('div');
+      balSegs.className = styles.segmentedRow ?? '';
+      const balDefs: ReadonlyArray<{ b: 'v1' | 'v2'; key: string }> = [
+        { b: 'v1', key: 'settings.balanceV1' },
+        { b: 'v2', key: 'settings.balanceV2' },
+      ];
+      const balBtns = new Map<'v1' | 'v2', HTMLButtonElement>();
+      const syncBalanceBtns = (cur: 'v1' | 'v2') => {
+        for (const d of balDefs) {
+          const btn = balBtns.get(d.b)!;
+          btn.className = `${styles.segBtn ?? ''} ${cur === d.b ? (styles.segBtnActive ?? '') : ''}`;
+          btn.setAttribute('aria-pressed', cur === d.b ? 'true' : 'false');
+        }
+      };
+      for (const d of balDefs) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.dataset.testid = `balance-${d.b}`;
+        btn.textContent = t(d.key);
+        const onClick = () => {
+          opts.uiAudio.playClick();
+          setBalanceSetting(d.b);
+          syncBalanceBtns(d.b);
+        };
+        btn.addEventListener('click', onClick);
+        cleanups.push(bindUiHoverAudio(btn, opts.uiAudio), () => btn.removeEventListener('click', onClick));
+        balBtns.set(d.b, btn);
+        balSegs.appendChild(btn);
+      }
+      syncBalanceBtns(getBalanceSetting());
+      balWrap.append(balHeader, balSegs);
+      displayGroup.appendChild(balWrap);
 
       // Close button
       const closeBtn = document.createElement('button');

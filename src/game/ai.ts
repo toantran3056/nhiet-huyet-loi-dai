@@ -29,6 +29,7 @@ import {
 const BAO_DOC_AI_RADIUS = (BAO_DOC_SKILL.effect as { readonly radius: number }).radius;
 import type {
   ArenaObstacle,
+  BalanceId,
   Command,
   FighterPhaseState,
   FighterState,
@@ -148,6 +149,10 @@ export interface AiAllyView {
 export interface AiOpponentView {
   readonly id: number;
   readonly teamId: TeamId;
+  /** 16r: set to 'v2' in a "Mới" match so the AI reads the matching passive profile (absent = v1). */
+  readonly balance?: BalanceId;
+  /** 16r v2: visible Khiên Khí of the opponent. */
+  readonly shield?: number;
   readonly characterId?: string;
   readonly x: number;
   readonly z: number;
@@ -240,6 +245,7 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
       enemies.push({
         id: f.id,
         teamId: f.teamId,
+        ...(world.config.balance === 'v2' ? { balance: 'v2' as const, shield: f.shield } : {}),
         characterId: f.characterId,
         x: f.x,
         z: f.z,
@@ -1115,7 +1121,7 @@ export function createAiController(
     if (bankAge > cfg.releaseExpireGuardSec * obs.tickRate) return true;
 
     const selfCharId = obs.self.characterId ?? DEFAULT_CHARACTER_ID;
-    const oppProfile = getOpponentProfile(target.characterId);
+    const oppProfile = getOpponentProfile(target.characterId, target.balance);
     const selfHpFrac = obs.self.hp / Math.max(1, obs.self.maxHp);
     const playbook = getCharacterPlaybook(selfCharId);
 
@@ -1527,7 +1533,7 @@ export function createAiController(
     }
 
     const dist = Math.hypot(opponent.x - self.x, opponent.z - self.z);
-    const oppProfile = getOpponentProfile(opponent.characterId);
+    const oppProfile = getOpponentProfile(opponent.characterId, opponent.balance);
     const selfHpFrac = self.hp / Math.max(1, self.maxHp);
 
     // Dodge enemy Bạo Độc 2m AoE before commit, and hold outside 2.4m until it commits

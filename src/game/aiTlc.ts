@@ -17,6 +17,7 @@ import {
 import { findCombatTarget, isActorActive } from '../sim/entity';
 import type {
   ArenaObstacle,
+  BalanceId,
   BossState,
   CombatTarget,
   Command,
@@ -668,6 +669,8 @@ export interface TlcHardScoreOpts {
   readonly tick?: number;
   readonly self?: FighterState;
   readonly personality?: TlcBotPersonality;
+  /** 16r: balance set of the match (passive profile lookup; shield counts as HP). */
+  readonly balance?: BalanceId;
 }
 
 export function scoreTlcHardEnemy(
@@ -705,9 +708,9 @@ export function scoreTlcHardEnemy(
     sqCz /= squad.length;
   }
 
-  const maxHp = Math.max(1, enemy.maxHp);
-  const hpRatio = enemy.hp / maxHp;
-  const profile = getOpponentProfile(enemy.characterId);
+  const profile = getOpponentProfile(enemy.characterId, opts.balance);
+  const maxHp = Math.max(1, enemy.maxHp + profile.maxShield);
+  const hpRatio = (enemy.hp + (profile.maxShield > 0 ? enemy.shield : 0)) / maxHp;
 
   const hpScore =
     (1 - hpRatio) * 450 + (enemy.hp <= 450 ? (450 - enemy.hp) * 0.6 : 0);
@@ -1140,6 +1143,7 @@ export function planTlcHardLocalDecision(params: {
           tick: world.tick,
           self,
           personality,
+          balance: world.config.balance,
         }),
       });
     }

@@ -7,7 +7,8 @@ import type {
   TeamSizeOption,
 } from '../game/flow';
 import { getOpponentVariant } from '../game/flow';
-import { t } from '../i18n';
+import { t, tBalance } from '../i18n';
+import { getBalanceSetting } from '../game/balanceSettings';
 import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable } from '../sim/characters';
 import { TLC_TEAM_SIZE } from '../sim/config';
 import { createBotCharSelect, createCharacterPicker } from './CharacterPicker';
@@ -297,31 +298,44 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
 
       // 9n: per-character panel (F1-F3 + passives) for the non-spear characters; spear keeps the original text.
       paintCharInfo = (id: string): void => {
+        const bal = getBalanceSetting();
         const spear = id === DEFAULT_CHARACTER_ID;
-        kepGuide.style.display = spear ? '' : 'none';
-        procGuide.style.display = spear ? '' : 'none';
+        kepGuide.style.display = spear && bal !== 'v2' ? '' : 'none';
+        procGuide.style.display = spear && bal !== 'v2' ? '' : 'none';
         skStats.style.display = spear ? '' : 'none';
         skIcon.replaceChildren();
         if (spear) {
           charName.textContent = t('char.thuong.name');
           weaponPill.textContent = `${t('select.weaponLabel')}: ${t('char.thuong.weapon')}`;
-          charDesc.textContent = t('char.thuong.desc');
           skTitle.textContent = `${t('select.skillLabel')}: ${t('char.thuong.skillName')}`;
-          skDesc.textContent = t('char.thuong.skillDesc');
           skIcon.appendChild(createPhongLoiSkillSvg());
+          if (bal === 'v2') {
+            // 16r: v2 text (charinfo.v2.thietThuong.*) replaces the long v1 guide text.
+            charDesc.textContent = t('charinfo.v2.thietThuong.desc');
+            skDesc.replaceChildren();
+            for (const key of ['f1', 'pass']) {
+              const line = document.createElement('div');
+              line.textContent = t(`charinfo.v2.thietThuong.${key}`);
+              line.style.marginBottom = '4px';
+              skDesc.appendChild(line);
+            }
+            return;
+          }
+          charDesc.textContent = t('char.thuong.desc');
+          skDesc.textContent = t('char.thuong.skillDesc');
           return;
         }
-        const def = getCharacter(id);
+        const def = getCharacter(id, bal);
         charName.textContent = t(def.nameKey);
         weaponPill.textContent = `${t('select.weaponLabel')}: ${t(`charinfo.${id}.weapon`)}`;
-        charDesc.textContent = t(`charinfo.${id}.desc`);
+        charDesc.textContent = tBalance(`charinfo.${id}.desc`, bal);
         skTitle.textContent = `${t('select.skillLabel')}: ${def.skills.filter(Boolean).map((sk) => t(`skill.${sk}`)).join(' · ')}`;
         const firstSkill = def.skills.find(Boolean);
         const icon = firstSkill ? createSkillIcon(firstSkill) : null;
         if (icon) skIcon.appendChild(icon);
         skDesc.replaceChildren();
         for (const key of ['f1', 'f2', 'f3', 'pass']) {
-          const text = t(`charinfo.${id}.${key}`);
+          const text = tBalance(`charinfo.${id}.${key}`, bal);
           if (text === `charinfo.${id}.${key}`) continue; // line not defined for this character
           const line = document.createElement('div');
           line.textContent = text;

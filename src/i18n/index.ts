@@ -54,6 +54,21 @@ export function t(key: string, params?: I18nParams): string {
 }
 
 /**
+ * 16r: balance-aware lookup. For 'v2' tries `prefix.v2.rest` first (e.g. `charinfo.v2.cungThu.pass`,
+ * `skilldesc.v2.thanChuong`) and falls back to the plain key, so only changed lines need a v2 entry.
+ */
+export function tBalance(key: string, balance: 'v1' | 'v2' | undefined, params?: I18nParams): string {
+  if (balance === 'v2') {
+    const dot = key.indexOf('.');
+    if (dot > 0) {
+      const v2Key = `${key.slice(0, dot)}.v2${key.slice(dot)}`;
+      if (locales[currentLocale]?.[v2Key] !== undefined) return t(v2Key, params);
+    }
+  }
+  return t(key, params);
+}
+
+/**
  * Formats a unified i18n display name for the opponent used identically across overhead nametags and HUD.
  */
 export function formatOpponentDisplayName(

@@ -1,4 +1,5 @@
-import type { CharacterDef, ProcDef } from './types';
+import { TLC_TIER_HP_MULT } from './config';
+import type { BalanceId, CharacterDef, FighterTier, ProcDef } from './types';
 
 export const DEFAULT_CHARACTER_ID = 'thietThuong';
 
@@ -137,6 +138,153 @@ export const CHARACTERS: Readonly<Record<string, CharacterDef>> = {
   bachPhong: BACH_PHONG,
 };
 
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 16r: balance set "v2" ("Mới (thử nghiệm)"). Every v2 character is the v1 definition with the overrides below; the sim
+// picks the table from `world.config.balance` (no module-level state). Bách Phong is identical in both sets.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** 16r Hồi Xuân Trận max-HP bonus per balance set. */
+export const HOI_XUAN_MAX_HP_BONUS_V1 = 50;
+export const HOI_XUAN_MAX_HP_BONUS_V2 = 80;
+export function hoiXuanBonusOf(balance: BalanceId | undefined): number {
+  return balance === 'v2' ? HOI_XUAN_MAX_HP_BONUS_V2 : HOI_XUAN_MAX_HP_BONUS_V1;
+}
+
+/** 16r v2 per-skill base damage overrides (single-hit skills). Đại phu Thần Chưởng 175 -> 200. */
+export const SKILL_BASE_DAMAGE_V2: Readonly<Record<string, number>> = { thanChuong: 200 };
+
+/** 16r Tụ Kiếm: +25% per stack (max 3) on the next landed cast. */
+export const TU_KIEM_MAX = 3;
+export const TU_KIEM_BONUS_PCT = 0.25;
+/** 16r Bạo Độc v2: poisoned targets take +7% damage while poisoned. */
+export const BAO_DOC_V2_VULN_MULT = 1.07;
+/** Khiên Khí: 35% of damage goes to the shield first. */
+export const SHIELD_ABSORB = 0.35;
+
+const pxv = (id: string, skillId: string, chance: number, bonusPct: number, extra: Partial<ProcDef> = {}): ProcDef =>
+  ({ id, skillId, chance, bonusPct, group: 'independent', ...extra });
+
+export const THIET_THUONG_V2: CharacterDef = {
+  ...THIET_THUONG,
+  maxHp: 950,
+  procs: [
+    { id: 'nguTinh', skillId: 'phongLoi', chance: 0.35, group: 'exclusive', bonusPct: 0.2 },
+    { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.25, group: 'exclusive', spearBonusPct: 1.0 },
+    pxv('baoKich', 'phongLoi', 0.25, 0.6),
+    pxv('lietPhong', 'phongLoi', 0.25, 0.8, { upgradeOf: 'nguTinh' }),
+  ],
+  defenses: [{ id: 'thietBich', chance: 0.2, mult: 0.75 }],
+};
+
+const { lifesteal: _kiemLifestealV1, ...KIEM_KHACH_BASE } = KIEM_KHACH;
+void _kiemLifestealV1;
+export const KIEM_KHACH_V2: CharacterDef = {
+  ...KIEM_KHACH_BASE,
+  maxHp: 950,
+  procs: [pxv('baoKiem', 'kiemPhap', 0.3, 1.2), pxv('kiemKhi', 'kiemPhap', 0.2, 0.35)],
+  dodge: { mode: 'hit', chance: 0.4, reward: 'tuKiem' },
+  defenses: [{ id: 'hoThe', chance: 0.25, mult: 0.5 }],
+  leech: { chance: 0.25, ratio: 0.5 },
+  undying: { chance: 0.15, hp: 100, procId: 'taiSinh' },
+  rageGain: { id: 'khiNo', chance: 0.2, hits: 2 },
+};
+
+export const CUNG_THU_V2: CharacterDef = {
+  ...CUNG_THU,
+  maxHp: 750,
+  maxShield: 350,
+  shield: {
+    id: 'khienKhi',
+    absorb: SHIELD_ABSORB,
+    regenPerSec: 25,
+    rageRegenMult: 1.2,
+    refill: { id: 'hoiKhien', chance: 0.2, belowFrac: 0.5 },
+  },
+  procs: [
+    pxv('cuongTien', 'lienTien', 0.35, 0.4),
+    pxv('loiTien', 'lienTien', 0.25, 0.4),
+    { id: 'huyetTien', skillId: 'lienTien', chance: 0.2, group: 'independent', maxHpPct: 0.2 },
+    pxv('khacChe', 'lienTien', 0.2, 0.2, { vsChar: 'kiemKhach' }),
+  ],
+  defenses: [{ id: 'khacChe', chance: 0.2, mult: 0.85, vsChar: 'daoKhach' }],
+  healOnHit: [{ id: 'hoiHuyet', chance: 0.2, ratio: 0.5, maxHeal: 300, belowHpFrac: 0.5 }],
+  uatKhi: { id: 'uatKhi', chance: 0.4, max: 3, bonusPct: 0.4 },
+  quanChien: { id: 'quanChien', radius: 7, perEnemy: 0.06, maxEnemies: 5 },
+};
+
+export const NINJA_V2: CharacterDef = {
+  ...NINJA,
+  maxHp: 850,
+  procs: [
+    { id: 'noKich', skillId: 'nhatKich', chance: 0.18, bonusPct: 2.0, group: 'exclusive' },
+    { id: 'ninjaBaoKich', skillId: 'nhatKich', chance: 0.22, bonusPct: 1.0, group: 'exclusive' },
+    { id: 'amAnhSatKich', skillId: 'nhatKich', chance: 0.25, group: 'exclusive' },
+    pxv('lienSat', 'nhatKich', 0.25, 2.0, { upgradeOf: 'ninjaBaoKich' }),
+  ],
+  defenses: [{ id: 'nhuThan', chance: 0.2, mult: 0.7 }],
+  healOnHit: [{ id: 'hoiKhi', chance: 0.15, ratio: 0.2 }],
+};
+
+export const QUYEN_SU_V2: CharacterDef = {
+  ...QUYEN_SU,
+  maxHp: 1150,
+  procs: [
+    { id: 'khoaChan', skillId: 'luot', chance: 0.15, group: 'independent', status: 'root' },
+    pxv('noChuong', 'quyenLien', 0.35, 0.3, { rageBonusPct: 0.6 }),
+    pxv('noChuong', 'chuong', 0.35, 0.3, { rageBonusPct: 0.6, highChance: 0.55 }),
+    pxv('chanVu', 'quyenLien', 0.3, 0.45, { needCombo: 1 }),
+    pxv('chanVu', 'chuong', 0.35, 1.0),
+  ],
+  dodgePunish: { id: 'khoaChan', chance: 0.35, rootTicks: 120 },
+  defenses: [
+    { id: 'thietCot', chance: 0.15, mult: 0 },
+    { id: 'kimThan', chance: 0.25, mult: 0.7, minDmgHpFrac: 0.5 },
+    { id: 'hoThe', chance: 0.15, mult: 0.8 },
+  ],
+  rage: { hitWeight: 1.5, dealtMult: 1.1, takenMult: 0.9 },
+};
+
+const DAO_KHACH_PROCS_V2 = (skillId: string): readonly ProcDef[] => [
+  pxv('daoPhaGiap', skillId, 0.3, 0.3),
+  pxv('daoBaoKich', skillId, 0.2, 0.45),
+  pxv('chanVu', skillId, 0.15, 0.6),
+];
+
+export const DAO_KHACH_V2: CharacterDef = {
+  ...DAO_KHACH,
+  procs: [...DAO_KHACH_PROCS_V2('daoPhap'), ...DAO_KHACH_PROCS_V2('thienMaQuangHuyet')],
+  reflect: { chance: 0.25, boost: { id: 'phanChan', chance: 0.2, mult: 2 } },
+};
+
+export const DAI_PHU_V2: CharacterDef = {
+  ...DAI_PHU,
+  procs: [
+    pxv('daiChanVu', 'thanChuong', 0.2, 2.0),
+    pxv('dieuThu', 'thanChuong', 0.3, 0.35),
+    pxv('songDieu', 'thanChuong', 0.25, 0.7, { upgradeOf: 'dieuThu' }),
+  ],
+  dodge: { mode: 'hit', chance: 0.15, reward: 'none', procId: 'aoAnh' },
+  rageOnHit: { id: 'tinhNo', chance: 0.08 },
+};
+
+/** 16r: v2 character table (same ids as `CHARACTERS`). */
+export const CHARACTERS_V2: Readonly<Record<string, CharacterDef>> = {
+  thietThuong: THIET_THUONG_V2,
+  kiemKhach: KIEM_KHACH_V2,
+  cungThu: CUNG_THU_V2,
+  ninja: NINJA_V2,
+  quyenSu: QUYEN_SU_V2,
+  daoKhach: DAO_KHACH_V2,
+  daiPhu: DAI_PHU_V2,
+  bachPhong: BACH_PHONG,
+};
+
+/** Character table of a balance set ('v1' when omitted). */
+export function charactersOf(balance?: BalanceId): Readonly<Record<string, CharacterDef>> {
+  return balance === 'v2' ? CHARACTERS_V2 : CHARACTERS;
+}
+
 /** Dev-only (`?unlockAll=1`, offline): treat locked characters as playable. */
 let unlockAll = false;
 export function setUnlockAllCharacters(on: boolean): void {
@@ -148,25 +296,42 @@ export function isCharacterSelectable(id: string): boolean {
 }
 
 /** Look up a character; unknown ids fall back to the default character. */
-export function getCharacter(characterId: string | undefined | null): CharacterDef {
-  if (characterId && Object.prototype.hasOwnProperty.call(CHARACTERS, characterId)) {
-    return CHARACTERS[characterId]!;
+export function getCharacter(characterId: string | undefined | null, balance?: BalanceId): CharacterDef {
+  const table = charactersOf(balance);
+  if (characterId && Object.prototype.hasOwnProperty.call(table, characterId)) {
+    return table[characterId]!;
   }
-  return THIET_THUONG;
+  return table.thietThuong ?? THIET_THUONG;
 }
 
-export function listAvailableCharacters(): CharacterDef[] {
-  return Object.values(CHARACTERS).filter((c) => c.available);
+export function listAvailableCharacters(balance?: BalanceId): CharacterDef[] {
+  return Object.values(charactersOf(balance)).filter((c) => c.available);
 }
 
-export function listAllCharacters(): CharacterDef[] {
-  return Object.values(CHARACTERS);
+export function listAllCharacters(balance?: BalanceId): CharacterDef[] {
+  return Object.values(charactersOf(balance));
 }
 
 /** Effective range (m) of `skill` for a fighter: the character's attackRange override, else the skill's own range. */
-export function effectiveRange(fighter: { readonly characterId?: string | null }, skill: { readonly range: number; readonly fixedRange?: boolean }): number {
+export function effectiveRange(
+  fighter: { readonly characterId?: string | null },
+  skill: { readonly range: number; readonly fixedRange?: boolean },
+  balance?: BalanceId,
+): number {
   if (skill.fixedRange) return skill.range;
-  return getCharacter(fighter.characterId).attackRange ?? skill.range;
+  return getCharacter(fighter.characterId, balance).attackRange ?? skill.range;
+}
+
+/** Max shield of a fighter in a match ('v1' / no shield = 0). Scaled by the TLC tier HP multiplier like max HP. */
+export function maxShieldOf(
+  config: { readonly balance?: BalanceId; readonly mode?: string },
+  characterId: string | undefined | null,
+  tier: FighterTier | undefined,
+): number {
+  const base = getCharacter(characterId, config.balance).maxShield ?? 0;
+  if (base <= 0) return 0;
+  const hpMult = config.mode === 'theLucChien' && tier !== undefined ? TLC_TIER_HP_MULT[tier] : 1;
+  return hpMult === 1 ? base : Math.round(base * hpMult);
 }
 
 /** First selectable character not in `used`; when all are used, the least-used one (ties by registry order). */

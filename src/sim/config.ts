@@ -342,6 +342,7 @@ export const DEFAULT_CONFIG: SimConfig = {
   roundEndWaitTicks: ROUND_END_WAIT_TICKS,
   rounds: 3,
   unlimitedMp: true,
+  balance: 'v1',
 };
 
 /** Merge partial config overrides with defaults. */
@@ -387,5 +388,6 @@ export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
     roundEndWaitTicks: partial.roundEndWaitTicks ?? DEFAULT_CONFIG.roundEndWaitTicks,
     rounds: partial.rounds ?? (isTlc ? 1 : DEFAULT_CONFIG.rounds),
     unlimitedMp: partial.unlimitedMp ?? DEFAULT_CONFIG.unlimitedMp,
+    balance: partial.balance === 'v2' ? 'v2' : 'v1',
   };
 }

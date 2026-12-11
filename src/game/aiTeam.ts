@@ -7,7 +7,7 @@ import {
   TLC_RIGHT_WAIT_WALK_RECT,
 } from '../sim/config';
 import { BAO_DOC_SKILL } from '../sim/skills';
-import type { ArenaObstacle, ArenaRect, FighterPhaseState, TeamId } from '../sim/types';
+import type { ArenaObstacle, ArenaRect, BalanceId, FighterPhaseState, TeamId } from '../sim/types';
 import { getOpponentProfile } from './aiKnowledge';
 
 export const TEAM_RECALC_TICKS = 10;
@@ -51,6 +51,9 @@ export interface TeamEnemySnapshot {
   readonly state: FighterPhaseState;
   readonly characterId?: string;
   readonly isPoisoned?: boolean;
+  /** 16r: 'v2' in a "Mới" match (profile lookup) and the enemy's visible shield. */
+  readonly balance?: BalanceId;
+  readonly shield?: number;
 }
 
 export interface EnemyPriorityEval {
@@ -199,10 +202,12 @@ export function scoreTeamEnemy(
   teamMembers: readonly TeamMemberSnapshot[],
   anyEnemyClose: boolean
 ): EnemyPriorityEval {
-  const maxHp = Math.max(1, enemy.maxHp);
-  const hpRatio = enemy.hp / maxHp;
+  const profile = getOpponentProfile(enemy.characterId, enemy.balance);
+  // 16r: a v2 Cung thủ's shield counts as extra HP (0 for everyone in v1).
+  const shield = enemy.shield ?? 0;
+  const maxHp = Math.max(1, enemy.maxHp + profile.maxShield);
+  const hpRatio = (enemy.hp + shield) / maxHp;
   const minTeamDist = minDistanceFromTeam(enemy, teamMembers);
-  const profile = getOpponentProfile(enemy.characterId);
 
   const isWeak = enemy.hp <= TEAM_WEAK_HP_ABS || hpRatio <= TEAM_WEAK_HP_RATIO;
   const isReachable = minTeamDist <= TEAM_REACHABLE_DIST || !anyEnemyClose;
@@ -566,7 +571,7 @@ export function findBestBaoDocSpot(params: {
       if (Math.hypot(e.x - cand.x, e.z - cand.z) <= aoeLimit) {
         coveredIds.push(e.id);
         if (!e.isPoisoned) unpoisonedCount += 1;
-        if (selfHpLow && getOpponentProfile(e.characterId).hasReflect) {
+        if (selfHpLow && getOpponentProfile(e.characterId, e.balance).hasReflect) {
           reflectRiskPenalty += 120;
         }
       }

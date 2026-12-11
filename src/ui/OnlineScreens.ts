@@ -243,6 +243,12 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
         () => joinRoom(r)
       );
       join.disabled = r.stage !== 'waiting' || fc[0] + fc[1] >= r.slots;
+      if (r.balance === 'v2') {
+        // 16r: "Mới" label goes inside the mode badge so the row grid keeps its columns.
+        modeBadge.textContent = `${modeBadge.textContent ?? ''} · ${t('online.balanceBadge')}`;
+        modeBadge.title = t('online.balanceBadgeTitle');
+        modeBadge.dataset.balance = 'v2';
+      }
       row.append(lock, modeBadge, name, size, humans, status, join);
       return row;
     });
@@ -413,6 +419,8 @@ export interface OnlineRoomScreenOptions {
   readonly onKick: (slot: number) => void;
   readonly onCharacter: (slot: number, characterId: string) => void;
   readonly onSetMode?: (mode: LobbyGameMode, tlcTeamSize?: number) => void;
+  /** 16r: host picks the room's balance set ('v1' Hiện tại / 'v2' Mới). */
+  readonly onSetBalance?: (balance: 'v1' | 'v2') => void;
   readonly onStart: () => void;
   readonly onLeave: () => void;
 }
@@ -434,6 +442,8 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
   let metaEl: HTMLElement | null = null;
   let modeLoiDaiBtn: HTMLButtonElement | null = null;
   let modeTlcBtn: HTMLButtonElement | null = null;
+  let balanceV1Btn: HTMLButtonElement | null = null;
+  let balanceV2Btn: HTMLButtonElement | null = null;
   let tlcSizeWrap: HTMLDivElement | null = null;
   let tlcSizeSelect: HTMLSelectElement | null = null;
   let tlcSizeOptions: HTMLOptionElement[] = [];
@@ -565,6 +575,15 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       modeTlcBtn.className = cls(styles.teamSizeBtn, roomMode === 'theLucChien' ? styles.teamSizeBtnActive : undefined);
       modeTlcBtn.disabled = !canEdit;
     }
+    const roomBalance = room.balance === 'v2' ? 'v2' : 'v1';
+    if (balanceV1Btn) {
+      balanceV1Btn.className = cls(styles.teamSizeBtn, roomBalance === 'v1' ? styles.teamSizeBtnActive : undefined);
+      balanceV1Btn.disabled = !canEdit;
+    }
+    if (balanceV2Btn) {
+      balanceV2Btn.className = cls(styles.teamSizeBtn, roomBalance === 'v2' ? styles.teamSizeBtnActive : undefined);
+      balanceV2Btn.disabled = !canEdit;
+    }
     if (tlcSizeWrap) {
       tlcSizeWrap.style.display = isTlc ? 'inline-flex' : 'none';
     }
@@ -689,7 +708,16 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
         tlcSizeSelect?.removeEventListener('keydown', onSizeKey);
       });
       tlcSizeWrap.appendChild(tlcSizeSelect);
-      configBar.append(modeGroup, tlcSizeWrap);
+      const balanceGroup = el('div', styles.teamSizeRow, undefined, 'room-balance-group');
+      balanceGroup.appendChild(el('span', styles.teamSizeLabel, `${t('online.balanceLabel')}:`));
+      balanceV1Btn = staticKit.button(t('online.balanceV1'), styles.teamSizeBtn ?? '', 'room-balance-v1', () => {
+        if (current && current.balance === 'v2') opts.onSetBalance?.('v1');
+      });
+      balanceV2Btn = staticKit.button(t('online.balanceV2'), styles.teamSizeBtn ?? '', 'room-balance-v2', () => {
+        if (current && current.balance !== 'v2') opts.onSetBalance?.('v2');
+      });
+      balanceGroup.append(balanceV1Btn, balanceV2Btn);
+      configBar.append(modeGroup, balanceGroup, tlcSizeWrap);
 
       const columns = el('div', styles.lobbyColumns);
       blueCol = el('div', styles.lobbyColumn, undefined, 'lobby-col-blue');
@@ -718,6 +746,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       root = null;
       titleEl = metaEl = null;
       modeLoiDaiBtn = modeTlcBtn = null;
+      balanceV1Btn = balanceV2Btn = null;
       tlcSizeWrap = null;
       tlcSizeSelect = null;
       tlcSizeOptions = [];

@@ -456,7 +456,7 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
 
   syncTocKichTargets(world, events);
   for (const fighter of world.fighters) {
-    tickFighterTimers(fighter, world.tick, events);
+    tickFighterTimers(fighter, world.tick, events, world.config);
     trackBachPhongHp(world, fighter);
   }
   for (const fighter of world.fighters) {
@@ -717,6 +717,9 @@ function cloneFighter(f: FighterState): FighterState {
     kinhCongTicks: f.kinhCongTicks,
     bpLowHp: f.bpLowHp,
     bpHpHist: f.bpHpHist.slice(),
+    shield: f.shield,
+    uatKhi: f.uatKhi,
+    tuKiem: f.tuKiem,
   };
 }
 
@@ -775,6 +778,7 @@ function cloneConfig(cfg: SimConfig): SimConfig {
     roundEndWaitTicks: cfg.roundEndWaitTicks,
     rounds: cfg.rounds,
     unlimitedMp: cfg.unlimitedMp,
+    balance: cfg.balance === 'v2' ? 'v2' : 'v1',
   };
 }
 
@@ -994,6 +998,8 @@ export function hashWorld(world: World): number {
   h = fnvMixF64(h, cfg.roundEndWaitTicks);
   h = fnvMixF64(h, cfg.rounds);
   h = fnvMixBool(h, cfg.unlimitedMp);
+  const v2 = cfg.balance === 'v2';
+  if (v2) h = fnvMixStr(h, 'v2');
 
   h = fnvMixU32(h, world.fighters.length);
   for (const f of world.fighters) {
@@ -1082,6 +1088,12 @@ export function hashWorld(world: World): number {
     h = fnvMixU32(h, f.bpLowHp);
     h = fnvMixU32(h, f.bpHpHist.length);
     for (const v of f.bpHpHist) h = fnvMixU32(h, v);
+    if (v2) {
+      // 16r: new per-fighter state is only mixed in for the v2 balance set (v1 hashes stay as before).
+      h = fnvMixF64(h, f.shield);
+      h = fnvMixU32(h, f.uatKhi);
+      h = fnvMixU32(h, f.tuKiem);
+    }
   }
 
   h = fnvMixU32(h, world.bosses.length);

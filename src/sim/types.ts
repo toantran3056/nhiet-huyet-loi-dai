@@ -2,6 +2,9 @@ export type SimMatchMode = 'loiDai' | 'theLucChien';
 
 export type FighterTier = 'human' | 'superHard' | 'hard' | 'normal' | 'easy';
 
+/** 16r: which character/skill number set a match uses ('v1' = "Hiện tại", 'v2' = "Mới (thử nghiệm)"). Lives in the world config. */
+export type BalanceId = 'v1' | 'v2';
+
 export interface ArenaObstacle {
   readonly x: number;
   readonly z: number;
@@ -56,6 +59,8 @@ export interface SimConfig {
   readonly roundEndWaitTicks: number;
   readonly rounds: number;
   readonly unlimitedMp: boolean;
+  /** 16r: character/skill number set ('v1' default). Part of the world config: snapshot, hashWorld (when 'v2') and wire. */
+  readonly balance: BalanceId;
 }
 
 export type TeamId = 0 | 1;
@@ -469,6 +474,12 @@ export interface FighterState {
   bpLowHp: number;
   /** 16p Bách Phong: HP over the last 30 ticks as a rising min-queue, flat [tick, hp, tick, hp, ...]; front hp = lowest. */
   bpHpHist: number[];
+  /** 16r v2 Cung thủ Khiên Khí: current shield (max = CharacterDef.maxShield x TLC tier HP mult; 0 for everyone else). */
+  shield: number;
+  /** 16r v2 Cung thủ Uất Khí points (0..3). */
+  uatKhi: number;
+  /** 16r v2 Kiếm khách Tụ Kiếm stacks (0..3). */
+  tuKiem: number;
 }
 
 export interface FighterStats {
@@ -562,6 +573,42 @@ export interface ProcDef {
   readonly status?: 'root';
   /** 'exclusive' procs share one roll (at most one fires); 'independent' procs roll separately. */
   readonly group: 'exclusive' | 'independent';
+  /** 16r: bonus fraction used instead of `bonusPct` while the caster is in Nộ (Quyền sư Nộ Chưởng). */
+  readonly rageBonusPct?: number;
+  /** 16r: chance used instead of `chance` for Chưởng at combo >= 4 (Nộ Chưởng). */
+  readonly highChance?: number;
+  /** 16r: only counts when the caster already holds at least this many combo stacks at cast start (Quyền sư Chân Vũ on F2). */
+  readonly needCombo?: number;
+  /** 16r: upgrade of proc `upgradeOf`: rolled only after that proc fired; its `bonusPct` then replaces the parent's. */
+  readonly upgradeOf?: string;
+  /** 16r: flat bonus = this fraction of the caster's own max HP (Huyết Tiễn). */
+  readonly maxHpPct?: number;
+  /** 16r: only counts when the target is this character id (Khắc Chế). */
+  readonly vsChar?: string;
+  /** 16r: Nhất Điểm spear bonus as a fraction of the cast's base total (replaces the fixed v1 constant). */
+  readonly spearBonusPct?: number;
+}
+
+/** 16r: incoming-damage passive. `mult` multiplies the hit (0 = immune). Rolled after evasion, in list order. */
+export interface DefenseDef {
+  readonly id: string;
+  readonly chance: number;
+  readonly mult: number;
+  /** Only against attackers of this character id (Cung thủ vs Đao khách). */
+  readonly vsChar?: string;
+  /** Only when the hit's damage is above this fraction of the victim's current HP (Kim Thân). */
+  readonly minDmgHpFrac?: number;
+}
+
+/** 16r: heal after taking a hit (Hồi Huyết / Hồi Khí). */
+export interface HealOnHitDef {
+  readonly id: string;
+  readonly chance: number;
+  /** Heal = ratio x damage received (after reductions, before the shield split). */
+  readonly ratio: number;
+  readonly maxHeal?: number;
+  /** Only while HP (before the hit) is below this fraction of max HP. */
+  readonly belowHpFrac?: number;
 }
 
 export interface CharacterDef {
@@ -583,15 +630,54 @@ export interface CharacterDef {
   /** 16l: the character has no normal attack of its own — auto attack / right-click / 'normal' commands cast F1 (Bách Phong). */
   readonly normalIsF1?: boolean;
   /** 16l: Bất tử passive — a lethal hit is survived with `hp` (scaled by the tier HP multiplier) at `chance` (Nộ/tier adjusted). */
-  readonly undying?: { readonly chance: number; readonly hp: number };
+  readonly undying?: { readonly chance: number; readonly hp: number; /** 16r: popup/proc id (default 'batTu'). */ readonly procId?: string };
   /** Skill ids for slots F1..F5 (null = empty). */
   readonly skills: readonly (string | null)[];
   readonly passives: readonly string[];
   readonly procs: readonly ProcDef[];
   /** Incoming-damage dodge passive: 'hit' rolls per hit, 'cast' once per incoming cast. */
-  readonly dodge?: { readonly mode: 'hit' | 'cast'; readonly chance: number };
+  readonly dodge?: {
+    readonly mode: 'hit' | 'cast';
+    readonly chance: number;
+    /** 16r: what a dodge gives. 'dodgeBuff' (default) = v1 +30% next hit; 'tuKiem' = Tụ Kiếm stack; 'none'. */
+    readonly reward?: 'dodgeBuff' | 'tuKiem' | 'none';
+    /** 16r: also pop this proc text on a dodge (Ảo Ảnh). */
+    readonly procId?: string;
+  };
   /** Incoming-hit/status reflect passive chance (Đao khách Phản đòn). */
-  readonly reflect?: { readonly chance: number };
+  readonly reflect?: {
+    readonly chance: number;
+    /** 16r Phản Chấn: when a reflect fires, `chance` to multiply the reflected damage by `mult`. */
+    readonly boost?: { readonly id: string; readonly chance: number; readonly mult: number };
+  };
+  /** 16r: shield pool (Cung thủ). `maxShield` is scaled by the TLC tier HP multiplier. */
+  readonly maxShield?: number;
+  readonly shield?: {
+    readonly id: string;
+    /** Fraction of every incoming damage taken by the shield first. */
+    readonly absorb: number;
+    readonly regenPerSec: number;
+    readonly rageRegenMult: number;
+    readonly refill: { readonly id: string; readonly chance: number; readonly belowFrac: number };
+  };
+  /** 16r: incoming-damage passives (immune / % reductions). */
+  readonly defenses?: readonly DefenseDef[];
+  /** 16r: heal after being hit. */
+  readonly healOnHit?: readonly HealOnHitDef[];
+  /** 16r Uất Khí (Cung thủ): points gained when hit; at `max` the next cast is spent for +bonusPct damage. */
+  readonly uatKhi?: { readonly id: string; readonly chance: number; readonly max: number; readonly bonusPct: number };
+  /** 16r Quần Chiến (Cung thủ): +perEnemy of base damage per living enemy within radius, capped at maxEnemies. */
+  readonly quanChien?: { readonly id: string; readonly radius: number; readonly perEnemy: number; readonly maxEnemies: number };
+  /** 16r Hút Máu v2: on every landed hit, `chance` to heal ratio x the damage just dealt. */
+  readonly leech?: { readonly chance: number; readonly ratio: number };
+  /** 16r Khí Nộ: on a landed hit while not in Nộ, `chance` to add `hits` to the own Nộ counter. */
+  readonly rageGain?: { readonly id: string; readonly chance: number; readonly hits: number };
+  /** 16r Tỉnh Nộ: when hit while not in Nộ, `chance` to enter Nộ immediately. */
+  readonly rageOnHit?: { readonly id: string; readonly chance: number };
+  /** 16r Quyền sư Nộ: hits taken count `hitWeight` toward Nộ; while in Nộ damage dealt x dealtMult and taken x takenMult. */
+  readonly rage?: { readonly hitWeight: number; readonly dealtMult: number; readonly takenMult: number };
+  /** 16r Khóa Chân: when an attack of this character is dodged, `chance` to root the target for `rootTicks`. */
+  readonly dodgePunish?: { readonly id: string; readonly chance: number; readonly rootTicks: number };
   /** Passive lifesteal/counter-heal on first landed hit of a cast (Kiếm khách Hút Máu). */
   readonly lifesteal?: { readonly chance: number; readonly damageMult: number };
   /** False = listed but not selectable yet. */

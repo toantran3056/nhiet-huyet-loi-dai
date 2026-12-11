@@ -1,6 +1,5 @@
 import { findBoss, isBossActive, isBossActor } from './boss';
-import { getCharacter } from './characters';
-import { HOI_XUAN_MAX_HP_BONUS } from './skills';
+import { getCharacter, hoiXuanBonusOf, maxShieldOf } from './characters';
 import {
   TLC_CLOSED_RECTS,
   TLC_FIGHTER_RADIUS,
@@ -602,7 +601,7 @@ export function createFighter(
           teamId === 0 ? rawX - 0.1 : rawX + 0.1,
           rawZ,
         );
-  const character = getCharacter(init.characterId);
+  const character = getCharacter(init.characterId, config.balance);
   const tier: FighterTier = init.tier ?? 'human';
   const hpMult = config.mode === 'theLucChien' ? TLC_TIER_HP_MULT[tier] : 1;
   const defaultMaxHp = hpMult === 1 ? character.maxHp : Math.round(character.maxHp * hpMult);
@@ -666,6 +665,9 @@ export function createFighter(
     kinhCongTicks: 0,
     bpLowHp: 0,
     bpHpHist: [],
+    shield: maxShieldOf(config, character.id, tier),
+    uatKhi: 0,
+    tuKiem: 0,
   };
 }
 
@@ -700,7 +702,7 @@ export function resetFighterForRound(
   fighter.suyNhuocTicks = 0;
   fighter.suyNhuocHpCut = 0;
   if (fighter.hoiXuanTicks > 0) {
-    fighter.maxHp = Math.max(1, fighter.maxHp - HOI_XUAN_MAX_HP_BONUS);
+    fighter.maxHp = Math.max(1, fighter.maxHp - hoiXuanBonusOf(config.balance));
   }
   fighter.hoiXuanTicks = 0;
   fighter.hoiXuanZoneTicks = 0;
@@ -711,6 +713,9 @@ export function resetFighterForRound(
   fighter.kinhCongTicks = 0;
   fighter.bpLowHp = 0;
   fighter.bpHpHist = [];
+  fighter.shield = maxShieldOf(config, fighter.characterId, fighter.tier);
+  fighter.uatKhi = 0;
+  fighter.tuKiem = 0;
   fighter.hp = fighter.maxHp;
   fighter.mp = fighter.maxMp;
   fighter.state = 'idle';

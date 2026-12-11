@@ -7,6 +7,7 @@ import {
   MSG_C_BACK,
   MSG_C_LEAVE,
   MSG_C_LIST,
+  MSG_C_BALANCE,
   MSG_C_MODE,
   MSG_C_READY,
   MSG_C_REMOVE_BOT,
@@ -73,6 +74,8 @@ export interface LobbyClient {
   createRoom(name: string, password: string, size: number, rounds: number, mode?: LobbyGameMode): void;
   /** Host: change room mode (`loiDai` | `theLucChien`) and/or Thế Lực Chiến team size (1..18). */
   setRoomMode(mode: LobbyGameMode, teamSize?: number): void;
+  /** 16r: host picks the room's balance set ('v1' Hiện tại / 'v2' Mới). */
+  setRoomBalance(balance: 'v1' | 'v2'): void;
   joinRoom(id: string, password: string): void;
   leaveRoom(): void;
   /** Summary screen closed: ask the server to show THIS player the room again. */
@@ -241,6 +244,7 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
       send(mode ? [MSG_C_CREATE, name, password, size, rounds, mode] : [MSG_C_CREATE, name, password, size, rounds]),
     setRoomMode: (mode, teamSize) =>
       send(teamSize !== undefined ? [MSG_C_MODE, mode, teamSize] : [MSG_C_MODE, mode]),
+    setRoomBalance: (balance) => send([MSG_C_BALANCE, balance]),
     joinRoom: (id, password) => send([MSG_C_ROOM_JOIN, id, password]),
     leaveRoom: () => {
       dropMatch();

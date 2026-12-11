@@ -287,6 +287,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         onRemoveBot: (slot) => lc?.removeBot(slot),
         onKick: (slot) => lc?.kick(slot),
         onSetMode: (mode, tlcTeamSize) => lc?.setRoomMode(mode, tlcTeamSize),
+        onSetBalance: (balance) => lc?.setRoomBalance(balance),
         onStart: () => lc?.start(),
         onLeave: () => lc?.leaveRoom(),
       });

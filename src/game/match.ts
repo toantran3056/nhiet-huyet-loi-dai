@@ -98,6 +98,7 @@ import {
 import { createArenaMarkers } from './markers';
 import { createMatchPresenter, type FighterPickBounds, type FighterPoseSample } from './presenter';
 import { createScriptRunner, type DebugScriptMode } from './scripts';
+import { getBalanceSetting } from './balanceSettings';
 import { createSettingsStore, type SettingsStore } from './settings';
 import { createMatchStatsTracker } from './stats';
 
@@ -619,14 +620,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       offlineWorld = createTheLucChienWorld({
         seed: config.seed,
         roster: tlcRoster,
-        ...(hasWaitOverride || hasMatchOverride
-          ? {
-              config: {
-                ...(hasWaitOverride ? { tlcWaitTicks: Math.round(waitTicksParam) } : {}),
-                ...(hasMatchOverride ? { tlcMatchTicks: Math.round(matchTicksParam) } : {}),
-              },
-            }
-          : {}),
+        config: {
+          ...(hasWaitOverride ? { tlcWaitTicks: Math.round(waitTicksParam) } : {}),
+          ...(hasMatchOverride ? { tlcMatchTicks: Math.round(matchTicksParam) } : {}),
+          // 16r: offline balance set from Settings (v1 unless the player picked "Mới")
+          ...(getBalanceSetting() === 'v2' ? { balance: 'v2' as const } : {}),
+        },
       });
     } else {
       offlineWorld = createWorld({
@@ -636,6 +635,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           // Pre-round phase is the 5s warm-up (replaces the old 3s countdown).
           countdownTicks: 0,
           warmupTicks: countdownTicks > 0 ? WARMUP_TICKS : 0,
+          ...(getBalanceSetting() === 'v2' ? { balance: 'v2' as const } : {}),
         },
         fighters: participants.map((p) => p.init) as [FighterInit, FighterInit, ...FighterInit[]],
       });

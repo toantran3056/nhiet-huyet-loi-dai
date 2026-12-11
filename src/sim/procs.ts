@@ -1,5 +1,6 @@
 import { getCharacter } from './characters';
 import { RAGE_CHANCE_BONUS, TLC_SUPER_HARD_CHANCE_BONUS } from './config';
+import { findCombatTarget } from './entity';
 import { nextRandom } from './rng';
 import { NO_CHUONG_CHANCE_HIGH, NO_CHUONG_HIGH_COMBO } from './skills';
 import type { FighterState, FighterTier, World } from './types';
@@ -45,15 +46,16 @@ export function setForcedProcs(ids: readonly string[] | null): void {
 }
 
 /**
- * Roll a character's procs for `skillId`. Consumes exactly one RNG draw per exclusive group
- * and one per independent proc, so the RNG stream does not depend on outcomes.
+ * Roll a character's procs for `skillId`. Consumes exactly one RNG draw per exclusive group,
+ * one per independent proc and one per upgrade proc (Liệt Phong, Song Diệu, Liên Sát), so the RNG stream does not
+ * depend on outcomes. `targetId` (16r) lets `vsChar` procs (Khắc Chế) apply only against their character.
  */
-export function rollProcs(world: World, fighter: FighterState, skillId: string): string[] {
-  const procs = getCharacter(fighter.characterId).procs.filter((p) => p.skillId === skillId);
+export function rollProcs(world: World, fighter: FighterState, skillId: string, targetId?: number): string[] {
+  const procs = getCharacter(fighter.characterId, world.config.balance).procs.filter((p) => p.skillId === skillId);
   if (procs.length === 0) return [];
   const out: string[] = [];
 
-  const exclusive = procs.filter((p) => p.group === 'exclusive');
+  const exclusive = procs.filter((p) => p.group === 'exclusive' && p.upgradeOf === undefined);
   if (exclusive.length > 0) {
     const roll = nextRandom(world.rngState);
     world.rngState = roll.nextState;
@@ -66,14 +68,27 @@ export function rollProcs(world: World, fighter: FighterState, skillId: string):
       }
     }
   }
+  const target = targetId !== undefined ? findCombatTarget(world, targetId) : undefined;
   for (const p of procs) {
-    if (p.group !== 'independent') continue;
+    if (p.group !== 'independent' || p.upgradeOf !== undefined) continue;
     const roll = nextRandom(world.rngState);
     world.rngState = roll.nextState;
-    // Nộ Chưởng on the Chưởng cast: 65% with combo stack 4-5, else the base 35%.
-    const baseChance = p.id === 'noChuong' && skillId === 'chuong' && fighter.combo >= NO_CHUONG_HIGH_COMBO ? NO_CHUONG_CHANCE_HIGH : p.chance;
+    // Nộ Chưởng on the Chưởng cast: 65% (v2: 55%) with combo stack 4-5, else the base 35%.
+    const baseChance =
+      p.id === 'noChuong' && skillId === 'chuong' && fighter.combo >= NO_CHUONG_HIGH_COMBO
+        ? (p.highChance ?? NO_CHUONG_CHANCE_HIGH)
+        : p.chance;
     const chance = p.status ? rageAdjustedChance(baseChance, fighter) : scaledProcChance(baseChance, fighter, 'damage');
+    if (p.needCombo !== undefined && fighter.combo < p.needCombo) continue;
+    if (p.vsChar !== undefined && (target === undefined || target.characterId !== p.vsChar)) continue;
     if (roll.value < chance) out.push(p.id);
+  }
+  // 16r upgrade procs: only meaningful when their parent fired; the draw is always consumed.
+  for (const p of procs) {
+    if (p.upgradeOf === undefined) continue;
+    const roll = nextRandom(world.rngState);
+    world.rngState = roll.nextState;
+    if (out.includes(p.upgradeOf) && roll.value < scaledProcChance(p.chance, fighter, 'damage')) out.push(p.id);
   }
 
   if (forcedProcs !== null) {

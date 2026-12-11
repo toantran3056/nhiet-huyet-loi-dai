@@ -1,8 +1,8 @@
-import { formatOpponentDisplayName, t } from '../i18n';
+import { formatOpponentDisplayName, t, tBalance } from '../i18n';
 import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../game/flow';
 import type { CharacterVariant } from '../render/character';
 import { RAGE_DURATION_TICKS, RAGE_HIT_THRESHOLD, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed } from '../sim/config';
-import { getCharacter } from '../sim/characters';
+import { getCharacter, maxShieldOf } from '../sim/characters';
 import { getSkill, NHIET_DAN_MAX } from '../sim/skills';
 import {
   FKEY_SLOTS,
@@ -101,6 +101,8 @@ interface FighterHudEls {
   readonly hpMainFill: HTMLDivElement;
   readonly hpTrailFill: HTMLDivElement;
   readonly hpText: HTMLSpanElement;
+  /** 16r: thin Khiên Khí bar along the bottom edge of the HP bar (hidden when the fighter has no shield). */
+  readonly shieldFill: HTMLDivElement;
   readonly mpWrap: HTMLDivElement;
   readonly mpMainFill: HTMLDivElement;
   readonly mpText: HTMLSpanElement;
@@ -153,7 +155,14 @@ function createFighterHudCard(
   setClass(hpText, styles.barText ?? '');
   setData(hpText, 'testid', isOpponent ? 'hud-p2-hp-text' : 'hud-p1-hp-text');
   setText(hpText, `${t('hud.hp')}: 1000/1000`);
-  hpWrap.append(hpTrailFill, hpMainFill, hpText);
+  const shieldFill = document.createElement('div');
+  setData(shieldFill, 'testid', isOpponent ? 'hud-p2-shield-fill' : 'hud-p1-shield-fill');
+  shieldFill.title = t('hud.shield');
+  shieldFill.style.cssText =
+    'position:absolute;left:0;bottom:0;height:4px;width:0%;display:none;pointer-events:none;' +
+    'background:linear-gradient(90deg,#38bdf8,#e0f2fe);box-shadow:0 0 4px rgba(56,189,248,0.8);';
+  hpWrap.append(hpTrailFill, hpMainFill, hpText, shieldFill);
+  hpWrap.style.position = 'relative';
 
   // MP Bar
   const mpWrap = document.createElement('div');
@@ -231,6 +240,7 @@ function createFighterHudCard(
     hpMainFill,
     hpTrailFill,
     hpText,
+    shieldFill,
     mpWrap,
     mpMainFill,
     mpText,
@@ -323,6 +333,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let hotCharId: string | null = null;
   let pickedSlot: string | null = null;
   let hoverSlot: string | null = null;
+  /** 16r: balance set of the running match (skill tooltips follow it). */
+  let hudBalance: 'v1' | 'v2' = 'v1';
   let tipEl: HTMLDivElement | null = null;
   let tipNameEl: HTMLDivElement | null = null;
   let tipDescEl: HTMLDivElement | null = null;
@@ -337,7 +349,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       return;
     }
     setText(tipNameEl, actionName(a));
-    setText(tipDescEl, t(`skilldesc.${a}`));
+    setText(tipDescEl, tBalance(`skilldesc.${a}`, hudBalance));
     setStyle(tipEl, 'display', 'block');
   };
   const onHotSlotClick = (id: string): void => {
@@ -522,6 +534,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     readonly rageHits: number;
     readonly rageTicks: number;
     readonly kepBank: FighterState['kepBank'];
+    readonly shield?: number;
+    readonly characterId?: string;
+    readonly tier?: FighterState['tier'];
   }
 
   const updateFighterCard = (
@@ -560,6 +575,14 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const trailPct = Math.max(hpPct, Math.min(100, (card.trailHp / maxHp) * 100));
     const mpPct = Math.max(0, Math.min(100, (f.mp / maxMp) * 100));
 
+    const maxShield = f.characterId ? maxShieldOf(world.config, f.characterId, f.tier) : 0;
+    if (maxShield > 0) {
+      const shieldPct = Math.max(0, Math.min(100, ((f.shield ?? 0) / maxShield) * 100));
+      setStyle(card.shieldFill, 'display', 'block');
+      setStyle(card.shieldFill, 'width', `${shieldPct.toFixed(1)}%`);
+    } else {
+      setStyle(card.shieldFill, 'display', 'none');
+    }
     setStyle(card.hpMainFill, 'width', `${hpPct.toFixed(1)}%`);
     setStyle(card.hpTrailFill, 'width', `${trailPct.toFixed(1)}%`);
     setData(card.hpTrailFill, 'trailHp', String(Math.round(card.trailHp)));
@@ -1150,6 +1173,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     ): void {
       if (!root || !p1Hud || !p2Hud) return;
       lastWorldRef = world;
+      if (hudBalance !== world.config.balance) {
+        hudBalance = world.config.balance;
+        refreshTip();
+      }
       const dt = Math.max(0, deltaSeconds);
       const localId = opts.localPlayerId ?? 0;
       const p0 = world.fighters.find((f) => f.id === localId) ?? world.fighters[0];

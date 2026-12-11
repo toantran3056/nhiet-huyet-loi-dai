@@ -1,10 +1,11 @@
 import { createInitialBoss } from '../sim/boss';
-import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
+import { DEFAULT_CHARACTER_ID, getCharacter, maxShieldOf } from '../sim/characters';
 import { DEFAULT_CONFIG, TLC_BOSS_IDS, TLC_TEAM_SIZE, TLC_TIER_HP_MULT, resolveConfig } from '../sim/config';
 import { getSkill } from '../sim/skills';
 import type {
   ActiveCast,
   ArenaBounds,
+  BalanceId,
   BossKind,
   BossPhaseState,
   BossState,
@@ -73,6 +74,7 @@ export const MSG_C_START = 30; // [30]
 export const MSG_C_CHAR = 32; // [32, slot, characterId] pick a character (own slot, or host for a bot slot)
 export const MSG_C_TEAM = 33; // [33, 0|1] switch to Blue/Red (first free slot of that team, max 5 each)
 export const MSG_C_MODE = 34; // [34, mode, tlcTeamSize?] host switches room mode ('loiDai'|'theLucChien') and/or TLC size (1..18)
+export const MSG_C_BALANCE = 35; // [35, 'v1'|'v2'] host picks the room's balance set (16r)
 export const MSG_C_BACK = 31; // [31] summary screen closed: return THIS player to the room
 export const MSG_S_HELLO = 40; // [40, token, nickname, 'none'|'room'|'match']
 export const MSG_S_ROOMS = 41; // [41, LobbyRoomSummary[]]
@@ -101,6 +103,8 @@ export type LobbyGameMode = SimMatchMode;
 export interface LobbyRoomSummary {
   readonly id: string;
   readonly name: string;
+  /** 16r: 'v2' = "Mới" balance set; omitted (older servers) = v1. */
+  readonly balance?: BalanceId;
   /** Room mode ('loiDai' when omitted by older servers). */
   readonly mode?: LobbyGameMode;
   readonly size: number;
@@ -130,6 +134,8 @@ export interface LobbySlotView {
 export interface LobbyRoomView {
   readonly id: string;
   readonly name: string;
+  /** 16r: 'v2' = "Mới" balance set; omitted (older servers) = v1. */
+  readonly balance?: BalanceId;
   /** Room mode ('loiDai' when omitted by older servers). */
   readonly mode?: LobbyGameMode;
   readonly size: number;
@@ -233,6 +239,12 @@ export interface WireFighterSparse {
   readonly bl?: number;
   /** 16p Bách Phong HP history min-queue [tick, hp, ...]. */
   readonly bh?: readonly number[];
+  /** 16r v2 Cung thủ shield (omitted when full). */
+  readonly sh?: number;
+  /** 16r v2 Uất Khí points (omitted when 0). */
+  readonly uk?: number;
+  /** 16r v2 Tụ Kiếm stacks (omitted when 0). */
+  readonly tq?: number;
   readonly kb?: readonly [number, number, number];
   readonly qs?: number | string;
   readonly cd?: Readonly<Record<string, number>>;
@@ -304,6 +316,8 @@ export interface CompactConfigOverrides {
   readonly unlimitedMp?: boolean;
   readonly hpPotionsPerRound?: number;
   readonly mpPotionsPerRound?: number;
+  /** 16r: only sent when 'v2' (absent = v1). */
+  readonly balance?: 'v2';
 }
 
 export interface MatchStartPayload {
@@ -465,6 +479,7 @@ export function compressConfigOverrides(cfg: SimConfig): CompactConfigOverrides 
   if (cfg.mpPotionsPerRound !== DEFAULT_CONFIG.mpPotionsPerRound) {
     out.mpPotionsPerRound = encodeInfinity(cfg.mpPotionsPerRound);
   }
+  if (cfg.balance === 'v2') out.balance = 'v2';
   return out as CompactConfigOverrides;
 }
 
@@ -493,6 +508,7 @@ export function decompressConfigOverrides(overrides?: CompactConfigOverrides): S
       overrides.mpPotionsPerRound !== undefined
         ? decodeInfinity(overrides.mpPotionsPerRound)
         : undefined,
+    ...(overrides.balance === 'v2' ? { balance: 'v2' as const } : {}),
   });
 }
 
@@ -501,7 +517,7 @@ function normNum(v: number): number {
 }
 
 function defaultMaxHpFor(cfg: SimConfig, characterId: string, tier: FighterTier): number {
-  const baseMaxHp = getCharacter(characterId).maxHp;
+  const baseMaxHp = getCharacter(characterId, cfg.balance).maxHp;
   const hpMult = cfg.mode === 'theLucChien' ? TLC_TIER_HP_MULT[tier] : 1;
   return hpMult === 1 ? baseMaxHp : Math.round(baseMaxHp * hpMult);
 }
@@ -582,6 +598,9 @@ export function compressSnapshot(
           : [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks];
     }
     if (f.kinhCongTicks !== 0) sp.kc = f.kinhCongTicks;
+    if (f.shield !== maxShieldOf(cfg, f.characterId, f.tier)) sp.sh = f.shield;
+    if (f.uatKhi !== 0) sp.uk = f.uatKhi;
+    if (f.tuKiem !== 0) sp.tq = f.tuKiem;
     if (f.bpLowHp !== 0) sp.bl = f.bpLowHp;
     if (f.bpHpHist.length > 0) sp.bh = f.bpHpHist.slice();
     if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep || f.stats.contribution) {
@@ -834,6 +853,9 @@ export function decompressSnapshot(
       kinhCongTicks: sp.kc ?? 0,
       bpLowHp: sp.bl ?? 0,
       bpHpHist: sp.bh ? sp.bh.slice() : [],
+      shield: sp.sh ?? maxShieldOf(config, characterId, tier),
+      uatKhi: sp.uk ?? 0,
+      tuKiem: sp.tq ?? 0,
     };
   });
 

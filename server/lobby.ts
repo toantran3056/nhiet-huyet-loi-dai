@@ -18,6 +18,7 @@ import {
   MSG_C_BACK,
   MSG_C_LEAVE,
   MSG_C_LIST,
+  MSG_C_BALANCE,
   MSG_C_MODE,
   MSG_C_READY,
   MSG_C_REMOVE_BOT,
@@ -38,7 +39,7 @@ import {
   type LobbySlotView,
 } from '../src/net/protocol';
 import { SYSTEM_CLOCK, type NetClock, type NetConnection } from '../src/net/transport';
-import type { FighterTier, TeamId, TlcRosterPlayerInput } from '../src/sim/types';
+import type { BalanceId, FighterTier, TeamId, TlcRosterPlayerInput } from '../src/sim/types';
 import { createGameRoom, type GameRoom, type GameRosterEntry } from './room';
 
 const DIFFS: readonly AiDifficulty[] = ['easy', 'normal', 'hard'];
@@ -102,6 +103,8 @@ interface LobbyRoom {
   readonly name: string;
   readonly password: string | null;
   mode: LobbyGameMode;
+  /** 16r: balance set the room's match runs with ('v1' = Hiện tại, 'v2' = Mới); chosen by the host while waiting. */
+  balance: BalanceId;
   teamMax: number;
   loiDaiRounds: 1 | 3 | 5;
   tlcTeamSize: number;
@@ -211,6 +214,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     id: room.id,
     name: room.name,
     ...(room.mode === 'theLucChien' ? { mode: 'theLucChien' as const } : {}),
+    ...(room.balance === 'v2' ? { balance: 'v2' as const } : {}),
     size: room.teamMax,
     humans: humansOf(room).length,
     slots: room.teamMax * 2,
@@ -249,6 +253,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       id: room.id,
       name: room.name,
       mode: room.mode,
+      ...(room.balance === 'v2' ? { balance: 'v2' as const } : {}),
       size: room.teamMax,
       rounds: room.rounds,
       locked: room.password !== null,
@@ -393,7 +398,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         rounds: 1,
         roster,
         countdownTicks: 0,
-        configOverrides: { mode: 'theLucChien' },
+        configOverrides: { mode: 'theLucChien', ...(room.balance === 'v2' ? { balance: 'v2' as const } : {}) },
         loadGate: true,
         loadWaitMs: opts.loadWaitMs,
         clock,
@@ -419,6 +424,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         rounds: room.rounds,
         roster,
         countdownTicks: 180,
+        ...(room.balance === 'v2' ? { configOverrides: { balance: 'v2' as const } } : {}),
         loadGate: true,
         loadWaitMs: opts.loadWaitMs,
         clock,
@@ -569,6 +575,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       name,
       password: pwRaw.length > 0 ? pwRaw : null,
       mode,
+      balance: 'v1',
       teamMax,
       loiDaiRounds,
       tlcTeamSize,
@@ -722,6 +729,17 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     removeFromRoom(target);
     // A kicked player whose socket is already gone should not linger.
     if (target.conn === null) dropSession(target);
+  };
+
+  const onSetBalance = (p: Player, msg: unknown[]): void => {
+    const room = hostRoom(p);
+    if (!room) return;
+    const next: BalanceId = msg[1] === 'v2' ? 'v2' : 'v1';
+    if (next === room.balance) return;
+    room.balance = next;
+    // Everyone re-confirms after the rules change.
+    for (const s of room.slots) s.ready = false;
+    broadcastRoom(room);
   };
 
   const onSetMode = (p: Player, msg: unknown[]): void => {
@@ -881,6 +899,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         return onKick(p, msg);
       case MSG_C_MODE:
         return onSetMode(p, msg);
+      case MSG_C_BALANCE:
+        return onSetBalance(p, msg);
       case MSG_C_START:
         return onStart(p);
       default:

@@ -111,7 +111,7 @@ export {
   skillTiming,
   skillBaseTotal,
 } from './skills';
-export { CHARACTERS, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters, listAllCharacters, isCharacterSelectable, setUnlockAllCharacters } from './characters';
+export { CHARACTERS, CHARACTERS_V2, charactersOf, maxShieldOf, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters, listAllCharacters, isCharacterSelectable, setUnlockAllCharacters } from './characters';
 export {
   createWorld,
   createTheLucChienWorld,
