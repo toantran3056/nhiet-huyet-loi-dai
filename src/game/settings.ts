@@ -6,6 +6,8 @@ export const SETTINGS_STORAGE_KEY = 'hkghpvp.settings.v1';
 export interface GameSettings {
   readonly masterVolume: number;
   readonly sfxVolume: number;
+  /** 16u: character cries (voice bus), separate from hit effects. */
+  readonly voiceVolume: number;
   readonly musicVolume: number;
   readonly showDamageNumbers: boolean;
   readonly quality: RenderQuality;
@@ -15,6 +17,7 @@ export interface GameSettings {
 export const DEFAULT_SETTINGS: GameSettings = {
   masterVolume: 1.0,
   sfxVolume: 1.0,
+  voiceVolume: 1.0,
   musicVolume: 1.0,
   showDamageNumbers: true,
   quality: 'high',
@@ -52,6 +55,7 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
   return {
     masterVolume: clamp01(raw.masterVolume, DEFAULT_SETTINGS.masterVolume),
     sfxVolume: clamp01(raw.sfxVolume, DEFAULT_SETTINGS.sfxVolume),
+    voiceVolume: clamp01(raw.voiceVolume, DEFAULT_SETTINGS.voiceVolume),
     musicVolume: clamp01(raw.musicVolume, DEFAULT_SETTINGS.musicVolume),
     showDamageNumbers:
       typeof raw.showDamageNumbers === 'boolean'

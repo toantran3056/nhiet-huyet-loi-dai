@@ -12,8 +12,10 @@ import { createMusicPlayer, type MusicPlayerHandle } from './music';
 import { createAudioRng, createSfxPlayer, type SfxBusTargets, type SfxKind } from './sfx';
 
 export const DEFAULT_MASTER_GAIN = 0.8;
-export const DEFAULT_SFX_GAIN = 1.0;
-export const DEFAULT_MUSIC_GAIN = 0.4;
+// 16u: hits and cries 20% quieter, music 15% louder than before.
+export const DEFAULT_SFX_GAIN = 0.8;
+export const DEFAULT_VOICE_GAIN = 0.8;
+export const DEFAULT_MUSIC_GAIN = 0.46;
 export const MUTE_STORAGE_KEY = 'hkghpvp.audio.muted';
 
 export interface AudioBusNodes {
@@ -185,7 +187,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     const compressor = ctx.createDynamicsCompressor();
 
     sfxGain.gain.value = DEFAULT_SFX_GAIN;
-    voiceGain.gain.value = 1.0;
+    voiceGain.gain.value = DEFAULT_VOICE_GAIN;
     uiGain.gain.value = 1.0;
     musicGain.gain.value = DEFAULT_MUSIC_GAIN;
     masterGain.gain.value = muted ? 0 : DEFAULT_MASTER_GAIN;
@@ -197,9 +199,9 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     compressor.release.value = 0.15;
 
     // Routing:
-    // voiceGain / uiGain -> sfxGain (controlled by settings.sfxVolume)
+    // 16u: voiceGain -> masterGain (settings.voiceVolume); uiGain -> sfxGain (settings.sfxVolume)
     // sfxGain / musicGain -> masterGain -> compressor -> destination
-    voiceGain.connect(sfxGain);
+    voiceGain.connect(masterGain);
     uiGain.connect(sfxGain);
     sfxGain.connect(masterGain);
     musicGain.connect(masterGain);

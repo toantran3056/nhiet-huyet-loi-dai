@@ -112,6 +112,9 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
       addSlider(audioGroup, 'settings.sfxVol', 'slider-sfx-vol', initial.sfxVolume, (v) => {
         opts.settingsStore.update({ sfxVolume: v });
       });
+      addSlider(audioGroup, 'settings.voiceVol', 'slider-voice-vol', initial.voiceVolume, (v) => {
+        opts.settingsStore.update({ voiceVolume: v });
+      });
       addSlider(audioGroup, 'settings.musicVol', 'slider-music-vol', initial.musicVolume, (v) => {
         opts.settingsStore.update({ musicVolume: v });
       });

@@ -401,6 +401,7 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
     expect(reloaded.get()).toEqual({
       masterVolume: 0.5,
       sfxVolume: 0.6,
+      voiceVolume: 1,
       musicVolume: 0.25,
       showDamageNumbers: false,
       quality: 'medium',

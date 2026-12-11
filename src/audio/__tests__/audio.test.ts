@@ -317,7 +317,8 @@ describe('File-Backed WebAudio Engine, Manifest, Variants, Volumes & Music Cross
     const musicEntry = mock.gains.find((g) => g === (nodes.musicGain as unknown));
     const masterEntry = mock.gains.find((g) => g === (nodes.masterGain as unknown));
     const compEntry = mock.compressors[0]!;
-    expect(voiceEntry!.connections).toContain(nodes.sfxGain);
+    // 16u: cries have their own volume, routed straight to master.
+    expect(voiceEntry!.connections).toContain(nodes.masterGain);
     expect(uiEntry!.connections).toContain(nodes.sfxGain);
     expect(sfxEntry!.connections).toContain(nodes.masterGain);
     expect(musicEntry!.connections).toContain(nodes.masterGain);

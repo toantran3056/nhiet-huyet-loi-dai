@@ -2,6 +2,7 @@ import {
   DEFAULT_MASTER_GAIN,
   DEFAULT_MUSIC_GAIN,
   DEFAULT_SFX_GAIN,
+  DEFAULT_VOICE_GAIN,
   type AudioEngineHandle,
 } from '../audio';
 import type { SettingsStore } from '../game/settings';
@@ -57,16 +58,19 @@ export function createUiAudioController(
     const muted = engine.isMuted();
     const masterVal = muted ? 0 : settings.masterVolume * DEFAULT_MASTER_GAIN;
     const sfxVal = settings.sfxVolume * DEFAULT_SFX_GAIN;
+    const voiceVal = settings.voiceVolume * DEFAULT_VOICE_GAIN;
     const musicVal = settings.musicVolume * DEFAULT_MUSIC_GAIN;
 
     try {
       const now = nodes.ctx.currentTime;
       nodes.masterGain.gain.setValueAtTime(masterVal, now);
       nodes.sfxGain.gain.setValueAtTime(sfxVal, now);
+      nodes.voiceGain.gain.setValueAtTime(voiceVal, now);
       nodes.musicGain.gain.setValueAtTime(musicVal, now);
     } catch {
       nodes.masterGain.gain.value = masterVal;
       nodes.sfxGain.gain.value = sfxVal;
+      nodes.voiceGain.gain.value = voiceVal;
       nodes.musicGain.gain.value = musicVal;
     }
   };

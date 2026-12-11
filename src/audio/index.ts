@@ -9,6 +9,7 @@ export {
   DEFAULT_MASTER_GAIN,
   DEFAULT_MUSIC_GAIN,
   DEFAULT_SFX_GAIN,
+  DEFAULT_VOICE_GAIN,
   MUTE_STORAGE_KEY,
   createAudioEngine,
   type AudioBusNodes,
