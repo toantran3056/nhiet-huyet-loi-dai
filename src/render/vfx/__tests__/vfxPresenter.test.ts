@@ -502,7 +502,6 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
     expect(maxWhirlwindsSeen).toBeGreaterThanOrEqual(1);
     expect(playedSfx).toContain('dash');
     expect(playedSfx).toContain('whoosh_heavy');
-    expect(playedSfx).toContain('jump');
     expect(playedSfx).toContain('land');
     expect(playedSfx).toContain('fx_whirlwind');
 

@@ -1,10 +1,11 @@
 // Builds a character skill clip from a converted .ani (Biped) source, including the held-weapon direction track.
 //
-// Thiết Thương F1 Phong Lôi (hits at ticks 30/48/66: sweep 0.20s, overhead 0.40s, spear driven tip-down into the ground 0.55s):
+// Thiết Thương F1 Phong Lôi (72 ticks = 1.5s real at game speed 0.8, so the source plays at ~native speed: sweep, overhead,
+// spear driven tip-down into the ground by tick 28, held while the tick-66 lightning hits, then a quick recovery):
 //   python tools/ani2fbx.py MMO0331.ani docs/anims/newchar/thiet/MMO0331_mixamo.fbx --mixamo-names
 //   node tools/build-ani-clip.mjs --fbx docs/anims/newchar/thiet/MMO0331_mixamo.fbx --ani MMO0331.ani \
-//     --rig public/models/thiet-thuong.glb --name phongLoi --ticks 150 \
-//     --knots "[[0,0],[30,0.20],[48,0.40],[66,0.55],[120,1.10],[150,1.50]]" --blade y --out public/anims/thietThuong-phongLoi.json
+//     --rig public/models/thiet-thuong.glb --name phongLoi --ticks 72 \
+//     --knots "[[0,0],[10,0.20],[22,0.45],[28,0.55],[64,1.10],[72,1.50]]" --blade y --out public/anims/thietThuong-phongLoi.json
 //
 // The FBX comes from `python tools/ani2fbx.py X.ani X_mixamo.fbx --mixamo-names`. The weapon track
 // (tools/ani-weapon-track.py) is sampled through the same warp knots and stored as meta.weaponDir.

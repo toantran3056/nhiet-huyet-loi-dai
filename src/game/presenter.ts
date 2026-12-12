@@ -101,7 +101,6 @@ interface FighterVisualState {
   slamWhooshTriggered: boolean;
   whirlwindTriggered: boolean;
   heavyWhooshIdx: number;
-  jumpTriggered: boolean;
   landSlamTriggered: boolean;
   jumpLandDustTriggered: boolean;
   hurtVoiceCd: number;
@@ -190,7 +189,9 @@ const DASH_AFTERIMAGE_MAX_PER_DASH = 6;
 const FOOT_CONTACT_MAX_Y = 0.22;
 const FOOT_STEP_COOLDOWN_SEC = 0.20;
 const HURT_VOICE_COOLDOWN_SEC = 0.60;
-const PHONG_LOI_HEAVY_WHOOSH_TICKS: readonly number[] = [27.5, 34.2, 40.2, 45.8, 51.8, 61.5];
+// MMO0331 clip (16y): sweep ~tick 6, overhead swing ~tick 16, spear driven into the ground at tick 28.
+const PHONG_LOI_HEAVY_WHOOSH_TICKS: readonly number[] = [6, 16];
+const PHONG_LOI_PLANT_TICK = 28;
 
 const PHONG_LOI_DASH_WINDOWS: ReadonlyArray<{
   readonly id: number;
@@ -479,7 +480,6 @@ export function createMatchPresenter(
       slamWhooshTriggered: false,
       whirlwindTriggered: false,
       heavyWhooshIdx: 0,
-      jumpTriggered: false,
       landSlamTriggered: false,
       jumpLandDustTriggered: false,
       hurtVoiceCd: 0,
@@ -561,7 +561,6 @@ export function createMatchPresenter(
     v.slamWhooshTriggered = false;
     v.whirlwindTriggered = false;
     v.heavyWhooshIdx = 0;
-    v.jumpTriggered = false;
     v.landSlamTriggered = false;
     v.jumpLandDustTriggered = false;
     v.hasPrevTip = false;
@@ -1621,16 +1620,12 @@ export function createMatchPresenter(
               v.heavyWhooshIdx += 1;
             }
 
-            if (!v.jumpTriggered && activeSkillTick >= 55.2) {
-              v.jumpTriggered = true;
-              audio.playSfx('jump');
-            }
-            if (!v.whirlwindTriggered && activeSkillTick >= 43.0 && activeSkillTick <= 49.0) {
+            if (!v.whirlwindTriggered && activeSkillTick >= PHONG_LOI_PLANT_TICK && activeSkillTick <= PHONG_LOI_PLANT_TICK + 6) {
               v.whirlwindTriggered = true;
               vfx.triggerWhirlwind(_hipsWorld.x, _hipsWorld.z, hipsBone);
               audio.playSfx('fx_whirlwind');
             }
-            if (!v.landSlamTriggered && activeSkillTick >= 66.0) {
+            if (!v.landSlamTriggered && activeSkillTick >= PHONG_LOI_PLANT_TICK) {
               v.landSlamTriggered = true;
               audio.playSfx('land');
             }
