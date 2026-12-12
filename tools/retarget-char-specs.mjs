@@ -15,11 +15,13 @@ export const CHAR_CLIP_SPECS = {
       { file: 'kiemrun.fbx', ...RUN },
       // normal attack: hit tick 24 of 60
       { file: 'danhthuong.fbx', name: 'normal', warp: { totalTicks: 60, knots: [[0, 0], [24, 0.62], [60, 1.3]] } },
-      // F1 (9p): hits at 0.50/0.65/0.85s over 1.8s (ticks 30/39/51)
+      // F1: hits at 0.50/0.65/0.85s over 1.8s (ticks 30/39/51). Source BMCS0308.ani (Biped), converted with
+      // `python tools/ani2fbx.py BMCS0308.ani BMCS0308_mixamo.fbx --mixamo-names`; slashes at 0.43/0.73/1.03s.
+      // Previous source: skill-luuythembaynhayvadichchuyenvitritoilui.fbx, knots [[0,0],[30,0.73],[39,1.67],[51,2.55],[108,3.5333]].
       {
-        file: 'skill-luuythembaynhayvadichchuyenvitritoilui.fbx',
+        file: 'BMCS0308_mixamo.fbx',
         name: 'kiemPhap',
-        warp: { totalTicks: 108, knots: [[0, 0], [30, 0.73], [39, 1.67], [51, 2.55], [108, 3.5333]] },
+        warp: { totalTicks: 108, knots: [[0, 0], [30, 0.43], [39, 0.73], [51, 1.03], [108, 2.0]] },
       },
     ],
   },
