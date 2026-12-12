@@ -17,6 +17,7 @@ import {
   type CharacterAnimName,
   type ParsedRetargetedClipBundle,
   type PhongLoiSourceClipName,
+  type WeaponDirTrack,
 } from './anims';
 import {
   GRIP_RIGHT_LOCAL_Y,
@@ -216,8 +217,12 @@ function loadCharacterClips(cfg: CharacterModelConfig): Promise<Partial<Record<C
             } else if (animName === 'chuong') {
               rescaleClipDuration(clip, CHUONG_SKILL.duration / SIM_TICK_RATE);
             }
-            const meta = (json.meta ?? {}) as { rootOffset?: { x: number[]; z: number[] } };
-            setClipUserData(clip, { keepArms: true, ...(meta.rootOffset ? { rootOffset: meta.rootOffset } : {}) });
+            const meta = (json.meta ?? {}) as { rootOffset?: { x: number[]; z: number[] }; weaponDir?: WeaponDirTrack };
+            setClipUserData(clip, {
+              keepArms: true,
+              ...(meta.rootOffset ? { rootOffset: meta.rootOffset } : {}),
+              ...(meta.weaponDir ? { weaponDir: meta.weaponDir } : {}),
+            });
             out[animName] = clip;
           } catch {
             // missing / unreadable clip: shared fallback

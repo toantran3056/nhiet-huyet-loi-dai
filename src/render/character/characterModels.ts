@@ -41,7 +41,9 @@ const clip = (id: string, name: string): string => assetUrl(`/anims/${id}-${name
 const DEATH_CLIP: readonly [CharacterAnimName, string] = ['death', assetUrl('/anims/death.json')];
 
 const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
-  thietThuong: { id: 'thietThuong', bodyUrl: assetUrl('/models/thiet-thuong.glb'), spear: true, weapons: [], anims: [] },
+  // F1 Phong Lôi: MMO0331.ani (sweep, overhead swing, spear driven tip-down into the ground), built by tools/build-ani-clip.mjs with
+  // the source spear direction track (meta.weaponDir). Without this entry the procedural/mocap Phong Lôi is used.
+  thietThuong: { id: 'thietThuong', bodyUrl: assetUrl('/models/thiet-thuong.glb'), spear: true, weapons: [], anims: [['phongLoi', clip('thietThuong', 'phongLoi')]] },
   kiemKhach: {
     id: 'kiemKhach',
     bodyUrl: assetUrl('/models/kiem-khach.glb'),

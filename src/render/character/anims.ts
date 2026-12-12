@@ -256,6 +256,21 @@ export interface CharClipUserData {
   keepArms?: boolean;
   /** Visual-only root offset per sim tick in the character's facing frame (z = forward, x = right). */
   rootOffset?: { readonly x: readonly number[]; readonly z: readonly number[] };
+  /**
+   * Held-weapon direction per sim tick in the character's facing frame (+Z forward): x/y/z = grip -> blade tip,
+   * ex/ey/ez = across the blade. Replaces the left-hand -> right-hand shaft line for clips whose source turns the
+   * weapon inside the hand (tools/ani-weapon-track.py).
+   */
+  weaponDir?: WeaponDirTrack;
+}
+
+export interface WeaponDirTrack {
+  readonly x: readonly number[];
+  readonly y: readonly number[];
+  readonly z: readonly number[];
+  readonly ex: readonly number[];
+  readonly ey: readonly number[];
+  readonly ez: readonly number[];
 }
 
 export function getClipUserData(clip: THREE.AnimationClip): CharClipUserData {
@@ -3960,6 +3975,7 @@ export function createCharacterAnimController(
   const ownClips = new Set<CharacterAnimName>();
   const rootOffsets = new Map<CharacterAnimName, { readonly x: readonly number[]; readonly z: readonly number[] }>();
   const edgeHints = new Map<CharacterAnimName, THREE.Vector3[]>();
+  const weaponDirs = new Map<CharacterAnimName, WeaponDirTrack>();
   const visualOffset = { x: 0, y: 0, z: 0 };
 
   const registerClipAction = (name: CharacterAnimName, clip: THREE.AnimationClip, isOverride: boolean) => {
@@ -3987,7 +4003,10 @@ export function createCharacterAnimController(
       else ownClips.delete(name);
       if (ud.rootOffset) rootOffsets.set(name, ud.rootOffset);
       else rootOffsets.delete(name);
+      if (ud.weaponDir && ud.weaponDir.y.length > 0) weaponDirs.set(name, ud.weaponDir);
+      else weaponDirs.delete(name);
     } else {
+      weaponDirs.delete(name);
       hasOverride.delete(name);
       armsKept.delete(name);
       ownClips.delete(name);
@@ -4293,6 +4312,7 @@ export function createCharacterAnimController(
       _ikShaftDir.normalize();
 
       model.group.matrixWorld.decompose(_ikScrP, _ikModelQuat, _ikScrS);
+      const wd = weaponDirs.get(currentAnim);
       const ownRightSword = (model.gripMode === 'oneHand' || model.gripMode === 'dualHand') && ownClips.has(currentAnim);
       if (ownRightSword) {
         // Held sword(s) in character's own mocap: attacks keep the mocap forearm line; idle (and Kiếm Khách run) blend
@@ -4314,6 +4334,17 @@ export function createCharacterAnimController(
           _ikShaftDir.multiplyScalar(1 - wc).addScaledVector(_ikCarryDir, wc).normalize();
         }
         _ikEdgeDir.set(0, 1, 0);
+      } else if (wd) {
+        // Source weapon bone direction (spins / reverse grips / planted upright with stacked hands).
+        const wdMax = wd.y.length - 1;
+        const clipLen = Math.max(1, getClipTickLength(currentAnim));
+        const f = Math.max(0, Math.min(wdMax, clipLen === wdMax ? currentTick : currentTick * (wdMax / clipLen)));
+        const i0 = Math.floor(f);
+        const i1 = Math.min(wdMax, i0 + 1);
+        const k = f - i0;
+        const lerpAt = (a: readonly number[]): number => a[i0]! + (a[i1]! - a[i0]!) * k;
+        _ikShaftDir.set(lerpAt(wd.x), lerpAt(wd.y), lerpAt(wd.z)).applyQuaternion(_ikModelQuat).normalize();
+        _ikEdgeDir.set(lerpAt(wd.ex), lerpAt(wd.ey), lerpAt(wd.ez)).applyQuaternion(_ikModelQuat).normalize();
       } else if (normalEdgeHints.length > 0) {
         const maxIdx = normalEdgeHints.length - 1;
         const clipLen = Math.max(1, getClipTickLength(currentAnim));
@@ -4335,7 +4366,8 @@ export function createCharacterAnimController(
 
       if (model.gripMode === 'oneHand' || model.gripMode === 'dualHand') {
         keepBladeAboveFloor(_ikDesiredGripR.y, _ikShaftDir);
-      } else if (model.gripMode === 'twoHand') {
+      } else if (model.gripMode === 'twoHand' && !wd) {
+        // (Source weapon tracks may drive the spear into the ground on purpose, so they skip this.)
         // Clamp spear tip (+1.98m) & pommel (-0.64m) above -0.02m during mocap normal attacks too.
         const reachTip = WEAPON_TIP_LOCAL_Y - rightY;
         const reachPom = -0.64 - rightY;
