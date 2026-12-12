@@ -15,7 +15,8 @@ export const NORMAL_SKILL: SkillDef = {
 
 export const PHONG_LOI_SKILL: SkillDef = {
   id: 'phongLoi',
-  duration: 150,
+  // 16v: 96 base ticks = 1.6s base = 2.0s real at game speed 0.8 (was 150). Hits unchanged.
+  duration: 96,
   commitTick: 30,
   range: 3,
   mpCost: 20,

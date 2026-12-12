@@ -181,9 +181,9 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(ev29.some((e) => e.type === 'kep' && e.tick === 29 && e.count === 1)).toBe(true);
     expect(w29.fighters[1].hp).toBe(1000);
 
-    // Tick 30 -> NOT cancelled, runs full 150 ticks, keeps only LAST remembered move, starts moving at tick 150
+    // Tick 30 -> NOT cancelled, runs full 96 ticks (16v, was 150), keeps only LAST remembered move, starts moving at tick 96
     const w30 = makeFightWorld({ });
-    const ev30 = stepMany(w30, 150, (t) => {
+    const ev30 = stepMany(w30, 96, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 30) return [{ actor: 0, type: 'move', x: 5, z: 0 }]; // overwritten later
       if (t === 80) return [{ actor: 0, type: 'move', x: -5, z: 0 }]; // last remembered move
@@ -353,7 +353,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
 
     const castStarts = events.filter((e) => e.type === 'castStart');
     expect(castStarts).toHaveLength(2);
-    expect(castStarts[1]).toMatchObject({ tick: 150, skillId: 'phongLoi' });
+    expect(castStarts[1]).toMatchObject({ tick: 96, skillId: 'phongLoi' });
 
     // Move at tick 31 (post-commit) clears queued skill and defers move until cast ends at tick 150:
     const wCleared = makeFightWorld();
@@ -383,20 +383,20 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     const events = stepMany(world, 450, (t) => {
       if (t === 0) return [{ actor: 0, type: 'target', targetId: 1 }];
       if (t === 70) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }]; // queued during 2nd normal
-      if (t === 280) return [{ actor: 0, type: 'move', x: 0, z: 1 }]; // cancels after phongLoi resumed normal
+      if (t === 226) return [{ actor: 0, type: 'move', x: 0, z: 1 }]; // cancels after phongLoi resumed normal (16v: cast 96)
       if (t === 350) return [{ actor: 0, type: 'target', targetId: 1 }]; // re-enables auto-attack
       return [];
     });
 
     const castStarts = events.filter((e) => e.type === 'castStart');
-    // tick 0: normal, tick 60: normal, tick 120: phongLoi (queued at 70), tick 270: normal (resumed after phongLoi!),
-    // tick 280: move cancels normal and disables autoAttack (nothing during 280..349),
+    // tick 0: normal, tick 60: normal, tick 120: phongLoi (queued at 70), tick 216: normal (resumed after phongLoi!),
+    // tick 226: move cancels normal and disables autoAttack (nothing during 226..349),
     // tick 350: target re-enables normal, tick 410: normal repeats!
     expect(castStarts.map((e) => [e.tick, e.type === 'castStart' ? e.skillId : ''])).toEqual([
       [0, 'normal'],
       [60, 'normal'],
       [120, 'phongLoi'],
-      [270, 'normal'],
+      [216, 'normal'],
       [350, 'normal'],
       [410, 'normal'],
     ]);
@@ -443,7 +443,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     });
     const noMoveStarts = evNoMove.filter((e) => e.type === 'castStart');
     expect(noMoveStarts).toHaveLength(2);
-    expect(noMoveStarts[1]!.tick - noMoveStarts[0]!.tick).toBe(150);
+    expect(noMoveStarts[1]!.tick - noMoveStarts[0]!.tick).toBe(96);
 
     // With kẹp at tick 25
     const wKep = makeFightWorld();

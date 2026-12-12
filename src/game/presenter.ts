@@ -1456,7 +1456,10 @@ export function createMatchPresenter(
             f.id !== localPlayerId
           );
           activeSkillTick = skillTick;
-          const castDur = Math.max(1, castSkill?.duration ?? v.controller.getTickLength(skillAnim));
+          // 16v: Phong Lôi plays at native speed (clip 150 ticks, cast 96) so hit frames stay put.
+          const castDur = skillAnim === 'phongLoi'
+            ? v.controller.getTickLength(skillAnim)
+            : Math.max(1, castSkill?.duration ?? v.controller.getTickLength(skillAnim));
           const clipLen = v.controller.getTickLength(skillAnim);
           const animTick = castDur !== clipLen ? (skillTick * clipLen) / castDur : skillTick;
           if (v.controller.currentAnim !== skillAnim) {

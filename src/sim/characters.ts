@@ -206,8 +206,8 @@ export const THIET_THUONG_V2: CharacterDef = {
   maxHp: 950,
   procs: [
     { id: 'nguTinh', skillId: 'phongLoi', chance: 0.38, group: 'exclusive', bonusPct: 0.2 },
-    { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.27, group: 'exclusive', spearBonusPct: 1.0 },
-    pxv('baoKich', 'phongLoi', 0.25, 0.6),
+    { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.27, group: 'exclusive', spearBonusPct: 4.0 },
+    pxv('baoKich', 'phongLoi', 0.33, 0.6),
     pxv('lietPhong', 'phongLoi', 0.25, 0.8, { upgradeOf: 'nguTinh' }),
     // 16s Tụ Lực: +15% base damage for 300 ticks (refreshed), no direct bonus.
     pxv('tuLuc', 'phongLoi', 0.2, 0, { selfBuff: { ticks: 300, dmgPct: 0.15 } }),

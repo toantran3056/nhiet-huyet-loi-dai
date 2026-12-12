@@ -215,25 +215,25 @@ describe('16r balance v2', () => {
       w.fighters[1]!.hp = w.fighters[1]!.maxHp = 9999;
       return w;
     };
-    it('Ngũ Tinh +20%, Liệt Phong replaces it with +80%, Nhất Điểm +100% of 280, Bạo Kích +60%', () => {
+    it('Ngũ Tinh +20%, Liệt Phong replaces it with +80%, Nhất Điểm +400% of 280 (16v), Bạo Kích +60%', () => {
       rolls(NEVER);
       setForcedProcs(['nguTinh']);
       expect(totalDmg(run(setup(), 200, cast('phongLoi')))).toBe(280 + 56);
       setForcedProcs(['nguTinh', 'lietPhong']);
       expect(totalDmg(run(setup(), 200, cast('phongLoi')))).toBe(280 + 224);
       setForcedProcs(['nhatDiem']);
-      expect(totalDmg(run(setup(), 200, cast('phongLoi')))).toBe(280 + 280);
+      expect(totalDmg(run(setup(), 200, cast('phongLoi')))).toBe(280 + 1120);
       setForcedProcs(['baoKich']);
       expect(totalDmg(run(setup(), 200, cast('phongLoi')))).toBe(280 + 168);
     });
-    it('procs: 38% / 27% exclusive (16s), 25% Bạo Kích, Liệt Phong only after Ngũ Tinh', () => {
+    it('procs: 38% / 27% exclusive (16s), 33% Bạo Kích (16v), Liệt Phong only after Ngũ Tinh', () => {
       const def = getCharacter('thietThuong', 'v2');
       const by = (id: string) => def.procs.find((p) => p.id === id)!;
       expect(by('nguTinh').chance).toBe(0.38);
       expect(by('nhatDiem').chance).toBe(0.27);
       expect(by('nguTinh').group).toBe('exclusive');
       expect(by('nhatDiem').group).toBe('exclusive');
-      expect(by('baoKich').chance).toBe(0.25);
+      expect(by('baoKich').chance).toBe(0.33);
       expect(by('lietPhong').upgradeOf).toBe('nguTinh');
       const w = setup();
       setForcedProcs(null);

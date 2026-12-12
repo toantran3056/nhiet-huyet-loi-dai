@@ -25,7 +25,7 @@ afterEach(() => setForcedProcs(null));
 
 describe('16d: Thiết Thương F1 is 3 hits, same 280 total', () => {
   it('hit table and in-sim damage', () => {
-    expect(PHONG_LOI_SKILL.duration).toBe(150);
+    expect(PHONG_LOI_SKILL.duration).toBe(96); // 16v: 2.0s real (was 150)
     expect(PHONG_LOI_SKILL.commitTick).toBe(30);
     expect(PHONG_LOI_SKILL.hits).toEqual([
       { tick: 30, damage: 80 },

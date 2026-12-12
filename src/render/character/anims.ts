@@ -80,11 +80,15 @@ export const CHARACTER_SKILL_ANIMS: readonly CharacterAnimName[] = [
   'bangPhien',
 ];
 
+/** 16v: Phong Lôi clip length (ticks), longer than the cast so hits stay on the same frames. */
+export const PHONG_LOI_CLIP_TICKS = 150;
+
 export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
   idle: 120,
   run: 18,
   normal: NORMAL_SKILL.duration,
-  phongLoi: PHONG_LOI_SKILL.duration,
+  // 16v: the clip keeps its original 2.5s body motion; the 1.6s cast plays it at native speed and cuts the tail.
+  phongLoi: PHONG_LOI_CLIP_TICKS,
   hit: DEFAULT_CONFIG.hitReactTicks,
   death: 54,
   victory: 220,

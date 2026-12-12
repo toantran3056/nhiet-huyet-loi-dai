@@ -276,7 +276,8 @@ describe('Character skeleton, weapons & animation controller', () => {
     expect(HIT_MARKERS.normal).toEqual(NORMAL_SKILL.hits.map((h) => h.tick));
     expect(HIT_MARKERS.phongLoi).toEqual(PHONG_LOI_SKILL.hits.map((h) => h.tick));
     expect(ANIM_TICK_LENGTHS.normal).toBe(NORMAL_SKILL.duration);
-    expect(ANIM_TICK_LENGTHS.phongLoi).toBe(PHONG_LOI_SKILL.duration);
+    // 16v: the Phong Lôi clip keeps 150 ticks of body motion; the 96-tick cast cuts its tail.
+    expect(ANIM_TICK_LENGTHS.phongLoi).toBe(150);
   });
 
   it('creates complete skeleton with all 33 required hierarchical bones', () => {
