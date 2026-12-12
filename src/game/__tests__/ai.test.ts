@@ -88,8 +88,8 @@ describe('Phase 7 AI Opponent (Visibility, Determinism, Mechanics, and Balance)'
     }
   });
 
-  it('Hard AI releases at lethal 6-hit threshold (accounting for 36t healing), expire, or 1-skill MP, and AI drinks immediately on multiplier >= 3 hits', () => {
-    // 1. Release when 280 * (count + 1) >= opp.hp + 800 (opp.hp = 600, count = 4 -> 280*5 = 1400 >= 1400)
+  it('Hard AI releases at the lethal single-hit threshold (no heal window between hits), expire, or 1-skill MP, and AI drinks immediately on multiplier >= 3 hits', () => {
+    // 1. Release when 280 * (count + 1) >= opp.hp: the one F1 hit leaves no window to heal (opp.hp = 600, count = 4 -> 1400 >= 600)
     const wLethal = createWorld({
       seed: 1,
       config: { countdownTicks: 0, potionCooldownTicks: 10 },
@@ -106,12 +106,12 @@ describe('Phase 7 AI Opponent (Visibility, Determinism, Mechanics, and Balance)'
     }
     expect(evLethal.some((e) => e.type === 'kepRelease' && e.actor === 1)).toBe(true);
 
-    // 1b. Does NOT release early at count=4 when opp is 1000 HP (1400 < 1000 + 1200 for 7t cd); keeps stacking to count=7 (2240 >= 2200)
+    // 1b. Does NOT release early at count=4 when opp is 2000 HP (1400 < 2000); keeps stacking to count=7 (280*8 = 2240 >= 2000)
     const wStack6 = createWorld({
       seed: 1,
       config: { countdownTicks: 0 },
       fighters: [
-        { id: 0, x: 0, z: 0, hp: 1000 },
+        { id: 0, x: 0, z: 0, hp: 2000, maxHp: 2000 },
         { id: 1, x: 2.5, z: 0, mp: 200 },
       ],
     });

@@ -17,7 +17,7 @@ import {
   feedCombatOverlayEvents,
   syncNametagPoolState,
 } from '../../render/vfx';
-import { createWorld, step } from '../../sim';
+import { PHONG_LOI_SKILL, createWorld, step } from '../../sim';
 import type { Command, SimEvent } from '../../sim/types';
 import { computeOpponentCommands } from '../ai';
 import { FIXED_DT, MAX_STEPS_PER_FRAME, createFixedStepAccumulator } from '../match';
@@ -140,7 +140,7 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
     expect(chayPot.runner.done).toBe(true);
     expect(kepPot.kepCount).toBeGreaterThanOrEqual(8);
     expect(kepPot.releaseCount).toBeGreaterThanOrEqual(2);
-    expect(kepPot.releaseHitCount).toBe(kepPot.releaseCount * 3);
+    expect(kepPot.releaseHitCount).toBe(kepPot.releaseCount * PHONG_LOI_SKILL.hits.length);
     expect(kepPot.moveAfterKepTicks).toBe(kepPot.kepCount);
     expect(kepPot.whiffCount).toBe(0);
 

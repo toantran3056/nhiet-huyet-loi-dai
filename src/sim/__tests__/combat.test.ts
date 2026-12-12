@@ -1,8 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { setForcedProcs } from '../procs';
 import { DEFAULT_CONFIG } from '../config';
-import { createWorld, snapshot, step } from '../index';
+import { createWorld, snapshot, step, PHONG_LOI_SKILL } from '../index';
 import type { Command, SimEvent, World } from '../types';
+
+const PL_HIT_COUNT = PHONG_LOI_SKILL.hits.length;
+const PL_TOTAL = PHONG_LOI_SKILL.hits.reduce((s, h) => s + h.damage, 0);
+const PL_LAST_TICK = PHONG_LOI_SKILL.hits[PL_HIT_COUNT - 1]!.tick;
 
 /** First tick inside the kẹp window of Phong Lôi (commit tick 30). */
 const KEP_LO = 30 - DEFAULT_CONFIG.kepWindowTicks;
@@ -54,9 +58,10 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     const castStarts = events.filter((e) => e.type === 'castStart');
     expect(castStarts).toHaveLength(1);
     const castTick = castStarts[0]!.tick;
-    // 10m apart, Thiết Thương attackRange 2.2m => close 7.8m at 7m/s (~66.9 ticks => index 66).
-    expect(castTick).toBe(66);
-    expect(Math.hypot(world.fighters[1].x - world.fighters[0].x, world.fighters[1].z - world.fighters[0].z)).toBeLessThanOrEqual(2.2001);
+    // 10m apart, Phong Lôi fixed range 4m (16w) => close 6m at 7m/s (~51.4 ticks => index 51).
+    expect(PHONG_LOI_SKILL.range).toBe(4);
+    expect(castTick).toBe(51);
+    expect(Math.hypot(world.fighters[1].x - world.fighters[0].x, world.fighters[1].z - world.fighters[0].z)).toBeLessThanOrEqual(4.0001);
   });
 
   it('Rule 1: target command out of range chases into normal range (2.2m for Thiết Thương) then attacks', () => {
@@ -86,21 +91,21 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     });
 
     const hits = events.filter((e) => e.type === 'hit');
-    expect(hits).toHaveLength(3);
+    expect(hits).toHaveLength(PL_HIT_COUNT);
     const totalDmg = hits.reduce((sum, e) => sum + (e.type === 'hit' ? e.dmg : 0), 0);
-    expect(totalDmg).toBe(280);
+    expect(totalDmg).toBe(PL_TOTAL);
     expect(world.fighters[1].x).toBeGreaterThan(10);
   });
 
   it('Rule 2: pending hits still land even if caster moves after commit or dies on commit/hit tick', () => {
-    // Subcase A: move issued at tick 31 does NOT cancel recovery; all 3 hits land and remembered move runs at tick 150.
+    // Subcase A: move issued at tick 31 does NOT cancel recovery; the hit still lands and remembered move runs when the cast ends.
     const wDeferred = makeFightWorld();
     const evDeferred = stepMany(wDeferred, 155, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 31) return [{ actor: 0, type: 'move', x: -5, z: 0 }];
       return [];
     });
-    expect(evDeferred.filter((e) => e.type === 'hit')).toHaveLength(3);
+    expect(evDeferred.filter((e) => e.type === 'hit')).toHaveLength(PL_HIT_COUNT);
     expect(wDeferred.fighters[0].x).toBeLessThan(0);
 
     // Subcase B: actor 0 commits normal on tick 24 (50 dmg) AND actor 1 kills actor 0 earlier in tick 24.
@@ -124,18 +129,28 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(evMutual.find((e) => e.type === 'roundEnd')).toMatchObject({ winner: null });
   });
 
-  it('Rule 2: target dies mid-combo -> remaining pending hits are discarded', () => {
-    const world = makeFightWorld({ f1: { hp: 100 } });
+  it('Rule 2: target dies before the pending hit lands -> the pending hit is discarded', () => {
+    // Phong Lôi is a single 280 hit at tick 66. A third fighter kills the target (50 HP) with a normal hit
+    // before that, so the pending Phong Lôi hit must be dropped (no extra hit, no second death).
+    const world = createWorld({
+      seed: 1,
+      config: { countdownTicks: 0, evadeChance: 0 },
+      fighters: [
+        { id: 0, teamId: 0, x: 0, z: 0 },
+        { id: 1, teamId: 1, x: 2, z: 0, hp: 50 },
+        { id: 2, teamId: 0, x: 3, z: 0 },
+      ],
+    });
 
-    const events = stepMany(world, 80, (t) =>
-      t === 0 ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }] : [],
-    );
+    const events = stepMany(world, 80, (t) => {
+      if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }, { actor: 2, type: 'target', targetId: 1, autoAttack: false }];
+      if (t === 1) return [{ actor: 2, type: 'skill', skillId: 'normal' }];
+      return [];
+    });
 
     const hits = events.filter((e) => e.type === 'hit');
-    // 80 (tick 30 -> 20 HP), 80 (tick 48 -> 0 HP, death).
-    // Remaining hit at tick 66 must be dropped.
-    expect(hits).toHaveLength(2);
-    expect(events.filter((e) => e.type === 'death')).toHaveLength(1);
+    expect(hits.filter((e) => e.type === 'hit' && e.skillId === 'phongLoi')).toHaveLength(0);
+    expect(events.filter((e) => e.type === 'death' && e.actor === 1)).toHaveLength(1);
     expect(world.pendingHits).toHaveLength(0);
   });
 
@@ -191,8 +206,8 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     });
     expect(ev30.some((e) => e.type === 'commit' && e.tick === 30)).toBe(true);
     expect(ev30.some((e) => e.type === 'kep' || e.type === 'whiff' || e.type === 'cancel')).toBe(false);
-    expect(ev30.filter((e) => e.type === 'hit')).toHaveLength(3);
-    expect(w30.fighters[1].hp).toBe(720);
+    expect(ev30.filter((e) => e.type === 'hit')).toHaveLength(PL_HIT_COUNT);
+    expect(w30.fighters[1].hp).toBe(1000 - PL_TOTAL);
     // At end of tick 149 (150 ticks [0..149]), actor 0 has NOT moved yet and is still in recovery
     expect(w30.fighters[0].x).toBe(0);
     expect(w30.fighters[0].cast).not.toBeNull();
@@ -589,7 +604,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(evChaseMoving.some((e) => e.type === 'castStart')).toBe(true);
   });
 
-  it('Required: kẹp x4 + 5th cast release (crit=0) deals 400,400,600 at cast ticks 30/48/66, resets bank, next cast is x1', () => {
+  it('Required: kẹp x4 + 5th cast release (crit=0) deals one 280x5 hit at the last hit tick, resets bank, next cast is x1', () => {
     const world = makeFightWorld({ f1: { hp: 2500, maxHp: 2500 } });
     const events: SimEvent[] = [];
 
@@ -631,7 +646,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
       multiplier: 5,
     });
 
-    // Release hits from the 5th cast explode at cast ticks 30, 48, 66 (world ticks 222..258)
+    // Release hit(s) from the 5th cast explode at the PHONG_LOI hit ticks (one hit at 66 => world tick 258)
     const releaseCastStart = 192;
     const hits = events.filter((e) => e.type === 'hit');
     expect(
@@ -640,18 +655,14 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
         h.type === 'hit' ? h.dmg : 0,
         h.type === 'hit' ? h.multiplier : 0,
       ]),
-    ).toEqual([
-      [30, 400, 5],
-      [48, 400, 5],
-      [66, 600, 5],
-    ]);
-    // Event order at commit tick 222: commit -> kepRelease -> hit #0
+    ).toEqual(PHONG_LOI_SKILL.hits.map((x) => [x.tick, x.damage * 5, 5]));
+    // Event order at commit tick 222: commit -> kepRelease (the single hit lands later at tick 258)
     const tick222Types = events.filter((e) => e.tick === 222).map((e) => e.type);
-    expect(tick222Types).toEqual(['commit', 'kepRelease', 'hit']);
+    expect(tick222Types).toEqual(['commit', 'kepRelease']);
     expect(world.fighters[0].kepBank).toBeNull();
-    expect(world.fighters[1].hp).toBe(2500 - 1400);
+    expect(world.fighters[1].hp).toBe(2500 - PL_TOTAL * 5);
 
-    // Next skill cast after release finishes uses x1 multiplier (80+80+120 = 280) and emits no kepRelease
+    // Next skill cast after release finishes uses x1 multiplier (280) and emits no kepRelease
     const nextStart = world.tick;
     const evNext = stepMany(world, 80, (t) =>
       t === nextStart ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }] : [],
@@ -664,11 +675,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
         h.type === 'hit' ? h.dmg : 0,
         h.type === 'hit' ? h.multiplier : 0,
       ]),
-    ).toEqual([
-      [30, 80, 1],
-      [48, 80, 1],
-      [66, 120, 1],
-    ]);
+    ).toEqual(PHONG_LOI_SKILL.hits.map((x) => [x.tick, x.damage, 1]));
   });
 
   it('Required: kẹp target A x2 then kẹp target B emits kepLost(switch) and resets B bank count=1', () => {
@@ -914,7 +921,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(evNoMp.some((e) => e.type === 'castStart')).toBe(false);
   });
 
-  it('Required Scenario: kẹp x4 + xả kills non-healing 1000 HP, defender can drink potions between hits (cd=10t), and kẹp x6 shocks through 10t healing', () => {
+  it('Required Scenario: kẹp x4 + xả kills non-healing 1000 HP, defender has no between-hit potion window (single hit), and kẹp x6 shocks through 10t healing', () => {
     // 1. 2 raw F1 casts (đánh chay) cannot kill 1000 HP defender
     const wChay2 = makeFightWorld({ });
     stepMany(wChay2, 310, (t) => {
@@ -924,7 +931,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(wChay2.fighters[1].hp).toBe(1000 - 560);
     expect(wChay2.fighters[1].state).not.toBe('dead');
 
-    // 2. Kẹp x4 + xả kills 1000 HP non-healing opponent across hits #0..#2 (400+400+600)
+    // 2. Kẹp x4 + xả kills 1000 HP non-healing opponent with the single released hit (280x5 = 1400)
     const wKepNoHeal = makeFightWorld({ });
     const evNoHeal: SimEvent[] = [];
     for (let t = 0; t < 300 && wKepNoHeal.phase === 'fighting'; t += 1) {
@@ -941,10 +948,10 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     const death = evNoHeal.find((e) => e.type === 'death' && e.actor === 1);
     expect(rel).toMatchObject({ type: 'kepRelease', count: 4, multiplier: 5 });
     expect(death).toBeDefined();
-    expect(death!.tick).toBe(192 + 66); // 258 (3rd hit: 400+400+600 >= 1000)
-    expect(evNoHeal.filter((e) => e.type === 'hit')).toHaveLength(3);
+    expect(death!.tick).toBe(192 + PL_LAST_TICK); // 258 (single hit 280x5 = 1400 >= 1000)
+    expect(evNoHeal.filter((e) => e.type === 'hit')).toHaveLength(PL_HIT_COUNT);
 
-    // 3. Defender being released on (kẹp x4 -> x5, 200x5+400=1400) CAN drink HP potions between hits (cd=7/8t -> heals 5x200=1000) and survive with 600 HP
+    // 3. Single-hit release (kẹp x4 -> x5, 280x5=1400) leaves no window to drink HP potions between hits: a full-HP 1000 defender dies on that hit even with potion spam available
     const wHealBetween = makeFightWorld({ });
     const evHeal: SimEvent[] = [];
     let healReleaseStarted = false;
@@ -967,9 +974,9 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
       }
       evHeal.push(...ev);
     }
-    expect(wHealBetween.fighters[1].state).not.toBe('dead');
-    expect(wHealBetween.fighters[1].hp).toBe(600); // 13h: 7/8-tick potion cd fits one more 200 heal
-    expect(evHeal.filter((e) => e.type === 'potion' && e.actor === 1 && e.kind === 'hp')).toHaveLength(5);
+    expect(wHealBetween.fighters[1].state).toBe('dead');
+    expect(evHeal.find((e) => e.type === 'death' && e.actor === 1)?.tick).toBe(192 + PL_LAST_TICK);
+    expect(evHeal.filter((e) => e.type === 'potion' && e.actor === 1 && e.kind === 'hp')).toHaveLength(0);
 
     // 4. Kẹp x6 (multiplier x7 -> 280x5 + 560 = 1960) kills optimal 10t-healing defender while raw F1 spam cannot in 30s
     const maxTicks30s = 30 * 60;

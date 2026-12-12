@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setAutoPotionEnabled } from '../combat';
 import { getCharacter, listAvailableCharacters } from '../characters';
 import { rollProcs, setForcedProcs } from '../procs';
+import { PHONG_LOI_SKILL } from '../skills';
 import { createWorld, step } from '../world';
 import type { Command, SimEvent, World } from '../types';
 
@@ -152,7 +153,7 @@ describe('Thiết Thương procs', () => {
     const ev = run(w, 80, cast);
     const extraTargets = ev.filter((e) => e.type === 'hit' && e.proc === 'nguTinh').map((e) => (e.type === 'hit' ? e.targetId : -1));
     expect([...new Set(extraTargets)]).toEqual([2, 4, 3, 5]);
-    expect(extraTargets.length).toBe(4 * 3); // mirrored on all 3 hits
+    expect(extraTargets.length).toBe(4 * PHONG_LOI_SKILL.hits.length); // mirrored on every hit
     for (const id of extraTargets) expect(dmgOn(ev, id)).toBe(dmgOn(ev, 1)); // identical to the main target, hit for hit
     expect(dmgOn(ev, 1)).toBe(280 + 224); // main: normal Phong Lôi + bạo kích split
     expect(dmgOn(ev, 6) + dmgOn(ev, 7) + dmgOn(ev, 8)).toBe(0);
@@ -181,10 +182,10 @@ describe('Thiết Thương procs', () => {
     const rel = ev.find((e) => e.type === 'kepRelease');
     expect(rel && rel.type === 'kepRelease' ? rel.multiplier : 0).toBe(3);
     const mainHits = hitsOn(ev, 1).filter((e) => e.type === 'hit' && e.proc === undefined && e.tick >= 280);
-    expect(mainHits.length).toBe(3);
+    expect(mainHits.length).toBe(PHONG_LOI_SKILL.hits.length);
     for (const id of [2, 3]) {
       const side = hitsOn(ev, id);
-      expect(side.length).toBe(3);
+      expect(side.length).toBe(PHONG_LOI_SKILL.hits.length);
       side.forEach((e, i) => {
         const m = mainHits[i]!;
         expect(e.type === 'hit' && m.type === 'hit' ? e.dmg - m.dmg : -1).toBe(0);

@@ -1293,7 +1293,9 @@ export function triggerCommit(
   }
 
   // Nhất Điểm Ngũ Thành spears launch at commit and deal +560 (v2: +100% of the cast base) at the exact spear touch tick (SPEAR_FLIGHT_TICKS).
-  if (!castDodged && procs.includes('nhatDiem') && hitCount > 0) {
+  // 16w v2: a Nhất Điểm def with bonusPct is merged into the cast hit (summed into pct above), so no separate spear hit.
+  const nhatDiemInline = procDefs.some((p) => p.id === 'nhatDiem' && p.bonusPct !== undefined);
+  if (!castDodged && procs.includes('nhatDiem') && hitCount > 0 && !nhatDiemInline) {
     const spearPct = procDefs.find((p) => p.id === 'nhatDiem')?.spearBonusPct;
     const nhatDiemBonus = spearPct !== undefined ? Math.round(baseTotal * spearPct) : NHAT_DIEM_BONUS;
     world.pendingHits.push({

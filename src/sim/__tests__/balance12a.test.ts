@@ -377,9 +377,11 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
       let rolledAfterHit0Dodge = false;
       const N = 800;
 
+      // Multi-hit attacker (Cung thủ Liên Tiễn, 3 hits) so "first landed hit" can come after a dodged hit 0
+      // (Thiết Thương F1 is a single hit since 16w).
       for (let seed = 1; seed <= N; seed += 1) {
-        const w = mk(seed * 23, 'thietThuong', 'kiemKhach', 1.2, 5000, 5000, 600, 900);
-        const ev = run(w, 90, skill('phongLoi'));
+        const w = mk(seed * 23, 'cungThu', 'kiemKhach', 1.2, 5000, 5000, 600, 900);
+        const ev = run(w, 90, skill('lienTien'));
         const landedHits = hits(ev).filter((e) => !e.evaded);
         if (landedHits.length > 0) castsLanded += 1;
         const hm = procs(ev, 'hutMau');

@@ -406,9 +406,9 @@ async function main() {
           { atMs: 14000, dir: 'c2s', holdMs: 500 },
         ],
         humans: [{ team: 0, driver: () => createScriptRunner('kep') }],
-        // 15d: bots drink slower (normal 4/s, hard 7/s) so the kẹp script ends 3 rounds before tick 1500.
+        // 15d: bots drink slower (normal 4/s, hard 7/s) so the kẹp script ends 3 rounds before tick 1500. 16w: F1 is one hit (no between-hit potions) so KOs come sooner -> 7 rounds.
         botDifficulty: 'hard',
-        rounds: 5,
+        rounds: 7,
       });
       const room = r.room;
       // let in-flight traffic settle

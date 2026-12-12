@@ -336,7 +336,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           dmg: 80,
           
           evaded: false,
-          hitIndex: 2,
+          hitIndex: PHONG_LOI_SKILL.hits.length - 1,
           multiplier: 1,
         },
       ],
@@ -391,7 +391,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           dmg: 40,
           
           evaded: false,
-          hitIndex: 2,
+          hitIndex: PHONG_LOI_SKILL.hits.length - 1,
           multiplier: 1,
         },
       ],
@@ -421,7 +421,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
     );
     expect(playedSfx).toContain('kep_release');
     expect(vfx.getStats().baguaSeals).toBe(1);
-    expect(vfx.getStats().pillars).toBe(2);
+    expect(vfx.getStats().pillars).toBe(3); // 2 from kepRelease + 1 from the slam (the single Phong Lôi hit is also the last hit)
     expect(vfx.getStats().particles).toBeGreaterThanOrEqual(35);
 
     vfx.resetRound();
@@ -436,7 +436,7 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
           dmg: 400,
           
           evaded: false,
-          hitIndex: 2,
+          hitIndex: PHONG_LOI_SKILL.hits.length - 1,
           multiplier: 5,
         },
       ],

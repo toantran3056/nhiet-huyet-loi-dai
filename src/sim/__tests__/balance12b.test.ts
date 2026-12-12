@@ -4,6 +4,7 @@ import { compressSnapshot, decompressSnapshot } from '../../net/protocol';
 import { createCombatOverlayState, feedCombatOverlayEvents } from '../../render/vfx/combatOverlay';
 import { setAutoPotionEnabled } from '../combat';
 import { setForcedProcs } from '../procs';
+import { PHONG_LOI_SKILL } from '../skills';
 import { createWorld, hashWorld, restoreWorld, snapshotWorld, step } from '../world';
 import type { Command, FighterInit, SimEvent, World } from '../types';
 
@@ -23,6 +24,9 @@ function run(w: World, ticks: number, cmdsAt: (t: number) => Command[] = () => [
 
 const castSkill = (skillId: string, actor = 0) => (t: number): Command[] =>
   t === 0 ? [{ actor, type: 'skill', skillId }] : [];
+
+const PL_HITS = PHONG_LOI_SKILL.hits.map((h) => h.damage);
+const PL_TOTAL = PL_HITS.reduce((s, d) => s + d, 0);
 
 const hits = (ev: SimEvent[]) =>
   ev.filter((e): e is Extract<SimEvent, { type: 'hit' }> => e.type === 'hit');
@@ -64,16 +68,16 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
 
         if (evaded.length > 0) {
           dodgedCasts += 1;
-          // Ninja rolls once per cast: 1 "Né" event, 0 splash damage across all 3 hits, storedBonus = 280.
+          // Ninja rolls once per cast: 1 "Né" event, 0 splash damage across every hit, storedBonus = 280.
           expect(evaded).toHaveLength(1);
           expect(landed).toHaveLength(0);
           expect(w.fighters[2]!.hp).toBe(5000);
           expect(w.fighters[2]!.storedBonus).toBe(280);
         } else {
           hitCasts += 1;
-          expect(landed).toHaveLength(3);
-          expect(landed.reduce((s, e) => s + e.dmg, 0)).toBe(280);
-          expect(w.fighters[2]!.hp).toBe(5000 - 280);
+          expect(landed).toHaveLength(PL_HITS.length);
+          expect(landed.reduce((s, e) => s + e.dmg, 0)).toBe(PL_TOTAL);
+          expect(w.fighters[2]!.hp).toBe(5000 - PL_TOTAL);
           expect(w.fighters[2]!.storedBonus).toBe(0);
         }
       }
@@ -137,10 +141,10 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
 
     it('Kiếm khách side target rolls 40% PER splash hit, sets dodgeBuff, and shows Né popup', () => {
       setForcedProcs(['nguTinh']);
-      const N = 300;
+      // One splash hit per cast now (16w), so use more casts to keep the per-hit rate estimate tight.
+      const N = 1200;
       let totalSplashHits = 0;
       let dodgedSplashHits = 0;
-      let mixedCasts = 0;
 
       for (let seed = 1; seed <= N; seed += 1) {
         const w = mk(seed * 31, [
@@ -150,19 +154,17 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         ]);
         const ev = run(w, 90, castSkill('phongLoi'));
         const h2 = hitsOn(ev, 2);
-        expect(h2).toHaveLength(3);
+        expect(h2).toHaveLength(PL_HITS.length);
         expect(h2.every((e) => e.proc === 'nguTinh')).toBe(true);
         const dodged = h2.filter((e) => e.evaded).length;
         totalSplashHits += h2.length;
         dodgedSplashHits += dodged;
-        if (dodged > 0 && dodged < h2.length) mixedCasts += 1;
         if (dodged > 0) expect(w.fighters[2]!.dodgeBuff).toBe(0.3);
       }
 
       const rate = dodgedSplashHits / totalSplashHits;
       expect(rate).toBeGreaterThan(0.34);
       expect(rate).toBeLessThan(0.46);
-      expect(mixedCasts).toBeGreaterThan(150);
 
       // CombatOverlay renders "Né" on dodged Ngũ Tinh splash hit
       const wOverlay = mk(1, [
@@ -186,7 +188,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
     it('against Kiếm khách: dodged release hits still deal accumulated kẹp damage without second dodge roll (all 4 kẹp characters)', () => {
       setForcedProcs([]);
       const cases = [
-        { char: 'thietThuong', skillId: 'phongLoi', hits: [80, 80, 120], baseTotal: 280 },
+        { char: 'thietThuong', skillId: 'phongLoi', hits: PL_HITS, baseTotal: PL_TOTAL },
         { char: 'kiemKhach', skillId: 'kiemPhap', hits: [60, 60, 80], baseTotal: 200 },
         { char: 'cungThu', skillId: 'lienTien', hits: [90, 90, 120], baseTotal: 300 },
         { char: 'daoKhach', skillId: 'daoPhap', hits: [70, 80, 100], baseTotal: 250 },
@@ -252,7 +254,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         const ev = run(w, 120, castSkill('phongLoi'));
         const h1 = hitsOn(ev, 1);
         const evadedIdx = new Set(h1.filter((e) => e.evaded).map((e) => e.hitIndex));
-        const baseHits = [80, 80, 120];
+        const baseHits = PL_HITS;
         for (const h of h1.filter((e) => !e.evaded)) {
           if (evadedIdx.has(h.hitIndex)) {
             checkedDodgedWithProc = true;
@@ -376,7 +378,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
       setForcedProcs([]);
       let reflectedHits = 0;
       let directHits = 0;
-      const N = 80;
+      const N = 400; // one hit per cast now (was 3), so ~5x casts keeps the reflect-rate sample size
 
       for (let seed = 1; seed <= N; seed += 1) {
         const w = mk(seed * 17, [
@@ -390,9 +392,9 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         const landed1 = h1.filter((e) => !e.evaded);
         const rf = reflects(ev);
 
-        // Original 3 hits evaded via evadeChance=1, kẹp carry (2x) NEVER dodged again and subject to 30% reflect per hit
-        expect(evaded1).toHaveLength(3);
-        expect(landed1.length + rf.length).toBe(3);
+        // Original hit(s) evaded via evadeChance=1, kẹp carry (2x) NEVER dodged again and subject to 30% reflect per hit
+        expect(evaded1).toHaveLength(PL_HITS.length);
+        expect(landed1.length + rf.length).toBe(PL_HITS.length);
         reflectedHits += rf.length;
         directHits += landed1.length;
 
@@ -576,9 +578,9 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         { id: 1, teamId: 1, x: 2, z: 0, characterId: 'thietThuong', maxHp: 5000, hp: 5000 },
         { id: 2, teamId: 1, x: 2, z: 1.5, characterId: 'ninja', maxHp: 5000, hp: 5000 },
       ]);
-      // Run past hit 0 (tick 30): 2 remaining main hits + 3 nguTinhOnly hits scheduled at spear touch (tick 66)
+      // Run past commit (tick 30): the main hit(s) + equally many nguTinhOnly hits scheduled at spear touch (tick 66)
       run(w, 32, castSkill('phongLoi'));
-      expect(w.pendingHits.length).toBe(5);
+      expect(w.pendingHits.length).toBe(PL_HITS.length * 2);
       w.pendingHits[0]!.noDodge = true;
       const ngHit = w.pendingHits.find((h) => h.nguTinhOnly)!;
       ngHit.nguTinhDodgedIds = [2, 3];

@@ -215,14 +215,18 @@ describe('16r balance v2', () => {
       w.fighters[1]!.hp = w.fighters[1]!.maxHp = 9999;
       return w;
     };
-    it('Ngũ Tinh +20%, Liệt Phong replaces it with +80%, Nhất Điểm +400% of 280 (16v), Bạo Kích +60%', () => {
+    it('Ngũ Tinh +20%, Liệt Phong replaces it with +80%, Nhất Điểm +300% of 280 as one 1120 hit (16w), Bạo Kích +60%', () => {
       rolls(NEVER);
       setForcedProcs(['nguTinh']);
       expect(totalDmg(run(setup(), 200, cast('phongLoi')))).toBe(280 + 56);
       setForcedProcs(['nguTinh', 'lietPhong']);
       expect(totalDmg(run(setup(), 200, cast('phongLoi')))).toBe(280 + 224);
       setForcedProcs(['nhatDiem']);
-      expect(totalDmg(run(setup(), 200, cast('phongLoi')))).toBe(280 + 1120);
+      // v2 Nhất Điểm is a flat +840 (+300%) folded into the single Phong Lôi hit: ONE hit of 1120, no separate spear hit
+      const evNhat = run(setup(), 200, cast('phongLoi'));
+      expect(totalDmg(evNhat)).toBe(280 + 840);
+      expect(hitEvents(evNhat)).toHaveLength(1);
+      expect(hitEvents(evNhat)[0]!.dmg).toBe(1120);
       setForcedProcs(['baoKich']);
       expect(totalDmg(run(setup(), 200, cast('phongLoi')))).toBe(280 + 168);
     });

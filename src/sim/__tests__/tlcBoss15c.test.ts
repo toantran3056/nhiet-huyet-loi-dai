@@ -741,7 +741,7 @@ describe('15c: Boss trong Thế Lực Chiến (Boss Lớn + Boss Nhỏ mỗi phe
     expect(w.fighters[0]!.kepBank?.count).toBe(1);
     for (let t = 0; t < 50; t += 1) step(w, []);
     let releaseHitMult = 0;
-    for (let t = 0; t < 55; t += 1) {
+    for (let t = 0; t < 70; t += 1) {
       const evs = step(w, t === 0 ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }] : []);
       for (const e of evs) {
         if (e.type === 'hit' && e.actor === 0 && e.targetId === redLarge.id) {

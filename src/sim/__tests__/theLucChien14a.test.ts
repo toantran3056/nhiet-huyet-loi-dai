@@ -798,7 +798,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       });
       expect(wHp.fighters.map((f) => f.maxHp)).toEqual([1200, 1080, 1020, 960, 1320, 1440]);
 
-      // +15% outgoing base damage: Phong Lôi (80+80+120 = 280) -> 92+92+138 = 322
+      // +15% outgoing base damage: Phong Lôi (single 280 hit) -> 322
       const wDmg = createWorld({
         seed: 2,
         config: { mode: 'theLucChien', tlcWaitTicks: 0 },
@@ -813,7 +813,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       const hitDmgs = evDmg
         .filter((e): e is Extract<SimEvent, { type: 'hit' }> => e.type === 'hit')
         .map((e) => e.dmg);
-      expect(hitDmgs).toEqual([92, 92, 138]);
+      expect(hitDmgs).toEqual([322]);
 
       // +5 percentage points stacking additively with Nộ (+5 more = +10 total)
       expect(RAGE_CHANCE_BONUS).toBe(0.05);

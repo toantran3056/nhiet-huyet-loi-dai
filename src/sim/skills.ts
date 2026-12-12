@@ -18,15 +18,15 @@ export const PHONG_LOI_SKILL: SkillDef = {
   // 16v: 96 base ticks = 1.6s base = 2.0s real at game speed 0.8 (was 150). Hits unchanged.
   duration: 96,
   commitTick: 30,
-  range: 3,
+  // 16w: F1 reaches 4m (normal attack keeps the 2.2m attackRange).
+  range: 4,
+  fixedRange: true,
   mpCost: 20,
   cooldown: 48,
   canKep: true,
   hits: [
-    // 16d: 3 hits (was 6: 40x5 + 80 @ 30/36/42/48/54/66), same 280 total, same span; finisher slam stays last.
-    { tick: 30, damage: 80 },
-    { tick: 48, damage: 80 },
-    { tick: 66, damage: 120 },
+    // 16w: 1 hit of 280 at the old finisher tick 66 (16d had 80/80/120 @ 30/48/66). Commit (kẹp cut-off) stays at 30.
+    { tick: 66, damage: 280 },
   ],
 };
 

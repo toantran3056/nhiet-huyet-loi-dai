@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { setAutoPotionEnabled } from '../combat';
 import { getCharacter, listAvailableCharacters } from '../characters';
 import { rollProcs, setForcedProcs } from '../procs';
-import { CHUONG_COMBO_BONUS, getSkill } from '../skills';
+import { CHUONG_COMBO_BONUS, PHONG_LOI_SKILL, getSkill } from '../skills';
 import { createWorld, hashWorld, restoreWorld, snapshotWorld, step } from '../world';
 import { compressSnapshot, decompressSnapshot } from '../../net/protocol';
 import type { Command, SimEvent, World } from '../types';
@@ -157,12 +157,18 @@ describe('9k characters: procs & passives', () => {
     let hitsN = 0;
     let dodged = 0;
     let mixed = 0;
-    for (let s = 1; s <= 300; s += 1) {
+    // Thiết Thương F1 is one hit per cast (16w), so use 5x the casts to keep the per-hit sample size.
+    for (let s = 1; s <= 1500; s += 1) {
       const w = mk(s, 'thietThuong', 'kiemKhach');
       const h = hits(run(w, 160, skill('phongLoi')));
       hitsN += h.length;
+      dodged += h.filter((e) => e.evaded).length;
+    }
+    // Individual (not per-cast) rolls: a multi-hit cast (Cung thủ Liên Tiễn) shows mixed dodged/landed hits.
+    for (let s = 1; s <= 300; s += 1) {
+      const w = mk(s, 'cungThu', 'kiemKhach');
+      const h = hits(run(w, 160, skill('lienTien')));
       const d = h.filter((e) => e.evaded).length;
-      dodged += d;
       if (d > 0 && d < h.length) mixed += 1;
     }
     expect(dodged / hitsN).toBeGreaterThan(0.35);
@@ -217,7 +223,7 @@ describe('9k characters: procs & passives', () => {
         dodged += 1;
         if (!found) found = w;
       } else {
-        expect(h.length).toBe(3);
+        expect(h.length).toBe(PHONG_LOI_SKILL.hits.length);
         expect(h.some((e) => e.evaded)).toBe(false);
       }
     }

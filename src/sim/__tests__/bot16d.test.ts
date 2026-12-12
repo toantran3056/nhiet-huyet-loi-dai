@@ -23,22 +23,18 @@ const hits = (ev: SimEvent[]) => ev.filter((e): e is Extract<SimEvent, { type: '
 
 afterEach(() => setForcedProcs(null));
 
-describe('16d: Thiết Thương F1 is 3 hits, same 280 total', () => {
+describe('16d/16w: Thiết Thương F1 is ONE 280 hit at tick 66, commit stays 30', () => {
   it('hit table and in-sim damage', () => {
     expect(PHONG_LOI_SKILL.duration).toBe(96); // 16v: 2.0s real (was 150)
     expect(PHONG_LOI_SKILL.commitTick).toBe(30);
-    expect(PHONG_LOI_SKILL.hits).toEqual([
-      { tick: 30, damage: 80 },
-      { tick: 48, damage: 80 },
-      { tick: 66, damage: 120 },
-    ]);
+    expect(PHONG_LOI_SKILL.hits).toEqual([{ tick: 66, damage: 280 }]);
     expect(PHONG_LOI_SKILL.hits.reduce((s, h) => s + h.damage, 0)).toBe(280);
 
     setForcedProcs([]);
     const w = mk(1, 'thietThuong', 'thietThuong');
     const h = hits(run(w, 100, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'phongLoi' }] : [])));
-    expect(h.map((e) => e.dmg)).toEqual([80, 80, 120]);
-    expect(h.map((e) => e.tick)).toEqual([30, 48, 66]);
+    expect(h.map((e) => e.dmg)).toEqual(PHONG_LOI_SKILL.hits.map((x) => x.damage));
+    expect(h.map((e) => e.tick)).toEqual(PHONG_LOI_SKILL.hits.map((x) => x.tick));
   });
 });
 

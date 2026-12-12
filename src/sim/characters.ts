@@ -206,7 +206,8 @@ export const THIET_THUONG_V2: CharacterDef = {
   maxHp: 950,
   procs: [
     { id: 'nguTinh', skillId: 'phongLoi', chance: 0.38, group: 'exclusive', bonusPct: 0.2 },
-    { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.27, group: 'exclusive', spearBonusPct: 4.0 },
+    // 16w: Nhất Điểm folds into the single F1 hit: +300% of base -> 280 x 4 = 1120 in one hit (flat, not kẹp-multiplied).
+    { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.27, group: 'exclusive', bonusPct: 3.0 },
     pxv('baoKich', 'phongLoi', 0.33, 0.6),
     pxv('lietPhong', 'phongLoi', 0.25, 0.8, { upgradeOf: 'nguTinh' }),
     // 16s Tụ Lực: +15% base damage for 300 ticks (refreshed), no direct bonus.

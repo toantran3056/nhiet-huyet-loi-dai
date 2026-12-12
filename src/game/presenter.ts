@@ -886,7 +886,7 @@ export function createMatchPresenter(
               }
             }
 
-            const isSlam66 = ev.skillId === 'phongLoi' && ev.hitIndex === 2;
+            const isSlam66 = ev.skillId === 'phongLoi' && skill !== undefined && ev.hitIndex === skill.hits.length - 1;
             if (isSlam66) {
               vfx.triggerSlam66(tx, tz);
               vfx.triggerLightning(tx, tz, true);
