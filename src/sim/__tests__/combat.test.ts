@@ -196,23 +196,23 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(ev29.some((e) => e.type === 'kep' && e.tick === 29 && e.count === 1)).toBe(true);
     expect(w29.fighters[1].hp).toBe(1000);
 
-    // Tick 30 -> NOT cancelled, runs full 96 ticks (16v, was 150), keeps only LAST remembered move, starts moving at tick 96
+    // Tick 30 -> NOT cancelled, runs the full cast (PHONG_LOI_SKILL.duration), keeps only LAST remembered move, starts moving when it ends
     const w30 = makeFightWorld({ });
-    const ev30 = stepMany(w30, 96, (t) => {
+    const ev30 = stepMany(w30, PHONG_LOI_SKILL.duration, (t) => {
       if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }];
       if (t === 30) return [{ actor: 0, type: 'move', x: 5, z: 0 }]; // overwritten later
-      if (t === 80) return [{ actor: 0, type: 'move', x: -5, z: 0 }]; // last remembered move
+      if (t === 67) return [{ actor: 0, type: 'move', x: -5, z: 0 }]; // last remembered move (after the hit, before the cast ends)
       return [];
     });
     expect(ev30.some((e) => e.type === 'commit' && e.tick === 30)).toBe(true);
     expect(ev30.some((e) => e.type === 'kep' || e.type === 'whiff' || e.type === 'cancel')).toBe(false);
     expect(ev30.filter((e) => e.type === 'hit')).toHaveLength(PL_HIT_COUNT);
     expect(w30.fighters[1].hp).toBe(1000 - PL_TOTAL);
-    // At end of tick 149 (150 ticks [0..149]), actor 0 has NOT moved yet and is still in recovery
+    // At the last cast tick, actor 0 has NOT moved yet and is still in recovery
     expect(w30.fighters[0].x).toBe(0);
     expect(w30.fighters[0].cast).not.toBeNull();
 
-    // At tick 150, cast finishes and remembered move (-5, 0) executes immediately
+    // On the next tick the cast finishes and remembered move (-5, 0) executes immediately
     step(w30, []);
     expect(w30.fighters[0].cast).toBeNull();
     expect(w30.fighters[0].state).toBe('move');
@@ -368,7 +368,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
 
     const castStarts = events.filter((e) => e.type === 'castStart');
     expect(castStarts).toHaveLength(2);
-    expect(castStarts[1]).toMatchObject({ tick: 96, skillId: 'phongLoi' });
+    expect(castStarts[1]).toMatchObject({ tick: PHONG_LOI_SKILL.duration, skillId: 'phongLoi' });
 
     // Move at tick 31 (post-commit) clears queued skill and defers move until cast ends at tick 150:
     const wCleared = makeFightWorld();
@@ -398,20 +398,20 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     const events = stepMany(world, 450, (t) => {
       if (t === 0) return [{ actor: 0, type: 'target', targetId: 1 }];
       if (t === 70) return [{ actor: 0, type: 'skill', skillId: 'phongLoi' }]; // queued during 2nd normal
-      if (t === 226) return [{ actor: 0, type: 'move', x: 0, z: 1 }]; // cancels after phongLoi resumed normal (16v: cast 96)
+      if (t === 226) return [{ actor: 0, type: 'move', x: 0, z: 1 }]; // cancels after phongLoi resumed normal (cast ends at 192, normal resumes)
       if (t === 350) return [{ actor: 0, type: 'target', targetId: 1 }]; // re-enables auto-attack
       return [];
     });
 
     const castStarts = events.filter((e) => e.type === 'castStart');
-    // tick 0: normal, tick 60: normal, tick 120: phongLoi (queued at 70), tick 216: normal (resumed after phongLoi!),
+    // tick 0: normal, tick 60: normal, tick 120: phongLoi (queued at 70), tick 120+duration: normal (resumed after phongLoi!),
     // tick 226: move cancels normal and disables autoAttack (nothing during 226..349),
     // tick 350: target re-enables normal, tick 410: normal repeats!
     expect(castStarts.map((e) => [e.tick, e.type === 'castStart' ? e.skillId : ''])).toEqual([
       [0, 'normal'],
       [60, 'normal'],
       [120, 'phongLoi'],
-      [216, 'normal'],
+      [120 + PHONG_LOI_SKILL.duration, 'normal'],
       [350, 'normal'],
       [410, 'normal'],
     ]);
@@ -458,7 +458,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     });
     const noMoveStarts = evNoMove.filter((e) => e.type === 'castStart');
     expect(noMoveStarts).toHaveLength(2);
-    expect(noMoveStarts[1]!.tick - noMoveStarts[0]!.tick).toBe(96);
+    expect(noMoveStarts[1]!.tick - noMoveStarts[0]!.tick).toBe(PHONG_LOI_SKILL.duration);
 
     // With kẹp at tick 25
     const wKep = makeFightWorld();
