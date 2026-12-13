@@ -4,6 +4,7 @@ import {
   PHONG_LOI_FX_MAX,
   PHONG_LOI_MAX_ORBS,
   PHONG_LOI_MAX_SPEARS,
+  PHONG_LOI_PUFFS,
   createPhongLoiFx,
   type PhongLoiParticleSink,
 } from '../phongLoiFx';
@@ -115,6 +116,27 @@ describe('Phong Loi fire-spear rain (16y)', () => {
     run(fx, 2);
     expect(fx.activeCount()).toBe(0);
     fx.dispose();
+  });
+
+  it('dust puffs pile up around the climax and are gone by the end; none with secondary fx off', () => {
+    const peakPuffs = (secondary: boolean): number => {
+      const { sink } = makeSink();
+      const fx = createPhongLoiFx(sink);
+      fx.start(0, 0, 0, SPAN, 1, secondary);
+      run(fx, SPAN);
+      fx.hit(0, 0, 0, 1, secondary);
+      let peak = 0;
+      for (let i = 0; i < 30; i += 1) {
+        fx.update(STEP);
+        peak = Math.max(peak, fx.puffCount());
+      }
+      run(fx, 1.5);
+      expect(fx.puffCount()).toBe(0);
+      fx.dispose();
+      return peak;
+    };
+    expect(peakPuffs(true)).toBeGreaterThan(PHONG_LOI_PUFFS / 2);
+    expect(peakPuffs(false)).toBe(0);
   });
 
   it('pool never exceeds PHONG_LOI_FX_MAX concurrent effects (oldest replaced)', () => {

@@ -3,49 +3,65 @@ import { DEFAULT_GAME_SPEED } from '../../sim/config';
 import { SHARED_VFX_INTENSITY_UNIFORM } from './shaders';
 
 /**
- * Phong Lôi (Thiết Thương F1) "fire spear rain" VFX, 16y. Fully procedural (shader quads, no textures).
+ * Phong Lôi (Thiết Thương F1) VFX, 16z: rebuilt from the authored reference (ani skill/f1thietthuong/mo_ta.md):
+ * fire spears + blue-violet star orbs rain onto a ring around the target, a thin gold floor ring spreads, a big
+ * red rayed disc appears, beige dust puffs pile up (additive -> white-hot slab at the climax), then a low grey
+ * ring wall and three pink fire craters remain and die out one by one. Everything additive, no textures.
  *
- * Timeline (vfx clock = game time; authored "real seconds" are multiplied by TS = game speed 0.8):
- *   commit  -> golden seal ring at the target + a rain of fire spears / lightning orbs until the hit tick
- *   hit     -> red radial blast disc + beige dust ring (+ puffs)
- *   +0.1s.. -> three pink crater jets + a grey low dust ring (afterglow, outlives the cast)
- * All meshes are pooled: at most PHONG_LOI_FX_MAX concurrent effects (oldest is replaced), two instanced
- * draw calls in total, no per-trigger geometry/material allocation.
+ * Reference clock `u` (real seconds of the 1.17 s reference, 1 unit = REF_SCALE m):
+ *   0.00..0.35  build-up, stretched over commit -> hit (span ~0.6 game s)
+ *   0.35        climax = the slam hit
+ *   0.35..1.17  played after the hit at real speed (game seconds = u * TS)
+ * The rain runs on its own (unwarped) game-time schedule so falls keep a natural speed.
+ * Pooled: at most PHONG_LOI_FX_MAX concurrent effects (oldest replaced), four instanced draw calls total.
  */
 
 export const PHONG_LOI_FX_MAX = 6;
 export const PHONG_LOI_MAX_SPEARS = 10;
-export const PHONG_LOI_MAX_ORBS = 4;
+export const PHONG_LOI_MAX_ORBS = 8;
+export const PHONG_LOI_PUFFS = 56;
 
-const GROUND_PER_FX = 7; // 0 seal, 1 blast, 2 smoke ring, 3 grey dust ring, 4-6 craters
-const STREAK_PER_FX = PHONG_LOI_MAX_SPEARS + PHONG_LOI_MAX_ORBS + PHONG_LOI_MAX_ORBS * 2 + 3; // spears, orbs, arcs, jets
-
-/** Authored real-time seconds -> vfx (game-time) seconds. */
+/** Reference units -> metres (reference width 80 -> 7.2 m, height 29 -> 2.6 m). */
+const S = 0.09;
 const TS = DEFAULT_GAME_SPEED;
 
-const FALL = 0.18 * TS;
-const SEAL_GROW = 0.4 * TS;
-const SEAL_FADE = 0.3 * TS;
-const SEAL_TIMEOUT = 0.25; // hit never arrived (interrupted): start fading this long after the expected hit
-const BLAST_LIFE = 0.7 * TS;
-const BLAST_GROW = 0.35 * TS;
-const SMOKE_LIFE = 0.6 * TS;
-const CRATER_START = [0.1 * TS, 0.25 * TS, 0.4 * TS] as const;
-const CRATER_LIFE = 0.35 * TS;
-const DUST2_START = 0.1 * TS;
-const DUST2_LIFE = 0.7 * TS;
-const END_AFTER_HIT = 0.95 * TS;
-const ORB_FLASH = 0.14 * TS;
+const CRATERS = 3;
+const JETS_PER_CRATER = 4;
+const GROUND_PER_FX = 2 + CRATERS; // gold ring, red disc, crater rims
+const STREAK_PER_FX = PHONG_LOI_MAX_SPEARS + PHONG_LOI_MAX_ORBS + CRATERS * JETS_PER_CRATER;
+const WALL_PER_FX = 2 + CRATERS; // outer/inner grey ring walls, faint crater sleeves
+
+const U_HIT = 0.35;
+const U_END = 1.17;
+const END_AFTER_HIT = (U_END - U_HIT) * TS;
+const RAIN_AFTER_HIT = (0.9 - U_HIT) * TS;
+const FALL_SPEAR = 0.16 * TS;
+const FALL_ORB = 0.24 * TS;
+const SINK_SPEAR = 0.09 * TS;
+const ORB_FLASH = 0.12 * TS;
+const CANCEL_FADE = 0.3 * TS;
+const SEAL_TIMEOUT = 0.25; // hit never arrived: start fading this long after the expected hit
+
+const RAIN_RADIUS = 11 * S;
+const ORB_TOP = 28 * S;
+const SPEAR_TOP = 16 * S;
+const SPEAR_LEN = 13 * S;
+const GOLD_R = 25 * S;
+const RED_R = 40 * S;
+const SMOKE_R = 28 * S;
+const SMOKE_H = 10 * S;
+const WALL_R = 40 * S;
+const CRATER_DIST = 11 * S;
+const CRATER_R = 5 * S;
 
 const K_SPEAR = 0;
 const K_ORB = 1;
-const K_ARC = 2;
-const K_SEAL = 3;
-const K_BLAST = 4;
-const K_SMOKE = 5;
-const K_GLOW = 6;
+const K_GOLD = 3;
+const K_RED = 4;
+const K_RIM = 6;
 const K_FLARE = 8;
 const K_JET = 9;
+const K_WALL = 10;
 
 export interface PhongLoiParticleSink {
   /** Additive-looking sharp spark (particle kind 1). */
@@ -62,16 +78,18 @@ export interface PhongLoiParticleSink {
 
 export interface PhongLoiFx {
   readonly group: THREE.Group;
-  /** Commit: start (or replace oldest) the rain. `spanSeconds` = commit->hit in vfx seconds. */
+  /** Commit: start (or replace oldest) the effect. `spanSeconds` = commit->hit in vfx seconds. */
   start(owner: number, x: number, z: number, spanSeconds: number, multiplier: number, secondary: boolean): void;
-  /** Hit at the slam tick: blast + dust + afterglow. Creates a blast-only effect when no rain is running. */
+  /** Slam hit: climax + aftermath. Creates a climax-only effect when no commit was seen. */
   hit(owner: number, x: number, z: number, multiplier: number, secondary: boolean): void;
-  /** The cast was evaded / aborted: stop the rain and fade the seal. */
+  /** The cast was evaded / aborted: stop the rain and fade everything out. */
   cancel(owner: number): void;
   update(dt: number): void;
   activeCount(): number;
-  /** Number of spear/orb/arc/jet streaks drawn last frame (for tests). */
+  /** Number of spear/orb/jet streaks drawn last frame (for tests). */
   streakCount(): number;
+  /** Number of dust puff billboards drawn last frame (for tests). */
+  puffCount(): number;
   clear(): void;
   dispose(): void;
 }
@@ -86,6 +104,16 @@ interface RainItem {
   seed: number;
 }
 
+interface Puff {
+  born: number; // u
+  die: number; // u at which fully gone
+  ang: number;
+  rad: number;
+  h: number;
+  size: number;
+  seed: number;
+}
+
 interface FxSlot {
   active: boolean;
   owner: number;
@@ -97,13 +125,14 @@ interface FxSlot {
   secondary: boolean;
   hit: boolean;
   hitAge: number;
-  sealFadeAge: number; // < 0 while not fading
+  fadeAge: number; // < 0 while not fading (cancel / timeout before the hit)
   cancelled: boolean;
-  sealless: boolean;
-  craterDone: [boolean, boolean, boolean];
-  craterAng: [number, number, number];
+  climaxOnly: boolean;
+  craterSparked: boolean[];
+  craterAng: number[];
+  jetSeed: number[];
   rain: RainItem[];
-  rainCount: number;
+  puffs: Puff[];
 }
 
 export function createPhongLoiFx(sink: PhongLoiParticleSink): PhongLoiFx {
@@ -118,8 +147,11 @@ export function createPhongLoiFx(sink: PhongLoiParticleSink): PhongLoiFx {
 
   const groundCap = PHONG_LOI_FX_MAX * GROUND_PER_FX;
   const streakCap = PHONG_LOI_FX_MAX * STREAK_PER_FX;
+  const wallCap = PHONG_LOI_FX_MAX * WALL_PER_FX;
+  const puffCap = PHONG_LOI_FX_MAX * PHONG_LOI_PUFFS;
 
   // Ground: horizontal 2x2 quad (scaled by radius). Streak: two crossed vertical quads, y 0..1 (0 = head).
+  // Wall: open cylinder r=1, y 0..1. Puff: camera-facing 1x1 billboard.
   const groundGeo = new THREE.PlaneGeometry(2, 2);
   groundGeo.rotateX(-Math.PI / 2);
   const streakGeo = new THREE.BufferGeometry();
@@ -133,6 +165,9 @@ export function createPhongLoiFx(sink: PhongLoiParticleSink): PhongLoiFx {
     streakGeo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     streakGeo.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
   }
+  const wallGeo = new THREE.CylinderGeometry(1, 1, 1, 56, 1, true);
+  wallGeo.translate(0, 0.5, 0);
+  const puffGeo = new THREE.PlaneGeometry(1, 1);
 
   const makeAttrs = (geo: THREE.BufferGeometry, cap: number) => {
     const params = new Float32Array(cap * 4);
@@ -147,6 +182,8 @@ export function createPhongLoiFx(sink: PhongLoiParticleSink): PhongLoiFx {
   };
   const gAttrs = makeAttrs(groundGeo, groundCap);
   const sAttrs = makeAttrs(streakGeo, streakCap);
+  const wAttrs = makeAttrs(wallGeo, wallCap);
+  const pAttrs = makeAttrs(puffGeo, puffCap);
 
   const mat = new THREE.ShaderMaterial({
     transparent: true,
@@ -175,6 +212,7 @@ uniform float uVfxIntensity;
 varying vec2 vUv;
 varying vec4 vParams;
 varying vec3 vColor;
+float hash(float n) { return fract(sin(n) * 43758.5453); }
 // aParams = (progress 0..1, kind, opacity, seed)
 void main() {
   float prog = vParams.x;
@@ -182,94 +220,148 @@ void main() {
   float op = vParams.z;
   float seed = vParams.w;
   if (op <= 0.002) discard;
-  vec2 p = vUv * 2.0 - 1.0;
-  float v = vUv.y;
+  vec2 p = clamp(vUv, 0.0, 1.0) * 2.0 - 1.0;
+  float v = clamp(vUv.y, 0.0, 1.0); // pow(1 - v) must never see v > 1 (NaN lines at quad edges)
   vec3 col = vColor;
   float a = 0.0;
   if (kind < 0.5) {
-    // fire spear: white core, orange body, gold tail
-    float core = exp(-p.x * p.x * 22.0);
-    float body = exp(-p.x * p.x * 5.0);
-    col = mix(vColor, vec3(1.0, 0.82, 0.3), smoothstep(0.3, 1.0, v));
-    col = mix(col, vec3(1.0), core * (1.0 - v) * 0.85);
-    a = (body * 0.55 + core * 0.7) * pow(1.0 - v, 1.25) * smoothstep(0.0, 0.05, v);
+    // fire spear: white-hot tip, orange flame body, yellow tail
+    float core = exp(-p.x * p.x * 30.0);
+    float w = mix(0.45, 1.0, smoothstep(0.0, 0.3, v));
+    float body = exp(-p.x * p.x / (w * w) * 3.2) * (1.0 - p.x * p.x);
+    col = mix(vColor, vec3(1.0, 0.86, 0.35), smoothstep(0.35, 1.0, v));
+    col = mix(col, vec3(1.0), core * (1.0 - v));
+    a = (body * 0.95 + core * 1.0) * pow(1.0 - v, 0.9) * smoothstep(0.0, 0.06, v) * smoothstep(1.0, 0.85, v);
   } else if (kind < 1.5) {
-    // lightning orb: bright head blob + faint violet trail
-    vec2 d = vec2(p.x, (v - 0.1) * 2.6);
-    float blob = exp(-dot(d, d) * 7.0);
-    float core = exp(-dot(d, d) * 28.0);
-    float trail = exp(-p.x * p.x * 26.0) * pow(1.0 - v, 2.0) * 0.45;
-    col = mix(vColor, vec3(1.0), core);
-    a = blob * 0.85 + core * 0.6 + trail;
-  } else if (kind < 2.5) {
-    // short electric arc
-    float j = sin(v * 31.0 + seed * 7.0) * 0.28 + sin(v * 57.0 + seed * 3.0) * 0.12;
-    float l = (p.x - j) * 5.5;
-    a = exp(-l * l) * smoothstep(0.0, 0.12, v) * smoothstep(1.0, 0.85, v);
-    col = mix(vColor, vec3(1.0), 0.55 * exp(-l * l * 4.0));
+    // blue-violet orb with a 4-point star flare and a faint trail above
+    vec2 q = vec2(p.x, v * 3.0 - 0.9);
+    float d2 = dot(q, q);
+    float blob = exp(-d2 * 5.0);
+    float core = exp(-d2 * 30.0);
+    float star = (exp(-abs(q.y) * 38.0) * exp(-abs(q.x) * 2.6) + exp(-abs(q.x) * 38.0) * exp(-abs(q.y) * 2.2)) * (1.0 - abs(p.x)) * smoothstep(1.0, 0.85, v);
+    float trail = exp(-p.x * p.x * 18.0) * exp(-max(q.y, 0.0) * 0.9) * step(0.0, q.y) * 0.35;
+    col = mix(vColor, vec3(1.0), min(1.0, core * 1.2 + star * 0.35));
+    a = blob * 0.85 + core * 0.8 + star * 0.75 + trail;
   } else if (kind < 3.5) {
-    // golden seal: thin ring + inner ring + ticks
+    // gold floor ring: three thin streaky concentric rings
     float r = length(p);
     if (r > 1.0) discard;
     float ang = atan(p.y, p.x);
-    float ring = smoothstep(0.045, 0.0, abs(r - 0.94));
-    float inner = smoothstep(0.03, 0.0, abs(r - 0.78)) * 0.55;
-    float ticks = smoothstep(0.05, 0.0, abs(r - 0.86)) * step(0.55, 0.5 + 0.5 * cos(ang * 16.0 + seed)) * 0.7;
-    float fillg = smoothstep(0.95, 0.2, r) * 0.05;
-    a = ring + inner + ticks + fillg;
+    float streak = 0.65 + 0.35 * sin(ang * 23.0 + seed * 3.0 + r * 9.0);
+    float r1 = smoothstep(0.05, 0.0, abs(r - 0.94));
+    float r2 = smoothstep(0.04, 0.0, abs(r - 0.84)) * 0.7;
+    float r3 = smoothstep(0.035, 0.0, abs(r - 0.70)) * 0.45;
+    a = (r1 + r2 + r3) * streak + smoothstep(0.95, 0.5, r) * 0.04;
+    col = mix(vColor, vec3(1.0, 0.95, 0.7), r1 * 0.35);
   } else if (kind < 4.5) {
-    // red radial burst disc
-    float r = length(p);
-    if (r > 1.0) discard;
-    float ang = atan(p.y, p.x) + seed;
-    float rays = pow(0.5 + 0.5 * cos(ang * 9.0), 3.0) * pow(max(0.0, 1.0 - r), 0.7);
-    float rim = smoothstep(0.12, 0.0, abs(r - mix(0.35, 0.97, min(1.0, prog * 1.15))));
-    float core = smoothstep(0.55, 0.0, r) * (1.0 - prog);
-    a = rays * 0.8 + rim * 0.9 + core * 0.7;
-    col = mix(vColor, vec3(1.0, 0.55, 0.3), core * 0.5);
-  } else if (kind < 5.5) {
-    // soft dusty ring (beige smoke / grey dust)
+    // red rayed disc: dense radial rays strongest on an outer band
     float r = length(p);
     if (r > 1.0) discard;
     float ang = atan(p.y, p.x);
-    float wob = 0.85 + 0.15 * sin(ang * 7.0 + seed * 5.0) + 0.08 * sin(ang * 13.0 - seed);
-    float ring = smoothstep(0.38, 0.0, abs(r - 0.68 * wob));
-    a = ring * 0.8;
+    float ray = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(ang * 48.0 + seed + sin(ang * 7.0 + seed) * 2.0), 2.0);
+    float band = smoothstep(0.45, 0.82, r) * smoothstep(1.0, 0.9, r);
+    float rim = smoothstep(0.05, 0.0, abs(r - 0.92));
+    a = band * ray * 0.75 + rim * 0.5 + smoothstep(0.8, 0.0, r) * 0.06;
+    col = mix(vColor, vec3(1.0, 0.35, 0.3), rim * 0.4);
   } else if (kind < 7.5) {
-    // crater glow
+    // crater rim: bright pink ring, white edge, dark middle
     float r = length(p);
     if (r > 1.0) discard;
-    a = pow(1.0 - r, 1.8) * 0.9;
+    float ring = smoothstep(0.22, 0.0, abs(r - 0.72));
+    float edge = smoothstep(0.06, 0.0, abs(r - 0.72));
+    a = ring * 0.8 + edge * 0.5 + smoothstep(1.0, 0.75, r) * smoothstep(0.4, 0.75, r) * 0.2;
+    col = mix(vColor, vec3(1.0, 0.92, 0.95), edge);
   } else if (kind < 8.5) {
-    // landing flare (orb)
-    vec2 d = vec2(p.x, (v - 0.35) * 2.2);
-    a = exp(-dot(d, d) * 4.0);
-    col = mix(vColor, vec3(1.0), exp(-dot(d, d) * 14.0));
-  } else {
-    // crater flame jet: tapering spike
-    float w = max(0.04, 0.75 * (1.0 - v));
+    // orb landing flare
+    vec2 d = vec2(p.x, (v - 0.3) * 2.4);
+    float dd = dot(d, d);
+    float star = exp(-abs(d.y) * 30.0) * exp(-abs(d.x) * 1.6) * (1.0 - abs(p.x));
+    a = exp(-dd * 4.0) + star * 0.8;
+    col = mix(vColor, vec3(1.0), exp(-dd * 14.0));
+  } else if (kind < 9.5) {
+    // crater flame spike: sharp tapering tongue, white edges
+    float w = max(0.03, 0.8 * pow(1.0 - v, 1.3));
     float x = p.x / w;
-    a = exp(-x * x * 2.2) * pow(1.0 - v, 0.7) * smoothstep(0.0, 0.04, v);
-    col = mix(vColor, vec3(1.0, 0.85, 0.8), exp(-x * x * 9.0) * 0.6);
+    float body = exp(-x * x * 2.0);
+    float edge = exp(-pow(abs(x) - 0.75, 2.0) * 18.0) * 0.5;
+    a = (body + edge) * pow(1.0 - v, 0.6) * smoothstep(0.0, 0.05, v);
+    col = mix(vColor, vec3(1.0, 0.9, 0.92), clamp(edge * 1.4 + exp(-x * x * 10.0) * 0.3 * (1.0 - v), 0.0, 1.0));
+  } else {
+    // low ring wall: bright at the base and the top lip, streaky around
+    float ang = vUv.x * 6.2832;
+    float streak = 0.75 + 0.25 * sin(ang * 31.0 + seed * 5.0) * sin(ang * 7.0 - seed);
+    float base = pow(1.0 - v, 2.2);
+    float lip = smoothstep(0.12, 0.0, abs(v - 0.88)) * 0.45;
+    a = (base * 0.7 + lip) * streak * smoothstep(1.0, 0.94, v);
   }
   a *= op * uVfxIntensity;
   if (a <= 0.004) discard;
-  gl_FragColor = vec4(col, a);
+  // additive: let stacked/boosted layers go past alpha 1 by brightening the colour instead
+  gl_FragColor = vec4(col * max(1.0, a), min(a, 1.0));
 }`,
   });
 
-  const groundMesh = new THREE.InstancedMesh(groundGeo, mat, groundCap);
-  groundMesh.name = 'vfx-phongloi-ground';
-  groundMesh.frustumCulled = false;
-  groundMesh.layers.set(2);
-  groundMesh.count = 0;
-  group.add(groundMesh);
-  const streakMesh = new THREE.InstancedMesh(streakGeo, mat, streakCap);
-  streakMesh.name = 'vfx-phongloi-streaks';
-  streakMesh.frustumCulled = false;
-  streakMesh.layers.set(2);
-  streakMesh.count = 0;
-  group.add(streakMesh);
+  const puffMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    uniforms: { uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM },
+    vertexShader: /* glsl */ `
+attribute vec4 aParams;
+attribute vec3 aColor;
+varying vec2 vUv;
+varying vec4 vParams;
+varying vec3 vColor;
+void main() {
+  vUv = uv;
+  vParams = aParams;
+  vColor = aColor;
+  mat4 im = mat4(1.0);
+  #ifdef USE_INSTANCING
+    im = instanceMatrix;
+  #endif
+  vec4 c = modelViewMatrix * im * vec4(0.0, 0.0, 0.0, 1.0);
+  float sz = length(im[0].xyz);
+  c.xy += position.xy * sz;
+  gl_Position = projectionMatrix * c;
+}`,
+    fragmentShader: /* glsl */ `
+uniform float uVfxIntensity;
+varying vec2 vUv;
+varying vec4 vParams;
+varying vec3 vColor;
+// aParams = (spin, unused, opacity, seed): soft wispy dust puff
+void main() {
+  float op = vParams.z;
+  float seed = vParams.w;
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0 || op <= 0.002) discard;
+  float c = cos(vParams.x), s = sin(vParams.x);
+  vec2 q = vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+  float n = sin(q.x * 5.3 + seed * 11.0) * sin(q.y * 4.1 - seed * 7.0)
+          + 0.5 * sin(q.x * 11.0 - q.y * 9.0 + seed * 3.0);
+  float a = smoothstep(1.0, 0.15, r) * (0.62 + 0.38 * n);
+  a = max(0.0, a) * op * uVfxIntensity;
+  if (a <= 0.004) discard;
+  gl_FragColor = vec4(vColor * max(1.0, a), min(a, 1.0));
+}`,
+  });
+
+  const mkMesh = (geo: THREE.BufferGeometry, m: THREE.Material, cap: number, name: string): THREE.InstancedMesh => {
+    const mesh = new THREE.InstancedMesh(geo, m, cap);
+    mesh.name = name;
+    mesh.frustumCulled = false;
+    mesh.layers.set(2);
+    mesh.count = 0;
+    group.add(mesh);
+    return mesh;
+  };
+  const groundMesh = mkMesh(groundGeo, mat, groundCap, 'vfx-phongloi-ground');
+  const wallMesh = mkMesh(wallGeo, mat, wallCap, 'vfx-phongloi-walls');
+  const puffMesh = mkMesh(puffGeo, puffMat, puffCap, 'vfx-phongloi-puffs');
+  const streakMesh = mkMesh(streakGeo, mat, streakCap, 'vfx-phongloi-streaks');
 
   const slots: FxSlot[] = [];
   for (let i = 0; i < PHONG_LOI_FX_MAX; i += 1) {
@@ -277,10 +369,13 @@ void main() {
     for (let k = 0; k < PHONG_LOI_MAX_SPEARS + PHONG_LOI_MAX_ORBS; k += 1) {
       rain.push({ orb: k >= PHONG_LOI_MAX_SPEARS, active: false, landed: false, land: 0, x: 0, z: 0, seed: 0 });
     }
+    const puffs: Puff[] = [];
+    for (let k = 0; k < PHONG_LOI_PUFFS; k += 1) puffs.push({ born: 0, die: 0, ang: 0, rad: 0, h: 0, size: 0, seed: 0 });
     slots.push({
       active: false, owner: -1, x: 0, z: 0, age: 0, span: 0.6, big: false, secondary: true,
-      hit: false, hitAge: 0, sealFadeAge: -1, cancelled: false, sealless: false,
-      craterDone: [false, false, false], craterAng: [0, 0, 0], rain, rainCount: 0,
+      hit: false, hitAge: 0, fadeAge: -1, cancelled: false, climaxOnly: false,
+      craterSparked: [false, false, false], craterAng: [0, 0, 0],
+      jetSeed: new Array<number>(CRATERS * JETS_PER_CRATER).fill(0), rain, puffs,
     });
   }
 
@@ -291,7 +386,10 @@ void main() {
   const _e = new THREE.Euler();
   let gOut = 0;
   let sOut = 0;
+  let wOut = 0;
+  let pOut = 0;
   let lastStreaks = 0;
+  let lastPuffs = 0;
 
   const alloc = (): FxSlot => {
     let oldest = slots[0]!;
@@ -313,18 +411,53 @@ void main() {
     s.secondary = true;
     s.hit = false;
     s.hitAge = 0;
-    s.sealFadeAge = -1;
+    s.fadeAge = -1;
     s.cancelled = false;
-    s.sealless = false;
-    s.craterDone[0] = s.craterDone[1] = s.craterDone[2] = false;
-    s.craterAng[0] = s.craterAng[1] = s.craterAng[2] = 0;
-    s.rainCount = 0;
+    s.climaxOnly = false;
+    for (let c = 0; c < CRATERS; c += 1) {
+      s.craterSparked[c] = false;
+      s.craterAng[c] = (c / CRATERS) * Math.PI * 2 + rand() * 0.8;
+    }
+    for (let j = 0; j < s.jetSeed.length; j += 1) s.jetSeed[j] = rand();
     for (const r of s.rain) r.active = false;
+    for (const p of s.puffs) {
+      // Most puffs appear 0.20..0.35 (before/at the climax), a few late ones keep the cloud alive.
+      p.born = 0.2 + rand() * 0.15 + (rand() < 0.2 ? 0.1 + rand() * 0.15 : 0);
+      p.die = rand() < 0.25 ? 0.95 + rand() * 0.15 : 0.72 + rand() * 0.18;
+      p.ang = rand() * Math.PI * 2;
+      p.rad = SMOKE_R * (0.05 + 0.95 * Math.pow(rand(), 0.8));
+      p.h = SMOKE_H * (0.15 + 0.85 * rand()) * (1 - 0.5 * (p.rad / SMOKE_R));
+      p.size = (1.0 + rand() * 0.9) * (1.25 - 0.45 * (p.rad / SMOKE_R));
+      p.seed = rand() * 6.28;
+    }
   };
 
   const smooth = (a: number, b: number, x: number): number => {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
     return t * t * (3 - 2 * t);
+  };
+  /** 0 before a, up to 1 at b, held until c, down to 0 at d. */
+  const env = (u: number, a: number, b: number, c: number, d: number): number =>
+    smooth(a, b, u) * (1 - smooth(c, d, u));
+  const easeOut = (t: number): number => {
+    const k = Math.min(1, Math.max(0, t));
+    return 1 - (1 - k) * (1 - k);
+  };
+
+  const put = (
+    mesh: THREE.InstancedMesh, attrs: ReturnType<typeof makeAttrs>, idx: number,
+    prog: number, kind: number, opacity: number, seed: number, r: number, g: number, b: number
+  ): void => {
+    mesh.setMatrixAt(idx, _m);
+    const o = idx * 4;
+    attrs.params[o] = prog;
+    attrs.params[o + 1] = kind;
+    attrs.params[o + 2] = opacity;
+    attrs.params[o + 3] = seed;
+    const c = idx * 3;
+    attrs.col[c] = r;
+    attrs.col[c + 1] = g;
+    attrs.col[c + 2] = b;
   };
 
   const putGround = (
@@ -336,17 +469,33 @@ void main() {
     _q.identity();
     _s.set(radius, 1, radius);
     _m.compose(_p, _q, _s);
-    groundMesh.setMatrixAt(gOut, _m);
-    const o = gOut * 4;
-    gAttrs.params[o] = prog;
-    gAttrs.params[o + 1] = kind;
-    gAttrs.params[o + 2] = opacity;
-    gAttrs.params[o + 3] = seed;
-    const c = gOut * 3;
-    gAttrs.col[c] = r;
-    gAttrs.col[c + 1] = g;
-    gAttrs.col[c + 2] = b;
+    put(groundMesh, gAttrs, gOut, prog, kind, opacity, seed, r, g, b);
     gOut += 1;
+  };
+
+  const putWall = (
+    x: number, z: number, radius: number, height: number, opacity: number, seed: number, r: number, g: number, b: number
+  ): void => {
+    if (opacity <= 0.003 || wOut >= wallCap) return;
+    _p.set(x, 0.01, z);
+    _q.identity();
+    _s.set(radius, height, radius);
+    _m.compose(_p, _q, _s);
+    put(wallMesh, wAttrs, wOut, 0, K_WALL, opacity, seed, r, g, b);
+    wOut += 1;
+  };
+
+  const putPuff = (
+    x: number, y: number, z: number, size: number, spin: number, opacity: number, seed: number,
+    r: number, g: number, b: number
+  ): void => {
+    if (opacity <= 0.003 || pOut >= puffCap) return;
+    _p.set(x, y, z);
+    _q.identity();
+    _s.set(size, size, size);
+    _m.compose(_p, _q, _s);
+    put(puffMesh, pAttrs, pOut, spin, 0, opacity, seed, r, g, b);
+    pOut += 1;
   };
 
   const putStreak = (
@@ -360,16 +509,7 @@ void main() {
     _q.setFromEuler(_e);
     _s.set(width, length, width);
     _m.compose(_p, _q, _s);
-    streakMesh.setMatrixAt(sOut, _m);
-    const o = sOut * 4;
-    sAttrs.params[o] = prog;
-    sAttrs.params[o + 1] = kind;
-    sAttrs.params[o + 2] = opacity;
-    sAttrs.params[o + 3] = seed;
-    const c = sOut * 3;
-    sAttrs.col[c] = r;
-    sAttrs.col[c + 1] = g;
-    sAttrs.col[c + 2] = b;
+    put(streakMesh, sAttrs, sOut, prog, kind, opacity, seed, r, g, b);
     sOut += 1;
   };
 
@@ -377,25 +517,25 @@ void main() {
     const n = secondary ? 3 : 1;
     for (let i = 0; i < n; i += 1) {
       const ang = rand() * Math.PI * 2;
-      const sp = 1.6 + rand() * 2.0;
+      const sp = 1.4 + rand() * 1.8;
       sink.spark(
-        x, 0.08, z, Math.cos(ang) * sp, 1.8 + rand() * 1.6, Math.sin(ang) * sp,
-        (0.28 + rand() * 0.18) * TS / 0.8, 0.15 + rand() * 0.08,
-        orb ? 0.5 : 2.6, orb ? 0.5 : 1.5, orb ? 2.6 : 0.3, 0.9
+        x, 0.08, z, Math.cos(ang) * sp, 1.6 + rand() * 1.4, Math.sin(ang) * sp,
+        0.25 + rand() * 0.15, 0.13 + rand() * 0.07,
+        orb ? 0.6 : 2.6, orb ? 0.55 : 1.5, orb ? 2.6 : 0.3, 0.9
       );
     }
   };
 
   const hitEmit = (s: FxSlot): void => {
-    // Beige dust puffs (low alpha, rising <= ~1m) + a few red-orange sparks.
-    const puffs = s.secondary ? 12 : 0;
+    // A few dust puffs that drift upward out of the slab + red-orange sparks.
+    const puffs = s.secondary ? 6 : 0;
     for (let i = 0; i < puffs; i += 1) {
-      const ang = (i / puffs) * Math.PI * 2 + rand() * 0.4;
-      const sp = 2.6 + rand() * 1.4;
+      const ang = (i / puffs) * Math.PI * 2 + rand() * 0.5;
+      const sp = 1.8 + rand() * 1.2;
       sink.puff(
-        s.x + Math.cos(ang) * 0.4, 0.1 + rand() * 0.15, s.z + Math.sin(ang) * 0.4,
-        Math.cos(ang) * sp, 0.5 + rand() * 0.5, Math.sin(ang) * sp,
-        0.55 + rand() * 0.2, 0.5, 1.0, 0.85, 0.78, 0.65, 0.2
+        s.x + Math.cos(ang) * 0.5, 0.2 + rand() * 0.3, s.z + Math.sin(ang) * 0.5,
+        Math.cos(ang) * sp, 0.6 + rand() * 0.5, Math.sin(ang) * sp,
+        0.6 + rand() * 0.2, 0.5, 1.0, 0.85, 0.78, 0.66, 0.18
       );
     }
     const sparks = s.secondary ? 8 : 4;
@@ -404,119 +544,137 @@ void main() {
       const sp = 2.5 + rand() * 2.5;
       sink.spark(
         s.x, 0.15, s.z, Math.cos(ang) * sp, 2.0 + rand() * 2.0, Math.sin(ang) * sp,
-        0.3 + rand() * 0.2, 0.2 + rand() * 0.1, 2.6, 0.5, 0.35, 0.9
+        0.3 + rand() * 0.2, 0.2 + rand() * 0.1, 2.6, 0.7, 0.35, 0.9
       );
     }
   };
 
-  const drawSlot = (s: FxSlot): void => {
+  /** Reference-clock position of a slot (see header). */
+  const refU = (s: FxSlot): number => {
+    if (s.hit) return U_HIT + s.hitAge / TS;
+    return U_HIT * Math.min(1, s.age / Math.max(0.05, s.span));
+  };
+
+  const drawRain = (s: FxSlot): void => {
+    if (s.cancelled) return;
     const age = s.age;
-    const hx = s.x;
-    const hz = s.z;
-
-    // 1. Golden seal (commit -> hit, fades after).
-    const grow = smooth(0, SEAL_GROW, age);
-    let sealOp = (0.5 + 0.1 * Math.sin(age * 18)) * Math.min(1, age / 0.05);
-    if (s.sealFadeAge >= 0) sealOp *= 1 - smooth(0, SEAL_FADE, s.sealFadeAge);
-    const sealR = 0.4 + (2.2 - 0.4) * (1 - (1 - grow) * (1 - grow)) * (s.big ? 1.1 : 1);
-    if (!s.sealless) {
-      putGround(K_SEAL, hx, 0.035, hz, sealR, grow, sealOp, age * 1.3, 0.94, 0.75, 0.13);
-    }
-
-    // 2. Rain.
-    if (!s.cancelled) {
-      for (let k = 0; k < s.rain.length; k += 1) {
-        const it = s.rain[k]!;
-        if (!it.active) continue;
-        const start = it.land - FALL;
-        const f = (age - start) / FALL;
-        if (f < 0) continue;
-        if (!it.landed && f >= 1) {
-          it.landed = true;
-          impactSparks(it.x, it.z, it.orb, s.secondary);
-        }
-        if (!it.orb) {
-          if (f > 1.4) continue;
-          const fall = Math.min(1, f);
-          const y = 0.1 + 3.2 * (1 - fall * fall);
-          const op = f > 1 ? 1 - (f - 1) / 0.4 : 1;
-          putStreak(K_SPEAR, it.x, y, it.z, 0.8, 2.4, 0, 0, 0, 0, 0.95 * op, it.seed, 1.0, 0.6, 0.125);
-        } else {
-          const flashT = (age - it.land) / ORB_FLASH;
-          if (f < 1) {
-            const y = 0.12 + 3.2 * (1 - f * f);
-            putStreak(K_ORB, it.x, y, it.z, 1.1, 1.4, 0, 0, 0, 0, 0.95, it.seed, 0.35, 0.31, 1.0);
-            const frame = Math.floor(age * 36);
-            for (let a = 0; a < 2; a += 1) {
-              putStreak(
-                K_ARC, it.x, y, it.z, 0.34, 0.5 + 0.2 * rand(),
-                ((frame * 2.399 + a * 3.1 + it.seed) % 6.283), (rand() - 0.5) * 1.8, (rand() - 0.5) * 1.8,
-                0, 0.9, it.seed + frame * 0.37 + a, 0.45, 0.4, 1.0
-              );
-            }
-          } else if (flashT < 1) {
-            const fade = 1 - flashT;
-            putStreak(K_FLARE, it.x, 0.02, it.z, 1.3, 0.9, 0, 0, 0, flashT, 0.95 * fade, it.seed, 0.4, 0.36, 1.0);
-            const frame = Math.floor(age * 36);
-            for (let a = 0; a < 2; a += 1) {
-              putStreak(
-                K_ARC, it.x, 0.1, it.z, 0.34, 0.45 + 0.25 * rand(),
-                ((frame * 2.399 + a * 3.1 + it.seed) % 6.283), 1.2 + rand() * 0.3, (rand() - 0.5) * 1.2,
-                0, 0.85 * fade, it.seed + frame * 0.37 + a, 0.45, 0.4, 1.0
-              );
-            }
-          }
-        }
+    for (let k = 0; k < s.rain.length; k += 1) {
+      const it = s.rain[k]!;
+      if (!it.active) continue;
+      const fallT = it.orb ? FALL_ORB : FALL_SPEAR;
+      const f = (age - (it.land - fallT)) / fallT;
+      if (f < 0) continue;
+      if (!it.landed && f >= 1) {
+        it.landed = true;
+        impactSparks(it.x, it.z, it.orb, s.secondary);
+      }
+      if (!it.orb) {
+        // Spear: plunges head-first, sticks in the ground, sinks and vanishes.
+        const after = (age - it.land) / SINK_SPEAR;
+        if (after > 1) continue;
+        const fall = Math.min(1, f);
+        const y = after > 0 ? -0.25 * after * SPEAR_LEN : SPEAR_TOP * (1 - fall * fall);
+        const op = after > 0 ? 1 - after : Math.min(1, f * 6);
+        putStreak(K_SPEAR, it.x, y, it.z, 1.1, SPEAR_LEN, 0, 0, 0, 0, 1.7 * op, it.seed, 1.0, 0.6, 0.125);
+      } else if (f < 1) {
+        // Orb: drops from high up with its star flare.
+        const y = 0.05 + (ORB_TOP - 0.05) * (1 - f * f) - 0.45;
+        const tw = 0.85 + 0.15 * Math.sin(age * 40 + it.seed * 3);
+        putStreak(K_ORB, it.x, y, it.z, 1.0, 1.5, it.seed, 0, 0, 0, 1.8 * Math.min(1, f * 5) * tw, it.seed, 0.29, 0.25, 1.0);
+      } else {
+        const t = (age - it.land) / ORB_FLASH;
+        if (t < 1) putStreak(K_FLARE, it.x, 0.0, it.z, 1.3, 0.9, it.seed, 0, 0, t, 1.8 * (1 - t), it.seed, 0.35, 0.3, 1.0);
       }
     }
+  };
 
-    if (!s.hit) return;
-    const h = s.hitAge;
-    const mult = s.big ? 1.2 : 1;
+  const drawSlot = (s: FxSlot): void => {
+    const u = refU(s);
+    const hx = s.x;
+    const hz = s.z;
+    const big = s.big ? 1.12 : 1;
+    // Fade multiplier for a cast that never reached its hit.
+    const gf = !s.hit && s.fadeAge >= 0 ? 1 - smooth(0, CANCEL_FADE, s.fadeAge) : 1;
 
-    // 3. Red radial blast disc.
-    if (h < BLAST_LIFE) {
-      const bp = Math.min(1, h / BLAST_GROW);
-      const radius = (0.5 + (3.5 - 0.5) * (1 - (1 - bp) * (1 - bp))) * mult;
-      const op = 0.9 * (1 - smooth(BLAST_GROW * 0.9, BLAST_LIFE, h));
-      putGround(K_BLAST, hx, 0.05, hz, radius, bp, op, 1.7 + s.owner * 0.3, 0.75, 0.094, 0.094);
+    drawRain(s);
+
+    // 1. Gold floor ring: flickers on at 0.07, spreads to ~50 wide by the climax, gone by 0.83.
+    if (!s.climaxOnly) {
+      const gOp = env(u, 0.07, 0.16, 0.62, 0.83) * gf;
+      const gr = (0.25 + (GOLD_R - 0.25) * easeOut((u - 0.07) / 0.2) + 0.15 * Math.max(0, u - U_HIT)) * big;
+      putGround(K_GOLD, hx, 0.03, hz, gr, 0, 1.7 * gOp * (0.9 + 0.1 * Math.sin(s.age * 25)), s.owner * 0.7, 0.94, 0.75, 0.125);
+    }
+
+    // 2. Red rayed disc: widest layer (~80), shows just before the climax, out by 0.90.
+    {
+      const rOp = env(u, 0.22, 0.32, 0.72, 0.9) * gf;
+      const rr = RED_R * (0.7 + 0.3 * easeOut((u - 0.22) / 0.15)) * big;
+      putGround(K_RED, hx, 0.045, hz, rr, 0, 1.0 * rOp, 1.7 + s.owner * 0.3, 0.75, 0.094, 0.094);
     }
 
     if (!s.secondary) return;
 
-    // 4. Beige smoke ring (low opacity so it never becomes a white wall).
-    if (h < SMOKE_LIFE) {
-      const sp = h / SMOKE_LIFE;
-      const radius = 0.6 + (2.5 - 0.6) * (1 - (1 - sp) * (1 - sp));
-      putGround(K_SMOKE, hx, 0.18, hz, radius, sp, 0.2 * (1 - smooth(0.2, 1, sp)), 0.7, 0.85, 0.78, 0.65);
+    // 3. Beige dust: puffs spread from the centre and pile up additively into a flat white-hot slab.
+    for (let i = 0; i < s.puffs.length; i += 1) {
+      const p = s.puffs[i]!;
+      if (u < p.born || u > p.die) continue;
+      const t = u - p.born;
+      const out = easeOut(t / 0.3);
+      const op = smooth(0, 0.05, t) * (1 - smooth(p.die - 0.25, p.die, u)) * gf;
+      const rad = p.rad * (0.25 + 0.75 * out) * big;
+      const x = hx + Math.cos(p.ang + t * 0.4) * rad;
+      const z = hz + Math.sin(p.ang + t * 0.4) * rad;
+      const y = 0.15 + p.h * out;
+      putPuff(x, y, z, p.size * (0.6 + 0.5 * out) * big, p.seed + t * 1.5, 1.15 * op, p.seed, 0.85, 0.78, 0.66);
     }
 
-    // 5. Afterglow: three pink craters spitting short flame jets, then a low grey dust ring.
-    for (let c = 0; c < 3; c += 1) {
-      const ct = h - CRATER_START[c]!;
-      if (ct < 0 || ct > CRATER_LIFE) continue;
+    // 4. Low grey-white ring walls (~80 wide): faint from 0.33, clearest 0.75..1.1.
+    {
+      const wOp = (0.25 * env(u, 0.33, 0.45, 0.6, 0.75) + env(u, 0.6, 0.78, 1.0, 1.17)) * gf;
+      putWall(hx, hz, WALL_R * big, 0.42, 1.6 * wOp, 0.3, 0.75, 0.78, 0.72);
+      putWall(hx, hz, WALL_R * 0.62 * big, 0.5, 1.2 * wOp, 2.1, 0.75, 0.78, 0.72);
+    }
+
+    // 5. Three fire craters ~11 out: dim under the dust, strongest 0.8..1.13, going out one by one.
+    if (!s.hit) return;
+    for (let c = 0; c < CRATERS; c += 1) {
+      const end = 0.98 + c * 0.075;
+      const on = 0.27 + c * 0.04;
+      if (u < on || u > end) continue;
       const ang = s.craterAng[c]!;
-      const cx = hx + Math.cos(ang) * 1.0;
-      const cz = hz + Math.sin(ang) * 1.0;
-      const cp = ct / CRATER_LIFE;
-      if (!s.craterDone[c]) {
-        s.craterDone[c] = true;
+      const cx = hx + Math.cos(ang) * CRATER_DIST * big;
+      const cz = hz + Math.sin(ang) * CRATER_DIST * big;
+      if (!s.craterSparked[c] && u > 0.78) {
+        s.craterSparked[c] = true;
         for (let i = 0; i < 4; i += 1) {
           sink.spark(
             cx + (rand() - 0.5) * 0.2, 0.1, cz + (rand() - 0.5) * 0.2,
-            (rand() - 0.5) * 0.9, 3.0 + rand() * 2.0, (rand() - 0.5) * 0.9,
-            0.3 + rand() * 0.15, 0.17, 2.6, 0.3, 0.5, 0.95
+            (rand() - 0.5) * 0.9, 2.6 + rand() * 1.8, (rand() - 0.5) * 0.9,
+            0.3 + rand() * 0.15, 0.15, 2.6, 0.35, 0.5, 0.95
           );
         }
       }
-      putGround(K_GLOW, cx, 0.06, cz, 0.55, cp, 0.85 * (1 - smooth(0.3, 1, cp)), 0, 1.0, 0.25, 0.38);
-      const jp = Math.min(1, ct / (CRATER_LIFE * 0.7));
-      putStreak(K_JET, cx, 0.02, cz, 0.42, 0.55 + 0.7 * Math.sin(Math.min(1, jp) * Math.PI * 0.5), 0, 0, 0, jp, 0.9 * (1 - jp * jp), 0, 1.0, 0.25, 0.38);
+      const lvl = (0.3 + 0.7 * smooth(0.68, 0.8, u)) * smooth(on, on + 0.06, u) * (1 - smooth(end - 0.12, end, u));
+      putGround(K_RIM, cx, 0.05, cz, CRATER_R * 1.4, 0, 1.5 * lvl, c, 1.0, 0.25, 0.38);
+      putWall(cx, cz, CRATER_R, 0.75, 0.25 * lvl, c * 1.3, 0.9, 0.5, 0.55);
+      for (let j = 0; j < JETS_PER_CRATER; j += 1) {
+        const js = s.jetSeed[c * JETS_PER_CRATER + j]!;
+        const yaw = js * 6.283 + c;
+        const flick = 0.55 + 0.45 * Math.abs(Math.sin(s.age * (18 + js * 14) + js * 9));
+        const len = (0.55 + 0.7 * js) * flick * (0.5 + 0.5 * lvl);
+        const jx = cx + Math.cos(yaw) * CRATER_R * 0.6;
+        const jz = cz + Math.sin(yaw) * CRATER_R * 0.6;
+        putStreak(K_JET, jx, 0.02, jz, 0.4, len, yaw, 0, 0.25 + 0.3 * js, 0, 1.7 * lvl, js, 1.0, 0.25, 0.38);
+      }
     }
-    const dt2 = h - DUST2_START;
-    if (dt2 >= 0 && dt2 < DUST2_LIFE) {
-      const dp = dt2 / DUST2_LIFE;
-      putGround(K_SMOKE, hx, 0.1, hz, 0.5 + 2.5 * (1 - (1 - dp) * (1 - dp)), dp, 0.17 * (1 - smooth(0.3, 1, dp)), 2.9, 0.75, 0.78, 0.72);
+  };
+
+  const flag = (mesh: THREE.InstancedMesh, attrs: ReturnType<typeof makeAttrs>, n: number): void => {
+    mesh.count = n;
+    if (n > 0) {
+      mesh.instanceMatrix.needsUpdate = true;
+      attrs.pa.needsUpdate = true;
+      attrs.ca.needsUpdate = true;
     }
   };
 
@@ -528,41 +686,32 @@ void main() {
       for (const c of slots) if (c.active && c.owner === owner) s = c;
       s ??= alloc();
       reset(s, owner, x, z);
-      s.span = Math.max(FALL + 0.05, spanSeconds);
+      s.span = Math.max(FALL_SPEAR + 0.05, spanSeconds);
       s.big = multiplier > 1;
       s.secondary = secondary;
-      const spears = secondary
-        ? Math.min(PHONG_LOI_MAX_SPEARS, Math.round((5 + Math.floor(rand() * 3)) * (s.big ? 1.5 : 1)))
-        : 2;
-      const orbs = secondary ? 3 + Math.floor(rand() * 2) : 0;
-      const last = s.span - 0.02;
-      const slotLen = (last - FALL) / Math.max(1, spears);
-      for (let i = 0; i < spears; i += 1) {
-        const it = s.rain[i]!;
-        it.orb = false;
-        it.active = true;
-        it.landed = false;
-        it.land = FALL + slotLen * (i + 0.35 + 0.45 * rand());
-        const ang = rand() * Math.PI * 2;
-        const rad = 0.6 + rand() * 1.2;
-        it.x = x + Math.cos(ang) * rad;
-        it.z = z + Math.sin(ang) * rad;
-        it.seed = rand() * 6.28;
-      }
-      const orbLen = (last - FALL) / Math.max(1, orbs);
-      for (let i = 0; i < orbs; i += 1) {
-        const it = s.rain[PHONG_LOI_MAX_SPEARS + i]!;
-        it.orb = true;
-        it.active = true;
-        it.landed = false;
-        it.land = FALL + orbLen * (i + 0.2 + 0.5 * rand());
-        const ang = rand() * Math.PI * 2;
-        const rad = 0.6 + rand() * 1.2;
-        it.x = x + Math.cos(ang) * rad;
-        it.z = z + Math.sin(ang) * rad;
-        it.seed = rand() * 6.28;
-      }
-      s.rainCount = spears + orbs;
+      // Rain: first orb at 0.07, spears from 0.13, keeps falling until 0.90 (past the hit), 1-3 in the air.
+      const rainEnd = s.span + RAIN_AFTER_HIT;
+      const spears = secondary ? Math.min(PHONG_LOI_MAX_SPEARS, s.big ? 10 : 7) : 2;
+      const orbs = secondary ? Math.min(PHONG_LOI_MAX_ORBS, s.big ? 8 : 6) : 0;
+      const sched = (first: number, idx0: number, n: number, orb: boolean, fall: number): void => {
+        const from = first + fall;
+        const to = rainEnd;
+        const step = (to - from) / Math.max(1, n);
+        for (let i = 0; i < n; i += 1) {
+          const it = s!.rain[idx0 + i]!;
+          it.orb = orb;
+          it.active = true;
+          it.landed = false;
+          it.land = from + step * (i + (i === 0 ? 0 : 0.15 + 0.7 * rand()));
+          const ang = rand() * Math.PI * 2;
+          const rad = RAIN_RADIUS * (0.6 + 0.7 * rand());
+          it.x = x + Math.cos(ang) * rad;
+          it.z = z + Math.sin(ang) * rad;
+          it.seed = rand() * 6.28;
+        }
+      };
+      sched(0.13 * TS, 0, spears, false, FALL_SPEAR);
+      sched(0.07 * TS, PHONG_LOI_MAX_SPEARS, orbs, true, FALL_ORB);
     },
     hit(owner, x, z, multiplier, secondary): void {
       let s: FxSlot | undefined;
@@ -571,20 +720,19 @@ void main() {
         s = alloc();
         reset(s, owner, x, z);
         s.secondary = secondary;
-        s.sealless = true; // blast-only (no commit seen): no seal, no rain
+        s.climaxOnly = true; // no commit seen: no gold ring, no rain
       }
       s.big = multiplier > 1 || s.big;
       s.hit = true;
       s.hitAge = 0;
-      s.sealFadeAge = 0;
-      for (let c = 0; c < 3; c += 1) s.craterAng[c] = (c / 3) * Math.PI * 2 + rand() * 0.9;
+      s.fadeAge = -1;
       hitEmit(s);
     },
     cancel(owner): void {
       for (const s of slots) {
         if (s.active && s.owner === owner && !s.hit && !s.cancelled) {
           s.cancelled = true;
-          if (s.sealFadeAge < 0) s.sealFadeAge = 0;
+          if (s.fadeAge < 0) s.fadeAge = 0;
         }
       }
     },
@@ -592,34 +740,27 @@ void main() {
       const d = Math.max(0, dt);
       gOut = 0;
       sOut = 0;
+      wOut = 0;
+      pOut = 0;
       for (const s of slots) {
         if (!s.active) continue;
         s.age += d;
         if (s.hit) s.hitAge += d;
-        if (s.sealFadeAge >= 0) s.sealFadeAge += d;
-        else if (!s.hit && s.age > s.span + SEAL_TIMEOUT) s.sealFadeAge = 0;
-        let done: boolean;
-        if (s.hit) done = s.hitAge > END_AFTER_HIT;
-        else done = s.sealFadeAge > SEAL_FADE && s.age > s.span;
+        else if (s.fadeAge >= 0) s.fadeAge += d;
+        else if (s.age > s.span + SEAL_TIMEOUT) s.fadeAge = 0;
+        const done = s.hit ? s.hitAge > END_AFTER_HIT : s.fadeAge > CANCEL_FADE;
         if (done) {
           s.active = false;
           continue;
         }
         drawSlot(s);
       }
-      groundMesh.count = gOut;
-      streakMesh.count = sOut;
+      flag(groundMesh, gAttrs, gOut);
+      flag(streakMesh, sAttrs, sOut);
+      flag(wallMesh, wAttrs, wOut);
+      flag(puffMesh, pAttrs, pOut);
       lastStreaks = sOut;
-      if (gOut > 0) {
-        groundMesh.instanceMatrix.needsUpdate = true;
-        gAttrs.pa.needsUpdate = true;
-        gAttrs.ca.needsUpdate = true;
-      }
-      if (sOut > 0) {
-        streakMesh.instanceMatrix.needsUpdate = true;
-        sAttrs.pa.needsUpdate = true;
-        sAttrs.ca.needsUpdate = true;
-      }
+      lastPuffs = pOut;
     },
     activeCount(): number {
       let n = 0;
@@ -629,6 +770,9 @@ void main() {
     streakCount(): number {
       return lastStreaks;
     },
+    puffCount(): number {
+      return lastPuffs;
+    },
     clear(): void {
       for (const s of slots) {
         s.active = false;
@@ -636,14 +780,22 @@ void main() {
       }
       groundMesh.count = 0;
       streakMesh.count = 0;
+      wallMesh.count = 0;
+      puffMesh.count = 0;
       lastStreaks = 0;
+      lastPuffs = 0;
     },
     dispose(): void {
       groundGeo.dispose();
       streakGeo.dispose();
+      wallGeo.dispose();
+      puffGeo.dispose();
       mat.dispose();
+      puffMat.dispose();
       groundMesh.dispose();
       streakMesh.dispose();
+      wallMesh.dispose();
+      puffMesh.dispose();
       group.removeFromParent();
     },
   };
