@@ -130,6 +130,15 @@ describe('16s balance v2 additions', () => {
       expect(victim.hp).toBeGreaterThan(hpAfterHit);
     });
 
+    it('16aa: only humans and Hard / Super Hard bots can inflict it; Easy / Normal bots never do', () => {
+      for (const [tier, expected] of [['human', 90], ['superHard', 90], ['hard', 90], ['normal', 0], ['easy', 0]] as const) {
+        const w = mk('thietThuong', 'bachPhong', 'v2');
+        w.fighters[0]!.tier = tier;
+        hitNow(w, 0, 1, 1, ['camDuoc']);
+        expect(w.fighters[1]!.camDuocTicks, tier).toBe(expected);
+      }
+    });
+
     it('is rolled once per cast (not per hit): a 3-hit Phong Lôi produces one Cấm Dược', () => {
       const w = mk('thietThuong', 'bachPhong', 'v2');
       w.fighters[1]!.hp = w.fighters[1]!.maxHp = 9999;

@@ -2128,6 +2128,10 @@ function alliesWithin(world: World, caster: FighterState, radius: number): Fight
  * a cast (the shared `fxGroupId` is then cleared from every pending hit of that cast, so later hits and splash never re-roll).
  * Phá Khí on the attacker switches all of them off. Debuffs only affect fighters (not bosses).
  */
+export function canUseCamDuoc(f: Pick<FighterState, 'tier'>): boolean {
+  return f.tier === 'human' || f.tier === 'hard' || f.tier === 'superHard';
+}
+
 function onCastLanded(
   world: World,
   hit: PendingHit,
@@ -2148,6 +2152,8 @@ function onCastLanded(
   const victim = !isBossActor(target) && isFighterActive(target) ? target : null;
   for (const d of defs) {
     if (d.skillId !== undefined && d.skillId !== hit.skillId) continue;
+    // 16aa: Cấm Dược only for human players and Hard / Super Hard bots (Easy / Normal bots never roll it).
+    if (d.id === 'camDuoc' && !canUseCamDuoc(attacker)) continue;
     let fire: boolean;
     if (d.id === 'anSat') fire = true;
     else if (forced !== null) fire = forced.includes(d.id);
