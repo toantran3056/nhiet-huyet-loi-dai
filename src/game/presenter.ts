@@ -703,6 +703,22 @@ export function createMatchPresenter(
           case 'commit': {
             const caster = world.fighters.find((f) => f.id === ev.actor);
             const cv = findVisual(ev.actor);
+            if (ev.skillId === 'phongLoi') {
+              // 16y: fire-spear rain at the target from commit until the slam hit (span from the scheduled hit).
+              const pend = world.pendingHits.find((h) => h.attackerId === ev.actor && h.skillId === 'phongLoi');
+              if (pend) {
+                const pTv = findVisual(ev.targetId);
+                const pTa = findCombatTarget(world, ev.targetId);
+                const spanTicks = Math.max(1, pend.triggerTick - ev.tick);
+                vfx.triggerPhongLoiRain(
+                  ev.actor,
+                  pTv ? pTv.renderX : pTa?.x ?? 0,
+                  pTv ? pTv.renderZ : pTa?.z ?? 0,
+                  spanTicks / SIM_TICK_RATE,
+                  pend.multiplier
+                );
+              }
+            }
             if (caster && cv && (ev.skillId === 'chuong' || ev.skillId === 'thanChuong')) {
               _fxFrom.set(cv.renderX, 1.3, cv.renderZ);
               const tv = findVisual(ev.targetId);
@@ -846,7 +862,10 @@ export function createMatchPresenter(
             break;
           }
           case 'hit': {
-            if (ev.evaded) break;
+            if (ev.evaded) {
+              if (ev.skillId === 'phongLoi') vfx.cancelPhongLoiFx(ev.actor);
+              break;
+            }
             const skill = getSkill(ev.skillId);
             const isReleaseLastHit =
               ev.multiplier > 1 &&
@@ -888,6 +907,7 @@ export function createMatchPresenter(
             const isSlam66 = ev.skillId === 'phongLoi' && skill !== undefined && ev.hitIndex === skill.hits.length - 1;
             if (isSlam66) {
               vfx.triggerSlam66(tx, tz);
+              vfx.triggerPhongLoiBlast(ev.actor, tx, tz, ev.multiplier);
               vfx.triggerLightning(tx, tz, true);
               if (ev.multiplier >= 3) {
                 vfx.triggerGroundCracks(tx, tz);

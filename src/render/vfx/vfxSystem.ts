@@ -4,6 +4,7 @@ import type { FighterTier, TeamId } from '../../sim/types';
 import type { CharacterModelHandle } from '../character/model';
 import { PALETTE } from '../palette';
 import { createSpearVfx, type SpearTarget } from './spears';
+import { createPhongLoiFx } from './phongLoiFx';
 import { createSwordVfx } from './swordFx';
 import {
   getSecondaryFxEnabled,
@@ -251,6 +252,13 @@ export interface VfxSystemHandle {
   triggerBangPhien(x: number, z: number, radius?: number): void;
   triggerReleaseLastHitFlash(x: number, z: number): void;
   triggerSlam66(x: number, z: number): void;
+  /** 16y Phong Lôi: golden seal + fire-spear/lightning-orb rain from commit until the hit (spanSeconds = commit->hit). */
+  triggerPhongLoiRain(owner: number, x: number, z: number, spanSeconds: number, multiplier: number): void;
+  /** 16y Phong Lôi hit: red burst disc + beige dust + afterglow craters. */
+  triggerPhongLoiBlast(owner: number, x: number, z: number, multiplier: number): void;
+  /** 16y Phong Lôi evaded/aborted: stop the rain, fade the seal. */
+  cancelPhongLoiFx(owner: number): void;
+  getActivePhongLoiFx(): number;
   triggerLandingDust(x: number, z: number, count?: number): void;
   triggerKepSparkles(x: number, z: number): void;
   triggerKepWindowRing(x: number, y: number, z: number, trackWeaponBone?: THREE.Object3D): void;
@@ -543,6 +551,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   group.add(afterimages.group);
   const spears = createSpearVfx();
   group.add(spears.group);
+  const phongLoiFx = createPhongLoiFx({
+    spark: (x, y, z, vx, vy, vz, duration, size, r, g, b, alpha) =>
+      spawnParticle({ x, y, z, vx, vy, vz, gravity: -6, drag: 1.2, duration, sizeStart: size, sizeEnd: size * 0.25, r, g, b, alphaMax: alpha, kind: 1 }),
+    puff: (x, y, z, vx, vy, vz, duration, sizeStart, sizeEnd, r, g, b, alpha) =>
+      spawnParticle({ x, y, z, vx, vy, vz, gravity: 0, drag: 3.2, duration, sizeStart, sizeEnd, r, g, b, alphaMax: alpha, kind: 0 }),
+  });
+  group.add(phongLoiFx.group);
   const sword = createSwordVfx(maxActors);
   group.add(sword.group);
   // "Secondary effects" toggle (09t): afterimages, sword-qi glow/arcs/screen flash are skipped while off (live).
@@ -2321,6 +2336,18 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       // 3. Snow dust kicked outward & upward
       spawnSnowDust(x, 0.04, z, 20, 1.55);
     },
+    triggerPhongLoiRain(owner: number, x: number, z: number, spanSeconds: number, multiplier: number): void {
+      phongLoiFx.start(owner, x, z, spanSeconds, multiplier, secondaryFx);
+    },
+    triggerPhongLoiBlast(owner: number, x: number, z: number, multiplier: number): void {
+      phongLoiFx.hit(owner, x, z, multiplier, secondaryFx);
+    },
+    cancelPhongLoiFx(owner: number): void {
+      phongLoiFx.cancel(owner);
+    },
+    getActivePhongLoiFx(): number {
+      return phongLoiFx.activeCount();
+    },
     triggerLandingDust(x: number, z: number, count = 8): void {
       spawnSnowDust(x, 0.02, z, count, 0.95);
     },
@@ -2917,6 +2944,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
     },
     resetRound(): void {
       spears.clear();
+      phongLoiFx.clear();
       sword.clear();
       afterimages.clear();
       for (let i = 0; i < bladeTrails.length; i += 1) {
@@ -2983,6 +3011,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
 
       afterimages.update(dt);
       spears.update(dt);
+      phongLoiFx.update(dt);
       sword.update(dt, camera);
       for (let i = 0; i < bladeTrails.length; i += 1) {
         bladeTrails[i]!.update(dt);
@@ -3637,6 +3666,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
     dispose(): void {
       thienMaDragon.dispose();
       spears.dispose();
+      phongLoiFx.dispose();
       sword.dispose();
       unsubSecondaryFx();
       unsubVfxIntensity();

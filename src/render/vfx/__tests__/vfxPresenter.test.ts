@@ -538,3 +538,55 @@ describe('Pooled VFX System & Presenter Event/Audio Integration', () => {
     m1.dispose();
   });
 });
+
+describe('Phong Loi presenter dispatch (16y)', () => {
+  it('commit starts the rain from the pending hit, hit blasts it, evaded cancels it', () => {
+    const m0 = createMockCharacterModel();
+    const m1 = createMockCharacterModel();
+    const scene = new THREE.Scene();
+    scene.add(m0.model.group, m1.model.group);
+    const world = createWorld({
+      seed: 7,
+      config: { countdownTicks: 0 },
+      fighters: [
+        { id: 0, x: 0, z: 0 },
+        { id: 1, x: 0, z: 2.5 },
+      ],
+    });
+    const vfx = createVfxSystem();
+    const presenter = createMatchPresenter(
+      [m0.model, m1.model],
+      [createCharacterAnimController(m0.model), createCharacterAnimController(m1.model)],
+      world.fighters,
+      { scene, vfx }
+    );
+    const commit: SimEvent = { type: 'commit', tick: 30, actor: 0, targetId: 1, skillId: 'phongLoi' };
+    // No scheduled hit (dodged / nothing queued): no rain.
+    presenter.onTickEvents([commit], world);
+    expect(vfx.getActivePhongLoiFx()).toBe(0);
+
+    world.pendingHits.push({
+      id: 1, attackerId: 0, targetId: 1, skillId: 'phongLoi', hitIndex: 0, triggerTick: 66,
+      baseDamage: 280, multiplier: 1, bonus: 0, procs: [],
+    });
+    presenter.onTickEvents([commit], world);
+    expect(vfx.getActivePhongLoiFx()).toBe(1);
+    const hit: SimEvent = {
+      type: 'hit', tick: 66, actor: 0, targetId: 1, skillId: 'phongLoi', dmg: 280,
+      evaded: false, hitIndex: PHONG_LOI_SKILL.hits.length - 1, multiplier: 1,
+    };
+    presenter.onTickEvents([hit], world);
+    expect(vfx.getActivePhongLoiFx()).toBe(1);
+
+    vfx.resetRound();
+    presenter.onTickEvents([commit], world);
+    presenter.onTickEvents([{ ...hit, evaded: true } as SimEvent], world);
+    vfx.update(0.1);
+    vfx.update(2);
+    expect(vfx.getActivePhongLoiFx()).toBe(0);
+    presenter.dispose();
+    vfx.dispose();
+    m0.dispose();
+    m1.dispose();
+  });
+});
