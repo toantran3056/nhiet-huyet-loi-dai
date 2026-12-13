@@ -1,4 +1,5 @@
 import {
+  findBoss,
   isBossActive,
   isBossActor,
   isPointInSmallBossZone,
@@ -6,6 +7,7 @@ import {
 } from '../sim/boss';
 import { getCharacter } from '../sim/characters';
 import {
+  TLC_BOSS_ID_BASE,
   TLC_GATE_PASS_HALF_Z,
   TLC_LEFT_WAIT_WALK_RECT,
   TLC_MAIN_RECT,
@@ -962,6 +964,157 @@ function clampWaitDestIfNeeded(
   return clampSafeTlcPoint(clampedX, z, world.config.obstacles);
 }
 
+// ---- 16z: Hard / SuperHard lone raid on the enemy small boss ----
+export const TLC_SPLIT_START_DELAY_TICKS = 600;
+export const TLC_SPLIT_BOSS_QUIET_RADIUS = 18.0;
+export const TLC_SPLIT_SELF_QUIET_RADIUS = 10.0;
+export const TLC_SPLIT_TEAM_ENEMY_RADIUS = 14.0;
+export const TLC_SPLIT_TEAM_ALLY_RADIUS = 10.0;
+export const TLC_SPLIT_HP_START_HARD = 0.7;
+export const TLC_SPLIT_HP_START_SUPER = 0.6;
+export const TLC_SPLIT_HP_KEEP = 0.4;
+export const TLC_SPLIT_KEEP_SELF_ENEMY_RADIUS = 9.0;
+export const TLC_SPLIT_KEEP_BOSS_ENEMY_RADIUS = 12.0;
+export const TLC_SPLIT_NEAR_BOSS_DIST = 30.0;
+export const TLC_SPLIT_BOSS_HP_OPPORTUNITY = 0.5;
+export const TLC_SPLIT_BOSS_HP_TWO_SLOTS = 0.35;
+export const TLC_SPLIT_BOSS_HP_FINISH = 0.2;
+/** 40 real seconds at 0.8 time-scale and 60 Hz. */
+export const TLC_SPLIT_MAX_TICKS = 3000;
+/** 10 real seconds at 0.8 time-scale and 60 Hz. */
+export const TLC_SPLIT_COOLDOWN_TICKS = 750;
+
+export interface TlcSplitResult {
+  readonly active: boolean;
+  readonly bossId: number | null;
+}
+
+const SPLIT_INACTIVE: TlcSplitResult = { active: false, bossId: null };
+
+function isSplitBot(f: Pick<FighterState, 'tier'>): boolean {
+  return f.tier === 'hard' || f.tier === 'superHard';
+}
+
+function countEnemiesWithin(
+  fighters: readonly FighterState[],
+  teamId: TeamId,
+  x: number,
+  z: number,
+  radius: number
+): number {
+  const rSq = radius * radius;
+  let n = 0;
+  for (let i = 0; i < fighters.length; i += 1) {
+    const f = fighters[i]!;
+    if (f.teamId === teamId || !isTlcFighterActive(f)) continue;
+    const dx = f.x - x;
+    const dz = f.z - z;
+    if (dx * dx + dz * dz <= rSq) n += 1;
+  }
+  return n;
+}
+
+/** Start conditions a-f for one bot (everything but the election). */
+function splitMeetsStart(f: FighterState, world: World, boss: BossState, enemyActive: number, allyActive: number): boolean {
+  if (!isSplitBot(f) || !isTlcFighterActive(f)) return false;
+  if (world.tick < world.config.tlcWaitTicks + TLC_SPLIT_START_DELAY_TICKS) return false;
+  const hpFrac = f.hp / Math.max(1, f.maxHp);
+  if (hpFrac < (f.tier === 'superHard' ? TLC_SPLIT_HP_START_SUPER : TLC_SPLIT_HP_START_HARD)) return false;
+  const fs = world.fighters;
+  if (countEnemiesWithin(fs, f.teamId, boss.x, boss.z, TLC_SPLIT_BOSS_QUIET_RADIUS) > 0) return false;
+  if (countEnemiesWithin(fs, f.teamId, f.x, f.z, TLC_SPLIT_SELF_QUIET_RADIUS) > 0) return false;
+  const localEnemies = countEnemiesWithin(fs, f.teamId, f.x, f.z, TLC_SPLIT_TEAM_ENEMY_RADIUS);
+  if (localEnemies > 0) {
+    let allies = 0;
+    const aSq = TLC_SPLIT_TEAM_ALLY_RADIUS * TLC_SPLIT_TEAM_ALLY_RADIUS;
+    for (let i = 0; i < fs.length; i += 1) {
+      const a = fs[i]!;
+      if (a.id === f.id || a.teamId !== f.teamId || !isTlcFighterActive(a)) continue;
+      const dx = a.x - f.x;
+      const dz = a.z - f.z;
+      if (dx * dx + dz * dz <= aSq) allies += 1;
+    }
+    if (allies < localEnemies) return false;
+  }
+  const bossFrac = boss.hp / Math.max(1, boss.maxHp);
+  if (bossFrac <= TLC_SPLIT_BOSS_HP_OPPORTUNITY || f.tier === 'superHard') return true;
+  const dx = f.x - boss.x;
+  const dz = f.z - boss.z;
+  return dx * dx + dz * dz <= TLC_SPLIT_NEAR_BOSS_DIST * TLC_SPLIT_NEAR_BOSS_DIST && enemyActive <= allyActive;
+}
+
+/** Keep conditions (looser than start): hp floor + no enemy spotted near self or boss. */
+function splitMeetsKeep(f: FighterState, world: World, boss: BossState): boolean {
+  if (!isSplitBot(f) || !isTlcFighterActive(f)) return false;
+  if (f.hp / Math.max(1, f.maxHp) < TLC_SPLIT_HP_KEEP) return false;
+  const fs = world.fighters;
+  if (countEnemiesWithin(fs, f.teamId, f.x, f.z, TLC_SPLIT_KEEP_SELF_ENEMY_RADIUS) > 0) return false;
+  if (countEnemiesWithin(fs, f.teamId, boss.x, boss.z, TLC_SPLIT_KEEP_BOSS_ENEMY_RADIUS) > 0) return false;
+  return true;
+}
+
+/**
+ * 16z: pure, deterministic decision whether a Hard / SuperHard bot should break off and raid the enemy
+ * small boss alone. Every brain evaluates the same candidate list from the world, so the election agrees
+ * without any shared state. `startTick` (brain state) only feeds the 40 s time-out of an active raid.
+ * Cooldown after giving up is the brain's job.
+ */
+export function evaluateTlcSmallBossSplit(
+  self: FighterState,
+  world: World,
+  prevActive: boolean,
+  startTick: number = -1
+): TlcSplitResult {
+  if (!isSplitBot(self) || !isTlcFighterActive(self)) return SPLIT_INACTIVE;
+  const boss = findEnemyBoss(world, self.teamId, 'small');
+  if (!boss) return SPLIT_INACTIVE;
+  const bossFrac = boss.hp / Math.max(1, boss.maxHp);
+
+  if (prevActive) {
+    if (!splitMeetsKeep(self, world, boss)) return SPLIT_INACTIVE;
+    if (startTick >= 0 && world.tick - startTick > TLC_SPLIT_MAX_TICKS && bossFrac > TLC_SPLIT_BOSS_HP_FINISH) {
+      return SPLIT_INACTIVE;
+    }
+  }
+
+  const fs = world.fighters;
+  let enemyActive = 0;
+  let allyActive = 0;
+  for (let i = 0; i < fs.length; i += 1) {
+    const f = fs[i]!;
+    if (!isTlcFighterActive(f)) continue;
+    if (f.teamId === self.teamId) allyActive += 1;
+    else enemyActive += 1;
+  }
+
+  if (!prevActive && !splitMeetsStart(self, world, boss, enemyActive, allyActive)) return SPLIT_INACTIVE;
+
+  // Election: score (lower is better) = distance to boss - hp bonus - SuperHard bonus; ties -> smaller id.
+  const slots = bossFrac <= TLC_SPLIT_BOSS_HP_TWO_SLOTS ? 2 : 1;
+  const scoreOf = (f: FighterState, sticky: boolean): number => {
+    const d = Math.hypot(f.x - boss.x, f.z - boss.z);
+    const hpFrac = f.hp / Math.max(1, f.maxHp);
+    return d - hpFrac * 8 - (f.tier === 'superHard' ? 12 : 0) - (sticky ? 1000 : 0);
+  };
+  const selfScore = scoreOf(self, prevActive);
+  let better = 0;
+  for (let i = 0; i < fs.length; i += 1) {
+    const f = fs[i]!;
+    if (f.id === self.id || f.teamId !== self.teamId || !isSplitBot(f) || !isTlcFighterActive(f)) continue;
+    // Another bot counts as a rival if it qualifies fresh, or it already looks engaged near the boss (likely
+    // holding a seat) while still passing the keep conditions.
+    const dEng = Math.hypot(f.x - boss.x, f.z - boss.z);
+    const engaged = dEng <= TLC_SPLIT_KEEP_BOSS_ENEMY_RADIUS && splitMeetsKeep(f, world, boss);
+    if (!engaged && !splitMeetsStart(f, world, boss, enemyActive, allyActive)) continue;
+    const sc = scoreOf(f, engaged);
+    if (sc < selfScore || (sc === selfScore && f.id < self.id)) {
+      better += 1;
+      if (better >= slots) return SPLIT_INACTIVE;
+    }
+  }
+  return { active: true, bossId: boss.id };
+}
+
 function pickSecondaryBossTarget(
   self: FighterState,
   world: World,
@@ -987,11 +1140,7 @@ function pickSecondaryBossTarget(
       const inRangeOrZone =
         isPointInSmallBossZone(enemyTeam, self.x, self.z) ||
         dx * dx + dz * dz <= TLC_SMALL_BOSS_ENGAGE_RADIUS * TLC_SMALL_BOSS_ENGAGE_RADIUS;
-      const hardPush =
-        difficulty === 'hard' &&
-        world.tick >= world.config.tlcWaitTicks + 600 &&
-        (self.id + Math.floor(world.tick / 600)) % 4 === 0;
-      if (inRangeOrZone || hardPush) {
+      if (inRangeOrZone) {
         candBoss = enemySmall;
       }
     }
@@ -1916,6 +2065,11 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
   let cachedHuntCenter: { x: number; z: number } | null = null;
   let cachedHuntTargetId: number | null = null;
 
+  // 16z: lone small-boss raid state (brain-local, never in world/snapshot)
+  let splitActive = false;
+  let splitStartTick = -1;
+  let splitCooldownUntil = -1;
+
   let isFleeing = false;
   let fleeHoldTicks = 0;
   let continuousFleeTicks = 0;
@@ -1960,6 +2114,9 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     cachedTravelDest = null;
     cachedHuntCenter = null;
     cachedHuntTargetId = null;
+    splitActive = false;
+    splitStartTick = -1;
+    splitCooldownUntil = -1;
     targetSwitchedTick = -100;
     isFleeing = false;
     fleeHoldTicks = 0;
@@ -2160,6 +2317,9 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       cachedMode = null;
       cachedTargetId = null;
       cachedTravelDest = null;
+      splitActive = false;
+      splitStartTick = -1;
+      splitCooldownUntil = -1;
       isFleeing = false;
       fleeHoldTicks = 0;
       continuousFleeTicks = 0;
@@ -2382,13 +2542,38 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       }
     }
 
+    // --- 16z: Hard / SuperHard lone raid on the enemy small boss ---
+    let splitBossId: number | null = null;
+    if (difficulty === 'hard') {
+      if (splitActive) {
+        const r = evaluateTlcSmallBossSplit(self, world, true, splitStartTick);
+        if (r.active) {
+          splitBossId = r.bossId;
+        } else {
+          splitActive = false;
+          splitCooldownUntil = world.tick + TLC_SPLIT_COOLDOWN_TICKS;
+          if (cachedTargetId !== null && cachedTargetId >= TLC_BOSS_ID_BASE) {
+            cachedTargetId = null;
+            cachedMode = null;
+          }
+        }
+      } else if (isStaggeredRecalcTick && world.tick >= splitCooldownUntil) {
+        const r = evaluateTlcSmallBossSplit(self, world, false);
+        if (r.active) {
+          splitActive = true;
+          splitStartTick = world.tick;
+          splitBossId = r.bossId;
+        }
+      }
+    }
+
     // --- Validate cached target + chase leash against endless conga-line pursuits ---
     let resolvedTarget: CombatTarget | null = null;
     if (cachedTargetId !== null) {
       const cand = findCombatTarget(world, cachedTargetId);
       if (cand && cand.teamId !== self.teamId && isActorActive(cand)) {
         if (isBossActor(cand)) {
-          const enemyNear = isStaggeredRecalcTick
+          const enemyNear = isStaggeredRecalcTick && !(splitActive && cand.id === splitBossId)
             ? hasEnemyFighterWithin(world.fighters, self, TLC_BOSS_NEARBY_ENEMY_RADIUS)
             : false;
           const largeInvalid =
@@ -2532,10 +2717,17 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       // Secondary Boss Nhỏ / Boss Lớn targeting (skipped immediately when a fighter target is within 12m)
       const nearSq = TLC_BOSS_NEARBY_ENEMY_RADIUS * TLC_BOSS_NEARBY_ENEMY_RADIUS;
       const hasNearFighterTarget =
+        splitBossId === null &&
         resolvedTarget !== null &&
         !isBossActor(resolvedTarget) &&
         (resolvedTarget.x - self.x) ** 2 + (resolvedTarget.z - self.z) ** 2 <= nearSq;
-      const bossCand = hasNearFighterTarget ? null : pickSecondaryBossTarget(self, world, difficulty);
+      const splitBoss = splitBossId !== null ? (findBoss(world, splitBossId) ?? null) : null;
+      const bossCand =
+        splitBoss !== null
+          ? splitBoss
+          : hasNearFighterTarget
+            ? null
+            : pickSecondaryBossTarget(self, world, difficulty);
       if (bossCand !== null) {
         if (bossCand.id !== cachedTargetId) targetSwitchedTick = world.tick;
         cachedTargetId = bossCand.id;
