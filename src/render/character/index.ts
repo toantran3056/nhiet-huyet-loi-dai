@@ -28,6 +28,8 @@ export {
 export {
   createThietThuongModel,
   createCharacterModel,
+  preloadCharacterAssets,
+  preloadDefaultCharacterAnims,
   SPEAR_WEAPON_FX,
   type CharacterWeaponFx,
   buildWeaponAssetsFromGltfs,

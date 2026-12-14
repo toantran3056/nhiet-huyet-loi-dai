@@ -27,7 +27,12 @@ import {
 } from '../ui';
 import styles from '../ui/styles/ui.module.css';
 import { DEFAULT_MATCH_CONFIG } from './flow';
-import { createMatchSession, type MatchSessionHandle } from './match';
+import {
+  collectPreloadTargetFromRoom,
+  createMatchPreloader,
+  createMatchSession,
+  type MatchSessionHandle,
+} from './match';
 import type { SettingsStore } from './settings';
 
 const ENV_GAME_SERVER = (import.meta.env?.VITE_GAME_SERVER as string | undefined)?.trim();
@@ -148,6 +153,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
   let matchClient: NetMatchClient | null = null;
   let matchSeq = 0;
   let elapsedMatchSec = 0;
+  const preloader = createMatchPreloader({ sceneHandle });
 
   const showMessage = (text: string | null): void => {
     if (text === null) {
@@ -300,11 +306,15 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
     state = 'room';
     roomScreen?.setRoom(view);
     roomScreen?.setError(null);
+    if (view.stage === 'waiting') {
+      preloader.schedule(collectPreloadTargetFromRoom(view));
+    }
   };
 
   // ------------------------------------------------------------ match
 
   const beginMatch = (client: NetMatchClient): void => {
+    preloader.pause();
     disposeMatch(false);
     unmountMenus();
     showMessage(null);
@@ -363,7 +373,11 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
             if (seq === matchSeq) showMessage(null);
           });
           client.markLoaded();
-          if (client.isWaitingForPeers()) showMessage(t('online.waitPeers'));
+          if (client.isWaitingForPeers()) {
+            showMessage(t('online.waitPeers'));
+          } else {
+            showMessage(null);
+          }
           const btn = document.createElement('button');
           btn.type = 'button';
           btn.className = `${styles.btnSecondary ?? ''} ${styles.onlineBtnSmall ?? ''} ${styles.onlineLeaveMatch ?? ''}`;
@@ -390,6 +404,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
       if (matchSession || state === 'match') disposeMatch();
       showRoom(view);
     } else {
+      preloader.pause();
       unmountMenus();
       state = 'match';
       if (!matchSession) showMessage(t('online.matchLoading'));
@@ -417,6 +432,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
 
   const handleDrop = (mine: LobbyClient): void => {
     if (disposed || mine !== lc) return;
+    preloader.pause();
     lc = null;
     showStall(false);
     disposeMatch();
@@ -482,6 +498,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
       onRooms: (rooms) => lobbyScreen?.setRooms(rooms),
       onRoom: (view) => handleRoom(view),
       onLeft: (reason) => {
+        preloader.pause();
         inRoomBeforeDrop = false;
         disposeMatch();
         showLobby(reason === 'kicked' ? t('online.kicked') : undefined);
@@ -549,6 +566,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      preloader.dispose();
       if (reconnectTimer !== null) clearTimeout(reconnectTimer);
       disposeMatch();
       unmountMenus();

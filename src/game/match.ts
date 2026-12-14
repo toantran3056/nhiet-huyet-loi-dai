@@ -2,16 +2,22 @@ import * as THREE from 'three';
 import { getSharedAudioEngine } from '../audio';
 import { formatOpponentDisplayName, formatTeamBotDisplayName, t } from '../i18n';
 import {
+  ARENA_TEXTURE_KEYS,
   createArenaScene,
   createCombatOverlay,
   createCharacterModel,
   createVfxSystem,
+  getSurfaceTextures,
+  hasSurfaceTextures,
+  preloadCharacterAssets,
+  preloadDefaultCharacterAnims,
   renderCharacterPortrait,
   type ArenaSceneHandle,
   type CharacterAnimController,
   type CharacterAnimName,
   type CharacterModelHandle,
   type CharacterVariant,
+  type TextureKey,
   type VfxSystemHandle,
 } from '../render';
 import { createCharacterAnimController } from '../render/character';
@@ -21,6 +27,7 @@ import {
   createBrowserWsConnection,
   createNetMatchClient,
   parseNetFaultParams,
+  type LobbyRoomView,
   type NetDebugStats,
   type NetMatchClient,
   type NetStepCallbacks,
@@ -41,7 +48,7 @@ import {
   step,
 } from '../sim';
 import { setForcedProcs } from '../sim/procs';
-import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable } from '../sim/characters';
+import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable, listAllCharacters } from '../sim/characters';
 import type {
   Command,
   FighterInit,
@@ -49,6 +56,7 @@ import type {
   MatchPhase,
   SimConfig,
   SimEvent,
+  SimMatchMode,
   TeamId,
   TlcRosterSlot,
   World,
@@ -504,6 +512,286 @@ export function syncMatchCamera(
   return false;
 }
 
+export interface MatchPreloadTarget {
+  readonly mode: SimMatchMode;
+  readonly characterIds: readonly string[];
+}
+
+export interface MatchPreloadLoader {
+  preloadDefaultAnims(): Promise<void>;
+  preloadCharacter(characterId: string): Promise<void>;
+  preloadTexture(key: TextureKey): void;
+  preloadArena(mode: SimMatchMode): void;
+  preloadAudio?(): Promise<void>;
+}
+
+export interface MatchPreloaderOptions {
+  readonly sceneHandle?: ArenaSceneHandle;
+  readonly loader?: MatchPreloadLoader;
+  readonly textureKeys?: readonly TextureKey[];
+  readonly scheduleIdle?: (cb: () => void) => () => void;
+}
+
+export interface MatchPreloaderStats {
+  readonly loadedCharacters: readonly string[];
+  readonly loadedArenas: readonly SimMatchMode[];
+  readonly loadedTextures: readonly TextureKey[];
+  readonly pending: number;
+}
+
+export interface MatchPreloaderHandle {
+  schedule(target: MatchPreloadTarget): void;
+  pause(): void;
+  whenIdle(): Promise<void>;
+  getStats(): MatchPreloaderStats;
+  dispose(): void;
+}
+
+/**
+ * Extracts the arena mode and ordered, deduplicated character list that a waiting online room
+ * will need when the match starts (room humans + bots first; TLC also adds auto-fill classes & bosses).
+ */
+export function collectPreloadTargetFromRoom(
+  room: Pick<LobbyRoomView, 'mode' | 'slots'>
+): MatchPreloadTarget {
+  const mode: SimMatchMode = room.mode === 'theLucChien' ? 'theLucChien' : 'loiDai';
+  const characterIds: string[] = [];
+  const seen = new Set<string>();
+  const add = (id: string): void => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      characterIds.push(id);
+    }
+  };
+
+  for (const s of room.slots) {
+    if (s.kind === 'human') add(getCharacter(s.char ?? DEFAULT_CHARACTER_ID).id);
+  }
+  for (const s of room.slots) {
+    if (s.kind === 'bot') add(getCharacter(s.char ?? DEFAULT_CHARACTER_ID).id);
+  }
+  if (mode === 'theLucChien') {
+    if (room.slots.some((s) => s.kind === 'empty')) {
+      for (const c of listAllCharacters()) add(c.id);
+    }
+    add('bossTo');
+    add('bossNho');
+  }
+
+  return { mode, characterIds };
+}
+
+/**
+ * Default loader wiring `createMatchPreloader` to the shared render/audio caches without
+ * spawning any new WebGL context.
+ */
+export function createDefaultMatchPreloadLoader(sceneHandle?: ArenaSceneHandle): MatchPreloadLoader {
+  return {
+    preloadDefaultAnims: () => preloadDefaultCharacterAnims(),
+    preloadCharacter: (characterId: string) => preloadCharacterAssets(characterId),
+    preloadTexture: (key: TextureKey) => {
+      if (!hasSurfaceTextures(key)) getSurfaceTextures(key);
+    },
+    preloadArena: (mode: SimMatchMode) => {
+      sceneHandle?.preloadArenaMode?.(mode);
+    },
+    preloadAudio: () => getSharedAudioEngine().preload().catch(() => undefined),
+  };
+}
+
+function defaultScheduleIdle(cb: () => void): () => void {
+  const g = globalThis as {
+    requestIdleCallback?: (fn: () => void, opts?: { timeout?: number }) => number;
+    cancelIdleCallback?: (id: number) => void;
+  };
+  if (typeof g.requestIdleCallback === 'function' && typeof g.cancelIdleCallback === 'function') {
+    const id = g.requestIdleCallback(cb, { timeout: 120 });
+    return () => g.cancelIdleCallback!(id);
+  }
+  const timer = setTimeout(cb, 16);
+  return () => clearTimeout(timer);
+}
+
+/**
+ * Background preloader for waiting rooms: breaks work into small idle/timeout slices,
+ * skips already-cached assets so nothing is loaded twice, and silently ignores failures.
+ */
+export function createMatchPreloader(opts: MatchPreloaderOptions = {}): MatchPreloaderHandle {
+  const usingDefaultLoader = !opts.loader;
+  const loader = opts.loader ?? createDefaultMatchPreloadLoader(opts.sceneHandle);
+  const textureKeys = opts.textureKeys ?? ARENA_TEXTURE_KEYS;
+  const scheduleIdle = opts.scheduleIdle ?? defaultScheduleIdle;
+
+  let disposed = false;
+  let paused = true;
+  let running = false;
+  let cancelIdle: (() => void) | null = null;
+
+  let seenAnims = false;
+  let seenAudio = false;
+  const seenChars = new Set<string>();
+  const seenArenas = new Set<SimMatchMode>();
+  const seenTextures = new Set<TextureKey>();
+
+  const loadedChars = new Set<string>();
+  const loadedArenas = new Set<SimMatchMode>();
+  const loadedTextures = new Set<TextureKey>();
+
+  const queue: Array<() => Promise<void>> = [];
+  const waiters: Array<() => void> = [];
+
+  const flushWaiters = (): void => {
+    while (waiters.length > 0) waiters.shift()!();
+  };
+
+  const runOne = async (): Promise<void> => {
+    if (disposed || paused) {
+      running = false;
+      if (disposed || queue.length === 0) flushWaiters();
+      return;
+    }
+    const task = queue.shift();
+    if (task) {
+      try {
+        await task();
+      } catch {
+        // Ignore preload errors: loadAndWarmup will fall back or retry if needed.
+      }
+    }
+    running = false;
+    if (disposed || paused || queue.length === 0) {
+      if (disposed || queue.length === 0 || paused) flushWaiters();
+      return;
+    }
+    pumpNext();
+  };
+
+  const pumpNext = (): void => {
+    if (disposed || paused || running || cancelIdle !== null) return;
+    if (queue.length === 0) {
+      flushWaiters();
+      return;
+    }
+    cancelIdle = scheduleIdle(() => {
+      cancelIdle = null;
+      running = true;
+      void runOne();
+    });
+  };
+
+  return {
+    schedule(target: MatchPreloadTarget): void {
+      if (disposed) return;
+      paused = false;
+
+      if (!seenAnims) {
+        seenAnims = true;
+        queue.push(() => loader.preloadDefaultAnims());
+      }
+
+      // Prioritize the first two room characters, then static map & textures, then any remaining TLC roster.
+      const unseenChars: string[] = [];
+      for (const cid of target.characterIds) {
+        if (!seenChars.has(cid)) {
+          seenChars.add(cid);
+          unseenChars.push(cid);
+        }
+      }
+      const priorityCount = Math.min(2, unseenChars.length);
+      for (let i = 0; i < priorityCount; i += 1) {
+        const cid = unseenChars[i]!;
+        queue.push(async () => {
+          await loader.preloadCharacter(cid);
+          loadedChars.add(cid);
+        });
+      }
+
+      if (!seenArenas.has(target.mode)) {
+        seenArenas.add(target.mode);
+        const mode = target.mode;
+        queue.push(async () => {
+          loader.preloadArena(mode);
+          loadedArenas.add(mode);
+        });
+      }
+
+      for (const key of textureKeys) {
+        if (seenTextures.has(key)) continue;
+        seenTextures.add(key);
+        if (usingDefaultLoader && hasSurfaceTextures(key)) {
+          loadedTextures.add(key);
+          continue;
+        }
+        queue.push(async () => {
+          loader.preloadTexture(key);
+          loadedTextures.add(key);
+        });
+      }
+
+      for (let i = priorityCount; i < unseenChars.length; i += 1) {
+        const cid = unseenChars[i]!;
+        queue.push(async () => {
+          await loader.preloadCharacter(cid);
+          loadedChars.add(cid);
+        });
+      }
+
+      if (!seenAudio && loader.preloadAudio) {
+        seenAudio = true;
+        queue.push(() => loader.preloadAudio!());
+      }
+
+      pumpNext();
+    },
+    pause(): void {
+      paused = true;
+      if (cancelIdle) {
+        cancelIdle();
+        cancelIdle = null;
+      }
+      if (!running) flushWaiters();
+    },
+    whenIdle(): Promise<void> {
+      if (disposed || (!running && (paused || queue.length === 0))) {
+        return Promise.resolve();
+      }
+      return new Promise((resolve) => {
+        waiters.push(resolve);
+      });
+    },
+    getStats(): MatchPreloaderStats {
+      return {
+        loadedCharacters: [...loadedChars],
+        loadedArenas: [...loadedArenas],
+        loadedTextures: [...loadedTextures],
+        pending: queue.length + (running ? 1 : 0) + (cancelIdle ? 1 : 0),
+      };
+    },
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      paused = true;
+      queue.length = 0;
+      if (cancelIdle) {
+        cancelIdle();
+        cancelIdle = null;
+      }
+      flushWaiters();
+    },
+  };
+}
+
+function isLoadTimingLogEnabled(isDebugOption: boolean): boolean {
+  if (isDebugOption) return true;
+  const env = (import.meta as { env?: { DEV?: boolean; MODE?: string } }).env;
+  if (env?.DEV && env.MODE !== 'test') return true;
+  if (typeof location !== 'undefined') {
+    const raw = new URLSearchParams(location.search).get('debug');
+    if (raw !== null && raw !== '0' && raw !== 'false') return true;
+  }
+  return false;
+}
+
 /**
  * Encapsulates a single playable arena match lifecycle on a shared `ArenaSceneHandle`,
  * including async model load + shader/VFX warmup, countdown glide-in, fixed-step sim,
@@ -533,7 +821,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   const localMeta = online?.fighters.find((f) => f.id === localPlayerId);
   const localTeamId: TeamId = localMeta?.teamId ?? (isTlcMode ? config.playerTeam : 0);
 
+  const arenaT0 = performance.now();
   sceneHandle.setArenaMode(isTlcMode ? 'theLucChien' : 'loiDai');
+  const arenaModeMs = performance.now() - arenaT0;
 
   const playerVariant: CharacterVariant =
     online || isTlcMode
@@ -1346,12 +1636,15 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     },
     async loadAndWarmup(onProgress?: (pct: number, stageKey: string) => void): Promise<void> {
       const world = getWorld();
+      const logTiming = isLoadTimingLogEnabled(isDebug);
+      const tLoadStart = logTiming ? performance.now() : 0;
       // Audio streams in the background; the match never waits for it (missing buffers just stay silent).
       getSharedAudioEngine().preload().catch(() => undefined);
       onProgress?.(18, 'loading.models');
       await nextFrameYield();
       if (disposed) return;
 
+      const tModels0 = logTiming ? performance.now() : 0;
       const [loadedModels, loadedBossModels] = await Promise.all([
         Promise.all(
           participants.map((p) =>
@@ -1367,6 +1660,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           )
         ),
       ]);
+      const modelsMs = logTiming ? performance.now() - tModels0 : 0;
       if (disposed) {
         for (const m of loadedModels) {
           m.group.removeFromParent();
@@ -1387,6 +1681,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       await nextFrameYield();
       if (disposed) return;
 
+      const tSetup0 = logTiming ? performance.now() : 0;
       controllers = models.map((m) => createCharacterAnimController(m));
       bossControllers = bossModels.map((m) => createCharacterAnimController(m));
       vfx = createVfxSystem({ maxActors: Math.max(10, models.length + bossModels.length) });
@@ -1432,11 +1727,13 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         bossControllers,
         initialBosses: world.bosses,
       });
+      const setupMs = logTiming ? performance.now() - tSetup0 : 0;
 
       onProgress?.(78, 'loading.shaders');
       await nextFrameYield();
       if (disposed) return;
 
+      const tShaders0 = logTiming ? performance.now() : 0;
       // Pre-compile all character, variant crimson, VFX, afterimage, ribbon & postprocessing shaders
       vfx.warmup([...models, ...bossModels]);
       const hiddenBase = new THREE.Vector3(0, -100, 0);
@@ -1453,10 +1750,16 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       markers.triggerCancelRing(0, 0);
       ensureHudMounted();
       syncCountdownDisplay();
+      const liveWorld = getWorld();
+      const liveLocal = liveWorld.fighters.find((f) => f.id === localPlayerId) ?? liveWorld.fighters[0];
+      if (isTlcMode) {
+        lastVisualGateOpen = isGateOpen(liveWorld);
+        syncTlcGateVisual(liveWorld);
+      }
       if (matchHud) {
         matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
-      matchHud.setFighterPortraits(fighterPortraitUrls);
-        matchHud.update(world, FIXED_DT, 0);
+        matchHud.setFighterPortraits(fighterPortraitUrls);
+        matchHud.update(liveWorld, FIXED_DT, 0);
       }
 
       // Fire every one-shot effect once (cleared by resetRound below) so first in-match use never compiles shaders.
@@ -1477,7 +1780,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       vfx.spawnDashStreak(0, 1, 0, 1, 0, 0);
       for (let i = 0; i < Math.min(models.length, 6); i += 1) vfx.spawnAfterimage(i, models[i]!, 0.3);
 
-      orbitCamera.setTarget(initLocalFighter.x, CAMERA_LIMITS.lowTargetY, initLocalFighter.z, true);
+      orbitCamera.setTarget(liveLocal.x, CAMERA_LIMITS.lowTargetY, liveLocal.z, true);
       orbitCamera.update(0);
       sceneHandle.compile(sceneHandle.camera);
       sceneHandle.update(FIXED_DT, orbitCamera.getTarget());
@@ -1493,6 +1796,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       markers.setTargetIndicator(false, 0, 0);
       markers.setHoverIndicator(false, 0, 0);
       markers.update(1.5);
+      const shadersMs = logTiming ? performance.now() - tShaders0 : 0;
 
       onProgress?.(100, 'loading.ready');
       await nextFrameYield();
@@ -1502,6 +1806,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       accumulator.reset();
       if (debugHud) {
         debugHud.setLoading(false);
+      }
+      if (logTiming) {
+        const totalMs = performance.now() - tLoadStart;
+        console.info(
+          `[loadAndWarmup] mode=${isTlcMode ? 'theLucChien' : config.mode} online=${Boolean(online)} fighters=${participants.length} bosses=${liveWorld.bosses.length} arena=${arenaModeMs.toFixed(1)}ms models=${modelsMs.toFixed(1)}ms setup=${setupMs.toFixed(1)}ms shaders=${shadersMs.toFixed(1)}ms total=${totalMs.toFixed(1)}ms`
+        );
       }
     },
     startHud(): void {

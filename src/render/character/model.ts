@@ -27,6 +27,7 @@ import {
   type CharacterRig,
 } from './rig';
 import {
+  getCharacterEnvMap,
   getCharacterTextureBundle,
   type CharacterTextureBundle,
   type CharacterVariant,
@@ -260,8 +261,13 @@ async function loadGltfAsset(
   let cached = gltfCache.get(glbUrl);
   if (!cached) {
     cached = (async () => {
-      const loader = await createConfiguredLoader();
-      return loader.loadAsync(glbUrl);
+      try {
+        const loader = await createConfiguredLoader();
+        return await loader.loadAsync(glbUrl);
+      } catch (err) {
+        gltfCache.delete(glbUrl);
+        throw err;
+      }
     })();
     gltfCache.set(glbUrl, cached);
   }
@@ -695,6 +701,111 @@ export async function createCharacterModel(
       textures.dispose();
     },
   };
+}
+
+const preloadedCharCache = new Map<string, Promise<void>>();
+
+/**
+ * Warms the shared default Mixamo clip bundle and character environment map into cache.
+ * Safe to call repeatedly and never throws or creates a WebGL context.
+ */
+export async function preloadDefaultCharacterAnims(): Promise<void> {
+  try {
+    getCharacterEnvMap();
+    await loadDefaultMixamoClips();
+  } catch {
+    // ignore preload errors
+  }
+}
+
+/**
+ * Preloads a character's body/weapon GLBs, character-specific animation clips, slim-grip geometry,
+ * and index-only LOD buffers into the exact module caches used by `createCharacterModel`.
+ * Safe to call repeatedly: each character id is only loaded once and errors are swallowed.
+ */
+export function preloadCharacterAssets(characterId: string): Promise<void> {
+  const cfg = getCharacterModelConfig(characterId);
+  const existing = preloadedCharCache.get(cfg.id);
+  if (existing) return existing;
+
+  const task = (async (): Promise<void> => {
+    try {
+      getCharacterEnvMap();
+      const glbPromises: Array<Promise<GLTF | null>> = [
+        loadGltfAsset(cfg.bodyUrl).catch(() => null),
+      ];
+      if (cfg.spear) {
+        glbPromises.push(
+          loadGltfAsset(DEFAULT_WEAPON_HEAD_GLB_URL).catch(() => null),
+          loadGltfAsset(DEFAULT_WEAPON_POMMEL_GLB_URL).catch(() => null)
+        );
+      } else {
+        for (const w of cfg.weapons) {
+          glbPromises.push(loadGltfAsset(w.url).catch(() => null));
+        }
+      }
+      const [gltfs] = await Promise.all([
+        Promise.all(glbPromises),
+        loadDefaultMixamoClips().catch(() => undefined),
+        loadCharacterClips(cfg).catch(() => undefined),
+      ]);
+
+      const bodyGltf = gltfs[0];
+      if (!bodyGltf && gltfs.every((g) => g === null)) return;
+
+      // Yield before CPU LOD simplification so room UI clicks stay responsive.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+      if (bodyGltf) {
+        let bodyMesh: THREE.SkinnedMesh | null = null;
+        bodyGltf.scene.traverse((obj) => {
+          if (obj instanceof THREE.SkinnedMesh && !bodyMesh) {
+            bodyMesh = obj;
+          }
+        });
+        if (bodyMesh) {
+          await getMeshLods((bodyMesh as THREE.SkinnedMesh).geometry).catch(() => null);
+        }
+      }
+
+      if (cfg.spear) {
+        const headGltf = gltfs[1];
+        if (headGltf) {
+          try {
+            const headMesh = extractFirstMesh(headGltf, 'weapon-head');
+            if (headMesh.geometry.index && headMesh.geometry.index.count >= 7500) {
+              await getMeshLods(headMesh.geometry, PROP_LOD_RATIOS).catch(() => null);
+            }
+          } catch {
+            // ignore invalid weapon asset
+          }
+        }
+      } else {
+        for (let i = 0; i < cfg.weapons.length; i += 1) {
+          const wc = cfg.weapons[i]!;
+          const wGltf = gltfs[1 + i];
+          if (!wGltf) continue;
+          try {
+            const src = extractFirstMesh(wGltf, `weapon-${i}`);
+            const sc0 = wc.scale ?? [1, 1, 1];
+            const geo = wc.gripSlim
+              ? slimGripGeometry(src.geometry, wc.gripSlim, Math.max(sc0[0], sc0[2]))
+              : src.geometry;
+            if (geo.index && geo.index.count >= 7500) {
+              await getMeshLods(geo, PROP_LOD_RATIOS).catch(() => null);
+            }
+          } catch {
+            // ignore invalid weapon asset
+          }
+        }
+      }
+    } catch {
+      // ignore preload errors
+    }
+  })();
+
+  preloadedCharCache.set(cfg.id, task);
+  return task;
 }
 
 export const SPEAR_WEAPON_FX: CharacterWeaponFx = {

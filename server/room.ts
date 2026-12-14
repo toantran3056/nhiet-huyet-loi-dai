@@ -253,6 +253,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
   let fillDeadlineMs: number | null = null;
   const loadWaitMs = opts.loadWaitMs ?? LOAD_GATE_WAIT_MS;
   let gateDeadlineMs: number | null = null;
+  let hadLoadGate = false;
   const loadedFighters = new Set<number>();
   let lastRoomBroadcastSec = -1;
 
@@ -365,11 +366,15 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     lastBatchSentTick = uptoTick;
   };
 
+  const isTlcMatch = (): boolean => matchConfig?.mode === 'theLucChien';
+
   const gateIsComplete = (): boolean => {
-    for (const c of clients) {
-      if (c.connected && !loadedFighters.has(c.fighterId)) return false;
+    const connected = clients.filter((c) => c.connected);
+    if (connected.length === 0) return true;
+    if (isTlcMatch()) {
+      return connected.some((c) => loadedFighters.has(c.fighterId));
     }
-    return true;
+    return connected.every((c) => loadedFighters.has(c.fighterId));
   };
 
   /** Starts the server clock: the countdown begins now for everyone (late loaders catch up via the snapshot path). */
@@ -467,6 +472,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
 
     loadedFighters.clear();
     gateDeadlineMs = opts.loadGate && clients.some((c) => c.connected) ? nowMs + loadWaitMs : null;
+    hadLoadGate = gateDeadlineMs !== null;
 
     const compactCfg = compressConfigOverrides(matchConfig);
     for (const c of clients) {
@@ -693,8 +699,13 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       }
 
       if (msgType === MSG_C_LOADED) {
+        const wasLoaded = loadedFighters.has(c.fighterId);
         loadedFighters.add(c.fighterId);
-        checkLoadGate(nowMs);
+        if (gateDeadlineMs !== null) {
+          checkLoadGate(nowMs);
+        } else if (!wasLoaded && hadLoadGate && (stage === 'playing' || stage === 'ended') && world) {
+          sendToClient(c, [MSG_S_SNAP, compressSnapshot(snapshotWorld(world), matchRoster)]);
+        }
         return;
       }
 
@@ -799,6 +810,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       const c = findSlot(fighterId)?.client;
       if (c) {
         c.connected = false;
+        loadedFighters.delete(fighterId);
         checkLoadGate(clock.now());
         if (matchConfig?.mode === 'theLucChien' && stage === 'playing' && !replacementAis.has(fighterId)) {
           // Keep fighter tier='human' (25 pts on kill) while Hard AI pilots until reconnect.

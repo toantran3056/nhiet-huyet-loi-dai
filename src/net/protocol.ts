@@ -35,8 +35,8 @@ export const LEAD_BUFFER_TICKS = 2;
 export const RTT_FILTER_SAMPLES = 5;
 export const HISTORY_BUFFER_TICKS = 360;
 export const BOT_FILL_WAIT_MS = 10_000;
-/** Lobby matches wait this long for every human to report "loaded" before the countdown starts anyway. */
-export const LOAD_GATE_WAIT_MS = 20_000;
+/** Max wait before opening the load gate (Lôi đài waits for every human; TLC waits for the first human). */
+export const LOAD_GATE_WAIT_MS = 8_000;
 export const ROLLBACK_SMOOTH_THRESHOLD_M = 0.05;
 export const ROLLBACK_SMOOTH_DURATION_SEC = 0.1;
 

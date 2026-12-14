@@ -1839,31 +1839,39 @@ export function getSurfaceTextures(key: TextureKey): SurfaceTextureBundle {
   return bundle;
 }
 
+export const ARENA_TEXTURE_KEYS: readonly TextureKey[] = [
+  'courtyard',
+  'medallion',
+  'roofTile',
+  'eaveTile',
+  'plaster',
+  'crimsonColumn',
+  'crimsonLacquer',
+  'wood',
+  'window',
+  'door',
+  'awning',
+  'banner',
+  'stone',
+  'bronze',
+  'plaque',
+  'lantern',
+  'pine',
+  'snow',
+];
+
+/**
+ * Returns true if the procedural texture bundle for `key` has already been generated and cached.
+ */
+export function hasSurfaceTextures(key: TextureKey): boolean {
+  return bundleCache.has(key);
+}
+
 /**
  * Pre-generates all arena procedural texture bundles once and estimates GPU VRAM usage.
  */
 export function warmupArenaTextures(): void {
-  const keys: TextureKey[] = [
-    'courtyard',
-    'medallion',
-    'roofTile',
-    'eaveTile',
-    'plaster',
-    'crimsonColumn',
-    'crimsonLacquer',
-    'wood',
-    'window',
-    'door',
-    'awning',
-    'banner',
-    'stone',
-    'bronze',
-    'plaque',
-    'lantern',
-    'pine',
-    'snow',
-  ];
-  for (const k of keys) {
+  for (const k of ARENA_TEXTURE_KEYS) {
     getSurfaceTextures(k);
   }
 }
