@@ -23,7 +23,7 @@ const hits = (ev: SimEvent[]) => ev.filter((e): e is Extract<SimEvent, { type: '
 
 afterEach(() => setForcedProcs(null));
 
-describe('16d/16w: Thiết Thương F1 is ONE 280 hit at tick 66, commit stays 30', () => {
+describe('16d/16w: Thương Khách F1 is ONE 280 hit at tick 66, commit stays 30', () => {
   it('hit table and in-sim damage', () => {
     expect(PHONG_LOI_SKILL.duration).toBe(72); // 16x: 1.5s real (16v 96, was 150)
     expect(PHONG_LOI_SKILL.commitTick).toBe(30);

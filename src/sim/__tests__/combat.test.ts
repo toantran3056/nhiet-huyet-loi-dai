@@ -64,7 +64,7 @@ describe('Combat Rules 1-9 and Kẹp Mechanics', () => {
     expect(Math.hypot(world.fighters[1].x - world.fighters[0].x, world.fighters[1].z - world.fighters[0].z)).toBeLessThanOrEqual(4.0001);
   });
 
-  it('Rule 1: target command out of range chases into normal range (2.2m for Thiết Thương) then attacks', () => {
+  it('Rule 1: target command out of range chases into normal range (2.2m for Thương Khách) then attacks', () => {
     const world = makeFightWorld({
       f0: { x: -5, z: 0 },
       f1: { x: 5, z: 0 },

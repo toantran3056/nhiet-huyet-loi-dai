@@ -78,7 +78,7 @@ export interface FighterInit {
   readonly mp?: number;
   readonly moveSpeed?: number;
   readonly evadeChance?: number;
-  /** Character id (defaults to Thiết Thương). */
+  /** Character id (defaults to Thương Khách). */
   readonly characterId?: string;
   /** Fighter tier for Thế Lực Chiến scoring & superHard buffs (defaults to 'human'). */
   readonly tier?: FighterTier;
@@ -497,7 +497,7 @@ export interface FighterState {
   chienHonTicks: number;
   /** 16s v2 Nộ tạm (from Khích Nộ): ticks left with +25% damage dealt and -25% damage taken. */
   noTamTicks: number;
-  /** 16s v2 Thiết Thương Tụ Lực: ticks left with +15% base damage dealt. */
+  /** 16s v2 Thương Khách Tụ Lực: ticks left with +15% base damage dealt. */
   tuLucTicks: number;
   /** 16s v2 Chảy Máu: ticks left, HP lost every 60 ticks, and the fighter id credited with it. */
   bleedTicks: number;
@@ -615,7 +615,7 @@ export interface ProcDef {
   readonly vsChar?: string;
   /** 16r: Nhất Điểm spear bonus as a fraction of the cast's base total (replaces the fixed v1 constant). */
   readonly spearBonusPct?: number;
-  /** 16s: committing the cast with this proc gives the caster a damage buff (Thiết Thương Tụ Lực). */
+  /** 16s: committing the cast with this proc gives the caster a damage buff (Thương Khách Tụ Lực). */
   readonly selfBuff?: { readonly ticks: number; readonly dmgPct: number };
 }
 

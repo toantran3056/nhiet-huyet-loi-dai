@@ -167,7 +167,7 @@ export function validateRetargetedClipMotion(clip, options = {}) {
 }
 
 /**
- * Standard Mixamo (`mixamorig:*`) -> 33-bone Thiết Thương rig mapping.
+ * Standard Mixamo (`mixamorig:*`) -> 33-bone Thương Khách rig mapping.
  * Note: `chest` targets `Spine2` so world-space retargeting accumulates both `Spine1` and `Spine2`
  * upper-torso flexion/twist cleanly. Secondary/weapon bones are driven by springs and 2-hand IK.
  */
@@ -804,7 +804,7 @@ function resampleRetargetedClip(srcClip, timesTarget, timeMapper, newDuration, c
 
 /**
  * Retargets a Mixamo FBX buffer (*Without Skin*, 30fps, `mixamorig` rig) onto the 33-bone
- * Thiết Thương skeleton:
+ * Thương Khách skeleton:
  * - Maps `mixamorig:*` bones via `MIXAMO_TO_RIG_BONE_MAP`
  * - Compensates rest-pose differences (Mixamo T-pose -> `thiet-thuong.glb` A-pose)
  * - Strips horizontal X/Z root motion while preserving scaled vertical `hips` motion

@@ -66,7 +66,7 @@ export interface GameRosterEntry {
   readonly name: string;
   /** null = human (seated later via `seatClient`). */
   readonly bot: AiDifficulty | null;
-  /** Character id (defaults to Thiết Thương). */
+  /** Character id (defaults to Thương Khách). */
   readonly characterId?: string;
   /** Fighter tier for Thế Lực Chiến scoring & buffs (defaults to 'human'). */
   readonly tier?: FighterTier;

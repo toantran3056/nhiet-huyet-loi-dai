@@ -158,7 +158,7 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
       seed: 11,
       config: { countdownTicks: 0 },
       fighters: [
-        { id: 0, name: 'Thiết Thương', x: 0, z: 0 },
+        { id: 0, name: 'Thương Khách', x: 0, z: 0 },
         { id: 1, name: 'Đối Thủ', x: 2, z: 0 },
       ],
     });
@@ -175,7 +175,7 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
     expect(state.nametags[0]).toMatchObject({
       active: true,
       fighterId: 0,
-      name: 'Thiết Thương',
+      name: 'Thương Khách',
       isAlly: true,
       isSelected: false,
       isHovered: false,
@@ -209,7 +209,7 @@ describe('Game Loop, Dummy AI, and Kep/Chay Scripts', () => {
       seed: 1,
       config: { countdownTicks: 0 },
       fighters: [
-        { id: 0, teamId: 0, name: 'Thiết Thương' },
+        { id: 0, teamId: 0, name: 'Thương Khách' },
         { id: 1, teamId: 0, name: 'Đồng đội' },
         { id: 2, teamId: 1, name: 'Địch 1' },
       ],

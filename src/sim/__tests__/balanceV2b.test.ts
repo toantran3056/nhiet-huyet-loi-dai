@@ -171,7 +171,7 @@ describe('16s balance v2 additions', () => {
   });
 
   describe('Phá Khí', () => {
-    it('only on Thiết Thương, Kiếm khách, Quyền sư, Đao khách (10%)', () => {
+    it('only on Thương Khách, Kiếm khách, Quyền sư, Đao khách (10%)', () => {
       for (const id of ['thietThuong', 'kiemKhach', 'quyenSu', 'daoKhach']) {
         expect(getCharacter(id, 'v2').onHit?.find((d) => d.id === 'phaKhi')?.chance, id).toBe(0.1);
         expect(getCharacter(id, 'v2').onHit?.find((d) => d.id === 'chienHon')?.chance, id).toBe(0.1);
@@ -471,7 +471,7 @@ describe('16s balance v2 additions', () => {
     });
   });
 
-  describe('Thiết Thương', () => {
+  describe('Thương Khách', () => {
     it('Ngũ Tinh 38% and Nhất Điểm 27% share one roll (still mutually exclusive)', () => {
       const w = mk('thietThuong', 'bachPhong');
       setForcedProcs(null);

@@ -34,7 +34,7 @@ export interface AfterimagePoolHandle {
 }
 
 /**
- * Builds a sleek low-poly silhouette of the 2.40m straight flame-winged spearhead Thiết Thương
+ * Builds a sleek low-poly silhouette of the 2.40m straight flame-winged spearhead Thương Khách
  * (tip +1.76m, blade base +1.15m, symmetrical wings ±0.165m, pommel -0.64m)
  * in `weapon` bone local space for pooled instanced afterimage weapons.
  */

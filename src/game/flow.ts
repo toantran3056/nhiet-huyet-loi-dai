@@ -14,7 +14,7 @@ export type TeamSizeOption = 1 | 2 | 3 | 4 | 5;
 
 export interface MatchConfig {
   readonly characterId: CharacterId;
-  /** Sim character of the local player (default Thiết Thương). */
+  /** Sim character of the local player (default Thương Khách). */
   readonly playerCharacter?: string;
   /** Sim character of the 1v1 opponent / bots (default: bots cycle through selectable characters). */
   readonly opponentCharacter?: string;

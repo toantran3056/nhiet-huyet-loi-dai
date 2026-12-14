@@ -786,7 +786,7 @@ export function mountCharacterViewer(searchParams: URLSearchParams): () => void 
     fontSize: '13px',
     color: '#fde68a',
   });
-  titleRow.textContent = 'Thiết Thương · Model & Rig';
+  titleRow.textContent = 'Thương Khách · Model & Rig';
   panel.appendChild(titleRow);
 
   // Variant toggle button
@@ -1266,7 +1266,7 @@ export function mountCharacterViewer(searchParams: URLSearchParams): () => void 
     syncPlayBtn();
     syncUiAndDataset();
   })().catch((err) => {
-    console.error('Failed to load Thiết Thương character model:', err);
+    console.error('Failed to load Thương Khách character model:', err);
   });
 
   const loop = (now: number) => {

@@ -1166,7 +1166,7 @@ export function createAiController(
       return selfHpFrac <= 0.45 ? bank.count >= 1 : bank.count >= 2;
     }
 
-    // For Thiết Thương: keeps default lethal + healBuffer behavior (stacks to >=6 vs 1000 HP)
+    // For Thương Khách: keeps default lethal + healBuffer behavior (stacks to >=6 vs 1000 HP)
     if (selfCharId === 'thietThuong') {
       // In team fight, unload >=3 stacks when >=2 additional enemies stand inside 6m Ngũ Tinh splash
       if (obs.enemies.length >= 2 && bank.count >= 3) {
@@ -2087,7 +2087,7 @@ export function createAiController(
       return cmds;
     }
 
-    // --- F. Thiết Thương (Hard): Phong Lôi kẹp/xả + Ngũ Tinh 6m cluster positioning + Đao/Dodge adaptation ---
+    // --- F. Thương Khách (Hard): Phong Lôi kẹp/xả + Ngũ Tinh 6m cluster positioning + Đao/Dodge adaptation ---
     const hasMpForSkill = self.mp >= phongLoiSkill.mpCost;
     const phongLoiReady = self.phongLoiCd === 0 && hasMpForSkill;
     const wantReleaseNow = shouldHardReleaseKepBank(obs, phongLoiSkill.id, opponent);

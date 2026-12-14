@@ -865,7 +865,7 @@ export function createBackWeaponArray(
 
   const harnessMesh = new THREE.Mesh(harnessGeo, harnessMat);
   harnessMesh.name = 'back-weapon-harness';
-  harnessMesh.castShadow = false; // 09t perf: back-weapon fan is invisible in the shadow, ~80k tris per Thiết Thương
+  harnessMesh.castShadow = false; // 09t perf: back-weapon fan is invisible in the shadow, ~80k tris per Thương Khách
   harnessMesh.receiveShadow = true;
 
   const shaftMesh = new THREE.Mesh(shaftGeo, shaftMat);

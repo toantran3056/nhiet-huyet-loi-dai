@@ -117,7 +117,7 @@ export const ANIM_TICK_LENGTHS: Record<CharacterAnimName, number> = {
 };
 
 /**
- * Tunable additive posture constants applied over Mixamo clips to keep Thiết Thương upright,
+ * Tunable additive posture constants applied over Mixamo clips to keep Thương Khách upright,
  * broad-shouldered, proud-chinned, and athletically grounded (`dáng oai`).
  */
 export const HEROIC_POSTURE = {
@@ -3962,7 +3962,7 @@ function buildNormalEdgeHintTable(
 }
 
 /**
- * Creates a tick-controllable animation controller for "Thiết Thương",
+ * Creates a tick-controllable animation controller for "Thương Khách",
  * supporting procedural combat anims, layered retargeted Mixamo body+legs overrides,
  * smooth 0.1s crossfades, 4-tick root offset decay on `cut()`, two-hand 2-bone IK weapon grip,
  * and frame-rate-independent spring physics.

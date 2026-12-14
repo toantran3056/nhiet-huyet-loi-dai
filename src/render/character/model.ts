@@ -66,7 +66,7 @@ export interface CharacterWeaponFx {
   readonly trail: boolean;
   readonly bladeBaseLocalY: number;
   readonly headCenterLocalY: number;
-  /** Spear silhouette afterimage ghost (Thiết Thương only). */
+  /** Spear silhouette afterimage ghost (Thương Khách only). */
   readonly spearGhost: boolean;
 }
 
@@ -504,8 +504,8 @@ function buildHeldWeapons(
 /**
  * Loads a character's optimized 1.80m GLB body (`EXT_meshopt_compression` + WebP) plus its weapons
  * (config in `characterModels.ts`; only that character's assets are fetched), wires the runtime skeleton
- * into the shared animation rig and applies the Thiết Thương variant hue mask.
- * Thiết Thương holds the AI-mesh Long Nguyệt Kích with the 4-halberd back fan; others hold 0/1/2 baked weapons.
+ * into the shared animation rig and applies the Thương Khách variant hue mask.
+ * Thương Khách holds the AI-mesh Long Nguyệt Kích with the 4-halberd back fan; others hold 0/1/2 baked weapons.
  */
 export async function createCharacterModel(
   options: CreateCharacterModelOptions = {}
@@ -704,5 +704,5 @@ export const SPEAR_WEAPON_FX: CharacterWeaponFx = {
   spearGhost: true,
 };
 
-/** Back-compat alias: Thiết Thương unless `options.characterId` says otherwise. */
+/** Back-compat alias: Thương Khách unless `options.characterId` says otherwise. */
 export const createThietThuongModel = createCharacterModel;

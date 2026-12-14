@@ -52,7 +52,7 @@ Kiến trúc tách 2 lớp, **không được trộn**:
 7. **AI máy**: `src/game/ai.ts` — cho bot biết khi nào dùng skill (tầm, hồi chiêu); giữ đơn giản.
 
 ## 4. Cân bằng (tham khảo)
-Thiết Thương F1 6 hit tổng 280; Kiếm khách F1 60/60/80; Cung thủ F1 100/100/150 tầm 11m; Ninja F1 160; Quyền sư F2 150→400 theo combo,
+Thương Khách F1 6 hit tổng 280; Kiếm khách F1 60/60/80; Cung thủ F1 100/100/150 tầm 11m; Ninja F1 160; Quyền sư F2 150→400 theo combo,
 F3 250 (+tới 240% theo combo). Máu 800–1100. Skill mới không được vượt trội rõ rệt.
 
 ## 5. Kiểm chứng bắt buộc (chạy, dán kết quả rút gọn vào báo cáo)

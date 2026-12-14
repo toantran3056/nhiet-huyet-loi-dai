@@ -468,7 +468,7 @@ describe('13i: Free Camera on Death & 3s Inter-Round Summary', () => {
     const row0 = host.querySelector('[data-testid="round-summary-row-0"]')!;
     expect(row0.children.map((c) => c.textContent)).toEqual([
       'Võ Giả Xanh 1 (Bạn)',
-      'Thiết Thương',
+      'Thương Khách',
       String(r1.participants.find((p) => p.id === 0)!.damage),
       '1',
       '0',

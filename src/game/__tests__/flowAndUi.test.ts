@@ -538,7 +538,7 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
     // Target card shows the selected fighter's real name (9p)
     expect(host.querySelector('[data-testid="hud-opponent-name"]')?.textContent).toBe(world.fighters[1].name);
     void formatOpponentDisplayName;
-    expect(formatOpponentDisplayName('crimson', 'ai', 'hard')).toBe('Thiết Thương (Đỏ) · Máy Khó');
+    expect(formatOpponentDisplayName('crimson', 'ai', 'hard')).toBe('Thương Khách (Đỏ) · Máy Khó');
     expect(formatOpponentDisplayName('crimson', 'dummy', 'hard')).toBe('Người Nộm');
 
     const dummyHudHost = new StubElement('div');
@@ -563,7 +563,7 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
     });
     aiHardHud.mount(aiHardHudHost as unknown as HTMLElement);
     expect(aiHardHudHost.querySelector('[data-testid="hud-opponent-name"]')?.textContent).toBe(
-      'Thiết Thương (Đỏ) · Máy Khó'
+      'Thương Khách (Đỏ) · Máy Khó'
     );
     aiHardHud.unmount();
 
@@ -838,23 +838,23 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
       seed: 1,
       config: { countdownTicks: 0, rounds: 3 },
       fighters: [
-        { id: 0, teamId: 0, name: 'Thiết Thương' },
-        { id: 1, teamId: 0, name: 'Thiết Thương · Máy Thường 2' },
-        { id: 2, teamId: 1, name: 'Thiết Thương · Máy Khó 1' },
-        { id: 3, teamId: 1, name: 'Thiết Thương · Máy Dễ 2' },
+        { id: 0, teamId: 0, name: 'Thương Khách' },
+        { id: 1, teamId: 0, name: 'Thương Khách · Máy Thường 2' },
+        { id: 2, teamId: 1, name: 'Thương Khách · Máy Khó 1' },
+        { id: 3, teamId: 1, name: 'Thương Khách · Máy Dễ 2' },
       ],
     });
     world.fighters[0].state = 'dead';
     world.fighters[0].hp = 0;
     world.fighters[2]!.hp = 450;
 
-    hud.update(world, 0.016, 0, 'Thiết Thương · Máy Thường 2', 1);
+    hud.update(world, 0.016, 0, 'Thương Khách · Máy Thường 2', 1);
     expect(hudHost.querySelector('[data-testid="hud-team-blue"]')?.style.display).toBe('flex');
     expect(hudHost.querySelector('[data-testid="hud-team-red"]')?.style.display).toBe('flex');
     expect(hudHost.querySelector('[data-testid="hud-roster-row-0"]')?.dataset.dead).toBe('true');
     expect(hudHost.querySelector('[data-testid="hud-roster-row-1"]')?.dataset.selected).toBe('true');
     expect(hudHost.querySelector('[data-testid="hud-spectating"]')?.textContent).toBe(
-      'Đang xem: Thiết Thương · Máy Thường 2'
+      'Đang xem: Thương Khách · Máy Thường 2'
     );
     hud.unmount();
 

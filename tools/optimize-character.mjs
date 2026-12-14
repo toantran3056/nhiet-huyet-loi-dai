@@ -10,7 +10,7 @@ import { prune, quantize, reorder, simplify, weld } from '@gltf-transform/functi
 import { MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
 
-// Usage: node tools/optimize-character.mjs [input.glb] [output.glb]  (defaults: Thiet Thuong)
+// Usage: node tools/optimize-character.mjs [input.glb] [output.glb]  (defaults: Thuong Khach)
 const INPUT_GLB = process.argv[2] || 'docs/concept/views/front_white.glb';
 const OUTPUT_GLB = process.argv[3] || 'public/models/thiet-thuong.glb';
 const TARGET_HEIGHT = 1.80;

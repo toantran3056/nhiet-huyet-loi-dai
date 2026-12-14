@@ -15,10 +15,10 @@ export const vi: Record<string, string> = {
   'audio.label': 'Âm thanh',
   'audio.mute': 'Tắt âm thanh (M)',
   'audio.unmute': 'Bật âm thanh (M)',
-  'hud.player1': 'Thiết Thương (Chàm)',
+  'hud.player1': 'Thương Khách (Chàm)',
   'hud.player2': 'Đối Thủ (Đỏ)',
-  'hud.fighterAzure': 'Thiết Thương (Chàm)',
-  'hud.fighterCrimson': 'Thiết Thương (Đỏ)',
+  'hud.fighterAzure': 'Thương Khách (Chàm)',
+  'hud.fighterCrimson': 'Thương Khách (Đỏ)',
   'hud.opponentAzure': 'Đối Thủ (Chàm)',
   'hud.opponentCrimson': 'Đối Thủ (Đỏ)',
   'hud.dummy': 'Người Nộm',
@@ -51,7 +51,7 @@ export const vi: Record<string, string> = {
     'Chuột trái: Chọn địch, bấm lần nữa: Đánh · Chuột phải: Chọn địch · Tab: Đổi mục tiêu · F1–F10, 1–0: Chiêu (bấm ô để xếp lại) · Esc: Tạm dừng',
   'hud.controlsShortTlc':
     'Chuột trái: Chạy / Chọn · Chuột phải: Chọn / Xoay camera · Q: Đổi mục tiêu · Tab: Bảng xếp hạng · F1–F10, 1–0: Chiêu · Esc: Tạm dừng',
-  'nametag.player': 'Thiết Thương',
+  'nametag.player': 'Thương Khách',
   'nametag.opponent': 'Đối Thủ',
   'nametag.dummy': 'Người Nộm',
   'hud.loading': 'Đang tải mô hình nhân vật...',
@@ -59,7 +59,7 @@ export const vi: Record<string, string> = {
   'hud.skillF1Title': 'Phong Lôi Liên Hoàn Kích',
   'hud.potionHpTitle': 'Bình Máu',
   'hud.emptySlot': 'Trống',
-  'char.thietThuong': 'Thiết Thương',
+  'char.thietThuong': 'Thương Khách',
   'proc.nguTinh': 'Ngũ Tinh Thương',
   'proc.nhatDiem': 'Nhất Điểm Ngũ Thành',
   'proc.baoKich': 'Bạo Kích',
@@ -233,7 +233,7 @@ export const vi: Record<string, string> = {
   'lobby.teamBlue': 'Đội Xanh',
   'lobby.teamRed': 'Đội Đỏ',
   'lobby.you': 'Bạn',
-  'lobby.playerSlot': 'Thiết Thương (Bạn)',
+  'lobby.playerSlot': 'Thương Khách (Bạn)',
   'select.roundsLabel': 'Số hiệp',
   'select.roundsValue': '{n} hiệp',
   'select.opponentLabel': 'Đối thủ',
@@ -250,14 +250,14 @@ export const vi: Record<string, string> = {
   'select.back': 'Quay lại',
   'select.enterMatch': 'Vào trận',
 
-  'char.thuong.name': 'Thiết Thương',
+  'char.thuong.name': 'Thương Khách',
   'char.thuong.title': 'Long Nguyệt Thương Tướng',
   'char.thuong.desc':
     'Võ tướng trường binh cương mãnh, thân pháp lướt gió tung hoành, giỏi tích kình lực liên hoàn rồi dứt điểm một kích định đoạt.',
   'char.thuong.weapon': 'Long Nguyệt Kích',
   'char.thuong.skillName': 'Phong Lôi Liên Hoàn Kích',
   'char.thuong.skillDesc':
-    'Lao hình chữ Z tung 5 đường kích chớp nhoáng rồi phi thân giáng búa chấn địa ở hit thứ 6.',
+    'Tụ lực rồi phi thân giáng một kích chấn địa trong tầm 4m: một đòn dứt điểm 280 sát thương sau 1,5s.',
 
   // 9n: per-character info on the select screen (F1-F3 + passives)
   'charinfo.kiemKhach.weapon': 'Trường kiếm',

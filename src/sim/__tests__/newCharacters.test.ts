@@ -157,7 +157,7 @@ describe('9k characters: procs & passives', () => {
     let hitsN = 0;
     let dodged = 0;
     let mixed = 0;
-    // Thiết Thương F1 is one hit per cast (16w), so use 5x the casts to keep the per-hit sample size.
+    // Thương Khách F1 is one hit per cast (16w), so use 5x the casts to keep the per-hit sample size.
     for (let s = 1; s <= 1500; s += 1) {
       const w = mk(s, 'thietThuong', 'kiemKhach');
       const h = hits(run(w, 160, skill('phongLoi')));

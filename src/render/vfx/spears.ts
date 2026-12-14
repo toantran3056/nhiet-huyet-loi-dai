@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { getVfxIntensity, onVfxIntensityChange } from '../../game/fxSettings';
 
 /**
- * Proc spear VFX (Thiết Thương: Nhất Điểm Ngũ Thành / Ngũ Tinh Thương).
+ * Proc spear VFX (Thương Khách: Nhất Điểm Ngũ Thành / Ngũ Tinh Thương).
  * The 4 back spears detach, streak into the sky with glowing trails, turn tip-down, then dive along a
  * curved path so that they land exactly at the damage moment (`landSeconds` after launch). Impact = flash +
  * shockwave ring + sparks; the spear stays stuck in the ground briefly, then fades. All meshes are pooled.

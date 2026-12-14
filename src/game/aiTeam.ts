@@ -194,7 +194,7 @@ function minDistanceFromTeam(
 /**
  * Scores an alive enemy for team target prioritization:
  * - Tier (a) [3000+]: weak & killable within reachable distance
- * - Tier (b) [2000+]: high-damage characters WITHOUT dodge (Quyền sư, Thiết Thương, Đao khách, Cung thủ...)
+ * - Tier (b) [2000+]: high-damage characters WITHOUT dodge (Quyền sư, Thương Khách, Đao khách, Cung thủ...)
  * - Tier (c) [1000+]: characters WITH dodge (Ninja, Kiếm khách)
  */
 export function scoreTeamEnemy(
@@ -610,7 +610,7 @@ export function findBestBaoDocSpot(params: {
 
 /**
  * Finds the best position on the engagement circle around `target` that maximizes the number of
- * other alive enemies within `radius` (e.g. 6m Ngũ Tinh Thương splash for Thiết Thương).
+ * other alive enemies within `radius` (e.g. 6m Ngũ Tinh Thương splash for Thương Khách).
  */
 export function findBestClusterEngagementPoint(params: {
   readonly self: { readonly x: number; readonly z: number; readonly id: number };

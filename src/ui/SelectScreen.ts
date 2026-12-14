@@ -40,7 +40,7 @@ export interface SelectScreenHandle {
 
 /**
  * Character Select screen:
- * - Left: playable Thiết Thương + 3 locked "Sắp ra mắt" slots
+ * - Left: playable Thương Khách + 3 locked "Sắp ra mắt" slots
  * - Center: clear drag-to-rotate 3D showcase + "Xem thử chiêu" button
  * - Right: hero details, Phong Lôi + kẹp mechanic guide, variant (Chàm/Đỏ), rounds (1/3/5), opponent (Máy / Người nộm luyện tập), AI difficulty, potions toggle
  */

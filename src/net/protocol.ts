@@ -171,7 +171,7 @@ export interface WireFighterInit {
   readonly teamId: TeamId;
   readonly name: string;
   readonly isBot: boolean;
-  /** Omitted = default character (Thiết Thương). */
+  /** Omitted = default character (Thương Khách). */
   readonly characterId?: string;
   /** Omitted = 'human'. */
   readonly tier?: FighterTier;

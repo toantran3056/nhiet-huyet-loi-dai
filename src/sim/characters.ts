@@ -3,7 +3,7 @@ import type { BalanceId, CharacterDef, FighterTier, OnHitFxDef, ProcDef } from '
 
 export const DEFAULT_CHARACTER_ID = 'thietThuong';
 
-/** Thiết Thương procs, all rolled once per Phong Lôi cast (see rollProcs in procs.ts). */
+/** Thương Khách procs, all rolled once per Phong Lôi cast (see rollProcs in procs.ts). */
 export const THIET_THUONG_PROCS: readonly ProcDef[] = [
   { id: 'nguTinh', skillId: 'phongLoi', chance: 0.35, group: 'exclusive' },
   { id: 'nhatDiem', skillId: 'phongLoi', chance: 0.23, group: 'exclusive' },
@@ -174,7 +174,7 @@ export const NO_TAM_RADIUS = 5;
 export const NO_TAM_MAX_ALLIES = 5;
 export const NO_TAM_DEALT_MULT = 1.25;
 export const NO_TAM_TAKEN_MULT = 0.75;
-/** 16s Thiết Thương Tụ Lực: +15% base damage dealt for 300 ticks. */
+/** 16s Thương Khách Tụ Lực: +15% base damage dealt for 300 ticks. */
 export const TU_LUC_DMG_MULT = 1.15;
 /** 16s Ninja Ấn Sát / Chảy Máu. */
 export const AN_SAT_MAX = 5;

@@ -243,7 +243,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(w.fighters[3]!.suyNhuocTicks).toBe(0);
 
     const f2Target = w.fighters[2]!;
-    // Thiết Thương maxHp = 1000 -> -10% = 900; hp clamped to 900!
+    // Thương Khách maxHp = 1000 -> -10% = 900; hp clamped to 900!
     expect(f2Target.maxHp).toBe(900);
     expect(f2Target.hp).toBe(900);
     expect(f2Target.suyNhuocHpCut).toBe(100);

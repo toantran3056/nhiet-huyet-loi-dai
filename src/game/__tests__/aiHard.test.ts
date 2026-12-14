@@ -58,7 +58,7 @@ describe('12c Hard AI: Character Playbooks, Opponent Reading, Team Coordination,
           { id: 4, teamId: 1, x: 1, z: 0, characterId: 'ninja', hp: 800, maxHp: 800 },
           // id 5: Quyền sư full HP (b - no dodge) at x=3
           { id: 5, teamId: 1, x: 3, z: 0, characterId: 'quyenSu', hp: 1100, maxHp: 1100 },
-          // id 6: Thiết Thương low HP (a - weak & reachable) at x=4
+          // id 6: Thương Khách low HP (a - weak & reachable) at x=4
           { id: 6, teamId: 1, x: 4, z: 0, characterId: 'thietThuong', hp: 320, maxHp: 1000 },
         ],
       });
@@ -67,7 +67,7 @@ describe('12c Hard AI: Character Playbooks, Opponent Reading, Team Coordination,
       const teamMembers = [obs.self, ...obs.allies];
       const plan = planTeamTargets(teamMembers, obs.enemies, null, world.tick, world.round);
 
-      // Focus order must be: a (id 6 weak Thiết Thương) -> b (id 5 Quyền sư) -> c (id 4 Ninja / id 3 Kiếm khách)
+      // Focus order must be: a (id 6 weak Thương Khách) -> b (id 5 Quyền sư) -> c (id 4 Ninja / id 3 Kiếm khách)
       expect(plan.primaryTargetId).toBe(6);
       expect(plan.focusOrder[0]).toBe(6);
       expect(plan.focusOrder[1]).toBe(5);
@@ -462,7 +462,7 @@ describe('12c Hard AI: Character Playbooks, Opponent Reading, Team Coordination,
     }
   });
 
-  it('Thiết Thương team engagement favors positions clustering enemies inside 6m Ngũ Tinh splash and 5v5 Hard AI runs fast', () => {
+  it('Thương Khách team engagement favors positions clustering enemies inside 6m Ngũ Tinh splash and 5v5 Hard AI runs fast', () => {
     // Cluster of 2 extra enemies on +X side (x=5.0..5.2) of target (0,0), self initially on -X side (-2.0, 0)
     const pt = findBestClusterEngagementPoint({
       self: { id: 0, x: -2.0, z: 0 },

@@ -197,7 +197,7 @@ describe('16r balance v2', () => {
       expect(hashWorld(back)).toBe(h);
     });
 
-    it('default ruleset v1 still gives the old numbers (Thiết Thương Bạo Kích +224, no defenses)', () => {
+    it('default ruleset v1 still gives the old numbers (Thương Khách Bạo Kích +224, no defenses)', () => {
       const w = mk('thietThuong', 'bachPhong', 'v1');
       w.fighters[1]!.hp = w.fighters[1]!.maxHp = 9999;
       setForcedProcs(['baoKich']);
@@ -209,7 +209,7 @@ describe('16r balance v2', () => {
     });
   });
 
-  describe('Thiết Thương', () => {
+  describe('Thương Khách', () => {
     const setup = (): World => {
       const w = mk('thietThuong', 'bachPhong');
       w.fighters[1]!.hp = w.fighters[1]!.maxHp = 9999;
@@ -333,7 +333,7 @@ describe('16r balance v2', () => {
       expect(w.fighters[1]!.tuKiem).toBe(3);
       expect(w.fighters[1]!.dodgeBuff).toBe(0); // v1 +30% buff is not used in v2
       rolls(NEVER);
-      // The Kiếm khách now casts F1 at the Thiết Thương (id 0): swap roles by casting from actor 1.
+      // The Kiếm khách now casts F1 at the Thương Khách (id 0): swap roles by casting from actor 1.
       const out = run(w, 200, (k) => (k === 0 ? [{ actor: 1, type: 'skill', skillId: 'kiemPhap' }] : []));
       expect(totalDmg(out, 1)).toBe(200 + 3 * 35);
       expect(w.fighters[1]!.tuKiem).toBe(0);

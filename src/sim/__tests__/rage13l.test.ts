@@ -429,7 +429,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     setForcedProcs(null);
     const N = 4000;
 
-    // 1. Thiết Thương: nguTinh 35%->40%, nhatDiem 23%->28%, baoKich 25%->30%
+    // 1. Thương Khách: nguTinh 35%->40%, nhatDiem 23%->28%, baoKich 25%->30%
     let ngu = 0;
     let nhat = 0;
     let bao = 0;

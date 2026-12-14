@@ -18,7 +18,7 @@ describe('9o picked characters reach the match', () => {
     expect(c.redBotCharacters).toEqual(['kiemKhach', 'thietThuong', 'thietThuong', 'thietThuong', 'thietThuong']);
   });
 
-  it('defaults to Thiết Thương everywhere', () => {
+  it('defaults to Thương Khách everywhere', () => {
     const c = createFlowMachine('select').config;
     expect(c.playerCharacter).toBe('thietThuong');
     expect(c.opponentCharacter).toBe('thietThuong');

@@ -3,7 +3,7 @@ import { DEFAULT_GAME_SPEED } from '../../sim/config';
 import { SHARED_VFX_INTENSITY_UNIFORM } from './shaders';
 
 /**
- * Phong Lôi (Thiết Thương F1) VFX, 16z: rebuilt from the authored reference (ani skill/f1thietthuong/mo_ta.md):
+ * Phong Lôi (Thương Khách F1) VFX, 16z: rebuilt from the authored reference (ani skill/f1thietthuong/mo_ta.md):
  * fire spears + blue-violet star orbs rain onto a ring around the target, a thin gold floor ring spreads, a big
  * red rayed disc appears, beige dust puffs pile up (additive -> white-hot slab at the climax), then a low grey
  * ring wall and three pink fire craters remain and die out one by one. Everything additive, no textures.
