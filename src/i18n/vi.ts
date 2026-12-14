@@ -491,6 +491,7 @@ export const vi: Record<string, string> = {
   'online.humans': '{h}/{s} người',
   'online.roomDefault': 'Phòng của {nick}',
   'online.roomTitle': 'Phòng: {name}',
+  'online.portraitAlt': 'Hình nhân vật {name}',
   'online.roomMeta': 'Tự do · {rounds} hiệp',
   'online.roomMetaTlc': 'Thế Lực Chiến · {n}v{n} · 9 phút',
   'online.teamsValue': '{a} vs {b}',

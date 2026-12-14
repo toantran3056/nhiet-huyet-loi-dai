@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import type { CharacterVariant } from '../render/character';
 import { CHARACTERS, DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
 import type { BalanceId } from '../sim/types';
 import { createCharacterInfoPanel, type CharacterInfoPanelHandle } from './characterInfoPanel';
@@ -245,12 +246,6 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
         () => joinRoom(r)
       );
       join.disabled = r.stage !== 'waiting' || fc[0] + fc[1] >= r.slots;
-      if (r.balance === 'v2') {
-        // 16r: "Mới" label goes inside the mode badge so the row grid keeps its columns.
-        modeBadge.textContent = `${modeBadge.textContent ?? ''} · ${t('online.balanceBadge')}`;
-        modeBadge.title = t('online.balanceBadgeTitle');
-        modeBadge.dataset.balance = 'v2';
-      }
       row.append(lock, modeBadge, name, size, humans, status, join);
       return row;
     });
@@ -363,24 +358,59 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
         roundRow.appendChild(b);
       }
       paintChoices();
-      const formBtns = el('div', cls(styles.onlineBtnRow, styles.onlineBtnRowEnd));
-      formBtns.append(
-        staticKit.button(t('online.cancel'), cls(styles.btnSecondary, styles.onlineBtnSmall), 'create-cancel', () => {
-          form.style.display = 'none';
-        }),
-        staticKit.button(t('online.createSubmit'), cls(styles.btnPrimary, styles.onlineBtnSmall), 'create-submit', () =>
-          opts.onCreate(nameInput.value, createPw.value, curMode === 'theLucChien' ? 1 : curRounds, curMode)
-        )
-      );
-      form.append(nameField, pwField, modeRow, roundRow, tlcHint, formBtns);
+      form.append(nameField, pwField, modeRow, roundRow, tlcHint);
 
-      const createBtn = staticKit.button(t('online.createRoom'), styles.btnPrimary ?? '', 'btn-create-room', () => {
-        form.style.display = form.style.display === 'none' ? 'flex' : 'none';
-        if (form.style.display === 'flex') nameInput.focus();
+      let formOpen = false;
+      const submitCreate = (): void => {
+        opts.onCreate(nameInput.value, createPw.value, curMode === 'theLucChien' ? 1 : curRounds, curMode);
+      };
+      const cancelBtn = staticKit.button(t('online.cancel'), styles.btnSecondary ?? '', 'create-cancel', () => {
+        setFormOpen(false);
       });
+      cancelBtn.style.display = 'none';
+      const setFormOpen = (open: boolean): void => {
+        formOpen = open;
+        form.style.display = open ? 'flex' : 'none';
+        cancelBtn.style.display = open ? '' : 'none';
+        if (open) {
+          if (pwBox) {
+            pendingRoom = null;
+            pwBox.style.display = 'none';
+          }
+          nameInput.focus();
+        }
+      };
+      const onFormKey = (e: KeyboardEvent): void => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          opts.uiAudio.playClick();
+          submitCreate();
+        } else if (e.key === 'Escape') {
+          e.preventDefault();
+          opts.uiAudio.playClick();
+          setFormOpen(false);
+        }
+      };
+      nameInput.addEventListener('keydown', onFormKey);
+      createPw.addEventListener('keydown', onFormKey);
+
+      const createBtn = staticKit.button(
+        t('online.createRoom'),
+        cls(styles.btnPrimary, styles.onlineLobbyCreateBtn),
+        'btn-create-room',
+        () => {
+          if (!formOpen) {
+            setFormOpen(true);
+            return;
+          }
+          submitCreate();
+        }
+      );
+      const footerActions = el('div', styles.onlineBtnRow);
+      footerActions.append(cancelBtn, createBtn);
 
       errEl = el('p', styles.onlineError, '', 'online-error');
-      card.append(top, el('h3', styles.onlineHint, t('online.roomList')), listEl, pwBox, form, errEl, createBtn);
+      card.append(top, el('h3', styles.onlineHint, t('online.roomList')), listEl, pwBox, form, errEl, footerActions);
       root = backdropWith(card, 'online-lobby');
       container.appendChild(root);
       renderRows();
@@ -421,8 +451,10 @@ export interface OnlineRoomScreenOptions {
   readonly onKick: (slot: number) => void;
   readonly onCharacter: (slot: number, characterId: string) => void;
   readonly onSetMode?: (mode: LobbyGameMode, tlcTeamSize?: number) => void;
-  /** 16r: host picks the room's balance set ('v1' Hiện tại / 'v2' Mới). */
+  /** 16r: kept optional for caller compatibility; room balance UI is retired and rooms always use v2. */
   readonly onSetBalance?: (balance: 'v1' | 'v2') => void;
+  /** Renders or resolves a full-body character portrait PNG data URL for the room's right panel. */
+  readonly onRenderPortrait?: (characterId: string, variant: CharacterVariant) => Promise<string | null> | string | null;
   readonly onStart: () => void;
   readonly onLeave: () => void;
 }
@@ -452,14 +484,16 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
   let rightPanel: HTMLDivElement | null = null;
   let leftPicker: CharacterPickerHandle | null = null;
   let charInfo: CharacterInfoPanelHandle | null = null;
+  let portraitWrap: HTMLDivElement | null = null;
+  let portraitImg: HTMLImageElement | null = null;
+  let portraitSeq = 0;
+  let lastPortraitKey: string | null = null;
   let lastSideChar: string | null = null;
   let lastSideBalance: BalanceId | null = null;
   let titleEl: HTMLElement | null = null;
   let metaEl: HTMLElement | null = null;
   let modeLoiDaiBtn: HTMLButtonElement | null = null;
   let modeTlcBtn: HTMLButtonElement | null = null;
-  let balanceV1Btn: HTMLButtonElement | null = null;
-  let balanceV2Btn: HTMLButtonElement | null = null;
   let tlcSizeWrap: HTMLDivElement | null = null;
   let tlcSizeSelect: HTMLSelectElement | null = null;
   let tlcSizeOptions: HTMLOptionElement[] = [];
@@ -575,6 +609,61 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
     return row;
   };
 
+  const updatePortrait = (charId: string, variant: CharacterVariant, narrow: boolean): void => {
+    if (!portraitWrap || !portraitImg) return;
+    if (narrow) {
+      portraitWrap.style.display = 'none';
+      return;
+    }
+    const renderFn = opts.onRenderPortrait;
+    if (!renderFn) {
+      portraitWrap.style.display = 'none';
+      portraitImg.style.display = 'none';
+      return;
+    }
+    const key = `${charId}:${variant}`;
+    if (key === lastPortraitKey) {
+      portraitWrap.style.display = portraitWrap.dataset.state === 'error' ? 'none' : '';
+      return;
+    }
+    lastPortraitKey = key;
+    const seq = ++portraitSeq;
+    portraitWrap.style.display = '';
+    portraitWrap.dataset.state = 'loading';
+    portraitImg.style.display = 'none';
+    portraitImg.alt = t('online.portraitAlt', { name: t(getCharacter(charId, 'v2').nameKey) });
+
+    const applyUrl = (url: string | null): void => {
+      if (seq !== portraitSeq || !portraitWrap || !portraitImg) return;
+      if (url) {
+        portraitImg.src = url;
+        portraitImg.style.display = 'block';
+        portraitWrap.style.display = '';
+        portraitWrap.dataset.state = 'ready';
+      } else {
+        if (typeof portraitImg.removeAttribute === 'function') {
+          portraitImg.removeAttribute('src');
+        } else {
+          portraitImg.src = '';
+        }
+        portraitImg.style.display = 'none';
+        portraitWrap.style.display = 'none';
+        portraitWrap.dataset.state = 'error';
+      }
+    };
+
+    try {
+      const result = renderFn(charId, variant);
+      if (result === null || typeof result === 'string') {
+        applyUrl(result);
+      } else {
+        void result.then(applyUrl, () => applyUrl(null));
+      }
+    } catch {
+      applyUrl(null);
+    }
+  };
+
   const render = (): void => {
     const room = current;
     if (!room || !blueCol || !redCol || !footer) return;
@@ -596,15 +685,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       modeTlcBtn.className = cls(styles.teamSizeBtn, roomMode === 'theLucChien' ? styles.teamSizeBtnActive : undefined);
       modeTlcBtn.disabled = !canEdit;
     }
-    const roomBalance = room.balance === 'v2' ? 'v2' : 'v1';
-    if (balanceV1Btn) {
-      balanceV1Btn.className = cls(styles.teamSizeBtn, roomBalance === 'v1' ? styles.teamSizeBtnActive : undefined);
-      balanceV1Btn.disabled = !canEdit;
-    }
-    if (balanceV2Btn) {
-      balanceV2Btn.className = cls(styles.teamSizeBtn, roomBalance === 'v2' ? styles.teamSizeBtnActive : undefined);
-      balanceV2Btn.disabled = !canEdit;
-    }
+    const roomBalance: BalanceId = 'v2';
     if (tlcSizeWrap) {
       tlcSizeWrap.style.display = isTlc ? 'inline-flex' : 'none';
     }
@@ -625,6 +706,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
 
     const me = room.slots[room.mySlot];
     const myChar = me?.char ?? DEFAULT_CHARACTER_ID;
+    const myVariant: CharacterVariant = me?.team === 1 ? 'crimson' : 'azure';
     if (myChar !== lastSideChar) {
       leftPicker?.setSelected(myChar);
     }
@@ -633,6 +715,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       lastSideChar = myChar;
       lastSideBalance = roomBalance;
     }
+    updatePortrait(myChar, myVariant, narrow);
 
     const mk = (team: 0 | 1, col: HTMLDivElement): void => {
       const slots = room.slots.filter((s) => s.team === team && s.kind !== 'empty');
@@ -706,11 +789,12 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
           if (!current) return;
           opts.uiAudio.playClick();
           opts.onCharacter(current.mySlot, id);
-          const roomBalance: BalanceId = current.balance === 'v2' ? 'v2' : 'v1';
           if (current.stage === 'waiting') {
             lastSideChar = id;
-            lastSideBalance = roomBalance;
-            charInfo?.paint(id, roomBalance);
+            lastSideBalance = 'v2';
+            charInfo?.paint(id, 'v2');
+            const myVariant: CharacterVariant = current.slots[current.mySlot]?.team === 1 ? 'crimson' : 'azure';
+            updatePortrait(id, myVariant, isNarrowViewport());
           } else {
             leftPicker?.setSelected(current.slots[current.mySlot]?.char ?? DEFAULT_CHARACTER_ID);
           }
@@ -727,8 +811,18 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       );
       attachCloudCorners(rightPanel);
       charInfo = createCharacterInfoPanel();
-      charInfo.paint(DEFAULT_CHARACTER_ID, 'v1');
-      rightPanel.appendChild(charInfo.element);
+      charInfo.paint(DEFAULT_CHARACTER_ID, 'v2');
+      portraitWrap = el('div', styles.onlineRoomPortraitWrap, undefined, 'online-room-portrait-wrap');
+      portraitImg = document.createElement('img');
+      portraitImg.className = styles.onlineRoomPortraitImg ?? '';
+      portraitImg.dataset.testid = 'online-room-char-portrait';
+      portraitImg.alt = '';
+      portraitImg.style.display = 'none';
+      portraitWrap.appendChild(portraitImg);
+      if (!opts.onRenderPortrait) {
+        portraitWrap.style.display = 'none';
+      }
+      rightPanel.append(charInfo.element, portraitWrap);
 
       const card = makeCard(false);
       card.classList.add(styles.teamLobbyCard ?? '', styles.onlineRoomCenterCard ?? '');
@@ -782,16 +876,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
         tlcSizeSelect?.removeEventListener('keydown', onSizeKey);
       });
       tlcSizeWrap.appendChild(tlcSizeSelect);
-      const balanceGroup = el('div', styles.teamSizeRow, undefined, 'room-balance-group');
-      balanceGroup.appendChild(el('span', styles.teamSizeLabel, `${t('online.balanceLabel')}:`));
-      balanceV1Btn = staticKit.button(t('online.balanceV1'), styles.teamSizeBtn ?? '', 'room-balance-v1', () => {
-        if (current && current.balance === 'v2') opts.onSetBalance?.('v1');
-      });
-      balanceV2Btn = staticKit.button(t('online.balanceV2'), styles.teamSizeBtn ?? '', 'room-balance-v2', () => {
-        if (current && current.balance !== 'v2') opts.onSetBalance?.('v2');
-      });
-      balanceGroup.append(balanceV1Btn, balanceV2Btn);
-      configBar.append(modeGroup, balanceGroup, tlcSizeWrap);
+      configBar.append(modeGroup, tlcSizeWrap);
 
       const columns = el('div', styles.lobbyColumns);
       blueCol = el('div', styles.lobbyColumn, undefined, 'lobby-col-blue');
@@ -828,6 +913,10 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       dynKit.dispose();
       for (const fn of extraCleanups) fn();
       extraCleanups = [];
+      portraitSeq += 1;
+      lastPortraitKey = null;
+      portraitImg = null;
+      portraitWrap = null;
       charInfo?.dispose();
       charInfo = null;
       leftPicker = null;
@@ -842,7 +931,6 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       lastSideBalance = null;
       titleEl = metaEl = null;
       modeLoiDaiBtn = modeTlcBtn = null;
-      balanceV1Btn = balanceV2Btn = null;
       tlcSizeWrap = null;
       tlcSizeSelect = null;
       tlcSizeOptions = [];

@@ -10,6 +10,7 @@ import {
   type NetStartInfo,
 } from '../net';
 import type { ArenaSceneHandle } from '../render';
+import { renderCharacterFullBodyPortrait } from '../render/character/portrait';
 import {
   createLoadingScreen,
   createOnlineLobbyScreen,
@@ -288,6 +289,8 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         onKick: (slot) => lc?.kick(slot),
         onSetMode: (mode, tlcTeamSize) => lc?.setRoomMode(mode, tlcTeamSize),
         onSetBalance: (balance) => lc?.setRoomBalance(balance),
+        onRenderPortrait: (characterId, variant) =>
+          renderCharacterFullBodyPortrait(sceneHandle.renderer, characterId, variant),
         onStart: () => lc?.start(),
         onLeave: () => lc?.leaveRoom(),
       });

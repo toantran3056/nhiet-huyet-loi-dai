@@ -79,6 +79,8 @@ class StubElement extends StubEventTarget {
   private _className = '';
   private _text = '';
   value = '';
+  src = '';
+  alt = '';
   type = '';
   placeholder = '';
   maxLength = 0;
@@ -116,6 +118,14 @@ class StubElement extends StubEventTarget {
   }
   getAttribute(k: string): string | null {
     return this.attributes.get(k) ?? null;
+  }
+  removeAttribute(k: string): void {
+    this.attributes.delete(k);
+    if (k === 'src') this.src = '';
+    if (k.startsWith('data-')) {
+      const camel = k.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+      delete this.dataset[camel];
+    }
   }
   appendChild(child: StubElement): StubElement {
     child.parentNode = this;
@@ -222,7 +232,18 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
     screen.mount(env.root as unknown as HTMLElement);
 
     const el = env.root;
-    el.querySelector('[data-testid="btn-create-room"]')!.click();
+    const form = el.querySelector('[data-testid="create-room-form"]')!;
+    const createBtn = el.querySelector('[data-testid="btn-create-room"]')!;
+    const cancelBtn = el.querySelector('[data-testid="create-cancel"]')!;
+    expect(el.querySelector('[data-testid="create-submit"]')).toBeNull();
+    expect(form.style.display).toBe('none');
+    expect(cancelBtn.style.display).toBe('none');
+
+    // Bấm lần 1 mở form (chưa gọi onCreate) và hiện nút Hủy
+    createBtn.click();
+    expect(form.style.display).toBe('flex');
+    expect(cancelBtn.style.display).not.toBe('none');
+    expect(onCreate).toHaveBeenCalledTimes(0);
 
     const modeLoiDai = el.querySelector('[data-testid="create-mode-loiDai"]')!;
     const modeTlc = el.querySelector('[data-testid="create-mode-theLucChien"]')!;
@@ -235,15 +256,30 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
 
     const nameInput = el.querySelector('[data-testid="create-name"]')!;
     nameInput.value = 'Chiến trường 18v18';
-    el.querySelector('[data-testid="create-submit"]')!.click();
+    // Bấm lại nút lớn khi form đang mở -> gọi onCreate đúng 1 lần
+    createBtn.click();
 
     expect(onCreate).toHaveBeenCalledTimes(1);
     expect(onCreate).toHaveBeenCalledWith('Chiến trường 18v18', '', 1, 'theLucChien');
 
+    // Enter trong ô tên phòng cũng tạo
+    nameInput.dispatch('keydown', { key: 'Enter' });
+    expect(onCreate).toHaveBeenCalledTimes(2);
+
+    // Nút Hủy đóng form
+    cancelBtn.click();
+    expect(form.style.display).toBe('none');
+    expect(cancelBtn.style.display).toBe('none');
+
+    // Bấm lại btn-create-room mở lại form (chứ không gọi onCreate)
+    createBtn.click();
+    expect(form.style.display).toBe('flex');
+    expect(onCreate).toHaveBeenCalledTimes(2);
+
     const rooms: LobbyRoomSummary[] = [
-      { id: 'rLd', name: 'Phòng Lôi Đài', size: 5, humans: 2, slots: 10, fighters: [2, 1], locked: false, stage: 'waiting' },
-      { id: 'rTlc', name: 'Phòng TLC', mode: 'theLucChien', size: 18, humans: 3, slots: 36, fighters: [2, 1], locked: false, stage: 'waiting' },
-      { id: 'rTlc6', name: 'Phòng TLC 6', mode: 'theLucChien', size: 6, humans: 3, slots: 12, fighters: [2, 1], locked: false, stage: 'waiting' },
+      { id: 'rLd', name: 'Phòng Lôi Đài', balance: 'v2', size: 5, humans: 2, slots: 10, fighters: [2, 1], locked: false, stage: 'waiting' },
+      { id: 'rTlc', name: 'Phòng TLC', balance: 'v2', mode: 'theLucChien', size: 18, humans: 3, slots: 36, fighters: [2, 1], locked: false, stage: 'waiting' },
+      { id: 'rTlc6', name: 'Phòng TLC 6', balance: 'v2', mode: 'theLucChien', size: 6, humans: 3, slots: 12, fighters: [2, 1], locked: false, stage: 'waiting' },
     ];
     screen.setRooms(rooms);
 
@@ -538,12 +574,121 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
     expect(el.querySelector('[data-testid="online-room-char-picker"]')).toBe(leftPicker);
     expect(el.querySelector('[data-testid="slot-0-char-name"]')!.textContent).toBe(t('char.kiemKhach'));
 
-    // (c) setRoom với balance: 'v2' làm cánh phải hiện chữ bộ Mới
+    // (c) phòng online không còn nút chọn bộ thông số, và cánh phải luôn hiện chữ bộ Mới
+    expect(el.querySelector('[data-testid="room-balance-group"]')).toBeNull();
+    expect(el.querySelector('[data-testid="room-balance-v1"]')).toBeNull();
+    expect(el.querySelector('[data-testid="room-balance-v2"]')).toBeNull();
+    expect(rightPanel!.textContent).toContain(t('charinfo.v2.kiemKhach.desc'));
+
     screen.setRoom(makeRoom({ balance: 'v2', slots: updatedSlots }));
     expect(rightPanel!.textContent).toContain(t('charinfo.v2.kiemKhach.desc'));
 
     screen.unmount();
     expect(el.querySelector('[data-testid="online-room"]')).toBeNull();
+  });
+
+  it('16ad: cánh phải phòng online có phần tử hình (online-room-char-portrait), đổi src khi đổi nhân vật/phe, ẩn khi lỗi và bỏ qua khi màn hẹp', async () => {
+    const env = installDomEnv();
+    restoreDom = env.restore;
+    let narrowMatches = false;
+    (globalThis.window as unknown as { matchMedia?: unknown }).matchMedia = vi.fn(() => ({
+      get matches() {
+        return narrowMatches;
+      },
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+
+    const onRenderPortrait = vi.fn((charId: string, variant: 'azure' | 'crimson') => {
+      if (charId === 'ninja') return Promise.resolve(null);
+      return Promise.resolve(`data:image/png;base64,${charId}:${variant}`);
+    });
+
+    const screen = createOnlineRoomScreen({
+      uiAudio: dummyUiAudio,
+      onSwitchTeam: vi.fn(),
+      onReady: vi.fn(),
+      onAddBot: vi.fn(),
+      onRemoveBot: vi.fn(),
+      onKick: vi.fn(),
+      onCharacter: vi.fn(),
+      onRenderPortrait,
+      onStart: vi.fn(),
+      onLeave: vi.fn(),
+    });
+    screen.mount(env.root as unknown as HTMLElement);
+
+    const makeRoom = (charId: string, team: 0 | 1): LobbyRoomView => ({
+      id: 'rPortrait',
+      name: 'Portrait Room',
+      mode: 'loiDai',
+      balance: 'v2',
+      size: 5,
+      rounds: 3,
+      locked: false,
+      stage: 'waiting',
+      isHost: true,
+      mySlot: team === 0 ? 0 : 5,
+      canStart: false,
+      slots: Array.from({ length: 10 }, (_, idx) => ({
+        slot: idx,
+        team: (idx < 5 ? 0 : 1) as 0 | 1,
+        kind: idx === (team === 0 ? 0 : 5) ? ('human' as const) : ('empty' as const),
+        name: idx === (team === 0 ? 0 : 5) ? 'Toi' : '',
+        diff: null,
+        ready: false,
+        connected: true,
+        isHost: idx === (team === 0 ? 0 : 5),
+        char: charId,
+      })),
+    });
+
+    const el = env.root;
+    const img = el.querySelector('[data-testid="online-room-char-portrait"]')!;
+    const wrap = el.querySelector('[data-testid="online-room-portrait-wrap"]')!;
+    expect(img).toBeTruthy();
+    expect(wrap).toBeTruthy();
+
+    screen.setRoom(makeRoom('thietThuong', 0));
+    expect(wrap.dataset.state).toBe('loading');
+    expect(img.style.display).toBe('none');
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(onRenderPortrait).toHaveBeenCalledWith('thietThuong', 'azure');
+    expect(img.src).toBe('data:image/png;base64,thietThuong:azure');
+    expect(img.style.display).toBe('block');
+    expect(wrap.dataset.state).toBe('ready');
+
+    // Đổi nhân vật -> đổi src
+    el.querySelector('[data-testid="char-card-kiemKhach"]')!.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onRenderPortrait).toHaveBeenCalledWith('kiemKhach', 'azure');
+    expect(img.src).toBe('data:image/png;base64,kiemKhach:azure');
+
+    // Đổi phe sang Đỏ -> đổi sang variant crimson
+    screen.setRoom(makeRoom('kiemKhach', 1));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(onRenderPortrait).toHaveBeenCalledWith('kiemKhach', 'crimson');
+    expect(img.src).toBe('data:image/png;base64,kiemKhach:crimson');
+
+    // Lỗi / null -> ẩn hình, không lỗi
+    screen.setRoom(makeRoom('ninja', 1));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(img.style.display).toBe('none');
+    expect(wrap.style.display).toBe('none');
+    expect(wrap.dataset.state).toBe('error');
+
+    // Màn hẹp (<= 1099px): không gọi onRenderPortrait
+    onRenderPortrait.mockClear();
+    narrowMatches = true;
+    screen.setRoom(makeRoom('cungThu', 0));
+    expect(onRenderPortrait).not.toHaveBeenCalled();
+
+    screen.unmount();
   });
 
   it('16ab: màn hẹp (<= 1099px) ẩn 2 cánh và hiện picker compact trong hàng của mình; unmount gỡ listener', () => {

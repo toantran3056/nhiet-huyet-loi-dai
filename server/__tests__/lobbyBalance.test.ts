@@ -70,57 +70,43 @@ function setup() {
   return { lobby, advance, hello };
 }
 
-describe('16r lobby balance set', () => {
-  it('rooms default to v1 (no balance field on the wire, old clients see nothing new)', () => {
+describe('16r/16ad lobby balance set', () => {
+  it('16ad: new rooms default to v2 on both room view and room summary list', () => {
     const { hello, advance } = setup();
     const a = hello('An');
     a.send(MSG_C_CREATE, 'Phòng', '', 2, 3);
-    expect(a.room!.balance).toBeUndefined();
+    expect(a.room!.balance).toBe('v2');
     advance(600);
     a.send(MSG_C_LIST);
-    expect(a.rooms[0]!.balance).toBeUndefined();
+    expect(a.rooms[0]!.balance).toBe('v2');
   });
 
-  it('host changes the balance, guest receives it, room list shows it; non-host is refused', () => {
+  it('16ad: client balance change commands (v1 / invalid / non-host) are ignored and ready state stays intact', () => {
     const { hello, advance } = setup();
     const a = hello('An');
     const b = hello('Binh');
     a.send(MSG_C_CREATE, 'Phòng', '', 2, 3);
     const id = a.room!.id;
     b.send(MSG_C_ROOM_JOIN, id, '');
-    advance(600);
-    b.send(MSG_C_BALANCE, 'v2');
-    expect(b.lastErr).toBe('NOT_HOST');
-    expect(a.room!.balance).toBeUndefined();
-    a.send(MSG_C_BALANCE, 'v2');
-    expect(a.room!.balance).toBe('v2');
-    expect(b.room!.balance).toBe('v2');
-    advance(600);
-    b.send(MSG_C_LIST);
-    expect(b.rooms[0]!.balance).toBe('v2');
-    // junk values fall back to v1
-    advance(600);
-    a.send(MSG_C_BALANCE, 'weird');
-    expect(a.room!.balance).toBeUndefined();
-    expect(b.room!.balance).toBeUndefined();
-  });
-
-  it('changing the balance un-readies everyone', () => {
-    const { hello, advance } = setup();
-    const a = hello('An');
-    const b = hello('Binh');
-    a.send(MSG_C_CREATE, 'Phòng', '', 2, 3);
-    b.send(MSG_C_ROOM_JOIN, a.room!.id, '');
     advance(300);
     b.send(MSG_C_READY, 1);
     expect(b.room!.slots.some((s) => s.ready)).toBe(true);
-    advance(300);
-    a.send(MSG_C_BALANCE, 'v2');
-    expect(a.room!.slots.some((s) => s.ready)).toBe(false);
+
+    advance(600);
+    a.send(MSG_C_BALANCE, 'v1');
+    b.send(MSG_C_BALANCE, 'v1');
+    a.send(MSG_C_BALANCE, 'weird');
+    expect(a.room!.balance).toBe('v2');
+    expect(b.room!.balance).toBe('v2');
+    expect(b.room!.slots.some((s) => s.ready)).toBe(true);
+
+    advance(600);
+    b.send(MSG_C_LIST);
+    expect(b.rooms[0]!.balance).toBe('v2');
   });
 
   for (const mode of ['loiDai', 'theLucChien'] as const) {
-    it(`the ${mode} match world and the match-start config use the chosen balance`, () => {
+    it(`16ad: ${mode} match world and match-start config always run v2 even after client asks for v1`, () => {
       const { hello, advance, lobby } = setup();
       const a = hello('An');
       const b = hello('Binh');
@@ -128,7 +114,7 @@ describe('16r lobby balance set', () => {
       const id = a.room!.id;
       b.send(MSG_C_ROOM_JOIN, id, '');
       advance(600);
-      a.send(MSG_C_BALANCE, 'v2');
+      a.send(MSG_C_BALANCE, 'v1');
       advance(600);
       a.send(MSG_C_READY, 1);
       b.send(MSG_C_READY, 1);
@@ -140,24 +126,10 @@ describe('16r lobby balance set', () => {
       const start = a.last(MSG_S_MATCH_START)![1] as { config?: Record<string, unknown> };
       const cfg = decompressConfigOverrides((start.config ?? {}) as never);
       expect(cfg.balance).toBe('v2');
-      // a balance change is refused once the match is running
+      // mid-match balance change is also ignored
       advance(600);
       a.send(MSG_C_BALANCE, 'v1');
       expect(lobby.getGame(id)!.world!.config.balance).toBe('v2');
     });
   }
-
-  it('a v1 room starts a v1 world', () => {
-    const { hello, advance, lobby } = setup();
-    const a = hello('An');
-    const b = hello('Binh');
-    a.send(MSG_C_CREATE, 'Phòng', '', 2, 3);
-    const id = a.room!.id;
-    b.send(MSG_C_ROOM_JOIN, id, '');
-    advance(600);
-    a.send(MSG_C_READY, 1);
-    b.send(MSG_C_READY, 1);
-    a.send(MSG_C_START);
-    expect(lobby.getGame(id)!.world!.config.balance).toBe('v1');
-  });
 });

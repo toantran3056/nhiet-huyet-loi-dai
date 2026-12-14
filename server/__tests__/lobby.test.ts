@@ -200,7 +200,7 @@ describe('lobby rooms', () => {
     advance(600);
     b.send(MSG_C_LIST);
     expect(b.rooms).toEqual([
-      { id, name: 'Phòng thử', size: 5, humans: 1, slots: 10, fighters: [1, 0], locked: true, stage: 'waiting' },
+      { id, name: 'Phòng thử', balance: 'v2', size: 5, humans: 1, slots: 10, fighters: [1, 0], locked: true, stage: 'waiting' },
     ]);
     expect(JSON.stringify(b.inbox)).not.toContain('bi-mat');
     expect(a.room!.isHost).toBe(true);

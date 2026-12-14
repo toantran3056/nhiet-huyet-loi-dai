@@ -575,7 +575,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       name,
       password: pwRaw.length > 0 ? pwRaw : null,
       mode,
-      balance: 'v1',
+      balance: 'v2',
       teamMax,
       loiDaiRounds,
       tlcTeamSize,
@@ -731,15 +731,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     if (target.conn === null) dropSession(target);
   };
 
-  const onSetBalance = (p: Player, msg: unknown[]): void => {
-    const room = hostRoom(p);
-    if (!room) return;
-    const next: BalanceId = msg[1] === 'v2' ? 'v2' : 'v1';
-    if (next === room.balance) return;
-    room.balance = next;
-    // Everyone re-confirms after the rules change.
-    for (const s of room.slots) s.ready = false;
-    broadcastRoom(room);
+  const onSetBalance = (_p: Player, _msg: unknown[]): void => {
+    // 16ad: old v1 balance set is retired; client balance switch commands are ignored and rooms always stay on 'v2'.
   };
 
   const onSetMode = (p: Player, msg: unknown[]): void => {

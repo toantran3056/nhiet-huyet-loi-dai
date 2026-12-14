@@ -1,5 +1,6 @@
 import { t } from '../i18n';
-import { listAllCharacters } from '../sim/characters';
+import { getCharacter, listAllCharacters } from '../sim/characters';
+import { getBalanceSetting } from '../game/balanceSettings';
 import { CHARACTER_TINTS } from '../render/character/tints';
 import styles from './styles/ui.module.css';
 import { createLockSvg, createSpearMiniSvg } from './svgIcons';
@@ -74,7 +75,7 @@ export function createCharacterPicker(opts: CharacterPickerOptions): CharacterPi
     nm.textContent = t(c.nameKey);
     const sb = document.createElement('div');
     sb.className = styles.rosterSub ?? '';
-    sb.textContent = locked ? t('select.comingSoon') : `${c.maxHp} HP`;
+    sb.textContent = locked ? t('select.comingSoon') : `${getCharacter(c.id, getBalanceSetting()).maxHp} HP`; // 16ad: HP of the ruleset in use (v2)
     card.append(av, nm, sb);
     card.addEventListener('click', () => {
       if (!opts.isSelectable(c.id)) return;

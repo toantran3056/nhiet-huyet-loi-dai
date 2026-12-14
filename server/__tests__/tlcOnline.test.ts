@@ -151,6 +151,7 @@ describe('Thế Lực Chiến Online (14d)', () => {
     expect(tlcSummary).toEqual({
       id: p1.lc.room!.id,
       name: 'ChienTruongTLC',
+      balance: 'v2',
       mode: 'theLucChien',
       size: 18,
       humans: 1,
