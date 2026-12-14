@@ -1,6 +1,8 @@
 import { t } from '../i18n';
-import { CHARACTERS, DEFAULT_CHARACTER_ID } from '../sim/characters';
-import { createBotCharSelect, createCharacterPicker } from './CharacterPicker';
+import { CHARACTERS, DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
+import type { BalanceId } from '../sim/types';
+import { createCharacterInfoPanel, type CharacterInfoPanelHandle } from './characterInfoPanel';
+import { createBotCharSelect, createCharacterPicker, type CharacterPickerHandle } from './CharacterPicker';
 import {
   LOBBY_NICK_MAX,
   LOBBY_PASSWORD_MAX,
@@ -436,8 +438,22 @@ const DIFF_CHOICES: ReadonlyArray<readonly [LobbyBotDifficulty, string]> = [
   ['hard', 'select.diffHard'],
 ];
 
+function isNarrowViewport(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (typeof window.matchMedia === 'function') {
+    return window.matchMedia('(max-width: 1099px)').matches;
+  }
+  return typeof window.innerWidth === 'number' && window.innerWidth <= 1099;
+}
+
 export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoomScreenHandle {
   let root: HTMLDivElement | null = null;
+  let leftPanel: HTMLDivElement | null = null;
+  let rightPanel: HTMLDivElement | null = null;
+  let leftPicker: CharacterPickerHandle | null = null;
+  let charInfo: CharacterInfoPanelHandle | null = null;
+  let lastSideChar: string | null = null;
+  let lastSideBalance: BalanceId | null = null;
   let titleEl: HTMLElement | null = null;
   let metaEl: HTMLElement | null = null;
   let modeLoiDaiBtn: HTMLButtonElement | null = null;
@@ -456,7 +472,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
   const dynKit = createBtnKit(opts.uiAudio);
   let extraCleanups: Array<() => void> = [];
 
-  /** Character cards for a slot (own slot / bot slot as host). Online, only `available` characters are selectable. */
+  /** Character cards for a slot (narrow-screen fallback for own slot). Online, only `available` characters are selectable. */
   const charPicker = (s: LobbySlotView): HTMLElement =>
     createCharacterPicker({
       selectedId: s.char ?? DEFAULT_CHARACTER_ID,
@@ -468,8 +484,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
 
   const badge = (text: string, extra?: string): HTMLSpanElement => el('span', cls(styles.onlineBadge, extra), text);
 
-  const slotRow = (room: LobbyRoomView, s: LobbySlotView): HTMLDivElement => {
-    const teamKey = s.team === 0 ? 'blue' : 'red';
+  const slotRow = (room: LobbyRoomView, s: LobbySlotView, narrow: boolean): HTMLDivElement => {
     const row = el('div', styles.lobbySlotRow, undefined, `slot-${s.slot}`);
     row.dataset.kind = s.kind;
     const top = el('div', styles.lobbySlotTop);
@@ -489,7 +504,9 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       top.appendChild(badges);
       row.appendChild(top);
       if (s.slot === room.mySlot) {
-        row.appendChild(charPicker(s));
+        if (narrow) {
+          row.appendChild(charPicker(s));
+        }
         const other: 0 | 1 = s.team === 0 ? 1 : 0;
         const otherFull = room.slots.filter((x) => x.team === other && x.kind !== 'empty').length >= room.size;
         const sw = dynKit.button(
@@ -500,6 +517,10 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
         );
         sw.disabled = otherFull || room.stage !== 'waiting';
         const swRow = el('div', styles.onlineSlotActions);
+        if (!narrow) {
+          const myChar = getCharacter(s.char).id;
+          swRow.appendChild(el('span', styles.onlineHint, t(`char.${myChar}`), `slot-${s.slot}-char-name`));
+        }
         swRow.appendChild(sw);
         row.appendChild(swRow);
       }
@@ -598,6 +619,21 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       tlcSizeSelect.disabled = !canEdit;
     }
 
+    const narrow = isNarrowViewport();
+    if (leftPanel) leftPanel.style.display = narrow ? 'none' : '';
+    if (rightPanel) rightPanel.style.display = narrow ? 'none' : '';
+
+    const me = room.slots[room.mySlot];
+    const myChar = me?.char ?? DEFAULT_CHARACTER_ID;
+    if (myChar !== lastSideChar) {
+      leftPicker?.setSelected(myChar);
+    }
+    if (myChar !== lastSideChar || roomBalance !== lastSideBalance) {
+      charInfo?.paint(myChar, roomBalance);
+      lastSideChar = myChar;
+      lastSideBalance = roomBalance;
+    }
+
     const mk = (team: 0 | 1, col: HTMLDivElement): void => {
       const slots = room.slots.filter((s) => s.team === team && s.kind !== 'empty');
       const filled = slots.length;
@@ -606,7 +642,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
         cls(styles.lobbyColHeader, team === 0 ? styles.lobbyColHeaderBlue : styles.lobbyColHeaderRed),
         `${t(team === 0 ? 'lobby.teamBlue' : 'lobby.teamRed')} (${filled}/${room.size})`
       );
-      const nodes: HTMLElement[] = [hdr, ...slots.map((s) => slotRow(room, s))];
+      const nodes: HTMLElement[] = [hdr, ...slots.map((s) => slotRow(room, s, narrow))];
       const freeSlot = room.slots.find((s) => s.team === team && s.kind === 'empty');
       if (isTlc) {
         const botsMissing = Math.max(0, room.size - filled);
@@ -625,7 +661,6 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
     mk(0, blueCol);
     mk(1, redCol);
 
-    const me = room.slots[room.mySlot];
     const myReady = Boolean(me?.ready);
     const readyBtn = dynKit.button(
       myReady ? t('online.notReady') : t('online.ready'),
@@ -656,8 +691,47 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
   return {
     mount(container: HTMLElement): void {
       if (root) return;
+      leftPanel = el(
+        'div',
+        cls(styles.scrollCard, styles.selectLeftPanel, styles.overlayInteractive, styles.onlineRoomLeftPanel),
+        undefined,
+        'online-room-left-panel'
+      );
+      attachCloudCorners(leftPanel);
+      const rosterTitle = el('h2', styles.sectionTitle, t('select.rosterTitle'));
+      leftPicker = createCharacterPicker({
+        selectedId: DEFAULT_CHARACTER_ID,
+        isSelectable: (id) => CHARACTERS[id]?.available === true,
+        onPick: (id) => {
+          if (!current) return;
+          opts.uiAudio.playClick();
+          opts.onCharacter(current.mySlot, id);
+          const roomBalance: BalanceId = current.balance === 'v2' ? 'v2' : 'v1';
+          if (current.stage === 'waiting') {
+            lastSideChar = id;
+            lastSideBalance = roomBalance;
+            charInfo?.paint(id, roomBalance);
+          } else {
+            leftPicker?.setSelected(current.slots[current.mySlot]?.char ?? DEFAULT_CHARACTER_ID);
+          }
+        },
+      });
+      leftPicker.element.dataset.testid = 'online-room-char-picker';
+      leftPanel.append(rosterTitle, leftPicker.element);
+
+      rightPanel = el(
+        'div',
+        cls(styles.scrollCard, styles.selectRightPanel, styles.overlayInteractive, styles.onlineRoomRightPanel),
+        undefined,
+        'online-room-right-panel'
+      );
+      attachCloudCorners(rightPanel);
+      charInfo = createCharacterInfoPanel();
+      charInfo.paint(DEFAULT_CHARACTER_ID, 'v1');
+      rightPanel.appendChild(charInfo.element);
+
       const card = makeCard(false);
-      card.classList.add(styles.teamLobbyCard ?? '');
+      card.classList.add(styles.teamLobbyCard ?? '', styles.onlineRoomCenterCard ?? '');
       const top = el('div', styles.teamLobbyTopBar);
       const titleBox = el('div');
       titleEl = el('h2', styles.teamLobbyTitle, '', 'room-title');
@@ -726,8 +800,20 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       footer = el('div', styles.onlineBtnRow);
       errEl = el('p', styles.onlineError, '', 'online-error');
       card.append(top, configBar, columns, footer, errEl);
-      root = backdropWith(card, 'online-room');
+      root = el('div', cls(styles.overlayRoot, styles.onlineBackdrop, styles.onlineRoomLayout), undefined, 'online-room');
+      root.append(leftPanel, card, rightPanel);
       container.appendChild(root);
+
+      const mql =
+        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+          ? window.matchMedia('(max-width: 1099px)')
+          : null;
+      const onMediaChange = (): void => {
+        if (current) render();
+      };
+      mql?.addEventListener?.('change', onMediaChange);
+      extraCleanups.push(() => mql?.removeEventListener?.('change', onMediaChange));
+
       render();
     },
     setRoom(room): void {
@@ -742,8 +828,18 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       dynKit.dispose();
       for (const fn of extraCleanups) fn();
       extraCleanups = [];
+      charInfo?.dispose();
+      charInfo = null;
+      leftPicker = null;
+      leftPanel?.remove();
+      leftPanel = null;
+      rightPanel?.remove();
+      rightPanel = null;
       root?.remove();
       root = null;
+      current = null;
+      lastSideChar = null;
+      lastSideBalance = null;
       titleEl = metaEl = null;
       modeLoiDaiBtn = modeTlcBtn = null;
       balanceV1Btn = balanceV2Btn = null;

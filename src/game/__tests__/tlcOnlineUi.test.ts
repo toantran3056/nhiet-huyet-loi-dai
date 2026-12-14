@@ -457,4 +457,156 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
     expect(onBack).toHaveBeenCalledTimes(1);
     sb.unmount();
   });
+
+  it('16ab: OnlineRoomScreen có 2 cánh trái/phải, bấm nhân vật đổi cánh phải & gọi onCharacter, setRoom balance v2 hiện chữ Mới, bỏ picker compact ở màn rộng', () => {
+    const env = installDomEnv();
+    restoreDom = env.restore;
+    const onCharacter = vi.fn();
+    const screen = createOnlineRoomScreen({
+      uiAudio: dummyUiAudio,
+      onSwitchTeam: vi.fn(),
+      onReady: vi.fn(),
+      onAddBot: vi.fn(),
+      onRemoveBot: vi.fn(),
+      onKick: vi.fn(),
+      onCharacter,
+      onStart: vi.fn(),
+      onLeave: vi.fn(),
+    });
+    screen.mount(env.root as unknown as HTMLElement);
+
+    const makeRoom = (overrides: Partial<LobbyRoomView> = {}): LobbyRoomView => ({
+      id: 'r16ab',
+      name: 'Phong 16ab',
+      mode: 'loiDai',
+      balance: 'v1',
+      size: 5,
+      rounds: 3,
+      locked: false,
+      stage: 'waiting',
+      isHost: true,
+      mySlot: 0,
+      canStart: false,
+      slots: [
+        { slot: 0, team: 0, kind: 'human', name: 'Toi', diff: null, ready: false, connected: true, isHost: true, char: 'thietThuong' },
+        { slot: 1, team: 0, kind: 'bot', name: 'May 1', diff: 'normal', ready: true, connected: true, isHost: false, char: 'cungThu' },
+        ...Array.from({ length: 8 }, (_, i) => ({
+          slot: i + 2,
+          team: (i + 2 < 5 ? 0 : 1) as 0 | 1,
+          kind: 'empty' as const,
+          name: '',
+          diff: null,
+          ready: false,
+          connected: true,
+          isHost: false,
+        })),
+      ],
+      ...overrides,
+    });
+
+    const el = env.root;
+    screen.setRoom(makeRoom());
+
+    // (a) Phòng có 2 cánh với testid online-room-left-panel, online-room-right-panel và picker online-room-char-picker
+    const leftPanel = el.querySelector('[data-testid="online-room-left-panel"]');
+    const rightPanel = el.querySelector('[data-testid="online-room-right-panel"]');
+    const leftPicker = el.querySelector('[data-testid="online-room-char-picker"]');
+    expect(leftPanel).toBeTruthy();
+    expect(rightPanel).toBeTruthy();
+    expect(leftPicker).toBeTruthy();
+    expect(rightPanel!.textContent).toContain(t('char.thuong.name'));
+
+    // (d) Hàng của mình không còn picker compact (ở màn rộng), thay bằng chữ tên nhân vật và giữ nút đổi phe + bot select
+    const myRow = el.querySelector('[data-testid="slot-0"]')!;
+    expect(myRow.querySelector('[data-testid="slot-0-char-thuong"]')).toBeNull();
+    expect(myRow.querySelector('[data-testid="slot-0-char-kiemKhach"]')).toBeNull();
+    expect(myRow.querySelector('[data-testid="slot-0-char-name"]')!.textContent).toBe(t('char.thietThuong'));
+    expect(myRow.querySelector('[data-testid="btn-join-team-1"]')).toBeTruthy();
+    expect(el.querySelector('[data-testid="slot-1-char-select"]')).toBeTruthy();
+
+    // (b) Bấm nhân vật bên trái gọi onCharacter(mySlot, id) và cánh phải đổi tên nhân vật ngay
+    const kiemCard = leftPicker!.querySelector('[data-testid="char-card-kiemKhach"]')!;
+    expect(kiemCard).toBeTruthy();
+    kiemCard.click();
+    expect(onCharacter).toHaveBeenCalledTimes(1);
+    expect(onCharacter).toHaveBeenCalledWith(0, 'kiemKhach');
+    expect(rightPanel!.textContent).toContain(t('char.kiemKhach'));
+
+    // setRoom cập nhật không dựng lại picker bên trái (cùng node)
+    const updatedSlots = makeRoom().slots.map((s) => (s.slot === 0 ? { ...s, char: 'kiemKhach' } : s));
+    screen.setRoom(makeRoom({ slots: updatedSlots }));
+    expect(el.querySelector('[data-testid="online-room-char-picker"]')).toBe(leftPicker);
+    expect(el.querySelector('[data-testid="slot-0-char-name"]')!.textContent).toBe(t('char.kiemKhach'));
+
+    // (c) setRoom với balance: 'v2' làm cánh phải hiện chữ bộ Mới
+    screen.setRoom(makeRoom({ balance: 'v2', slots: updatedSlots }));
+    expect(rightPanel!.textContent).toContain(t('charinfo.v2.kiemKhach.desc'));
+
+    screen.unmount();
+    expect(el.querySelector('[data-testid="online-room"]')).toBeNull();
+  });
+
+  it('16ab: màn hẹp (<= 1099px) ẩn 2 cánh và hiện picker compact trong hàng của mình; unmount gỡ listener', () => {
+    const env = installDomEnv();
+    restoreDom = env.restore;
+    let narrowMatches = true;
+    const addListener = vi.fn();
+    const removeListener = vi.fn();
+    (globalThis.window as unknown as { matchMedia?: unknown }).matchMedia = vi.fn(() => ({
+      get matches() {
+        return narrowMatches;
+      },
+      addEventListener: addListener,
+      removeEventListener: removeListener,
+    }));
+
+    const onCharacter = vi.fn();
+    const screen = createOnlineRoomScreen({
+      uiAudio: dummyUiAudio,
+      onSwitchTeam: vi.fn(),
+      onReady: vi.fn(),
+      onAddBot: vi.fn(),
+      onRemoveBot: vi.fn(),
+      onKick: vi.fn(),
+      onCharacter,
+      onStart: vi.fn(),
+      onLeave: vi.fn(),
+    });
+    screen.mount(env.root as unknown as HTMLElement);
+    screen.setRoom({
+      id: 'rNarrow',
+      name: 'Narrow',
+      mode: 'loiDai',
+      balance: 'v1',
+      size: 5,
+      rounds: 3,
+      locked: false,
+      stage: 'waiting',
+      isHost: false,
+      mySlot: 0,
+      canStart: false,
+      slots: [
+        { slot: 0, team: 0, kind: 'human', name: 'Guest', diff: null, ready: false, connected: true, isHost: false, char: 'thietThuong' },
+      ],
+    });
+
+    const el = env.root;
+    expect(el.querySelector('[data-testid="online-room-left-panel"]')!.style.display).toBe('none');
+    expect(el.querySelector('[data-testid="online-room-right-panel"]')!.style.display).toBe('none');
+    const compactKiem = el.querySelector('[data-testid="slot-0-char-kiemKhach"]');
+    expect(compactKiem).toBeTruthy();
+    compactKiem!.click();
+    expect(onCharacter).toHaveBeenCalledWith(0, 'kiemKhach');
+
+    // Chuyển lại màn rộng qua matchMedia change -> hiện 2 cánh, bỏ compact picker
+    narrowMatches = false;
+    const changeHandler = addListener.mock.calls[0]?.[1] as (() => void) | undefined;
+    changeHandler?.();
+    expect(el.querySelector('[data-testid="online-room-left-panel"]')!.style.display).toBe('');
+    expect(el.querySelector('[data-testid="online-room-right-panel"]')!.style.display).toBe('');
+    expect(el.querySelector('[data-testid="slot-0-char-kiemKhach"]')).toBeNull();
+
+    screen.unmount();
+    expect(removeListener).toHaveBeenCalledTimes(1);
+  });
 });

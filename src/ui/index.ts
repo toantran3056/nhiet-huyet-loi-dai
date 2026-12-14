@@ -32,6 +32,7 @@ export {
 } from './RoundSummaryScreen';
 export { createResultScreen, type ResultScreenHandle, type ResultScreenOptions } from './ResultScreen';
 export { createSelectScreen, type SelectScreenHandle, type SelectScreenOptions } from './SelectScreen';
+export { createCharacterInfoPanel, type CharacterInfoPanelHandle } from './characterInfoPanel';
 export {
   createTeamLobbyPanel,
   type TeamLobbyPanelHandle,

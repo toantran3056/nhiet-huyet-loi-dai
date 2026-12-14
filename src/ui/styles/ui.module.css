@@ -456,6 +456,12 @@
   overflow-y: auto;
 }
 
+.charInfoBody {
+  display: flex;
+  flex-direction: column;
+  gap: 0.52rem;
+}
+
 .charHeaderRow {
   display: flex;
   align-items: baseline;
@@ -2539,6 +2545,34 @@
   font-size: 0.76rem;
 }
 
+.onlineRoomLayout {
+  display: grid;
+  grid-template-columns: minmax(15.5rem, 23%) minmax(0, 1fr) minmax(18.5rem, 29%);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  justify-items: stretch;
+  gap: 0.85rem 1rem;
+  padding: 3.1rem 1.35rem 1.1rem;
+  box-sizing: border-box;
+}
+
+.onlineRoomLeftPanel,
+.onlineRoomRightPanel {
+  grid-row: 1;
+  min-height: 0;
+  max-height: 100%;
+  box-sizing: border-box;
+}
+
+.onlineRoomCenterCard {
+  grid-column: 2;
+  grid-row: 1;
+  justify-self: center;
+  align-self: center;
+  max-height: 100%;
+  box-sizing: border-box;
+}
+
 /* ==================== THẾ LỰC CHIẾN LIVE TAB SCOREBOARD (14g / 15a) ==================== */
 .tlcTabBackdrop {
   position: fixed;
@@ -2652,5 +2686,17 @@
   .tlcTabTopBar {
     flex-wrap: wrap;
     gap: 0.35rem;
+  }
+
+  .onlineRoomLayout {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1.2rem;
+  }
+
+  .onlineRoomLeftPanel,
+  .onlineRoomRightPanel {
+    display: none;
   }
 }
