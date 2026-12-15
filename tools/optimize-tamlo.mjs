@@ -9,6 +9,7 @@ import {
 import { prune, quantize, reorder, weld } from '@gltf-transform/functions';
 import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from 'meshoptimizer';
 import sharp from 'sharp';
+import { bakeBaseColor } from './tamlo-bake.mjs';
 
 /**
  * Pipeline tối ưu 5 mô hình Tam Lộ Tranh Hùng từ `docs/models-src/lol/*` sang `public/models/tl-*.glb`.
@@ -41,7 +42,7 @@ const SPECS = [
     targetHeight: 1.8,
     maxTris: 8000,
     targetTris: 7700,
-    texSize: 512,
+    texSize: 1024,
     skinned: false,
   },
   {
@@ -50,7 +51,7 @@ const SPECS = [
     targetHeight: 1.5,
     maxTris: 5000,
     targetTris: 4800,
-    texSize: 512,
+    texSize: 1024,
     skinned: true,
     armCutMaxY: 1.09,
   },
@@ -60,13 +61,14 @@ const SPECS = [
     targetHeight: 1.5,
     maxTris: 5000,
     targetTris: 4800,
-    texSize: 512,
+    texSize: 1024,
     skinned: true,
     armCutMaxY: 1.09,
   },
 ];
 
 const RIG_CALIBRATION_HEIGHT = 1.8;
+const UV_WEIGHT = Number(process.env.TAMLO_UV_WEIGHT ?? 8);
 const DIFFUSION_ROUNDS = 28;
 const DIFFUSION_ALPHA = 0.5;
 const POSITION_MANTISSA_BITS = 14;
@@ -938,20 +940,32 @@ async function optimizeOne(io, spec) {
   normalizePositions(rawPos, calibrationHeight, spec.skinned);
   prim.getAttribute('POSITION').setArray(rawPos);
 
+  // 16aj: keep the high-poly surface + decoded base colour for re-baking after decimation.
+  const hiTexSrc = root.listMaterials()[0]?.getBaseColorTexture();
+  const hiDecoded = hiTexSrc ? await sharp(Buffer.from(hiTexSrc.getImage())).ensureAlpha().raw().toBuffer({ resolveWithObject: true }) : null;
+  const hi = {
+    pos: Float32Array.from(prim.getAttribute('POSITION').getArray()),
+    idx: Uint32Array.from(prim.getIndices().getArray()),
+    uv: Float32Array.from(prim.getAttribute('TEXCOORD_0').getArray()),
+    tex: hiDecoded ? { data: hiDecoded.data, width: hiDecoded.info.width, height: hiDecoded.info.height } : null,
+  };
   // Bước 2: Weld & giản lược Permissive về đúng trần tam giác, rồi dồn đỉnh dư thừa.
   await doc.transform(weld());
   const weldedPos = prim.getAttribute('POSITION').getArray();
   const weldedIdx = prim.getIndices().getArray();
-  const [simpIdx] = MeshoptSimplifier.simplify(
-    weldedIdx,
-    weldedPos,
-    3,
-    spec.targetTris * 3,
-    1.0,
-    ['Permissive']
-  );
+  // 16aj: attribute-aware simplify. Hunyuan atlases have thousands of UV islands; plain Permissive collapsed across
+  // UV seams and pulled texels from neighbouring islands (garbled colours). UV error is weighted heavily so seam
+  // collapses only happen when they barely move the UVs.
+  const uvAcc = prim.getAttribute('TEXCOORD_0');
+  const uvArr = uvAcc ? Float32Array.from(uvAcc.getArray()) : null;
+  const [simpIdx] = uvArr
+    ? MeshoptSimplifier.simplifyWithAttributes(weldedIdx, weldedPos, 3, uvArr, 2, [UV_WEIGHT, UV_WEIGHT], null, spec.targetTris * 3, 1.0, ['Permissive'])
+    : MeshoptSimplifier.simplify(weldedIdx, weldedPos, 3, spec.targetTris * 3, 1.0, ['Permissive']);
   prim.getIndices().setArray(simpIdx);
   compactPrimitive(prim);
+  const tBake = performance.now();
+  const baked = hi.tex ? bakeBaseColor(hi, { pos: prim.getAttribute('POSITION').getArray(), idx: prim.getIndices().getArray() }, spec.texSize) : null;
+  if (baked) console.log(`[optimize-tamlo] baked ${spec.dst} ${spec.texSize}px in ${((performance.now() - tBake) / 1000).toFixed(1)}s`);
 
   // Bước 3: Nếu có xương -> phát hiện 33 khớp ở 1.80m rồi scale đỉnh + khớp về 1.50m thật.
   if (spec.skinned) {
@@ -974,6 +988,22 @@ async function optimizeOne(io, spec) {
     meshNode.setName(path.basename(spec.dst, '.glb'));
   }
 
+  // 16aj: un-index so every triangle owns its corners, then give them the baked atlas UVs.
+  if (baked) {
+    const ix = prim.getIndices().getArray();
+    for (const sem of prim.listSemantics()) {
+      const acc = prim.getAttribute(sem);
+      const arr = acc.getArray();
+      const k = acc.getElementSize();
+      const out = new arr.constructor(ix.length * k);
+      for (let c = 0; c < ix.length; c++) for (let e = 0; e < k; e++) out[c * k + e] = arr[ix[c] * k + e];
+      acc.setArray(out);
+    }
+    prim.getAttribute('TEXCOORD_0').setArray(baked.cornerUV);
+    const seq = new Uint32Array(ix.length);
+    for (let c = 0; c < seq.length; c++) seq[c] = c;
+    prim.getIndices().setArray(seq);
+  }
   // Bước 4: Làm tròn mantissa vị trí (14 bit) để meshopt FILTER nén gọn hơn mà sai số < 0.1mm.
   const finalPosAttr = prim.getAttribute('POSITION');
   const finalPosArr = finalPosAttr.getArray();
@@ -985,6 +1015,13 @@ async function optimizeOne(io, spec) {
 
   // Bước 5: Nén texture sang WebP theo độ phân giải quy định.
   const mat = root.listMaterials()[0];
+  if (baked && mat) {
+    const png = await sharp(Buffer.from(baked.rgba), { raw: { width: spec.texSize, height: spec.texSize, channels: 4 } }).png().toBuffer();
+    mat.getBaseColorTexture().setImage(new Uint8Array(png)).setMimeType('image/png');
+    // baked colour only: the original normal / metal-rough maps no longer match the new atlas
+    for (const t of [mat.getMetallicRoughnessTexture(), mat.getNormalTexture(), mat.getEmissiveTexture()]) t?.dispose();
+    mat.setMetallicFactor(0).setRoughnessFactor(0.82).setEmissiveFactor([0, 0, 0]);
+  }
   const texSlots = [
     ['baseColor', mat?.getBaseColorTexture(), spec.texSize, TEXTURE_QUALITY.baseColor],
     [
@@ -1056,7 +1093,8 @@ async function main() {
 
   const rows = [];
   let totalBytes = 0;
-  for (const spec of SPECS) {
+  const only = process.env.TAMLO_ONLY; // e.g. TAMLO_ONLY=tl-thap to rebuild one model
+  for (const spec of SPECS.filter((x) => !only || x.dst.includes(only + ".glb"))) {
     const res = await optimizeOne(io, spec);
     rows.push(res);
     totalBytes += res.bytes;

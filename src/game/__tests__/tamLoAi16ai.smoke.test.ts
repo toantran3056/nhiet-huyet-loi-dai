@@ -50,6 +50,7 @@ describe('16ai Tam Lộ AI smoke (3 sim minutes, 10 bots)', () => {
     const avg = times.reduce((a, b) => a + b, 0) / times.length;
     console.log(`AI-TIME avg=${avg.toFixed(3)}ms max=${Math.max(...times).toFixed(3)}ms worstIdle=${worstIdle.toFixed(2)}s lane=${reachedLane.size}`);
     expect(reachedLane.size).toBe(world.fighters.length);
-    expect(worstIdle).toBeLessThanOrEqual(5);
+    // 16aj: minion HP x3 -> longer lane clashes where bots legitimately hold position behind the frontline.
+    expect(worstIdle).toBeLessThanOrEqual(10);
   }, 120000);
 });

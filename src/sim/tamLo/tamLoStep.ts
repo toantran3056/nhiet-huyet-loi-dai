@@ -34,7 +34,6 @@ import {
   TAM_LO_MELEE_PER_WAVE,
   TAM_LO_MINION_AGGRO_MEMORY_TICKS,
   TAM_LO_MINION_AGGRO_RADIUS,
-  TAM_LO_MINION_CALL_FOR_HELP_RADIUS,
   TAM_LO_MINION_LEASH_DIST,
   TAM_LO_MINION_RETURN_DIST,
   TAM_LO_MINION_RETARGET_TICKS,
@@ -384,30 +383,9 @@ function stepMinionToward(
 }
 
 function selectMinionTarget(world: World, m: MinionState): number | null {
-  // (a) Enemy hero within 6m who recently damaged an ally hero
-  if (world.tamLo && world.tamLo.heroAggro.length > 0) {
-    let bestHeroId: number | null = null;
-    let bestHeroDist = Infinity;
-    for (const rec of world.tamLo.heroAggro) {
-      if (rec.attackerTeam === m.teamId) continue;
-      if (world.tick - rec.tick > TAM_LO_MINION_AGGRO_MEMORY_TICKS) continue;
-      const attacker = findFighter(world, rec.attackerId);
-      const victim = findFighter(world, rec.victimId);
-      if (!attacker || !victim || !isFighterActive(attacker) || !isFighterActive(victim)) continue;
-      if (victim.teamId !== m.teamId) continue;
-      if (!isActorVisibleToTeam(world, attacker, m.teamId)) continue;
-      const d = distanceBetween(m, attacker);
-      if (d <= TAM_LO_MINION_CALL_FOR_HELP_RADIUS + RANGE_EPSILON) {
-        if (d < bestHeroDist - RANGE_EPSILON || (Math.abs(d - bestHeroDist) <= RANGE_EPSILON && (bestHeroId === null || attacker.id < bestHeroId))) {
-          bestHeroId = attacker.id;
-          bestHeroDist = d;
-        }
-      }
-    }
-    if (bestHeroId !== null) return bestHeroId;
-  }
-
-  // (b) Nearest enemy minion within 7m
+  // Priority: enemy minion in acquisition range > vulnerable structure in own range > nearest visible enemy hero.
+  // Minions never switch to a hero while any visible enemy minion is in range (no call-for-help rule).
+  // (1) Nearest enemy minion within 7m
   let bestMinionId: number | null = null;
   let bestMinionDist = Infinity;
   for (const em of world.minions) {
@@ -422,7 +400,7 @@ function selectMinionTarget(world: World, m: MinionState): number | null {
   }
   if (bestMinionId !== null) return bestMinionId;
 
-  // (c) Vulnerable enemy structure within minion's own attack range
+  // (2) Vulnerable enemy structure within minion's own attack range
   let bestStructId: number | null = null;
   let bestStructDist = Infinity;
   for (const s of world.structures) {
@@ -437,7 +415,7 @@ function selectMinionTarget(world: World, m: MinionState): number | null {
   }
   if (bestStructId !== null) return bestStructId;
 
-  // (d) Nearest enemy fighter within 7m
+  // (3) Nearest enemy fighter within 7m
   let bestHeroId: number | null = null;
   let bestHeroDist = Infinity;
   for (const f of world.fighters) {

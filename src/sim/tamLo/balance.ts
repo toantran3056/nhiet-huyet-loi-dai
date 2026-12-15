@@ -145,42 +145,43 @@ export function computeHeroAvgDps(): HeroAvgDpsReport {
 export const TAM_LO_TOWER_DMG = 114;
 
 /**
- * Minion HP:
- * - Melee = 150: 3 hero normal hits (3 * 50 = 150); 2 tower shots (114 < 150 <= 228).
- * - Ranged = 100: 2 hero normal hits (2 * 50 = 100); 1 tower shot (114 >= 100).
- * - Siege = 480: ~10 hero normal hits; 5 tower shots (456 < 480 <= 570).
+ * Minion HP (16aj: x3 over the original 150/100/480):
+ * - Melee = 450: 9 hero normal hits (9 * 50 = 450).
+ * - Ranged = 300: 6 hero normal hits (6 * 50 = 300).
+ * - Siege = 1440: ~29 hero normal hits.
  */
-export const TAM_LO_MELEE_HP = 150;
-export const TAM_LO_RANGED_HP = 100;
-export const TAM_LO_SIEGE_HP = 480;
+export const TAM_LO_MELEE_HP = 450;
+export const TAM_LO_RANGED_HP = 300;
+export const TAM_LO_SIEGE_HP = 1440;
 
 /**
  * Minion attack cadence & damage vs heroes/minions:
  * - Interval = 48 ticks (1.0s real at 0.8 game speed).
- * - Melee dmg = 24 -> 24 / 950 = 2.53% (~2.5%) avg hero maxHp per hit.
- * - Ranged dmg = 19 -> 19 / 950 = 2.00% (~2.0%) avg hero maxHp per hit.
- * - Siege dmg = 36 -> 36 / 950 = 3.79% avg hero maxHp per hit.
+ * 16aj: all minion damage x0.4 (original 24/19/36), rounded:
+ * - Melee dmg = 10 -> 10 / 950 = 1.05% avg hero maxHp per hit.
+ * - Ranged dmg = 8 -> 8 / 950 = 0.84% avg hero maxHp per hit.
+ * - Siege dmg = 14 -> 14 / 950 = 1.47% avg hero maxHp per hit.
  */
 export const TAM_LO_MINION_ATTACK_INTERVAL_TICKS = TAM_LO_TICKS_PER_REAL_SEC; // 48 ticks (1.0s real)
-export const TAM_LO_MELEE_DMG = 24;
-export const TAM_LO_RANGED_DMG = 19;
-export const TAM_LO_SIEGE_DMG = 36;
+export const TAM_LO_MELEE_DMG = 10;
+export const TAM_LO_RANGED_DMG = 8;
+export const TAM_LO_SIEGE_DMG = 14;
 
 /**
- * Structure HP:
- * - Outer tower HP = 6200 -> solo avg hero kill time = 6200 / 137.54 = 45.08s real (~45s real).
- * - Inner tower HP = round(6200 * 1.3) = 8060 (x1.3 outer).
- * - Nexus (Tổng đàn) HP = 6200 * 2 = 12400 (x2 outer).
+ * Structure HP (16aj: outer raised to 10000):
+ * - Outer tower HP = 10000 -> solo avg hero kill time = 10000 / 137.54 = 72.7s real.
+ * - Inner tower HP = round(10000 * 1.3) = 13000 (x1.3 outer).
+ * - Nexus (Tổng đàn) HP = 10000 * 2 = 20000 (x2 outer).
  */
-export const TAM_LO_OUTER_TOWER_HP = 6200;
-export const TAM_LO_INNER_TOWER_HP = Math.round(TAM_LO_OUTER_TOWER_HP * 1.3); // 8060
-export const TAM_LO_NEXUS_HP = TAM_LO_OUTER_TOWER_HP * 2; // 12400
+export const TAM_LO_OUTER_TOWER_HP = 10000;
+export const TAM_LO_INNER_TOWER_HP = Math.round(TAM_LO_OUTER_TOWER_HP * 1.3); // 13000
+export const TAM_LO_NEXUS_HP = TAM_LO_OUTER_TOWER_HP * 2; // 20000
 
 /**
  * Minion damage multipliers vs structures:
- * - Regular (melee/ranged) x1.85 -> melee = 44, ranged = 35 vs structures:
- *   An undefended wave (3 melee + 2 ranged) deals 14.85% (~15%) of 6200 outer tower HP (921 dmg) before wiping.
- * - Siege x4.0 -> siege = 144 vs structures (strong siege push from wave 7 onward).
+ * Multipliers are unchanged (relative to the x0.4 base damage, 16aj):
+ * - Regular (melee/ranged) x1.85 -> melee = 19, ranged = 15 vs structures.
+ * - Siege x4.0 -> siege = 56 vs structures.
  */
 export const TAM_LO_MINION_STRUCT_DMG_MULT = 1.85;
 export const TAM_LO_SIEGE_STRUCT_DMG_MULT = 4.0;

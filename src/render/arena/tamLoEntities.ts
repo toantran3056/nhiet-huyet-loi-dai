@@ -3,7 +3,8 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { assetUrl } from '../../assetUrl';
 import { SIM_TICK_RATE } from '../../sim/config';
-import { findAnyCombatTarget } from '../../sim/entity';
+import { bossExtraRadius, findAnyCombatTarget, isFighterActive } from '../../sim/entity';
+import { TAM_LO_RECALL_TICKS } from '../../sim/tamLo/mapConfig';
 import {
   TAM_LO_MINION_ATTACK_INTERVAL_TICKS,
 } from '../../sim/tamLo/balance';
@@ -159,6 +160,7 @@ interface StructureVisual {
   modelMesh: THREE.Mesh;
   readonly accentCrystal: THREE.Mesh;
   readonly teamRing: THREE.Mesh;
+  readonly rangeRing: THREE.Mesh;
   readonly shieldDome: THREE.Mesh;
   readonly shieldFootRing: THREE.Mesh;
   readonly rubbleGroup: THREE.Group;
@@ -220,6 +222,21 @@ interface DustPuff {
 /**
  * Quản lý & render công trình (14 Tháp/Tổng đàn), đạn & tia ngắm tháp, và 70+ lính Tam Lộ Tranh Hùng.
  */
+function makeCanvasTexture(
+  w: number,
+  h: number,
+  paint: (ctx: CanvasRenderingContext2D) => void
+): THREE.CanvasTexture | undefined {
+  if (typeof document === 'undefined') return undefined;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return undefined;
+  paint(ctx);
+  return new THREE.CanvasTexture(canvas);
+}
+
 export function createTamLoEntities(
   scene: THREE.Scene,
   world: World,
@@ -279,6 +296,32 @@ export function createTamLoEntities(
     side: THREE.DoubleSide,
     depthWrite: false,
   });
+  // 16aj: faint ground ring showing each tower's attack range (soft edge, low opacity, under units).
+  const rangeTex = makeCanvasTexture(256, 256, (ctx) => {
+    const grad = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    grad.addColorStop(0, 'rgba(255,255,255,0.03)');
+    grad.addColorStop(0.86, 'rgba(255,255,255,0.07)');
+    grad.addColorStop(0.93, 'rgba(255,255,255,0.5)');
+    grad.addColorStop(0.97, 'rgba(255,255,255,0.28)');
+    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 256, 256);
+  });
+  const makeRangeMat = (hex: number): THREE.MeshBasicMaterial =>
+    new THREE.MeshBasicMaterial({
+      color: hex,
+      ...(rangeTex ? { map: rangeTex } : {}),
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+  const blueRangeMat = makeRangeMat(0x38bdf8);
+  const redRangeMat = makeRangeMat(0xf87171);
+  const rangeRingGeo = new THREE.PlaneGeometry(2, 2);
+  rangeRingGeo.rotateX(-Math.PI / 2);
   const blueCrystalMat = new THREE.MeshBasicMaterial({
     color: 0x60a5fa,
     transparent: true,
@@ -407,6 +450,10 @@ void main() {
     redStructHpMat,
     blueRingMat,
     redRingMat,
+    blueRangeMat,
+    redRangeMat,
+    ...(rangeTex ? [rangeTex] : []),
+    rangeRingGeo,
     blueCrystalMat,
     redCrystalMat,
     blueShieldMat,
@@ -459,6 +506,8 @@ void main() {
       attachTamLoFogToMaterial(redCrystalMat, env.fogUniforms, 'struct-crystal-r');
       attachTamLoFogToMaterial(blueRingMat, env.fogUniforms, 'struct-ring-b');
       attachTamLoFogToMaterial(redRingMat, env.fogUniforms, 'struct-ring-r');
+      attachTamLoFogToMaterial(blueRangeMat, env.fogUniforms, 'struct-range-b');
+      attachTamLoFogToMaterial(redRangeMat, env.fogUniforms, 'struct-range-r');
     }
     return env;
   };
@@ -536,6 +585,13 @@ void main() {
     );
     teamRing.position.y = 0.04;
 
+    const rangeR = s.attackRange + bossExtraRadius(s);
+    const rangeRing = new THREE.Mesh(rangeRingGeo, s.teamId === 0 ? blueRangeMat : redRangeMat);
+    rangeRing.scale.set(rangeR, 1, rangeR);
+    rangeRing.position.y = 0.02;
+    rangeRing.renderOrder = -1;
+    rangeRing.frustumCulled = false;
+
     const shieldDome = new THREE.Mesh(
       shieldSphereGeo,
       s.teamId === 0 ? blueShieldMat : redShieldMat
@@ -574,7 +630,7 @@ void main() {
       s.teamId === 0 ? blueStructHpMat : redStructHpMat
     );
 
-    root.add(modelHolder, teamRing, shieldDome, shieldFootRing, rubbleGroup, hpGroup);
+    root.add(modelHolder, teamRing, rangeRing, shieldDome, shieldFootRing, rubbleGroup, hpGroup);
     group.add(root);
 
     structureVisuals.set(s.id, {
@@ -588,6 +644,7 @@ void main() {
       modelMesh,
       accentCrystal,
       teamRing,
+      rangeRing,
       shieldDome,
       shieldFootRing,
       rubbleGroup,
@@ -838,7 +895,7 @@ void main() {
       opacity: 0.95,
     });
     const mesh = new THREE.Mesh(projSphereGeo, mat);
-    const startY = tower.heightM - 0.5;
+    const startY = tower.heightM + 0.55; // top crystal
     mesh.position.set(tower.root.position.x, startY, tower.root.position.z);
     group.add(mesh);
     projectiles.push({
@@ -889,6 +946,205 @@ void main() {
   const _beamDir = new THREE.Vector3();
   const _beamUp = new THREE.Vector3(0, 1, 0);
   const _invRootQuat = new THREE.Quaternion();
+  // ---- 16aj: Recall (B) channel VFX: ground aura + light column + rising particles; flash on teleport ----
+  const recallDiscTex = makeCanvasTexture(128, 128, (ctx) => {
+    const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+    g.addColorStop(0, 'rgba(255,255,255,0.55)');
+    g.addColorStop(0.6, 'rgba(255,255,255,0.28)');
+    g.addColorStop(0.82, 'rgba(255,255,255,0.95)');
+    g.addColorStop(0.92, 'rgba(255,255,255,0.35)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 128, 128);
+  });
+  const recallColTex = makeCanvasTexture(4, 64, (ctx) => {
+    const g = ctx.createLinearGradient(0, 64, 0, 0);
+    g.addColorStop(0, 'rgba(255,255,255,0.85)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.35)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 4, 64);
+  });
+  const recallDotTex = makeCanvasTexture(32, 32, (ctx) => {
+    const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.4, 'rgba(255,255,255,0.6)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 32, 32);
+  });
+  const recallDiscGeo = new THREE.PlaneGeometry(2, 2);
+  recallDiscGeo.rotateX(-Math.PI / 2);
+  const recallColGeo = new THREE.CylinderGeometry(1, 1, 1, 24, 1, true);
+  recallColGeo.translate(0, 0.5, 0);
+  ownedDisposables.push(
+    ...[recallDiscTex, recallColTex, recallDotTex].filter((t): t is THREE.CanvasTexture => !!t),
+    recallDiscGeo,
+    recallColGeo
+  );
+
+  const RECALL_PARTICLES = 16;
+  const RECALL_COLORS: Readonly<Record<TeamId, number>> = { 0: 0x7dd3fc, 1: 0xfda4af } as Readonly<Record<TeamId, number>>;
+
+  interface RecallFx {
+    readonly group: THREE.Group;
+    readonly disc: THREE.Mesh;
+    readonly column: THREE.Mesh;
+    readonly points: THREE.Points;
+    readonly discMat: THREE.MeshBasicMaterial;
+    readonly colMat: THREE.MeshBasicMaterial;
+    readonly dotMat: THREE.PointsMaterial;
+    readonly pointGeo: THREE.BufferGeometry;
+    readonly seeds: Float32Array;
+  }
+  const recallFx = new Map<number, RecallFx>();
+
+  interface RecallFlash {
+    readonly group: THREE.Group;
+    readonly disc: THREE.Mesh;
+    readonly column: THREE.Mesh;
+    readonly discMat: THREE.MeshBasicMaterial;
+    readonly colMat: THREE.MeshBasicMaterial;
+    age: number;
+  }
+  const recallFlashes: RecallFlash[] = [];
+  const RECALL_FLASH_SEC = 0.55;
+
+  const makeRecallMat = (tex: THREE.Texture | undefined, hex: number): THREE.MeshBasicMaterial =>
+    new THREE.MeshBasicMaterial({
+      ...(tex ? { map: tex } : {}),
+      color: hex,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+    });
+
+  const createRecallFx = (teamId: TeamId, seedId: number): RecallFx => {
+    const hex = RECALL_COLORS[teamId];
+    const groupFx = new THREE.Group();
+    groupFx.name = 'tam-lo-recall-fx';
+    const discMat = makeRecallMat(recallDiscTex, hex);
+    const colMat = makeRecallMat(recallColTex, hex);
+    const disc = new THREE.Mesh(recallDiscGeo, discMat);
+    disc.position.y = 0.06;
+    disc.renderOrder = 2;
+    const column = new THREE.Mesh(recallColGeo, colMat);
+    column.renderOrder = 3;
+    const pointGeo = new THREE.BufferGeometry();
+    pointGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(RECALL_PARTICLES * 3), 3));
+    const dotMat = new THREE.PointsMaterial({
+      ...(recallDotTex ? { map: recallDotTex } : {}),
+      color: hex,
+      size: 0.34,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      sizeAttenuation: true,
+    });
+    const points = new THREE.Points(pointGeo, dotMat);
+    points.frustumCulled = false;
+    points.renderOrder = 4;
+    groupFx.add(disc, column, points);
+    group.add(groupFx);
+    const seeds = new Float32Array(RECALL_PARTICLES * 3);
+    for (let i = 0; i < RECALL_PARTICLES; i += 1) {
+      // Deterministic per-fighter phases (no Math.random: golden-ratio sequence).
+      seeds[i * 3] = ((i * 0.618034 + seedId * 0.37) % 1) * Math.PI * 2; // angle
+      seeds[i * 3 + 1] = (i * 0.381966 + seedId * 0.11) % 1; // phase
+      seeds[i * 3 + 2] = 0.55 + ((i * 0.7548 + seedId * 0.29) % 1) * 0.75; // radius
+    }
+    return { group: groupFx, disc, column, points, discMat, colMat, dotMat, pointGeo, seeds };
+  };
+
+  const disposeRecallFx = (fx: RecallFx): void => {
+    group.remove(fx.group);
+    fx.discMat.dispose();
+    fx.colMat.dispose();
+    fx.dotMat.dispose();
+    fx.pointGeo.dispose();
+  };
+
+  const spawnRecallFlash = (x: number, z: number, teamId: TeamId): void => {
+    const hex = RECALL_COLORS[teamId];
+    const groupFl = new THREE.Group();
+    groupFl.position.set(x, 0, z);
+    const discMat = makeRecallMat(recallDiscTex, hex);
+    const colMat = makeRecallMat(recallColTex, hex);
+    const disc = new THREE.Mesh(recallDiscGeo, discMat);
+    disc.position.y = 0.07;
+    disc.renderOrder = 2;
+    const column = new THREE.Mesh(recallColGeo, colMat);
+    column.renderOrder = 3;
+    groupFl.add(disc, column);
+    group.add(groupFl);
+    recallFlashes.push({ group: groupFl, disc, column, discMat, colMat, age: 0 });
+  };
+
+  const syncRecallFx = (w: World, localTeamId: TeamId, dt: number, elapsedSeconds: number): void => {
+    for (const f of w.fighters) {
+      const channeling = f.recallTicks > 0 && isFighterActive(f);
+      const visible = channeling && (f.teamId === localTeamId || isActorVisibleToTeam(w, f, localTeamId));
+      let fx = recallFx.get(f.id);
+      if (!visible) {
+        if (fx) {
+          disposeRecallFx(fx);
+          recallFx.delete(f.id);
+        }
+        continue;
+      }
+      if (!fx) {
+        fx = createRecallFx(f.teamId, f.id);
+        recallFx.set(f.id, fx);
+      }
+      const prog = Math.min(1, Math.max(0, 1 - f.recallTicks / TAM_LO_RECALL_TICKS));
+      const fade = 0.28 + 0.72 * prog;
+      fx.group.position.set(f.x, 0, f.z);
+      const pulse = 0.88 + 0.12 * Math.sin(elapsedSeconds * 7 + f.id);
+      fx.disc.scale.set(1.35 * pulse, 1, 1.35 * pulse);
+      fx.disc.rotation.y = elapsedSeconds * 0.9;
+      fx.discMat.opacity = 0.9 * fade;
+      const colR = 1.05 - prog * 0.25;
+      fx.column.scale.set(colR, 1.4 + prog * 3.4, colR);
+      fx.colMat.opacity = 0.75 * fade * prog + 0.12 * fade;
+      fx.dotMat.opacity = Math.min(1, fade * 1.1);
+      const pos = fx.pointGeo.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < RECALL_PARTICLES; i += 1) {
+        const ang = fx.seeds[i * 3]! + elapsedSeconds * 1.6;
+        const phase = (fx.seeds[i * 3 + 1]! + elapsedSeconds * 0.55) % 1;
+        const rad = fx.seeds[i * 3 + 2]! * (1 - phase * 0.45);
+        pos.setXYZ(i, Math.cos(ang) * rad, 0.1 + phase * 3.6, Math.sin(ang) * rad);
+      }
+      pos.needsUpdate = true;
+    }
+    for (const [id, fx] of recallFx) {
+      if (!w.fighters.some((f) => f.id === id)) {
+        disposeRecallFx(fx);
+        recallFx.delete(id);
+      }
+    }
+    for (let i = recallFlashes.length - 1; i >= 0; i -= 1) {
+      const fl = recallFlashes[i]!;
+      fl.age += dt;
+      const t = fl.age / RECALL_FLASH_SEC;
+      if (t >= 1) {
+        group.remove(fl.group);
+        fl.discMat.dispose();
+        fl.colMat.dispose();
+        recallFlashes.splice(i, 1);
+        continue;
+      }
+      const a = 1 - t;
+      fl.disc.scale.set(1.4 + t * 2.4, 1, 1.4 + t * 2.4);
+      fl.discMat.opacity = a;
+      const cr = 1.0 * (1 - t * 0.6);
+      fl.column.scale.set(cr, 2.0 + t * 5.5, cr);
+      fl.colMat.opacity = a * 0.95;
+    }
+  };
+
   const seenAliveIds = new Set<number>();
   let disposed = false;
 
@@ -931,7 +1187,7 @@ void main() {
       for (const s of w.structures) {
         const sv = structureVisuals.get(s.id);
         if (!sv) continue;
-        sv.modelHolder.rotation.y = s.facing;
+        // 16aj: model stays fixed as placed (no rotation toward targets); shots come from the top crystal.
         const alive = isStructureActive(s);
         if (alive) {
           sv.destroyed = false;
@@ -940,6 +1196,7 @@ void main() {
           sv.modelHolder.position.y = 0;
           sv.rubbleGroup.visible = false;
           sv.teamRing.visible = true;
+          sv.rangeRing.visible = true;
           const invuln = isStructureInvulnerable(w, s);
           sv.shieldDome.visible = invuln;
           sv.shieldFootRing.visible = invuln;
@@ -959,6 +1216,7 @@ void main() {
           sv.shieldFootRing.visible = false;
           sv.hpGroup.visible = false;
           sv.teamRing.visible = false;
+          sv.rangeRing.visible = false;
           sv.rubbleGroup.visible = true;
           if (sv.sinkProgress < 1) {
             sv.sinkProgress = Math.min(1, sv.sinkProgress + dt * 1.6);
@@ -971,7 +1229,7 @@ void main() {
       }
 
       if (activeBeamTower && localFighter) {
-        _beamStart.set(activeBeamTower.x, 5.8, activeBeamTower.z);
+        _beamStart.set(activeBeamTower.x, (activeBeamTower.structureKind === 'nexus' ? 10.0 : 7.0) + 0.55, activeBeamTower.z);
         _beamEnd.set(localFighter.x, 1.05, localFighter.z);
         _beamDir.subVectors(_beamEnd, _beamStart);
         const len = _beamDir.length();
@@ -987,6 +1245,8 @@ void main() {
       } else {
         towerTargetBeam.visible = false;
       }
+
+      syncRecallFx(w, localTeamId, dt, elapsedSeconds);
 
       // 2. Sync đạn tháp bay
       for (let i = projectiles.length - 1; i >= 0; i -= 1) {
@@ -1152,6 +1412,16 @@ void main() {
           if (sv && !sv.destroyed) {
             spawnTowerProjectile(sv, w, ev.targetId);
           }
+        } else if (ev.type === 'proc' && ev.procId === 'recall') {
+          // Teleport completed: flash at departure (last channel position) and at the fountain arrival.
+          const lf = w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0];
+          const lt: TeamId = lf?.teamId ?? 0;
+          const fx = recallFx.get(ev.actor);
+          if (fx) spawnRecallFlash(fx.group.position.x, fx.group.position.z, w.fighters.find((f) => f.id === ev.actor)?.teamId ?? lt);
+          const caster = w.fighters.find((f) => f.id === ev.actor);
+          if (caster && (caster.teamId === lt || isActorVisibleToTeam(w, caster, lt))) {
+            spawnRecallFlash(caster.x, caster.z, caster.teamId);
+          }
         } else if (ev.type === 'death') {
           const sv = structureVisuals.get(ev.actor);
           if (sv && !sv.destroyed) {
@@ -1241,6 +1511,14 @@ void main() {
       projectiles.length = 0;
       for (const d of dustPuffs) d.mat.dispose();
       dustPuffs.length = 0;
+      for (const fx of recallFx.values()) disposeRecallFx(fx);
+      recallFx.clear();
+      for (const fl of recallFlashes) {
+        group.remove(fl.group);
+        fl.discMat.dispose();
+        fl.colMat.dispose();
+      }
+      recallFlashes.length = 0;
       const disposeSlot = (mv: MinionVisual) => {
         restoreSlotSharedMaterial(mv);
         if (mv.anim) mv.anim.dispose();

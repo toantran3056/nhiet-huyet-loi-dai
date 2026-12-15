@@ -373,7 +373,8 @@ describe('16ag Tam Lộ Tranh Hùng — models, render, HUD/minimap, input & off
       }
       expect(minY).toBeGreaterThanOrEqual(-0.02);
       expect(minY).toBeLessThanOrEqual(0.02);
-      expect(maxY - minY).toBeGreaterThan(spec.height - 0.06);
+      // 16aj: seam-preserving simplify can shave a thin finial off the top (≤2% of the height).
+      expect(maxY - minY).toBeGreaterThan(spec.height * 0.975);
       expect(maxY - minY).toBeLessThan(spec.height + 0.06);
 
       const skins = root.listSkins();

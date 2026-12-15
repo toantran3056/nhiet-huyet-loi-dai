@@ -16,12 +16,12 @@ export const CAMERA_LIMITS = {
 } as const;
 
 export const TAM_LO_CAMERA_LIMITS = {
-  minPitchDeg: 50,
-  maxPitchDeg: 65,
+  minPitchDeg: 25,
+  maxPitchDeg: 75,
   defaultPitchDeg: 56,
   minDistance: 12,
-  maxDistance: 24,
-  defaultDistance: 20,
+  maxDistance: 30,
+  defaultDistance: 22,
 } as const;
 
 export interface CameraGroundFrustumMetrics {

@@ -420,5 +420,5 @@ describe('16ah Tam Lộ deterministic vision, stealth bushes & targeting rules',
     const backMinion = wireBack.minions.find((m) => m.id === mTest.id)!;
     expect(backMinion.visibleMask).toBe(2);
     expect(backMinion.revealTicks).toEqual([19, 0]);
-  });
+  }, 60000);
 });

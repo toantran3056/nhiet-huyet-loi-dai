@@ -1128,7 +1128,6 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       : isLargeFactionMode
         ? 56
         : CAMERA_LIMITS.maxDistance,
-    lockYaw: isTamLoMode,
     dragThresholdPx: RIGHT_CLICK_MAX_MOVE_PX,
     colliders: isTamLoMode ? [] : isTlcMode ? TLC_CAMERA_COLLIDERS : ARENA_CAMERA_COLLIDERS,
     freeBounds: isTamLoMode

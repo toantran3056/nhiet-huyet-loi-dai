@@ -371,7 +371,44 @@ describe('16ah Tam Lộ fog render, unit hiding, minimap fog & camera locks', ()
     expect(overlayState.nametags[5]!.active).toBe(true);
   });
 
-  it('rejects invisible Q/click picks, snaps camera to hero on Space, locks Tam Lộ pitch/zoom/yaw and checks 1280x720 frustum', () => {
+  it('16aj: towers keep a fixed model and show a team-colored range ring; recall shows channel VFX and clears on cancel', () => {
+    const world = createTamLoWorld({ seed: 23 });
+    world.phase = 'fighting';
+    const hero0 = world.fighters[0]!;
+    hero0.x = -20;
+    hero0.z = -20;
+    recomputeTamLoVision(world);
+    const scene = new THREE.Scene();
+    const ents = createTamLoEntities(scene, world, { localPlayerId: 0, skipAssetFetch: true });
+    cleanups.push(() => ents.dispose());
+    const cam = new THREE.PerspectiveCamera(56, 1280 / 720, 0.2, 380);
+    cam.position.set(-30, 25, -20);
+    cam.lookAt(-20, 0, -20);
+    cam.updateMatrixWorld();
+    const focus = new THREE.Vector3(-20, 0.85, -20);
+
+    const tower = world.structures.find((st) => st.structureKind === 'tower')!;
+    const initialFacing = tower.facing;
+    tower.facing = initialFacing + 1.3; // sim facing changes must NOT rotate the rendered model
+    ents.sync(world, 1 / 60, 1, cam, focus);
+    const entGroup = scene.getObjectByName('tam-lo-entities')!;
+    const root = entGroup.getObjectByName(`tam-lo-struct-${tower.id}`)!;
+    expect(root.children[0]!.rotation.y).toBeCloseTo(initialFacing, 6);
+    const ring = root.children[2] as THREE.Mesh;
+    expect(ring.visible).toBe(true);
+    expect(ring.scale.x).toBeGreaterThanOrEqual(11.5);
+
+    // Recall channel: aura appears while channeling, disappears immediately when cancelled.
+    expect(entGroup.getObjectByName('tam-lo-recall-fx')).toBeUndefined();
+    hero0.recallTicks = 100;
+    ents.sync(world, 1 / 60, 1.1, cam, focus);
+    expect(entGroup.getObjectByName('tam-lo-recall-fx')).toBeDefined();
+    hero0.recallTicks = 0;
+    ents.sync(world, 1 / 60, 1.2, cam, focus);
+    expect(entGroup.getObjectByName('tam-lo-recall-fx')).toBeUndefined();
+  });
+
+  it('rejects invisible Q/click picks, snaps camera to hero on Space, clamps Tam Lộ pitch/zoom with free yaw and checks 1280x720 frustum', () => {
     const restoreDom = installDomStub();
     cleanups.push(restoreDom);
 
@@ -398,28 +435,32 @@ describe('16ah Tam Lộ fog render, unit hiding, minimap fog & camera locks', ()
       maxPitchDeg: TAM_LO_CAMERA_LIMITS.maxPitchDeg,
       minDistance: TAM_LO_CAMERA_LIMITS.minDistance,
       maxDistance: TAM_LO_CAMERA_LIMITS.maxDistance,
-      lockYaw: true,
       colliders: [],
     });
     cleanups.push(() => orbit.dispose());
 
-    // Enforces pitch [50, 65], distance [12, 24], and locked yaw
-    orbit.setPose(1.2, 20, 5);
-    expect(orbit.getPose().pitchDeg).toBe(50);
+    // 16aj: pitch [25, 75], distance [12, 30] (default 22), yaw is FREE (not locked)
+    expect(TAM_LO_CAMERA_LIMITS.minPitchDeg).toBe(25);
+    expect(TAM_LO_CAMERA_LIMITS.maxPitchDeg).toBe(75);
+    expect(TAM_LO_CAMERA_LIMITS.minDistance).toBe(12);
+    expect(TAM_LO_CAMERA_LIMITS.maxDistance).toBe(30);
+    expect(TAM_LO_CAMERA_LIMITS.defaultDistance).toBe(22);
+    orbit.setPose(1.2, 10, 5);
+    expect(orbit.getPose().pitchDeg).toBe(25);
     expect(orbit.getPose().distance).toBe(12);
-    expect(orbit.getPose().yaw).toBeCloseTo(-Math.PI / 2, 6);
+    expect(orbit.getPose().yaw).toBeCloseTo(1.2, 6);
 
-    orbit.setPose(1.2, 85, 60);
-    expect(orbit.getPose().pitchDeg).toBe(65);
-    expect(orbit.getPose().distance).toBe(24);
-    expect(orbit.getPose().yaw).toBeCloseTo(-Math.PI / 2, 6);
+    orbit.setPose(-2.0, 85, 60);
+    expect(orbit.getPose().pitchDeg).toBe(75);
+    expect(orbit.getPose().distance).toBe(30);
+    expect(orbit.getPose().yaw).toBeCloseTo(-2.0, 6);
 
-    // Measure ground frustum intersection at max distance 24m (default 56 deg pitch, 1280x720)
+    // Measure ground frustum intersection at max distance 30m (default 56 deg pitch, 1280x720)
     orbit.setPose(-Math.PI / 2, TAM_LO_CAMERA_LIMITS.defaultPitchDeg, TAM_LO_CAMERA_LIMITS.maxDistance);
     const frustumAtMax = computeCameraGroundFrustumMetrics(cam, 0, 0, 1280, 720);
     expect(frustumAtMax.nearWidthM).toBeGreaterThan(TAM_LO_HERO_VISION_RADIUS * 2 - 2);
-    expect(frustumAtMax.depthM).toBeLessThan(40);
-    console.info('[tamLo camera frustum 1280x720 @ maxDist=24m, pitch=56deg]', frustumAtMax);
+    expect(frustumAtMax.depthM).toBeLessThan(52); // 16aj: max zoom 30m
+    console.info('[tamLo camera frustum 1280x720 @ maxDist=30m, pitch=56deg]', frustumAtMax);
 
     // Space centers camera on local hero
     let centered = 0;

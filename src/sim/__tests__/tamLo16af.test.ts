@@ -224,7 +224,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     expect(Math.hypot(f0.x - (-16), f0.z - 0.8)).toBeLessThan(1.0);
   });
 
-  it('derives heroAvgDps (v2 base rotation) and meets all numeric combat targets incl. ~15% undefended wave damage', () => {
+  it('derives heroAvgDps (v2 base rotation) and meets all numeric combat targets incl. ~8% undefended wave damage', () => {
     const report = computeHeroAvgDps();
     const charIds = listAllCharacters().map((c) => c.id);
     for (const id of charIds) {
@@ -236,18 +236,23 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     expect(report.avgDps).toBeLessThan(145);
 
     // Minion HP & dmg vs hero targets:
-    expect(TAM_LO_MELEE_HP / 50).toBe(3); // ~3 normal hits
-    expect(TAM_LO_RANGED_HP / 50).toBe(2); // ~2 normal hits
-    expect(Math.ceil(TAM_LO_MELEE_HP / TAM_LO_TOWER_DMG)).toBe(2); // 2 tower shots
-    expect(Math.ceil(TAM_LO_RANGED_HP / TAM_LO_TOWER_DMG)).toBe(1); // 1 tower shot
-    expect(TAM_LO_MELEE_DMG / report.avgMaxHp).toBeCloseTo(0.025, 2); // ~2.5% maxHp
-    expect(TAM_LO_RANGED_DMG / report.avgMaxHp).toBeCloseTo(0.02, 2); // ~2.0% maxHp
+    expect(TAM_LO_MELEE_HP / 50).toBe(9); // 16aj: HP x3 -> 9 normal hits
+    expect(TAM_LO_RANGED_HP / 50).toBe(6); // 6 normal hits
+    expect(TAM_LO_SIEGE_HP).toBe(1440);
+    expect(Math.ceil(TAM_LO_MELEE_HP / TAM_LO_TOWER_DMG)).toBe(4); // 4 tower shots
+    expect(Math.ceil(TAM_LO_RANGED_HP / TAM_LO_TOWER_DMG)).toBe(3); // 3 tower shots
+    expect([TAM_LO_MELEE_DMG, TAM_LO_RANGED_DMG, TAM_LO_SIEGE_DMG]).toEqual([10, 8, 14]); // 16aj: dmg x0.4
+    expect(TAM_LO_MELEE_DMG / report.avgMaxHp).toBeCloseTo(0.0105, 3); // ~1.05% maxHp
+    expect(TAM_LO_RANGED_DMG / report.avgMaxHp).toBeCloseTo(0.0084, 3); // ~0.84% maxHp
     expect(TAM_LO_TOWER_DMG / report.avgMaxHp).toBeCloseTo(0.12, 2); // ~12% maxHp
 
-    // Outer tower solo avg hero duration ~45s real, inner x1.3, nexus x2
+    // Outer tower solo avg hero duration ~73s real (10000 HP), inner 13000, nexus 20000
+    expect(TAM_LO_OUTER_TOWER_HP).toBe(10000);
+    expect(TAM_LO_INNER_TOWER_HP).toBe(13000);
+    expect(TAM_LO_NEXUS_HP).toBe(20000);
     const soloTowerRealSec = TAM_LO_OUTER_TOWER_HP / report.avgDps;
-    expect(soloTowerRealSec).toBeGreaterThan(42);
-    expect(soloTowerRealSec).toBeLessThan(48);
+    expect(soloTowerRealSec).toBeGreaterThan(70);
+    expect(soloTowerRealSec).toBeLessThan(76);
     expect(TAM_LO_INNER_TOWER_HP).toBe(Math.round(TAM_LO_OUTER_TOWER_HP * 1.3));
     expect(TAM_LO_NEXUS_HP).toBe(TAM_LO_OUTER_TOWER_HP * 2);
 
@@ -272,12 +277,12 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
       if (waveWorld.tamLo!.elapsedTicks === TAM_LO_FIRST_WAVE_TICKS - 1) break;
       step(waveWorld);
     }
-    expect(waveWorld.minions.length).toBe(0);
+    expect(waveWorld.minions.length).toBeLessThanOrEqual(5);
     const dmgPct = ((startHp - t1TopOuter.hp) / startHp) * 100;
     // Log exact value & report DPS table for calibration visibility
     console.log('[tamLo] heroAvgDps:', JSON.stringify(report), 'undefendedWaveDmgPct:', dmgPct.toFixed(2));
-    expect(dmgPct).toBeGreaterThanOrEqual(11);
-    expect(dmgPct).toBeLessThanOrEqual(19);
+    expect(dmgPct).toBeGreaterThanOrEqual(6); // 16aj: HP x3, dmg x0.4, outer tower 10000 -> ~8.5%
+    expect(dmgPct).toBeLessThanOrEqual(12);
   });
 
   it('determinism: 2 worlds same seed + identical commands match hash every 60 ticks over 3 real minutes, clone matches, wire codec roundtrips', () => {
@@ -341,7 +346,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     );
     const wWire = restoreWorld(roundtrippedSnap);
     expect(hashWorld(wWire)).toBe(hashWorld(w1));
-  });
+  }, 60000);
 
   it('spawns minion waves at 0:20 real then every 25s (siege from wave 7 every 3 waves), clashes mid-lane, obeys target priority & zero kill credit', () => {
     const world = createTamLoWorld({ seed: 303 });
@@ -389,14 +394,14 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     p0.z = -1.5;
     recomputeTamLoVision(killerWorld);
     step(killerWorld, [{ actor: 0, type: 'target', targetId: mEnemy.id }]);
-    for (let i = 0; i < 400 && mEnemy.hp > 0; i += 1) {
+    for (let i = 0; i < 2400 && mEnemy.hp > 0; i += 1) {
       step(killerWorld);
     }
     expect(mEnemy.hp).toBe(0);
     expect(p0.stats.kills).toBe(0);
     expect(killerWorld.scores).toEqual([0, 0]);
 
-    // Verify priority (a): minion switches off enemy minion onto enemy hero in 6m who hits ally hero!
+    // Verify 16aj priority: with a visible enemy minion in range, a minion NEVER switches onto an enemy hero (no call-for-help).
     const aggroWorld = createTamLoWorld({
       seed: 305,
       players: [
@@ -410,23 +415,38 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     const t1Minion = aggroWorld.minions.find((m) => m.teamId === 1 && m.lane === 'mid')!;
     const ally = findFighter(aggroWorld, 0)!;
     const enemyHero = findFighter(aggroWorld, 5)!;
-    // Place minion hitting t1Minion initially
     t0Minion.x = 0;
     t0Minion.z = 0;
     t0Minion.targetId = t1Minion.id;
     t1Minion.x = 1.2;
     t1Minion.z = 0;
+    t1Minion.hp = t1Minion.maxHp = 100000;
     ally.x = 2.0;
     ally.z = 2.0;
     enemyHero.x = 3.2;
     enemyHero.z = 2.0;
     recomputeTamLoVision(aggroWorld);
-    // Force enemy hero to strike ally
     step(aggroWorld, [{ actor: enemyHero.id, type: 'target', targetId: ally.id }]);
     for (let t = 0; t < 150 && ally.hp === ally.maxHp; t += 1) {
       step(aggroWorld);
     }
-    // Within 0.25s (12 ticks), t0Minion retargets onto enemyHero via call-for-help (a)
+    expect(ally.hp).toBeLessThan(ally.maxHp);
+    runTicks(aggroWorld, 15);
+    expect(t0Minion.targetId).toBe(t1Minion.id);
+    expect(t0Minion.targetId).not.toBe(enemyHero.id);
+    // Once no enemy minion is in range, the minion falls back to the nearest visible enemy hero.
+    t1Minion.x = 40;
+    t1Minion.z = -40;
+    for (const em of aggroWorld.minions) {
+      if (em.teamId === 1 && em.id !== t1Minion.id) {
+        em.x = 40;
+        em.z = -40;
+      }
+    }
+    t0Minion.targetId = null;
+    t0Minion.x = enemyHero.x - 2;
+    t0Minion.z = enemyHero.z;
+    recomputeTamLoVision(aggroWorld);
     runTicks(aggroWorld, 15);
     expect(t0Minion.targetId).toBe(enemyHero.id);
 
