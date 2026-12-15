@@ -18,6 +18,12 @@ interface RecolorSpec {
   readonly neutral?: { readonly sMax: number; readonly vMin: number; readonly tint: number };
   /** Variants whose original colours already are the palette (no shader). */
   readonly keep?: CharacterVariant;
+  /** Optional hue override (degrees) for crimson/azure instead of `TEAM_HUE`. */
+  readonly hueOverride?: Partial<Record<CharacterVariant, number>>;
+  /** Optional saturation remap `clamp(sat * scale + bias, min, max)`. */
+  readonly satMap?: { readonly scale: number; readonly bias: number; readonly min: number; readonly max: number };
+  /** Optional value remap `clamp(cMax * scale + bias, min, max)` (lifts very dark cloth like minion capes). */
+  readonly valMap?: { readonly scale: number; readonly bias: number; readonly min: number; readonly max: number };
 }
 
 const RED: Band = { center: 350, half: 24, sMin: 0.5, vMin: 0.1 };
@@ -46,6 +52,21 @@ const SPECS: Readonly<Record<string, RecolorSpec>> = {
   bossTo: { bands: [{ center: 353, half: 18, sMin: 0.52, vMin: 0.10 }], keep: 'crimson' },
   bossToWeapon: { bands: [{ center: 355, half: 20, sMin: 0.55, vMin: 0.15 }], keep: 'crimson' },
   bossNho: { bands: [{ center: 353, half: 16, sMin: 0.58, vMin: 0.12 }], keep: 'crimson' },
+  // 16as: Tam Lộ minions keep original navy cape for azure; crimson masks navy cape/cloth to deep crimson (#7a1420..#8b1a2b).
+  minionMelee: {
+    bands: [{ center: 226, half: 36, sMin: 0.18, vMin: 0.08 }],
+    keep: 'azure',
+    hueOverride: { crimson: 352 },
+    satMap: { scale: 1.05, bias: 0.24, min: 0.62, max: 0.78 },
+    valMap: { scale: 1.32, bias: 0.07, min: 0.20, max: 0.44 },
+  },
+  minionRanged: {
+    bands: [{ center: 226, half: 36, sMin: 0.18, vMin: 0.08 }],
+    keep: 'azure',
+    hueOverride: { crimson: 352 },
+    satMap: { scale: 1.05, bias: 0.24, min: 0.62, max: 0.78 },
+    valMap: { scale: 1.32, bias: 0.07, min: 0.20, max: 0.44 },
+  },
 };
 
 const f = (n: number): string => n.toFixed(4);
@@ -73,6 +94,12 @@ function buildSnippet(spec: RecolorSpec, targetHue: number): string {
     diffuseColor.rgb = mix(diffuseColor.rgb, pow(tc, vec3(2.2)), nm);
   }`
     : '';
+  const satExpr = spec.satMap
+    ? `clamp(sat * ${f(spec.satMap.scale)} + ${f(spec.satMap.bias)}, ${f(spec.satMap.min)}, ${f(spec.satMap.max)})`
+    : 'clamp(sat * 1.45, 0.58, 0.88)';
+  const valExpr = spec.valMap
+    ? `clamp(cMax * ${f(spec.valMap.scale)} + ${f(spec.valMap.bias)}, ${f(spec.valMap.min)}, ${f(spec.valMap.max)})`
+    : 'cMax * 0.98';
   return /* glsl */ `
 #include <map_fragment>
 {
@@ -92,8 +119,9 @@ function buildSnippet(spec: RecolorSpec, targetHue: number): string {
   float sat = cMax > 1e-4 ? cDelta / cMax : 0.0;
   float mask = 0.0;${bandCode}
   if (mask > 0.001) {
-    float tS = clamp(sat * 1.45, 0.58, 0.88);
-    vec3 tc = hkHsv(vec3(${f(targetHue / 360)}, tS, cMax * 0.98));
+    float tS = ${satExpr};
+    float tV = ${valExpr};
+    vec3 tc = hkHsv(vec3(${f(targetHue / 360)}, tS, tV));
     diffuseColor.rgb = mix(diffuseColor.rgb, pow(tc, vec3(2.2)), mask);
   }${neutralCode}
 }`;
@@ -113,7 +141,8 @@ vec3 hkHsv(vec3 c) {
 export function applyTeamColor(mat: THREE.MeshStandardMaterial, characterId: string, variant: CharacterVariant): boolean {
   const spec = SPECS[characterId];
   if (!spec || spec.keep === variant) return false;
-  const snippet = buildSnippet(spec, TEAM_HUE[variant]);
+  const targetHue = spec.hueOverride?.[variant] ?? TEAM_HUE[variant];
+  const snippet = buildSnippet(spec, targetHue);
   mat.customProgramCacheKey = () => `hkgh-team-${characterId}-${variant}-v1`;
   mat.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>\n${HSV_FN}`);

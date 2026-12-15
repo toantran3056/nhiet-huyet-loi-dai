@@ -176,6 +176,17 @@ export interface TamLoLevelConfig {
   readonly brushMemory: boolean;
   /** How long (ticks) a vanished enemy is assumed to still be inside its brush. */
   readonly brushMemoryTicks: number;
+  // ---- 16ar: shared deterministic team macro planner + walk home when close (hard/superHard only) ----
+  /** Enable shared deterministic team-level macro planner (SPLIT / DEFEND_LANE / PUSH_TOWER / GROUP_8MIN). */
+  readonly teamMacroPlan: boolean;
+  /** Cadence (ticks) for refreshing the team macro plan (~1 s real = 48 ticks). */
+  readonly teamPlanUpdateTicks: number;
+  /** Minimum hold (ticks) for a non-SPLIT team plan mode unless a major interrupt occurs (8 s real = 384 ticks). */
+  readonly teamPlanMinHoldTicks: number;
+  /** Walk directly to fountain instead of channeling Recall when walk time <= recall channel (6s) + margin. */
+  readonly walkHomeWhenClose: boolean;
+  /** Extra margin (real seconds) over the 6s recall channel for choosing to walk home. */
+  readonly walkHomeMarginSec: number;
 }
 
 /**
@@ -210,6 +221,11 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     softRecallHpFrac: 0,
     brushMemory: false,
     brushMemoryTicks: 0,
+    teamMacroPlan: false,
+    teamPlanUpdateTicks: 0,
+    teamPlanMinHoldTicks: 0,
+    walkHomeWhenClose: false,
+    walkHomeMarginSec: 0,
   },
   // 16aq: 'normal' is exactly the pre-16aq 'hard' (same numbers, none of the new smart flags).
   normal: {
@@ -240,6 +256,11 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     softRecallHpFrac: 0,
     brushMemory: false,
     brushMemoryTicks: 0,
+    teamMacroPlan: false,
+    teamPlanUpdateTicks: 0,
+    teamPlanMinHoldTicks: 0,
+    walkHomeWhenClose: false,
+    walkHomeMarginSec: 0,
   },
   hard: {
     recalcIntervalTicks: 11,
@@ -269,6 +290,11 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     softRecallHpFrac: 0.45,
     brushMemory: true,
     brushMemoryTicks: 168,
+    teamMacroPlan: true,
+    teamPlanUpdateTicks: 48,
+    teamPlanMinHoldTicks: 384,
+    walkHomeWhenClose: true,
+    walkHomeMarginSec: 1.0,
   },
   superHard: {
     recalcIntervalTicks: 10,
@@ -298,5 +324,10 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     softRecallHpFrac: 0.5,
     brushMemory: true,
     brushMemoryTicks: 192,
+    teamMacroPlan: true,
+    teamPlanUpdateTicks: 48,
+    teamPlanMinHoldTicks: 384,
+    walkHomeWhenClose: true,
+    walkHomeMarginSec: 1.0,
   },
 };

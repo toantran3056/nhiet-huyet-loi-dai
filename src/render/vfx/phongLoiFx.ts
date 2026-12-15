@@ -80,6 +80,8 @@ export interface PhongLoiFx {
   readonly group: THREE.Group;
   /** Commit: start (or replace oldest) the effect. `spanSeconds` = commit->hit in vfx seconds. */
   start(owner: number, x: number, z: number, spanSeconds: number, multiplier: number, secondary: boolean): void;
+  /** Follow a moving target while the cast is in flight (shifts unlanded rain with the target). */
+  track(owner: number, x: number, z: number): void;
   /** Slam hit: climax + aftermath. Creates a climax-only effect when no commit was seen. */
   hit(owner: number, x: number, z: number, multiplier: number, secondary: boolean): void;
   /** The cast was evaded / aborted: stop the rain and fade everything out. */
@@ -355,6 +357,7 @@ void main() {
     mesh.frustumCulled = false;
     mesh.layers.set(2);
     mesh.count = 0;
+    mesh.visible = false;
     group.add(mesh);
     return mesh;
   };
@@ -671,6 +674,7 @@ void main() {
 
   const flag = (mesh: THREE.InstancedMesh, attrs: ReturnType<typeof makeAttrs>, n: number): void => {
     mesh.count = n;
+    mesh.visible = n > 0;
     if (n > 0) {
       mesh.instanceMatrix.needsUpdate = true;
       attrs.pa.needsUpdate = true;
@@ -713,6 +717,23 @@ void main() {
       sched(0.13 * TS, 0, spears, false, FALL_SPEAR);
       sched(0.07 * TS, PHONG_LOI_MAX_SPEARS, orbs, true, FALL_ORB);
     },
+    track(owner, x, z): void {
+      for (const s of slots) {
+        if (!s.active || s.owner !== owner || s.hit || s.cancelled) continue;
+        const dx = x - s.x;
+        const dz = z - s.z;
+        if (dx === 0 && dz === 0) return;
+        s.x = x;
+        s.z = z;
+        for (const r of s.rain) {
+          if (r.active && !r.landed) {
+            r.x += dx;
+            r.z += dz;
+          }
+        }
+        return;
+      }
+    },
     hit(owner, x, z, multiplier, secondary): void {
       let s: FxSlot | undefined;
       for (const c of slots) if (c.active && c.owner === owner && !c.hit && !c.cancelled) s = c;
@@ -721,6 +742,9 @@ void main() {
         reset(s, owner, x, z);
         s.secondary = secondary;
         s.climaxOnly = true; // no commit seen: no gold ring, no rain
+      } else {
+        s.x = x;
+        s.z = z;
       }
       s.big = multiplier > 1 || s.big;
       s.hit = true;
@@ -782,6 +806,10 @@ void main() {
       streakMesh.count = 0;
       wallMesh.count = 0;
       puffMesh.count = 0;
+      groundMesh.visible = false;
+      streakMesh.visible = false;
+      wallMesh.visible = false;
+      puffMesh.visible = false;
       lastStreaks = 0;
       lastPuffs = 0;
     },

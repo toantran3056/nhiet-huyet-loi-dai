@@ -610,11 +610,15 @@ export function createTamLoEntities(
   // Minion pools & tracking
   const activeMinions = new Map<number, MinionVisual>();
   const dyingMinions: MinionVisual[] = [];
-  const freePools: Record<MinionKind, MinionVisual[]> = {
+  const makeKindPools = (): Record<MinionKind, MinionVisual[]> => ({
     melee: [],
     brute: [],
     ranged: [],
     siege: [],
+  });
+  const freePools: Record<TeamId, Record<MinionKind, MinionVisual[]>> = {
+    0: makeKindPools(),
+    1: makeKindPools(),
   };
 
   let siegeStaticUpgradeDone = staticAssetCache.has('siege');
@@ -641,7 +645,8 @@ export function createTamLoEntities(
         };
         activeMinions.forEach(upgradeSiege);
         dyingMinions.forEach(upgradeSiege);
-        freePools.siege.forEach(upgradeSiege);
+        freePools[0].siege.forEach(upgradeSiege);
+        freePools[1].siege.forEach(upgradeSiege);
       }
     });
   };
@@ -754,7 +759,7 @@ export function createTamLoEntities(
   };
 
   const acquireMinionSlot = (m: MinionState, localTeamId: TeamId): MinionVisual => {
-    const pool = freePools[m.minionKind];
+    const pool = freePools[m.teamId][m.minionKind];
     let slot = pool.pop();
     if (!slot) {
       slot = createMinionSlot(m, localTeamId);
@@ -1378,8 +1383,9 @@ export function createTamLoEntities(
             dv.root.visible = false;
             restoreSlotSharedMaterial(dv);
             dyingMinions.splice(i, 1);
-            if (freePools[dv.kind].length < 48) {
-              freePools[dv.kind].push(dv);
+            const teamPool = freePools[dv.teamId][dv.kind];
+            if (teamPool.length < 48) {
+              teamPool.push(dv);
             } else {
               group.remove(dv.root);
               if (dv.anim) dv.anim.dispose();
@@ -1438,7 +1444,7 @@ export function createTamLoEntities(
       if (sv) {
         return { x: sv.root.position.x, z: sv.root.position.z, topY: sv.heightM + 0.5 };
       }
-      const mv = activeMinions.get(actorId);
+      const mv = activeMinions.get(actorId) ?? dyingMinions.find((d) => d.id === actorId);
       if (mv) {
         return {
           x: mv.root.position.x,
@@ -1525,9 +1531,11 @@ export function createTamLoEntities(
       activeMinions.clear();
       dyingMinions.forEach(disposeSlot);
       dyingMinions.length = 0;
-      for (const list of Object.values(freePools)) {
-        list.forEach(disposeSlot);
-        list.length = 0;
+      for (const teamPool of Object.values(freePools)) {
+        for (const list of Object.values(teamPool)) {
+          list.forEach(disposeSlot);
+          list.length = 0;
+        }
       }
       for (const d of ownedDisposables) d.dispose();
       scene.remove(group);

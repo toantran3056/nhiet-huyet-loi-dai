@@ -285,6 +285,7 @@ export function createSwordVfx(maxOwners: number = MAX_OWNERS): SwordVfx {
   const sparkPoints = new THREE.Points(sparkGeo, sparkMat);
   sparkPoints.frustumCulled = false;
   sparkPoints.renderOrder = 22;
+  sparkPoints.visible = false;
   group.add(sparkPoints);
   // Glints: pooled additive billboard quads with a 4-point star flare.
   const GLINT_POOL = 8;

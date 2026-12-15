@@ -66,9 +66,42 @@ export function shouldShowTamLoImpact(world: GateWorld, targetId: number, viewer
   return isTamLoActorIdShownToTeam(world, targetId, viewerTeam);
 }
 
+/**
+ * 16as: Impact gate when the target actor may already be removed from `world` (e.g. a killed minion).
+ * Uses {@link isTamLoActorShownToTeam} while the actor exists, otherwise gates by its resolved world point.
+ */
+export function shouldShowTamLoTargetAtPoint(
+  world: GateWorld,
+  targetId: number,
+  x: number,
+  z: number,
+  viewerTeam: TeamId,
+): boolean {
+  if (world.config?.mode !== 'tamLo') return true;
+  const a = lookupFogActor(world, targetId);
+  if (a) return isTamLoActorShownToTeam(world, a, viewerTeam);
+  return isTamLoPointShownToTeam(world, x, z, viewerTeam);
+}
+
 /** Effect that belongs to its caster only (cast flash, dash trail, spear launch, aura): shown only while the caster is shown. */
 export function shouldShowTamLoCasterFx(world: GateWorld, actorId: number, viewerTeam: TeamId): boolean {
   return isTamLoActorIdShownToTeam(world, actorId, viewerTeam);
+}
+
+/**
+ * 16as: Caster-bound gate when the caster actor may have been removed; falls back to point visibility when missing.
+ */
+export function shouldShowTamLoCasterAtPoint(
+  world: GateWorld,
+  actorId: number,
+  x: number,
+  z: number,
+  viewerTeam: TeamId,
+): boolean {
+  if (world.config?.mode !== 'tamLo') return true;
+  const a = lookupFogActor(world, actorId);
+  if (a) return isTamLoActorShownToTeam(world, a, viewerTeam);
+  return isTamLoPointShownToTeam(world, x, z, viewerTeam);
 }
 
 /** Ground-target effect (AOE zone / circle): show when the caster is shown or its centre lies in a visible point. */

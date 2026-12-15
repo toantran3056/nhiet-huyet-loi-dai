@@ -113,6 +113,7 @@ export function createAfterimagePool(
   weaponInst.frustumCulled = false;
   weaponInst.layers.set(2);
   weaponInst.count = 0;
+  weaponInst.visible = false;
   group.add(weaponInst);
 
   const slots: AfterimageSlot[] = [];
@@ -213,6 +214,7 @@ export function createAfterimagePool(
             weaponAlphaArray[0] = 0.0;
             (weaponGeo.getAttribute('aAlpha') as THREE.InstancedBufferAttribute).needsUpdate = true;
             weaponInst.count = 1;
+            weaponInst.visible = true;
             warmupFrames = 2;
           }
           break;
@@ -307,10 +309,12 @@ export function createAfterimagePool(
 
       if (instIdx > 0) {
         weaponInst.count = instIdx;
+        weaponInst.visible = true;
         weaponInst.instanceMatrix.needsUpdate = true;
         (weaponGeo.getAttribute('aAlpha') as THREE.InstancedBufferAttribute).needsUpdate = true;
       } else if (warmupFrames === 0) {
         weaponInst.count = 0;
+        weaponInst.visible = false;
       }
     },
     clear(): void {
@@ -322,6 +326,7 @@ export function createAfterimagePool(
         }
       }
       weaponInst.count = 0;
+      weaponInst.visible = false;
     },
     getActiveCount(): number {
       let n = 0;

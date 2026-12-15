@@ -16,6 +16,7 @@ import {
   DAO_PHAP_SKILL,
   HOI_XUAN_DMG_MULT,
   KIEM_PHAP_SKILL,
+  KINH_CONG_SPEED_MULT,
   LIEN_TIEN_SKILL,
   LUOT_NINJA_SKILL,
   LUOT_SKILL,
@@ -35,7 +36,9 @@ import {
   TAM_LO_FOUNTAINS,
   TAM_LO_HOMES,
   TAM_LO_LANE_POLYLINES,
+  TAM_LO_MINION_SPEED,
   TAM_LO_PRESSURE_START_TICKS,
+  TAM_LO_RECALL_REAL_SEC,
   TAM_LO_STRUCTURES,
   TAM_LO_TICKS_PER_REAL_SEC,
   type TamLoPoint,
@@ -45,8 +48,10 @@ import {
   isStructureActive,
   isStructureInvulnerable,
   nearestPointOnLane,
+  tamLoStructureDmgMult,
 } from '../sim/tamLo/tamLo';
 import {
+  ITEM_SIEGE_BONUS,
   TAM_LO_ACTIVE_ITEM_ID,
   TAM_LO_ITEM_SLOTS,
   TAM_LO_POTION_ID,
@@ -56,6 +61,7 @@ import {
   quoteTamLoBuy,
   tamLoItemDamageMult,
   tamLoItemDefenseMult,
+  tamLoItemSpeedMult,
 } from '../sim/tamLo/items';
 import { computeCharacterBaseDpsV2 } from '../sim/tamLo/balance';
 import {
@@ -1174,6 +1180,8 @@ export interface TamLoShopper {
   /** True when the bot should recall to spend its gold (call only when a recall is safe). */
   wantsShopRecall(world: World, self: FighterState): boolean;
   noteRecall(tick: number): void;
+  /** 16ar: clear recall cooldown when an uncompleted shop recall is interrupted. */
+  resetRecallCooldown?(): void;
 }
 
 export function createTamLoShopper(): TamLoShopper {
@@ -1256,6 +1264,9 @@ export function createTamLoShopper(): TamLoShopper {
     noteRecall(tick) {
       lastRecallTick = tick;
     },
+    resetRecallCooldown() {
+      lastRecallTick = -1e9;
+    },
   };
 }
 
@@ -1277,6 +1288,8 @@ export interface TamLoAiBrain {
   getAssignedRole(): TamLoRole | null;
   /** 16aq: current macro intent name (FARM_LANE, PUSH, DEFEND, ROAM_GANK, RECALL, SHOP_AND_RETURN, ESCAPE, CHASE, SEARCH_BUSH, AMBUSH). */
   getIntent(): string;
+  /** 16ar: shared deterministic team macro plan (null for easy/normal tiers). */
+  getTeamPlan(): TamLoTeamPlan | null;
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -1693,6 +1706,855 @@ export function findVanishBush(rec: { x: number; z: number; vx: number; vz: numb
   return best;
 }
 
+// ---------------------------------------------------------------------------------------------------------------------
+// 16ar: walk home when close + shared deterministic team macro planner (hard/superHard only)
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type TamLoTeamPlanMode = 'SPLIT' | 'DEFEND_LANE' | 'PUSH_TOWER' | 'GROUP_8MIN';
+
+export interface TamLoTeamPlan {
+  readonly teamId: TeamId;
+  readonly mode: TamLoTeamPlanMode;
+  readonly lane: TamLoLaneId | null;
+  readonly targetStructureId: number | null;
+  readonly assignedIds: readonly number[];
+  readonly rallyPoint: TamLoPoint | null;
+  readonly laneCover: { readonly fighterId: number; readonly lane: TamLoLaneId } | null;
+  readonly enteredTick: number;
+  readonly updatedTick: number;
+  readonly reason: string;
+}
+
+export interface TamLoTeamPlannerState {
+  readonly plan: TamLoTeamPlan;
+  readonly lastUpdateTick: number;
+  readonly laneWaveEmptySince: Readonly<Record<TamLoLaneId, number>>;
+  readonly prevStructHp: ReadonlyMap<number, number>;
+  readonly structLastDamagedTick: ReadonlyMap<number, number>;
+  readonly defenseEnemyIds: readonly number[];
+  readonly defenseEnemyLastHp: ReadonlyMap<number, number>;
+  readonly defenseLane: TamLoLaneId | null;
+  readonly defenseStructId: number | null;
+}
+
+const TAM_LO_HERO_BASE_SPEED_PER_REAL_SEC = (7 / 60) * TAM_LO_TICKS_PER_REAL_SEC; // 5.6 m/real s
+const TAM_LO_MINION_SPEED_PER_REAL_SEC = (TAM_LO_MINION_SPEED / 60) * TAM_LO_TICKS_PER_REAL_SEC; // 3.6 m/real s
+const TAM_LO_PLAN_UPDATE_DEFAULT = 48; // ~1 s real
+const TAM_LO_PLAN_MIN_HOLD_DEFAULT = 8 * TAM_LO_TICKS_PER_REAL_SEC; // 384 ticks = 8 s real
+const TAM_LO_WAVE_EMPTY_COVER_TICKS = 20 * TAM_LO_TICKS_PER_REAL_SEC; // 960 ticks = 20 s real
+
+/**
+ * 16ar Part B: estimates real seconds to walk from `self`'s current position to the own fountain healing rim.
+ */
+export function estimateWalkHomeSeconds(world: World, self: FighterState): number {
+  const fnt = TAM_LO_FOUNTAINS[self.teamId];
+  const distToRim = Math.max(0, Math.hypot(self.x - fnt.x, self.z - fnt.z) - TAM_LO_FOUNTAIN_RADIUS);
+  if (distToRim <= 0) return 0;
+  const speedMult = (self.kinhCongTicks > 0 ? KINH_CONG_SPEED_MULT : 1) * tamLoItemSpeedMult(world, self);
+  const speedPerTick = (self.moveSpeed * speedMult) / Math.max(1, world.config.tickRate);
+  const speedPerRealSec = speedPerTick * TAM_LO_TICKS_PER_REAL_SEC;
+  if (speedPerRealSec <= 1e-6) return Infinity;
+  const rootDelaySec = self.rootTicks > 0 ? self.rootTicks / TAM_LO_TICKS_PER_REAL_SEC : 0;
+  return distToRim / speedPerRealSec + rootDelaySec;
+}
+
+/**
+ * 16ar Part B: true when walking to the fountain healing zone takes <= recall channel (6s) + margin (1s).
+ */
+export function shouldWalkHomeInsteadOfRecall(
+  world: World,
+  self: FighterState,
+  cfg: TamLoLevelConfig,
+): boolean {
+  if (!cfg.walkHomeWhenClose) return false;
+  return estimateWalkHomeSeconds(world, self) <= TAM_LO_RECALL_REAL_SEC + cfg.walkHomeMarginSec;
+}
+
+function pickNextPushStructure(
+  world: Pick<World, 'structures'>,
+  enemyTeam: TeamId,
+  lane: TamLoLaneId,
+): StructureState | null {
+  const tiers = ['outer', 'inner', 'barracks', 'nexus'] as const;
+  for (let t = 0; t < tiers.length; t += 1) {
+    const tier = tiers[t]!;
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const s = world.structures[i]!;
+      if (s.teamId !== enemyTeam || !isStructureActive(s) || s.tier !== tier) continue;
+      if (tier !== 'nexus' && s.lane !== lane) continue;
+      if (tier === 'nexus') {
+        const laneInnerAlive = world.structures.some(
+          (st) => st.teamId === enemyTeam && st.tier === 'inner' && st.lane === lane && isStructureActive(st),
+        );
+        if (laneInnerAlive) continue;
+      }
+      if (!isStructureInvulnerable(world, s)) return s;
+    }
+  }
+  return null;
+}
+
+function estimateGroupStructureDps(
+  world: Pick<World, 'minions' | 'tamLo' | 'tick'>,
+  bots: readonly FighterState[],
+  teamId: TeamId,
+  lane: TamLoLaneId,
+  targetStruct: StructureState,
+): number {
+  const elapsed = world.tamLo?.elapsedTicks ?? world.tick;
+  const structMult = tamLoStructureDmgMult(elapsed);
+  let heroDps = 0;
+  for (let i = 0; i < bots.length; i += 1) {
+    const b = bots[i]!;
+    const base = computeCharacterBaseDpsV2(b.characterId, 12);
+    const siegeMult = hasTamLoItem(b, 'congThanhChuy') ? 1 + ITEM_SIEGE_BONUS : 1;
+    heroDps += (base > 0 ? base : 100) * siegeMult;
+  }
+  const structProg = projectOntoTeamLane(targetStruct.x, targetStruct.z, teamId, lane).progress;
+  let minionDps = 0;
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (m.teamId !== teamId || !isMinionActive(m) || m.lane !== lane) continue;
+    const d = Math.hypot(m.x - targetStruct.x, m.z - targetStruct.z);
+    const mProg = projectOntoTeamLane(m.x, m.z, teamId, lane).progress;
+    if (d <= 32 || (mProg >= structProg - 30 && mProg <= structProg + 22)) {
+      minionDps += m.dmg * m.structureDmgMult;
+    }
+  }
+  return (heroDps + minionDps) * structMult;
+}
+
+function computePushRallyPoint(
+  world: Pick<World, 'minions'>,
+  teamId: TeamId,
+  lane: TamLoLaneId,
+  targetStruct: StructureState,
+): TamLoPoint {
+  const structProg = projectOntoTeamLane(targetStruct.x, targetStruct.z, teamId, lane).progress;
+  const safeProg = Math.max(12, structProg - (towerDangerRadius(targetStruct) + 2.5));
+  let leadProg = -1;
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (m.teamId !== teamId || !isMinionActive(m) || m.lane !== lane) continue;
+    const p = projectOntoTeamLane(m.x, m.z, teamId, lane).progress;
+    if (p <= structProg + 2 && p > leadProg) leadProg = p;
+  }
+  const desiredProg = leadProg >= 0 ? Math.min(safeProg, Math.max(12, leadProg - 3.0)) : safeProg;
+  return pointAtLaneProgress(teamId, lane, desiredProg);
+}
+
+function nearestLaneFallback(x: number, z: number): TamLoLaneId {
+  let best: TamLoLaneId = 'mid';
+  let bestD = Infinity;
+  for (let i = 0; i < LANES.length; i += 1) {
+    const d = nearestPointOnLane(x, z, LANES[i]!).dist;
+    if (d < bestD) {
+      bestD = d;
+      best = LANES[i]!;
+    }
+  }
+  return best;
+}
+
+interface DefendThreatCandidate {
+  readonly structure: StructureState;
+  readonly lane: TamLoLaneId;
+  readonly priority: number;
+  readonly enemiesNear15: number;
+  readonly assignedIds: readonly number[];
+}
+
+function findDefendCandidate(
+  world: World,
+  teamId: TeamId,
+  allyFighters: readonly FighterState[],
+  visibleEnemyHeroes: readonly FighterState[],
+  visibleEnemyMinions: readonly MinionState[],
+  allyStructs: readonly StructureState[],
+  structLastDamagedTick: ReadonlyMap<number, number>,
+): DefendThreatCandidate | null {
+  const now = world.tick;
+  let best: DefendThreatCandidate | null = null;
+
+  for (let i = 0; i < allyStructs.length; i += 1) {
+    const s = allyStructs[i]!;
+    let enemiesNear15 = 0;
+    let nearestAttacker: FighterState | null = null;
+    let nearestAttackerDist = Infinity;
+    let heroAttacking = false;
+    for (let j = 0; j < visibleEnemyHeroes.length; j += 1) {
+      const e = visibleEnemyHeroes[j]!;
+      const d = Math.hypot(e.x - s.x, e.z - s.z);
+      if (d <= 15.0) {
+        enemiesNear15 += 1;
+        if (d < nearestAttackerDist) {
+          nearestAttackerDist = d;
+          nearestAttacker = e;
+        }
+      }
+      if (
+        e.targetId === s.id ||
+        e.cast?.targetId === s.id ||
+        (s.targetId === e.id && d <= 16.0) ||
+        d <= 12.5
+      ) {
+        heroAttacking = true;
+      }
+    }
+
+    let minionAttacking = false;
+    for (let j = 0; j < visibleEnemyMinions.length; j += 1) {
+      const m = visibleEnemyMinions[j]!;
+      if (m.targetId === s.id || Math.hypot(m.x - s.x, m.z - s.z) <= m.attackRange + s.radius + 1.5) {
+        minionAttacking = true;
+        break;
+      }
+    }
+
+    const towerFiring = s.targetId !== null;
+    const recentDmg = (structLastDamagedTick.get(s.id) ?? -1e9) >= now - 96;
+    const isBeingHit = heroAttacking || minionAttacking || towerFiring || recentDmg;
+
+    let triggered = false;
+    let basePriority = 0;
+    if (s.structureKind === 'nexus') {
+      triggered = isBeingHit || enemiesNear15 >= 1;
+      basePriority = 300;
+    } else if (s.structureKind === 'barracks') {
+      triggered = isBeingHit || enemiesNear15 >= 1;
+      basePriority = 200;
+    } else {
+      triggered = enemiesNear15 >= 2 || (s.hp < s.maxHp * 0.4 && isBeingHit);
+      basePriority = s.tier === 'inner' ? 100 : 50;
+    }
+    if (!triggered) continue;
+
+    const priority = basePriority + enemiesNear15 * 10 + (1 - s.hp / Math.max(1, s.maxHp)) * 8;
+    const lane: TamLoLaneId =
+      s.lane !== 'base'
+        ? s.lane
+        : nearestAttacker
+          ? nearestLaneFallback(nearestAttacker.x, nearestAttacker.z)
+          : 'mid';
+
+    if (
+      best === null ||
+      priority > best.priority + 1e-6 ||
+      (Math.abs(priority - best.priority) <= 1e-6 && s.id < best.structure.id)
+    ) {
+      const needed = Math.min(4, Math.max(1, enemiesNear15 + 1));
+      const eligible = allyFighters
+        .filter((f) => f.tier !== 'human' && isFighterActive(f) && f.hp / Math.max(1, f.maxHp) >= 0.4)
+        .sort((a, b) => {
+          const da = Math.hypot(a.x - s.x, a.z - s.z);
+          const db = Math.hypot(b.x - s.x, b.z - s.z);
+          if (Math.abs(da - db) > 1e-4) return da - db;
+          return a.id - b.id;
+        });
+      const assignedIds = eligible.slice(0, needed).map((f) => f.id);
+      if (assignedIds.length > 0) {
+        best = { structure: s, lane, priority, enemiesNear15, assignedIds };
+      }
+    }
+  }
+  return best;
+}
+
+interface PushCandidate {
+  readonly lane: TamLoLaneId;
+  readonly targetStruct: StructureState;
+  readonly assignedIds: readonly number[];
+  readonly rallyPoint: TamLoPoint;
+  readonly reason: 'dead_window' | 'split_enemies' | 'counter_engage';
+  readonly score: number;
+}
+
+function findPushCandidate(params: {
+  readonly world: World;
+  readonly teamId: TeamId;
+  readonly enemyTeam: TeamId;
+  readonly allyFighters: readonly FighterState[];
+  readonly visibleEnemyHeroes: readonly FighterState[];
+  readonly deadEnemyHeroes: readonly FighterState[];
+  readonly totalEnemyHeroes: number;
+  readonly prevLane: TamLoLaneId | null;
+  readonly forceLane?: TamLoLaneId | null;
+  readonly forceCounterEngage?: boolean;
+}): PushCandidate | null {
+  const {
+    world,
+    teamId,
+    enemyTeam,
+    allyFighters,
+    visibleEnemyHeroes,
+    deadEnemyHeroes,
+    totalEnemyHeroes,
+    prevLane,
+    forceLane = null,
+    forceCounterEngage = false,
+  } = params;
+
+  const eligible = allyFighters.filter(
+    (f) => f.tier !== 'human' && isFighterActive(f) && f.hp / Math.max(1, f.maxHp) >= 0.4,
+  );
+  const minBots = forceCounterEngage ? 2 : 3;
+  if (eligible.length < minBots) return null;
+
+  const deadWith10s = deadEnemyHeroes.filter((e) => e.respawnTicks >= 10 * TAM_LO_TICKS_PER_REAL_SEC);
+  const enemyFnt = TAM_LO_FOUNTAINS[enemyTeam];
+  const minDeadRespawnSec =
+    deadEnemyHeroes.length > 0
+      ? Math.min(...deadEnemyHeroes.map((e) => e.respawnTicks / TAM_LO_TICKS_PER_REAL_SEC))
+      : Infinity;
+
+  const lanesToTry = forceLane ? [forceLane] : LANES;
+  let best: PushCandidate | null = null;
+
+  for (let i = 0; i < lanesToTry.length; i += 1) {
+    const lane = lanesToTry[i]!;
+    const targetStruct = pickNextPushStructure(world, enemyTeam, lane);
+    if (!targetStruct) continue;
+
+    // Require allied minions at/approaching the target tower within <= 8s (unless counter-engaging).
+    const structProg = projectOntoTeamLane(targetStruct.x, targetStruct.z, teamId, lane).progress;
+    const maxMinionLeadDist = 8 * TAM_LO_MINION_SPEED_PER_REAL_SEC + 2.0; // ~30.8 m
+    let hasWave = false;
+    for (let mIdx = 0; mIdx < world.minions.length; mIdx += 1) {
+      const m = world.minions[mIdx]!;
+      if (m.teamId !== teamId || !isMinionActive(m) || m.lane !== lane) continue;
+      const d = Math.hypot(m.x - targetStruct.x, m.z - targetStruct.z);
+      const mProg = projectOntoTeamLane(m.x, m.z, teamId, lane).progress;
+      if (d <= maxMinionLeadDist || (mProg >= structProg - maxMinionLeadDist && mProg <= structProg + 22)) {
+        hasWave = true;
+        break;
+      }
+    }
+    if (!forceCounterEngage && !hasWave) continue;
+
+    let seenNear = 0;
+    let seenHealthyNear = 0;
+    let minFarDist = Infinity;
+    let seenFarCount = 0;
+    for (let eIdx = 0; eIdx < visibleEnemyHeroes.length; eIdx += 1) {
+      const e = visibleEnemyHeroes[eIdx]!;
+      const d = Math.hypot(e.x - targetStruct.x, e.z - targetStruct.z);
+      if (d < 40.0) {
+        seenNear += 1;
+        if (e.hp / Math.max(1, e.maxHp) >= 0.45) seenHealthyNear += 1;
+      } else {
+        seenFarCount += 1;
+        if (d < minFarDist) minFarDist = d;
+      }
+    }
+    if (!forceCounterEngage && seenNear > 1) continue;
+    if (forceCounterEngage && seenHealthyNear >= 2) continue;
+
+    let windowSec = 0;
+    let reason: PushCandidate['reason'] | null = null;
+    if (deadWith10s.length >= 2 && seenNear <= 1) {
+      const enemyWalkSec = Math.hypot(targetStruct.x - enemyFnt.x, targetStruct.z - enemyFnt.z) / TAM_LO_HERO_BASE_SPEED_PER_REAL_SEC;
+      windowSec = minDeadRespawnSec + enemyWalkSec;
+      reason = 'dead_window';
+    } else if (
+      seenFarCount >= 2 &&
+      deadEnemyHeroes.length + seenFarCount >= Math.max(2, totalEnemyHeroes - 2) &&
+      seenNear <= 1
+    ) {
+      windowSec = minFarDist / TAM_LO_HERO_BASE_SPEED_PER_REAL_SEC;
+      reason = 'split_enemies';
+    } else if (forceCounterEngage) {
+      windowSec = Infinity;
+      reason = 'counter_engage';
+    }
+    if (reason === null) continue;
+
+    const sortedBots = eligible.slice().sort((a, b) => {
+      const da = Math.hypot(a.x - targetStruct.x, a.z - targetStruct.z);
+      const db = Math.hypot(b.x - targetStruct.x, b.z - targetStruct.z);
+      if (Math.abs(da - db) > 1e-4) return da - db;
+      return a.id - b.id;
+    });
+
+    const threeBots = sortedBots.slice(0, Math.min(3, sortedBots.length));
+    const dps3 = estimateGroupStructureDps(world, threeBots, teamId, lane, targetStruct);
+    const time3 = targetStruct.hp / Math.max(1, dps3);
+    const wantFour =
+      sortedBots.length >= 4 &&
+      (deadWith10s.length >= 3 || seenFarCount >= 3 || forceCounterEngage || time3 > windowSec * 0.85);
+    const chosenBots = wantFour ? sortedBots.slice(0, 4) : threeBots;
+    const totalDps = estimateGroupStructureDps(world, chosenBots, teamId, lane, targetStruct);
+    const destroyTimeSec = targetStruct.hp / Math.max(1, totalDps);
+    if (!forceCounterEngage && destroyTimeSec > windowSec) continue;
+
+    const avgBotDist =
+      chosenBots.reduce((acc, b) => acc + Math.hypot(b.x - targetStruct.x, b.z - targetStruct.z), 0) /
+      Math.max(1, chosenBots.length);
+    const score =
+      (reason === 'dead_window' ? 50 : 20) +
+      (prevLane === lane ? 25 : 0) +
+      (hasWave ? 15 : 0) -
+      destroyTimeSec -
+      avgBotDist * 0.15;
+    if (best === null || score > best.score + 1e-6) {
+      best = {
+        lane,
+        targetStruct,
+        assignedIds: chosenBots.map((b) => b.id),
+        rallyPoint: computePushRallyPoint(world, teamId, lane, targetStruct),
+        reason,
+        score,
+      };
+    }
+  }
+  return best;
+}
+
+function computeLaneCover(params: {
+  readonly world: World;
+  readonly teamId: TeamId;
+  readonly mode: TamLoTeamPlanMode;
+  readonly assignedIds: readonly number[];
+  readonly laneWaveEmptySince: Readonly<Record<TamLoLaneId, number>>;
+  readonly allyFighters: readonly FighterState[];
+  readonly allyStructs: readonly StructureState[];
+}): { readonly fighterId: number; readonly lane: TamLoLaneId } | null {
+  const { world, mode, assignedIds, laneWaveEmptySince, allyFighters, allyStructs } = params;
+  if (mode === 'PUSH_TOWER') return null;
+
+  const now = world.tick;
+  let coverLane: TamLoLaneId | null = null;
+  let oldestSince = Infinity;
+  for (let i = 0; i < LANES.length; i += 1) {
+    const lane = LANES[i]!;
+    const since = laneWaveEmptySince[lane];
+    if (since >= 0 && now - since >= TAM_LO_WAVE_EMPTY_COVER_TICKS && since < oldestSince) {
+      oldestSince = since;
+      coverLane = lane;
+    }
+  }
+  if (coverLane === null) return null;
+
+  const tower =
+    allyStructs.find((s) => s.lane === coverLane && s.tier === 'outer') ??
+    allyStructs.find((s) => s.lane === coverLane && s.tier === 'inner');
+  const tx = tower ? tower.x : TAM_LO_HOMES[params.teamId].x;
+  const tz = tower ? tower.z : TAM_LO_HOMES[params.teamId].z;
+
+  const eligible = allyFighters.filter(
+    (f) => f.tier !== 'human' && isFighterActive(f) && f.hp / Math.max(1, f.maxHp) >= 0.4,
+  );
+  if (eligible.length === 0) return null;
+
+  const assignedSet = new Set(assignedIds);
+  const groupCandidates = assignedIds.length >= 2 ? eligible.filter((f) => assignedSet.has(f.id)) : [];
+  const pool = groupCandidates.length > 0 ? groupCandidates : eligible;
+
+  let best: FighterState | null = null;
+  let bestVal = Infinity;
+  for (let i = 0; i < pool.length; i += 1) {
+    const f = pool[i]!;
+    const val = f.level * 100 + f.inv.slots.length * 40 + computeCharacterBaseDpsV2(f.characterId, 12);
+    if (
+      best === null ||
+      val < bestVal - 1e-6 ||
+      (Math.abs(val - bestVal) <= 1e-6 &&
+        Math.hypot(f.x - tx, f.z - tz) < Math.hypot(best.x - tx, best.z - tz) - 1e-4) ||
+      (Math.abs(val - bestVal) <= 1e-6 &&
+        Math.abs(Math.hypot(f.x - tx, f.z - tz) - Math.hypot(best.x - tx, best.z - tz)) <= 1e-4 &&
+        f.id < best.id)
+    ) {
+      bestVal = val;
+      best = f;
+    }
+  }
+  return best ? { fighterId: best.id, lane: coverLane } : null;
+}
+
+/**
+ * 16ar Part A: shared, deterministic team-level macro planner.
+ * Computes the identical plan for every bot on `teamId` using strictly team-visible `world` info
+ * (plus dead enemy respawn timers). Updates on ~48-tick (1s) cadence and holds >= 384 ticks (8s) unless
+ * interrupted by a major event (defense emergency, counter-engage, push window closure, or tower fall).
+ */
+export function evaluateTamLoTeamPlan(params: {
+  readonly world: World;
+  readonly selfOrTeam: FighterState | TeamId;
+  readonly prevState?: TamLoTeamPlannerState | null;
+  readonly updateIntervalTicks?: number;
+  readonly minHoldTicks?: number;
+}): TamLoTeamPlannerState {
+  const { world, selfOrTeam, prevState = null } = params;
+  const updateInterval = params.updateIntervalTicks ?? TAM_LO_PLAN_UPDATE_DEFAULT;
+  const minHold = params.minHoldTicks ?? TAM_LO_PLAN_MIN_HOLD_DEFAULT;
+  const teamId: TeamId = typeof selfOrTeam === 'number' ? selfOrTeam : selfOrTeam.teamId;
+  const enemyTeam: TeamId = teamId === 0 ? 1 : 0;
+  const now = world.tick;
+  const elapsed = world.tamLo?.elapsedTicks ?? now;
+
+  const allyFighters = world.fighters.filter((f) => f.teamId === teamId).sort((a, b) => a.id - b.id);
+  const visibleEnemyHeroes = world.fighters
+    .filter((f) => f.teamId === enemyTeam && isFighterActive(f) && isActorVisibleToTeam(world, f, teamId))
+    .sort((a, b) => a.id - b.id);
+  const deadEnemyHeroes = world.fighters
+    .filter((f) => f.teamId === enemyTeam && !isFighterActive(f))
+    .sort((a, b) => a.id - b.id);
+  const totalEnemyHeroes = world.fighters.filter((f) => f.teamId === enemyTeam).length;
+  const visibleEnemyMinions = world.minions.filter(
+    (m) => m.teamId === enemyTeam && isMinionActive(m) && isActorVisibleToTeam(world, m, teamId),
+  );
+  const allyStructs = world.structures.filter((s) => s.teamId === teamId && isStructureActive(s));
+
+  // Track structure HP drops (for detecting attacks identically across teammates)
+  const nextPrevStructHp = new Map<number, number>();
+  const nextDamagedTick = new Map<number, number>();
+  for (let i = 0; i < allyStructs.length; i += 1) {
+    const s = allyStructs[i]!;
+    const oldHp = prevState?.prevStructHp.get(s.id);
+    const prevDmgTick = prevState?.structLastDamagedTick.get(s.id);
+    if (oldHp !== undefined && s.hp < oldHp) {
+      nextDamagedTick.set(s.id, now);
+    } else if (prevDmgTick !== undefined && now - prevDmgTick <= 96) {
+      nextDamagedTick.set(s.id, prevDmgTick);
+    }
+    nextPrevStructHp.set(s.id, s.hp);
+  }
+
+  // Track continuous 20s empty-lane enemy waves at outermost allied towers
+  const nextWaveSince: Record<TamLoLaneId, number> = { top: -1, mid: -1, bot: -1 };
+  for (let i = 0; i < LANES.length; i += 1) {
+    const lane = LANES[i]!;
+    const tower =
+      allyStructs.find((s) => s.lane === lane && s.tier === 'outer') ??
+      allyStructs.find((s) => s.lane === lane && s.tier === 'inner');
+    if (!tower) continue;
+    const hasEnemyWave = visibleEnemyMinions.some(
+      (m) => m.lane === lane && Math.hypot(m.x - tower.x, m.z - tower.z) <= 16.0,
+    );
+    const hasAllyHero = allyFighters.some(
+      (f) => isFighterActive(f) && Math.hypot(f.x - tower.x, f.z - tower.z) <= 24.0,
+    );
+    if (hasEnemyWave && !hasAllyHero) {
+      const prevSince = prevState?.laneWaveEmptySince[lane] ?? -1;
+      nextWaveSince[lane] = prevSince >= 0 ? prevSince : now;
+    }
+  }
+
+  // Track visible enemies involved in an active DEFEND_LANE fight (for COUNTER_ENGAGE)
+  const prevPlan = prevState?.plan ?? null;
+  let nextDefEnemyIds: number[] = [];
+  const nextDefEnemyLastHp = new Map<number, number>();
+  let nextDefLane: TamLoLaneId | null = null;
+  let nextDefStructId: number | null = null;
+
+  if (prevPlan?.mode === 'DEFEND_LANE' && prevState?.defenseStructId !== null) {
+    nextDefLane = prevPlan.lane;
+    nextDefStructId = prevState?.defenseStructId ?? prevPlan.targetStructureId;
+    const defStruct = world.structures.find((s) => s.id === nextDefStructId);
+    const seenSet = new Set<number>(prevState?.defenseEnemyIds ?? []);
+    if (prevState?.defenseEnemyLastHp) {
+      for (const [id, hpFrac] of prevState.defenseEnemyLastHp) nextDefEnemyLastHp.set(id, hpFrac);
+    }
+    if (defStruct) {
+      for (let i = 0; i < visibleEnemyHeroes.length; i += 1) {
+        const e = visibleEnemyHeroes[i]!;
+        if (Math.hypot(e.x - defStruct.x, e.z - defStruct.z) <= 22.0 || e.targetId === defStruct.id) {
+          seenSet.add(e.id);
+          nextDefEnemyLastHp.set(e.id, (e.hp + e.shield) / Math.max(1, e.maxHp));
+        }
+      }
+    }
+    nextDefEnemyIds = [...seenSet].sort((a, b) => a - b);
+  }
+
+  // Check COUNTER_ENGAGE trigger when finishing a DEFEND_LANE fight
+  let counterEngagePush: PushCandidate | null = null;
+  if (prevPlan?.mode === 'DEFEND_LANE' && nextDefLane !== null && nextDefStructId !== null && nextDefEnemyIds.length > 0) {
+    const defStruct = world.structures.find((s) => s.id === nextDefStructId);
+    if (defStruct) {
+      const healthyNear = visibleEnemyHeroes.filter(
+        (e) => Math.hypot(e.x - defStruct.x, e.z - defStruct.z) <= 18.0 && e.hp / Math.max(1, e.maxHp) > 0.4,
+      ).length;
+      let deadFromFight = 0;
+      let retreatedLow = 0;
+      for (let i = 0; i < nextDefEnemyIds.length; i += 1) {
+        const eid = nextDefEnemyIds[i]!;
+        const f = findFighterFast(world.fighters, eid);
+        if (!f || !isFighterActive(f)) {
+          deadFromFight += 1;
+        } else {
+          const vis = visibleEnemyHeroes.find((e) => e.id === eid);
+          if (vis) {
+            if (Math.hypot(vis.x - defStruct.x, vis.z - defStruct.z) > 16.0 && vis.hp / Math.max(1, vis.maxHp) <= 0.4) {
+              retreatedLow += 1;
+            }
+          } else if ((nextDefEnemyLastHp.get(eid) ?? 1) <= 0.4) {
+            retreatedLow += 1;
+          }
+        }
+      }
+      if (healthyNear === 0 && (deadFromFight >= 2 || retreatedLow >= 1 || (deadEnemyHeroes.length >= 2 && deadFromFight >= 1))) {
+        let sumHp = 0;
+        let sumMaxHp = 0;
+        const assignedSet = new Set(prevPlan.assignedIds);
+        for (let i = 0; i < allyFighters.length; i += 1) {
+          const a = allyFighters[i]!;
+          if (!isFighterActive(a)) continue;
+          if (Math.hypot(a.x - defStruct.x, a.z - defStruct.z) <= 26.0 || assignedSet.has(a.id)) {
+            sumHp += a.hp;
+            sumMaxHp += a.maxHp;
+          }
+        }
+        if (sumMaxHp > 0 && sumHp / sumMaxHp >= 0.6) {
+          counterEngagePush = findPushCandidate({
+            world,
+            teamId,
+            enemyTeam,
+            allyFighters,
+            visibleEnemyHeroes,
+            deadEnemyHeroes,
+            totalEnemyHeroes,
+            prevLane: nextDefLane,
+            forceLane: nextDefLane,
+            forceCounterEngage: true,
+          });
+        }
+      }
+    }
+  }
+
+  const defendCandidate = findDefendCandidate(
+    world,
+    teamId,
+    allyFighters,
+    visibleEnemyHeroes,
+    visibleEnemyMinions,
+    allyStructs,
+    nextDamagedTick,
+  );
+
+  // Determine whether a major interrupt ("biến lớn") overrides cadence / 8s hold
+  let majorInterrupt = prevPlan === null || counterEngagePush !== null;
+  if (!majorInterrupt && prevPlan !== null) {
+    if (defendCandidate !== null) {
+      const urgentBase = defendCandidate.structure.structureKind !== 'tower';
+      if (prevPlan.mode === 'SPLIT' || prevPlan.mode === 'GROUP_8MIN') {
+        majorInterrupt = true;
+      } else if (prevPlan.mode === 'DEFEND_LANE') {
+        if (defendCandidate.structure.id !== prevPlan.targetStructureId && urgentBase) {
+          majorInterrupt = true;
+        }
+      } else if (prevPlan.mode === 'PUSH_TOWER') {
+        if (urgentBase || defendCandidate.lane !== prevPlan.lane) {
+          majorInterrupt = true;
+        }
+      }
+    }
+    if (!majorInterrupt && prevPlan.mode === 'DEFEND_LANE') {
+      const defStruct = prevPlan.targetStructureId !== null ? world.structures.find((s) => s.id === prevPlan.targetStructureId) : undefined;
+      if (!defStruct || !isStructureActive(defStruct)) {
+        majorInterrupt = true;
+      }
+    }
+    if (!majorInterrupt && prevPlan.mode === 'PUSH_TOWER') {
+      const targetStruct =
+        prevPlan.targetStructureId !== null ? world.structures.find((s) => s.id === prevPlan.targetStructureId) : undefined;
+      if (!targetStruct || !isStructureActive(targetStruct)) {
+        majorInterrupt = true;
+      } else {
+        let nearAll = 0;
+        let nearHealthy = 0;
+        let farCount = 0;
+        for (let i = 0; i < visibleEnemyHeroes.length; i += 1) {
+          const e = visibleEnemyHeroes[i]!;
+          const d = Math.hypot(e.x - targetStruct.x, e.z - targetStruct.z);
+          if (d < 40.0) {
+            nearAll += 1;
+            if (e.hp / Math.max(1, e.maxHp) >= 0.45) nearHealthy += 1;
+          } else {
+            farCount += 1;
+          }
+        }
+        const splitStillOpen =
+          farCount >= 2 &&
+          deadEnemyHeroes.length + farCount >= Math.max(2, totalEnemyHeroes - 2) &&
+          nearAll <= 1;
+        const deadWith3s = deadEnemyHeroes.filter((e) => e.respawnTicks >= 3 * TAM_LO_TICKS_PER_REAL_SEC).length;
+        if (prevPlan.reason === 'counter_engage') {
+          if (nearHealthy >= 2) majorInterrupt = true;
+        } else if (prevPlan.reason === 'dead_window') {
+          if (nearAll >= 2 || (deadWith3s < 2 && !splitStillOpen)) majorInterrupt = true;
+        } else if (prevPlan.reason === 'split_enemies') {
+          if (nearAll >= 2 || !splitStillOpen) majorInterrupt = true;
+        }
+      }
+    }
+    if (!majorInterrupt && prevPlan.mode === 'SPLIT' && elapsed >= TAM_LO_PRESSURE_START_TICKS) {
+      majorInterrupt = true;
+    }
+  }
+
+  const dueForPeriodic = prevState === null || now < prevState.lastUpdateTick || now - prevState.lastUpdateTick >= updateInterval;
+
+  if (!majorInterrupt && !dueForPeriodic && prevPlan !== null && prevState !== null) {
+    return {
+      plan: prevPlan,
+      lastUpdateTick: prevState.lastUpdateTick,
+      laneWaveEmptySince: nextWaveSince,
+      prevStructHp: nextPrevStructHp,
+      structLastDamagedTick: nextDamagedTick,
+      defenseEnemyIds: nextDefEnemyIds,
+      defenseEnemyLastHp: nextDefEnemyLastHp,
+      defenseLane: nextDefLane,
+      defenseStructId: nextDefStructId,
+    };
+  }
+
+  const holdActive =
+    !majorInterrupt &&
+    prevPlan !== null &&
+    prevPlan.mode !== 'SPLIT' &&
+    now - prevPlan.enteredTick < minHold;
+
+  let chosenMode: TamLoTeamPlanMode = 'SPLIT';
+  let chosenLane: TamLoLaneId | null = null;
+  let chosenStructId: number | null = null;
+  let chosenAssigned: readonly number[] = [];
+  let chosenRally: TamLoPoint | null = null;
+  let chosenReason = 'split';
+
+  if (holdActive && prevPlan !== null) {
+    chosenMode = prevPlan.mode;
+    chosenLane = prevPlan.lane;
+    chosenStructId = prevPlan.targetStructureId;
+    chosenReason = prevPlan.reason;
+    const aliveHealthy = new Set(
+      allyFighters
+        .filter((f) => f.tier !== 'human' && isFighterActive(f) && f.hp / Math.max(1, f.maxHp) >= 0.4)
+        .map((f) => f.id),
+    );
+    chosenAssigned = prevPlan.assignedIds.filter((id) => aliveHealthy.has(id));
+    if (chosenMode === 'PUSH_TOWER' && chosenLane !== null && chosenStructId !== null) {
+      const st = world.structures.find((s) => s.id === chosenStructId && isStructureActive(s));
+      chosenRally = st ? computePushRallyPoint(world, teamId, chosenLane, st) : prevPlan.rallyPoint;
+    } else {
+      chosenRally = prevPlan.rallyPoint;
+    }
+  } else if (counterEngagePush !== null) {
+    chosenMode = 'PUSH_TOWER';
+    chosenLane = counterEngagePush.lane;
+    chosenStructId = counterEngagePush.targetStruct.id;
+    chosenAssigned = counterEngagePush.assignedIds;
+    chosenRally = counterEngagePush.rallyPoint;
+    chosenReason = 'counter_engage';
+  } else if (defendCandidate !== null) {
+    chosenMode = 'DEFEND_LANE';
+    chosenLane = defendCandidate.lane;
+    chosenStructId = defendCandidate.structure.id;
+    chosenAssigned = defendCandidate.assignedIds;
+    chosenReason = 'defend';
+  } else {
+    const pushCand = findPushCandidate({
+      world,
+      teamId,
+      enemyTeam,
+      allyFighters,
+      visibleEnemyHeroes,
+      deadEnemyHeroes,
+      totalEnemyHeroes,
+      prevLane: prevPlan?.mode === 'PUSH_TOWER' ? prevPlan.lane : null,
+    });
+    if (pushCand !== null) {
+      chosenMode = 'PUSH_TOWER';
+      chosenLane = pushCand.lane;
+      chosenStructId = pushCand.targetStruct.id;
+      chosenAssigned = pushCand.assignedIds;
+      chosenRally = pushCand.rallyPoint;
+      chosenReason = pushCand.reason;
+    } else if (elapsed >= TAM_LO_PRESSURE_START_TICKS) {
+      const weakLane = pickTamLoWeakestEnemyLane(world, enemyTeam);
+      const targetStruct = pickNextPushStructure(world, enemyTeam, weakLane);
+      chosenMode = 'GROUP_8MIN';
+      chosenLane = weakLane;
+      chosenStructId = targetStruct ? targetStruct.id : null;
+      chosenAssigned = allyFighters
+        .filter((f) => f.tier !== 'human' && isFighterActive(f) && f.hp / Math.max(1, f.maxHp) >= 0.4)
+        .map((f) => f.id);
+      chosenRally = targetStruct ? computePushRallyPoint(world, teamId, weakLane, targetStruct) : null;
+      chosenReason = 'group_8min';
+    }
+  }
+
+  const laneCover = computeLaneCover({
+    world,
+    teamId,
+    mode: chosenMode,
+    assignedIds: chosenAssigned,
+    laneWaveEmptySince: nextWaveSince,
+    allyFighters,
+    allyStructs,
+  });
+  if (laneCover !== null && chosenAssigned.includes(laneCover.fighterId)) {
+    chosenAssigned = chosenAssigned.filter((id) => id !== laneCover.fighterId);
+  }
+
+  const sameAnchor =
+    prevPlan !== null &&
+    prevPlan.mode === chosenMode &&
+    prevPlan.lane === chosenLane &&
+    !(chosenMode === 'PUSH_TOWER' && prevPlan.reason !== chosenReason && chosenReason === 'counter_engage');
+  const enteredTick = sameAnchor ? prevPlan.enteredTick : now;
+
+  if (chosenMode === 'DEFEND_LANE') {
+    if (prevPlan?.mode !== 'DEFEND_LANE' || nextDefStructId !== chosenStructId) {
+      nextDefLane = chosenLane;
+      nextDefStructId = chosenStructId;
+      nextDefEnemyIds = [];
+      nextDefEnemyLastHp.clear();
+      const defStruct = chosenStructId !== null ? world.structures.find((s) => s.id === chosenStructId) : undefined;
+      if (defStruct) {
+        for (let i = 0; i < visibleEnemyHeroes.length; i += 1) {
+          const e = visibleEnemyHeroes[i]!;
+          if (Math.hypot(e.x - defStruct.x, e.z - defStruct.z) <= 22.0 || e.targetId === defStruct.id) {
+            nextDefEnemyIds.push(e.id);
+            nextDefEnemyLastHp.set(e.id, (e.hp + e.shield) / Math.max(1, e.maxHp));
+          }
+        }
+        nextDefEnemyIds.sort((a, b) => a - b);
+      }
+    }
+  } else {
+    nextDefLane = null;
+    nextDefStructId = null;
+    nextDefEnemyIds = [];
+    nextDefEnemyLastHp.clear();
+  }
+
+  const plan: TamLoTeamPlan = {
+    teamId,
+    mode: chosenMode,
+    lane: chosenLane,
+    targetStructureId: chosenStructId,
+    assignedIds: chosenAssigned,
+    rallyPoint: chosenRally,
+    laneCover,
+    enteredTick,
+    updatedTick: now,
+    reason: chosenReason,
+  };
+
+  return {
+    plan,
+    lastUpdateTick: now,
+    laneWaveEmptySince: nextWaveSince,
+    prevStructHp: nextPrevStructHp,
+    structLastDamagedTick: nextDamagedTick,
+    defenseEnemyIds: nextDefEnemyIds,
+    defenseEnemyLastHp: nextDefEnemyLastHp,
+    defenseLane: nextDefLane,
+    defenseStructId: nextDefStructId,
+  };
+}
+
 /**
  * Creates the tactical lane-aware Tam Lộ Tranh Hùng AI controller.
  */
@@ -1765,6 +2627,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   let ghostAvoidUntil = -1;
   let shopTripUntil = -1;
   let idleRescueUntil = -1;
+  // 16ar team macro planner & walk-home state
+  let teamPlannerState: TamLoTeamPlannerState | null = null;
+  let prevPlanKey = '';
+  let walkingHomeToShop = false;
+  let prevRecallTicks = 0;
+  let lastRecallWasForShop = false;
 
   // Movement & anti-stuck state
   let lastMoveIssuedTick = -1000;
@@ -1820,7 +2688,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     ghostAvoidUntil = -1;
     shopTripUntil = -1;
     idleRescueUntil = -1;
+    walkingHomeToShop = false;
+    prevRecallTicks = 0;
+    lastRecallWasForShop = false;
     if (fullReset) {
+      teamPlannerState = null;
+      prevPlanKey = '';
       assignedRole = null;
       assignedTeamRoles = new Map();
       roleFrozen = false;
@@ -1838,6 +2711,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         lastSeenEnemies.delete(ev.actor);
       } else if (ev.type === 'hit' && ev.targetId >= 200 && ev.targetId < 300) {
         recentStructHits.set(ev.targetId, { attackerId: ev.actor, tick: ev.tick });
+      } else if (ev.type === 'cancel' && ev.actor === actorId && ev.skillId === 'recall' && lastRecallWasForShop) {
+        shopper.resetRecallCooldown?.();
+        lastRecallWasForShop = false;
       }
       if (ev.type === 'hit' && ev.actor === actorId) {
         lastDamageDealtTick = ev.tick;
@@ -2816,6 +3692,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     avoidBushes: boolean,
     selfHpFrac: number,
     nearestVisEnemyDist: number,
+    skipRoam = false,
   ): void => {
     const now = world.tick;
     // a retreat is carried through its commitment window (no half-hearted back-and-forth with the lane plan)
@@ -2829,7 +3706,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
     if (cfg.brushMemory && tryBrushMemory(world, self, cfg, selfHpFrac)) return;
 
-    if (cfg.allyAssist) {
+    if (cfg.allyAssist && !skipRoam) {
       const wasRoam = macroMode === 'roam_gank';
       const plan = evaluateAssist(world, self, cfg, baseLaneOf(), wasRoam, nearestVisEnemyDist);
       if (plan !== null) {
@@ -2887,9 +3764,30 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
 
     const self = findFighterFast(world.fighters, actorId);
-    if (!self || !isFighterActive(self)) {
+    if (!self) {
       if (wasFighting) {
         resetEphemeralState(false);
+      }
+      return [];
+    }
+
+    const tier = resolveTamLoTier(self, difficulty);
+    const cfg = TAM_LO_DIFFICULTY_CONFIG[tier];
+
+    if (!isFighterActive(self)) {
+      if (wasFighting) {
+        resetEphemeralState(false);
+      }
+      // Keep team role & team plan synchronized even while this bot is dead.
+      updateTeamRoles(world, self);
+      if (cfg.teamMacroPlan) {
+        teamPlannerState = evaluateTamLoTeamPlan({
+          world,
+          selfOrTeam: self,
+          prevState: teamPlannerState,
+          updateIntervalTicks: cfg.teamPlanUpdateTicks,
+          minHoldTicks: cfg.teamPlanMinHoldTicks,
+        });
       }
       return [];
     }
@@ -2901,9 +3799,6 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       stuckCheckX = self.x;
       stuckCheckZ = self.z;
     }
-
-    const tier = resolveTamLoTier(self, difficulty);
-    const cfg = TAM_LO_DIFFICULTY_CONFIG[tier];
 
     // Update anti-stuck check every 16 ticks while actively trying to move
     if (self.state === 'move' && self.rootTicks === 0 && self.cast === null && self.recallTicks === 0) {
@@ -2923,9 +3818,53 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       stuckCheckZ = self.z;
     }
 
-    // 1. Collect strictly visible world information & update role assignment
+    // 1. Collect strictly visible world information & update role assignment + shared team plan
     updateVisibilityMemory(world, self);
     updateTeamRoles(world, self);
+    if (cfg.teamMacroPlan) {
+      teamPlannerState = evaluateTamLoTeamPlan({
+        world,
+        selfOrTeam: self,
+        prevState: teamPlannerState,
+        updateIntervalTicks: cfg.teamPlanUpdateTicks,
+        minHoldTicks: cfg.teamPlanMinHoldTicks,
+      });
+    } else {
+      teamPlannerState = null;
+    }
+    const teamPlan = cfg.teamMacroPlan ? (teamPlannerState?.plan ?? null) : null;
+    const inAssignedPlan = teamPlan !== null && teamPlan.assignedIds.includes(self.id);
+    const isLaneCover = teamPlan?.laneCover?.fighterId === self.id;
+    const inCriticalTeamPlan =
+      teamPlan !== null &&
+      (isLaneCover || (inAssignedPlan && (teamPlan.mode === 'DEFEND_LANE' || teamPlan.mode === 'PUSH_TOWER')));
+    const nextPlanKey = teamPlan
+      ? `${teamPlan.mode}:${teamPlan.lane ?? ''}:${teamPlan.targetStructureId ?? ''}:${inAssignedPlan ? 1 : 0}:${isLaneCover ? 1 : 0}`
+      : '';
+    if (nextPlanKey !== prevPlanKey) {
+      prevPlanKey = nextPlanKey;
+      intentCommitUntil = -1;
+      lastMacroEvalTick = -1000;
+      if (inCriticalTeamPlan) {
+        assistLane = null;
+        roamAllyId = null;
+        roamTargetLane = null;
+        roamMiss = 0;
+      }
+    }
+
+    const ownFountain = TAM_LO_FOUNTAINS[self.teamId];
+    if (
+      prevRecallTicks > 0 &&
+      self.recallTicks === 0 &&
+      lastRecallWasForShop &&
+      !isFighterShopping(self, ownFountain)
+    ) {
+      shopper.resetRecallCooldown?.();
+      lastRecallWasForShop = false;
+    }
+    prevRecallTicks = self.recallTicks;
+
     if (prevSelfHp >= 0 && self.hp < prevSelfHp - 0.5) lastDamagedTick = world.tick;
     prevSelfHp = self.hp;
     if (cfg.purposefulPlan) updateIdleTracking(world, self, cfg);
@@ -2935,14 +3874,30 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const myRole: TamLoRole = assignedRole ?? 'mid';
     const baseLane: TamLoLaneId = myRole === 'roam' ? 'mid' : myRole;
     const elapsed = world.tamLo?.elapsedTicks ?? world.tick;
-    let activeLane: TamLoLaneId =
-      cfg.groupPushAt8Min && elapsed >= TAM_LO_PRESSURE_START_TICKS
-        ? pickTamLoWeakestEnemyLane(world, self.teamId === 0 ? 1 : 0)
-        : baseLane;
-    if (cfg.allyAssist && assistLane !== null) {
-      // 16aq: after a roam the bot pushes / farms the lane it arrived at for a short while, then returns
-      if (world.tick < assistLaneUntil) activeLane = assistLane;
-      else assistLane = null;
+    let activeLane: TamLoLaneId = baseLane;
+    if (teamPlan !== null) {
+      if (isLaneCover && teamPlan.laneCover) {
+        activeLane = teamPlan.laneCover.lane;
+      } else if (
+        inAssignedPlan &&
+        teamPlan.lane !== null &&
+        (teamPlan.mode === 'DEFEND_LANE' || teamPlan.mode === 'PUSH_TOWER' || teamPlan.mode === 'GROUP_8MIN')
+      ) {
+        activeLane = teamPlan.lane;
+      } else if (teamPlan.mode === 'SPLIT' && cfg.allyAssist && assistLane !== null) {
+        if (world.tick < assistLaneUntil) activeLane = assistLane;
+        else assistLane = null;
+      }
+    } else {
+      activeLane =
+        cfg.groupPushAt8Min && elapsed >= TAM_LO_PRESSURE_START_TICKS
+          ? pickTamLoWeakestEnemyLane(world, self.teamId === 0 ? 1 : 0)
+          : baseLane;
+      if (cfg.allyAssist && assistLane !== null) {
+        // 16aq: after a roam the bot pushes / farms the lane it arrived at for a short while, then returns
+        if (world.tick < assistLaneUntil) activeLane = assistLane;
+        else assistLane = null;
+      }
     }
 
     const { enemy: nearestVisEnemy, dist: nearestVisEnemyDist } = findNearestVisibleEnemyHero(self);
@@ -2955,9 +3910,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const hitWhileChanneling =
         cfg.safeRecall && world.tick - lastDamagedTick < 12 && nearestVisEnemy !== null && nearestVisEnemyDist <= cfg.recallSafeEnemyRadius;
       if (threatClose || towerThreat || hitWhileChanneling) {
-        const retreatDest = pickRetreatDestination(world, self, cfg, activeLane);
+        const abortDest = shouldWalkHomeInsteadOfRecall(world, self, cfg)
+          ? ownFountain
+          : pickRetreatDestination(world, self, cfg, activeLane);
         const cmds: Command[] = [];
-        issueSafeMove(self, world, retreatDest.x, retreatDest.z, cmds, {
+        issueSafeMove(self, world, abortDest.x, abortDest.z, cmds, {
           suspectedBushes,
           avoidSuspectedBushes: true,
         });
@@ -2991,17 +3948,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return cmds;
     }
 
-    const ownFountain = TAM_LO_FOUNTAINS[self.teamId];
     const distToOwnFountain = Math.hypot(self.x - ownFountain.x, self.z - ownFountain.z);
     if (healingToFull && self.hp >= self.maxHp) {
       healingToFull = false;
     }
 
-    // 4. Retreat & Recall when HP below difficulty threshold (or finishing heal at fountain)
+    // 4. Retreat & Recall (or walk home when close) when HP below difficulty threshold (or finishing heal at fountain)
     if (selfHpFrac < cfg.retreatHpFrac || healingToFull) {
       if (selfHpFrac < cfg.retreatHpFrac) {
         healingToFull = true;
       }
+      walkingHomeToShop = false;
       if (distToOwnFountain <= TAM_LO_FOUNTAIN_RADIUS - 1.2) {
         macroMode = 'fountain_heal';
         const cmds: Command[] = [];
@@ -3028,7 +3985,19 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         cfg.safeRecall ? retreatDest : null,
       );
 
+      if (shouldWalkHomeInsteadOfRecall(world, self, cfg)) {
+        lastRecallWasForShop = false;
+        const cmds: Command[] = [];
+        issueSafeMove(self, world, ownFountain.x, ownFountain.z, cmds, {
+          suspectedBushes,
+          avoidSuspectedBushes: true,
+        });
+        maybeAddKinhCong(self, world, cmds, nearestVisEnemyDist <= TAM_LO_RECALL_SAFE_ENEMY_RADIUS, 0);
+        return cmds;
+      }
+
       if (safeToRecall) {
+        lastRecallWasForShop = false;
         return [{ actor: self.id, type: 'recall' }];
       }
 
@@ -3045,14 +4014,25 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return cmds;
     }
 
-    // 4a. 16aq soft recall: low-ish HP and a safe spot -> recall before the next fight (never mid winning fight).
-    if (cfg.safeRecall && cfg.softRecallHpFrac > 0 && self.cast === null) {
+    // 4a. 16aq soft recall: low-ish HP and a safe spot -> recall (or walk home when close) before the next fight.
+    if (!inCriticalTeamPlan && cfg.safeRecall && cfg.softRecallHpFrac > 0 && self.cast === null) {
       const softThr = world.tick < idleRescueUntil ? Math.max(cfg.softRecallHpFrac, 0.7) : cfg.softRecallHpFrac;
       const inWinningFight = macroMode === 'fight' && nearestVisEnemy !== null && nearestVisEnemyDist <= 12;
       if (selfHpFrac < softThr && !inWinningFight && nearestVisEnemyDist > 10) {
+        if (shouldWalkHomeInsteadOfRecall(world, self, cfg)) {
+          healingToFull = true;
+          macroMode = 'retreat_recall';
+          const cmds: Command[] = [];
+          issueSafeMove(self, world, ownFountain.x, ownFountain.z, cmds, {
+            suspectedBushes,
+            avoidSuspectedBushes: true,
+          });
+          return cmds;
+        }
         const softDest = pickRetreatDestination(world, self, cfg, activeLane);
         if (isSafeRecallSpot(world, self, cfg, nearestVisEnemyDist, findNearestVisibleEnemyMinionDist(self), softDest)) {
           healingToFull = true;
+          lastRecallWasForShop = false;
           return [{ actor: self.id, type: 'recall' }];
         }
         macroMode = 'retreat_recall';
@@ -3066,8 +4046,28 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
     }
 
-    // 4b. 16am: enough gold for the next build item -> recall to the fountain shop (rarely, only when safe).
+    // 4b. 16am/16ar: enough gold for the next build item -> walk home if close, else recall when safe.
+    if (walkingHomeToShop) {
+      if (
+        isFighterShopping(self, ownFountain) ||
+        world.tick >= shopTripUntil ||
+        nearestVisEnemyDist <= 10 ||
+        inCriticalTeamPlan
+      ) {
+        walkingHomeToShop = false;
+      } else {
+        macroMode = 'retreat_recall';
+        const cmds: Command[] = [];
+        issueSafeMove(self, world, ownFountain.x, ownFountain.z, cmds, {
+          suspectedBushes,
+          avoidSuspectedBushes: true,
+        });
+        maybeAddKinhCong(self, world, cmds, false, distToOwnFountain);
+        return cmds;
+      }
+    }
     if (
+      !inCriticalTeamPlan &&
       world.tamLo !== undefined &&
       isSafeRecallSpot(world, self, cfg, nearestVisEnemyDist, findNearestVisibleEnemyMinionDist(self), null) &&
       (!cfg.safeRecall || (macroMode !== 'fight' && nearestVisEnemyDist > 22)) &&
@@ -3075,6 +4075,19 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     ) {
       shopper.noteRecall(world.tick);
       shopTripUntil = world.tick + 12 * TAM_LO_TICKS_PER_REAL_SEC;
+      if (shouldWalkHomeInsteadOfRecall(world, self, cfg)) {
+        walkingHomeToShop = true;
+        lastRecallWasForShop = false;
+        macroMode = 'retreat_recall';
+        const cmds: Command[] = [];
+        issueSafeMove(self, world, ownFountain.x, ownFountain.z, cmds, {
+          suspectedBushes,
+          avoidSuspectedBushes: true,
+        });
+        maybeAddKinhCong(self, world, cmds, false, distToOwnFountain);
+        return cmds;
+      }
+      lastRecallWasForShop = true;
       return [{ actor: self.id, type: 'recall' }];
     }
 
@@ -3114,14 +4127,38 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         lastMacroEvalTick = world.tick;
         cachedAllowDiveStructId = null;
 
-        // Check defending allied structures (Rule 6)
-        const defendInfo = selectTowerDefenseAssignment({
+        // Check defending allied structures (Rule 6 + 16ar team DEFEND_LANE override)
+        let defendInfo = selectTowerDefenseAssignment({
           world,
           self,
           visibleEnemies: visibleEnemiesScratch,
           roles: assignedTeamRoles,
           recentStructHits,
         });
+        if (teamPlan !== null && teamPlan.mode === 'DEFEND_LANE') {
+          if (inAssignedPlan && teamPlan.targetStructureId !== null) {
+            const defStruct = world.structures.find(
+              (s) => s.id === teamPlan.targetStructureId && isStructureActive(s),
+            );
+            if (defStruct) {
+              let bestAtk: FighterState | null = null;
+              let bestAtkDist = 24.0;
+              for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+                const e = visibleEnemiesScratch[i]!;
+                const d = Math.hypot(e.x - defStruct.x, e.z - defStruct.z);
+                if (d < bestAtkDist) {
+                  bestAtkDist = d;
+                  bestAtk = e;
+                }
+              }
+              if (bestAtk) {
+                defendInfo = { structure: defStruct, attacker: bestAtk };
+              }
+            }
+          } else if (defendInfo !== null && defendInfo.structure.lane === teamPlan.lane) {
+            defendInfo = null;
+          }
+        }
 
         // Check combat within 10m (or 11m if holding active kẹp bank)
         const combatCheckRange =
@@ -3218,8 +4255,76 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
               z: sz + ((az - sz) / ad) * 3.5,
             };
           }
+        } else if (
+          teamPlan !== null &&
+          inAssignedPlan &&
+          teamPlan.mode === 'DEFEND_LANE' &&
+          teamPlan.targetStructureId !== null
+        ) {
+          const defStruct = world.structures.find(
+            (s) => s.id === teamPlan.targetStructureId && isStructureActive(s),
+          );
+          if (defStruct && Math.hypot(defStruct.x - self.x, defStruct.z - self.z) > 10.5) {
+            macroMode = 'defend';
+            macroModeEnteredTick = world.tick;
+            cachedTargetId = null;
+            cachedDest = { x: defStruct.x, z: defStruct.z };
+          } else {
+            planNonCombat(world, self, cfg, tier, myRole, activeLane, avoidBushes, selfHpFrac, nearestVisEnemyDist, true);
+          }
+        } else if (
+          teamPlan !== null &&
+          inAssignedPlan &&
+          teamPlan.mode === 'PUSH_TOWER' &&
+          teamPlan.targetStructureId !== null
+        ) {
+          const pushStruct = world.structures.find(
+            (s) => s.id === teamPlan.targetStructureId && isStructureActive(s),
+          );
+          if (pushStruct) {
+            const rally = teamPlan.rallyPoint ?? { x: pushStruct.x, z: pushStruct.z };
+            let activeAssigned = 0;
+            let readyCount = 0;
+            for (let i = 0; i < teamPlan.assignedIds.length; i += 1) {
+              const mate = findFighterFast(world.fighters, teamPlan.assignedIds[i]!);
+              if (!mate || !isFighterActive(mate) || mate.hp / Math.max(1, mate.maxHp) < cfg.retreatHpFrac) continue;
+              activeAssigned += 1;
+              if (
+                Math.hypot(mate.x - rally.x, mate.z - rally.z) <= 16.0 ||
+                Math.hypot(mate.x - pushStruct.x, mate.z - pushStruct.z) <= 18.0
+              ) {
+                readyCount += 1;
+              }
+            }
+            const neededGathered = Math.min(activeAssigned, Math.max(2, activeAssigned - 1));
+            const towerSafe =
+              !isStructureInvulnerable(world, pushStruct) &&
+              isEnemyTowerSafeToEnter(world, pushStruct, self.teamId);
+            if (towerSafe && readyCount >= neededGathered) {
+              macroMode = 'push';
+              macroModeEnteredTick = world.tick;
+              cachedTargetId = pushStruct.id;
+              cachedAllowDiveStructId = pushStruct.id;
+              cachedDest = { x: pushStruct.x, z: pushStruct.z };
+            } else if (Math.hypot(rally.x - self.x, rally.z - self.z) > 9.5) {
+              macroMode = 'push';
+              macroModeEnteredTick = world.tick;
+              cachedTargetId = null;
+              cachedDest = rally;
+            } else {
+              // Hold behind minions at rallyPoint until enough assigned teammates gather and tower is safe.
+              macroMode = 'lane';
+              cachedTargetId = null;
+              cachedDest = null;
+            }
+          } else {
+            planNonCombat(world, self, cfg, tier, myRole, activeLane, avoidBushes, selfHpFrac, nearestVisEnemyDist, true);
+          }
         } else if (cfg.purposefulPlan) {
-          planNonCombat(world, self, cfg, tier, myRole, activeLane, avoidBushes, selfHpFrac, nearestVisEnemyDist);
+          const skipRoam =
+            isLaneCover ||
+            (teamPlan !== null && teamPlan.mode !== 'SPLIT');
+          planNonCombat(world, self, cfg, tier, myRole, activeLane, avoidBushes, selfHpFrac, nearestVisEnemyDist, skipRoam);
         } else {
           legacyNonCombatPlan(world, self, tier, myRole, activeLane, avoidBushes);
         }
@@ -3285,10 +4390,19 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           return execCombat(obs, clampPointFn);
         }
       }
-      if (cachedDest !== null) {
+      if (cachedDest !== null && (cachedTargetId !== null || Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z) > 9.5)) {
         const cmds: Command[] = [];
         issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, clampOpts);
         maybeAddKinhCong(self, world, cmds, true, 0);
+        return cmds;
+      }
+    }
+
+    if (macroMode === 'push' && cachedTargetId === null && cachedDest !== null) {
+      if (Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z) > 8.5) {
+        const cmds: Command[] = [];
+        issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, clampOpts);
+        maybeAddKinhCong(self, world, cmds, false, Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z));
         return cmds;
       }
     }
@@ -3568,6 +4682,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     nextCommands,
     observeEvents,
     getAssignedRole: () => assignedRole,
+    getTeamPlan: () => teamPlannerState?.plan ?? null,
     getIntent: () => {
       if (world0Tick < shopTripUntil && (macroMode === 'retreat_recall' || macroMode === 'fountain_heal')) return 'SHOP_AND_RETURN';
       switch (macroMode) {

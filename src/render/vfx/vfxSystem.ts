@@ -254,6 +254,8 @@ export interface VfxSystemHandle {
   triggerSlam66(x: number, z: number): void;
   /** 16y Phong Lôi: golden seal + fire-spear/lightning-orb rain from commit until the hit (spanSeconds = commit->hit). */
   triggerPhongLoiRain(owner: number, x: number, z: number, spanSeconds: number, multiplier: number): void;
+  /** 16as Phong Lôi: follow a moving target between commit and slam hit. */
+  trackPhongLoiFx?(owner: number, x: number, z: number): void;
   /** 16y Phong Lôi hit: red burst disc + beige dust + afterglow craters. */
   triggerPhongLoiBlast(owner: number, x: number, z: number, multiplier: number): void;
   /** 16y Phong Lôi evaded/aborted: stop the rain, fade the seal. */
@@ -652,6 +654,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   pPoints.frustumCulled = false;
   pPoints.renderOrder = 6;
   pPoints.layers.set(2);
+  pPoints.visible = false;
   group.add(pPoints);
 
   const allocParticle = (): ParticleSlot => {
@@ -709,6 +712,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   rInst.frustumCulled = false;
   rInst.layers.set(2);
   rInst.count = 0;
+  rInst.visible = false;
   rInst.onBeforeRender = (_renderer, _scene, cam) => {
     _lastCamQuat.copy(cam.quaternion);
     hasCamQuat = true;
@@ -771,6 +775,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   pilInst.frustumCulled = false;
   pilInst.layers.set(2);
   pilInst.count = 0;
+  pilInst.visible = false;
   group.add(pilInst);
 
   const allocPillar = (): PillarSlot => {
@@ -824,6 +829,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   baguaInst.frustumCulled = false;
   baguaInst.layers.set(2);
   baguaInst.count = 0;
+  baguaInst.visible = false;
   group.add(baguaInst);
 
   const allocBagua = (): BaguaSlot => {
@@ -870,6 +876,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   dsInst.frustumCulled = false;
   dsInst.layers.set(2);
   dsInst.count = 0;
+  dsInst.visible = false;
   group.add(dsInst);
 
   const allocDashStreak = (): DashStreakSlot => {
@@ -913,6 +920,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   fpInst.frustumCulled = false;
   fpInst.layers.set(2);
   fpInst.count = 0;
+  fpInst.visible = false;
   group.add(fpInst);
 
   const allocFootprint = (): FootprintSlot => {
@@ -964,6 +972,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   wwInst.frustumCulled = false;
   wwInst.layers.set(2);
   wwInst.count = 0;
+  wwInst.visible = false;
   group.add(wwInst);
 
   const allocWhirlwind = (): WhirlwindSlot => {
@@ -1096,6 +1105,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   crackInst.frustumCulled = false;
   crackInst.layers.set(2);
   crackInst.count = 0;
+  crackInst.visible = false;
   group.add(crackInst);
 
   const allocGroundCrack = (): GroundCrackSlot => {
@@ -1273,6 +1283,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   spikeInst.receiveShadow = false;
   spikeInst.layers.set(2);
   spikeInst.count = 0;
+  spikeInst.visible = false;
   group.add(spikeInst);
   let spikeCursor = 0;
   const allocSpike = (): SpikeSlot => {
@@ -1328,6 +1339,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   mistInst.frustumCulled = false;
   mistInst.layers.set(2);
   mistInst.count = 0;
+  mistInst.visible = false;
   mistInst.renderOrder = 5;
   group.add(mistInst);
   const allocMist = (): PoisonMistSlot => {
@@ -1375,6 +1387,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   rageInst.frustumCulled = false;
   rageInst.layers.set(2);
   rageInst.count = 0;
+  rageInst.visible = false;
   rageInst.renderOrder = 5;
   group.add(rageInst);
 
@@ -1409,6 +1422,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   tocKichInst.frustumCulled = false;
   tocKichInst.layers.set(2);
   tocKichInst.count = 0;
+  tocKichInst.visible = false;
   tocKichInst.renderOrder = 5;
   group.add(tocKichInst);
 
@@ -1457,6 +1471,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   teamAuraInst.frustumCulled = false;
   teamAuraInst.layers.set(2);
   teamAuraInst.count = 0;
+  teamAuraInst.visible = false;
   teamAuraInst.renderOrder = 4;
   group.add(teamAuraInst);
   let lastTeamAuraOut = 0;
@@ -1577,42 +1592,49 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       rParamsArr[3] = 0;
       rParamsAttr.needsUpdate = true;
       rInst.count = 1;
+      rInst.visible = true;
 
       pilInst.setMatrixAt(0, hiddenMat);
       pilInst.instanceMatrix.needsUpdate = true;
       pilParamsArr[2] = 0;
       pilParamsAttr.needsUpdate = true;
       pilInst.count = 1;
+      pilInst.visible = true;
 
       baguaInst.setMatrixAt(0, hiddenMat);
       baguaInst.instanceMatrix.needsUpdate = true;
       baguaParamsArr[2] = 0;
       baguaParamsAttr.needsUpdate = true;
       baguaInst.count = 1;
+      baguaInst.visible = true;
 
       dsInst.setMatrixAt(0, hiddenMat);
       dsInst.instanceMatrix.needsUpdate = true;
       dsAlphaArr[0] = 0;
       dsAlphaAttr.needsUpdate = true;
       dsInst.count = 1;
+      dsInst.visible = true;
 
       fpInst.setMatrixAt(0, hiddenMat);
       fpInst.instanceMatrix.needsUpdate = true;
       fpAlphaArr[0] = 0;
       fpAlphaAttr.needsUpdate = true;
       fpInst.count = 1;
+      fpInst.visible = true;
 
       wwInst.setMatrixAt(0, hiddenMat);
       wwInst.instanceMatrix.needsUpdate = true;
       wwParamsArr[1] = 0;
       wwParamsAttr.needsUpdate = true;
       wwInst.count = 1;
+      wwInst.visible = true;
 
       crackInst.setMatrixAt(0, hiddenMat);
       crackInst.instanceMatrix.needsUpdate = true;
       crackParamsArr[1] = 0;
       crackParamsAttr.needsUpdate = true;
       crackInst.count = 1;
+      crackInst.visible = true;
 
       spikeInst.setMatrixAt(0, hiddenMat);
       spikeInst.instanceMatrix.needsUpdate = true;
@@ -1620,30 +1642,35 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       spikeInst.setColorAt(0, _tmpColor);
       if (spikeInst.instanceColor) spikeInst.instanceColor.needsUpdate = true;
       spikeInst.count = 1;
+      spikeInst.visible = true;
 
       mistInst.setMatrixAt(0, hiddenMat);
       mistInst.instanceMatrix.needsUpdate = true;
       mistParamsArr[2] = 0;
       mistParamsAttr.needsUpdate = true;
       mistInst.count = 1;
+      mistInst.visible = true;
 
       rageInst.setMatrixAt(0, hiddenMat);
       rageInst.instanceMatrix.needsUpdate = true;
       rageParamsArr[2] = 0;
       rageParamsAttr.needsUpdate = true;
       rageInst.count = 1;
+      rageInst.visible = true;
 
       tocKichInst.setMatrixAt(0, hiddenMat);
       tocKichInst.instanceMatrix.needsUpdate = true;
       tocKichParamsArr[2] = 0;
       tocKichParamsAttr.needsUpdate = true;
       tocKichInst.count = 1;
+      tocKichInst.visible = true;
 
       teamAuraInst.setMatrixAt(0, hiddenMat);
       teamAuraInst.instanceMatrix.needsUpdate = true;
       teamAuraParamsArr[2] = 0;
       teamAuraParamsAttr.needsUpdate = true;
       teamAuraInst.count = 1;
+      teamAuraInst.visible = true;
 
       (lMat.uniforms.uSlotAlpha!.value as number[])[0] = 0;
       lMesh.visible = true;
@@ -1659,6 +1686,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       pAlphaAttr.needsUpdate = true;
       pSizeAttr.needsUpdate = true;
       pGeo.setDrawRange(0, 1);
+      pPoints.visible = true;
     },
     spawnAfterimage(
       actorIdx: number,
@@ -2339,6 +2367,9 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
     triggerPhongLoiRain(owner: number, x: number, z: number, spanSeconds: number, multiplier: number): void {
       phongLoiFx.start(owner, x, z, spanSeconds, multiplier, secondaryFx);
     },
+    trackPhongLoiFx(owner: number, x: number, z: number): void {
+      phongLoiFx.track(owner, x, z);
+    },
     triggerPhongLoiBlast(owner: number, x: number, z: number, multiplier: number): void {
       phongLoiFx.hit(owner, x, z, multiplier, secondaryFx);
     },
@@ -2985,18 +3016,31 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       screenFlashActive = false;
       screenFlashAge = 0;
       pGeo.setDrawRange(0, 0);
+      pPoints.visible = false;
       rInst.count = 0;
+      rInst.visible = false;
       pilInst.count = 0;
+      pilInst.visible = false;
       baguaInst.count = 0;
+      baguaInst.visible = false;
       dsInst.count = 0;
+      dsInst.visible = false;
       fpInst.count = 0;
+      fpInst.visible = false;
       wwInst.count = 0;
+      wwInst.visible = false;
       crackInst.count = 0;
+      crackInst.visible = false;
       spikeInst.count = 0;
+      spikeInst.visible = false;
       mistInst.count = 0;
+      mistInst.visible = false;
       rageInst.count = 0;
+      rageInst.visible = false;
       tocKichInst.count = 0;
+      tocKichInst.visible = false;
       teamAuraInst.count = 0;
+      teamAuraInst.visible = false;
       lMesh.visible = false;
       flashMesh.visible = false;
       flashMat.uniforms.uAlpha!.value = 0;
@@ -3068,8 +3112,10 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         pAlphaAttr.needsUpdate = true;
         pKindAttr.needsUpdate = true;
         pGeo.setDrawRange(0, pOut);
+        pPoints.visible = true;
       } else if (warmupFrames === 0) {
         pGeo.setDrawRange(0, 0);
+        pPoints.visible = false;
       }
 
       // Update Rings
@@ -3112,11 +3158,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (rOut > 0) {
         rInst.count = rOut;
+        rInst.visible = true;
         rInst.instanceMatrix.needsUpdate = true;
         rParamsAttr.needsUpdate = true;
         rColAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         rInst.count = 0;
+        rInst.visible = false;
       }
 
       // Update Pillars
@@ -3149,11 +3197,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (pilOut > 0) {
         pilInst.count = pilOut;
+        pilInst.visible = true;
         pilInst.instanceMatrix.needsUpdate = true;
         pilParamsAttr.needsUpdate = true;
         pilColAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         pilInst.count = 0;
+        pilInst.visible = false;
       }
 
       // Update Bagua Seals
@@ -3186,11 +3236,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (bagOut > 0) {
         baguaInst.count = bagOut;
+        baguaInst.visible = true;
         baguaInst.instanceMatrix.needsUpdate = true;
         baguaParamsAttr.needsUpdate = true;
         baguaColAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         baguaInst.count = 0;
+        baguaInst.visible = false;
       }
 
       // Update Dash Streaks
@@ -3214,10 +3266,12 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (dsOut > 0) {
         dsInst.count = dsOut;
+        dsInst.visible = true;
         dsInst.instanceMatrix.needsUpdate = true;
         dsAlphaAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         dsInst.count = 0;
+        dsInst.visible = false;
       }
 
       // Update Footprints
@@ -3242,10 +3296,12 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (fpOut > 0) {
         fpInst.count = fpOut;
+        fpInst.visible = true;
         fpInst.instanceMatrix.needsUpdate = true;
         fpAlphaAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         fpInst.count = 0;
+        fpInst.visible = false;
       }
 
       // Update Whirlwinds
@@ -3283,11 +3339,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (wwOut > 0) {
         wwInst.count = wwOut;
+        wwInst.visible = true;
         wwInst.instanceMatrix.needsUpdate = true;
         wwParamsAttr.needsUpdate = true;
         wwColAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         wwInst.count = 0;
+        wwInst.visible = false;
       }
 
       // Update Lightning Bolts + 3-beat subtle Screen Flash
@@ -3362,11 +3420,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (crackOut > 0) {
         crackInst.count = crackOut;
+        crackInst.visible = true;
         crackInst.instanceMatrix.needsUpdate = true;
         crackParamsAttr.needsUpdate = true;
         crackColAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         crackInst.count = 0;
+        crackInst.visible = false;
       }
 
       // Update Đao Khách F2 Ground Energy Spikes (game-time dt, delayed erupt wave -> smooth fade)
@@ -3402,10 +3462,12 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (spikeOut > 0) {
         spikeInst.count = spikeOut;
+        spikeInst.visible = true;
         spikeInst.instanceMatrix.needsUpdate = true;
         if (spikeInst.instanceColor) spikeInst.instanceColor.needsUpdate = true;
       } else if (warmupFrames === 0) {
         spikeInst.count = 0;
+        spikeInst.visible = false;
       }
 
       // Update Bạo Độc Poison Mist Pool
@@ -3439,11 +3501,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (mistOut > 0) {
         mistInst.count = mistOut;
+        mistInst.visible = true;
         mistInst.instanceMatrix.needsUpdate = true;
         mistParamsAttr.needsUpdate = true;
         mistColAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         mistInst.count = 0;
+        mistInst.visible = false;
       }
 
       // Update Red Fire-Dust Rage Aura (per active raging fighter, clings to fighter's render pos)
@@ -3495,11 +3559,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (rageOut > 0) {
         rageInst.count = rageOut;
+        rageInst.visible = true;
         rageInst.instanceMatrix.needsUpdate = true;
         rageParamsAttr.needsUpdate = true;
         rageColAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         rageInst.count = 0;
+        rageInst.visible = false;
       }
 
       // Update Cool-Cyan Speed-Streak Aura for Ninja Tốc Kích
@@ -3551,11 +3617,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
       if (tocKichOut > 0) {
         tocKichInst.count = tocKichOut;
+        tocKichInst.visible = true;
         tocKichInst.instanceMatrix.needsUpdate = true;
         tocKichParamsAttr.needsUpdate = true;
         tocKichColAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         tocKichInst.count = 0;
+        tocKichInst.visible = false;
       }
 
       // Update Team & Tier Aura for Thế Lực Chiến (1 instanced draw call, LOD + secondaryFx + vfxIntensity)
@@ -3651,11 +3719,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       lastTeamAuraOut = teamAuraOut;
       if (teamAuraOut > 0) {
         teamAuraInst.count = teamAuraOut;
+        teamAuraInst.visible = true;
         teamAuraInst.instanceMatrix.needsUpdate = true;
         teamAuraParamsAttr.needsUpdate = true;
         teamAuraColAttr.needsUpdate = true;
       } else if (warmupFrames === 0) {
         teamAuraInst.count = 0;
+        teamAuraInst.visible = false;
       }
 
       computeCounts();
