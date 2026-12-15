@@ -15,7 +15,7 @@ export interface TamLoStructureDef {
   readonly id: number;
   readonly teamId: TeamId;
   readonly lane: TamLoLaneId | 'base';
-  readonly structureKind: 'tower' | 'nexus';
+  readonly structureKind: 'tower' | 'nexus' | 'barracks';
   readonly tier: TamLoStructureTier;
   readonly name: string;
   readonly x: number;
@@ -74,6 +74,16 @@ export const TAM_LO_TOWER_ATTACK_INTERVAL_TICKS = TAM_LO_TICKS_PER_REAL_SEC; // 
 export const TAM_LO_TOWER_RANGE = 11.5; // > Cung Thủ 11m
 export const TAM_LO_TOWER_RADIUS = 1.5;
 export const TAM_LO_NEXUS_RADIUS = 3.0;
+/** 16an barracks ("nhà lính"): 15000 HP, never shoots, Tổng đàn model at 50% scale, only attackable once the same lane's inner tower has fallen. */
+export const TAM_LO_BARRACKS_RADIUS = TAM_LO_NEXUS_RADIUS * 0.5; // Tổng đàn model at 50%
+export const TAM_LO_BARRACKS_HP = 15000;
+export const TAM_LO_BARRACKS_GOLD = 250;
+export const TAM_LO_BARRACKS_XP = 150;
+/** Brute minions: extra per wave for the enemy of a team whose barracks on that lane is destroyed. */
+export const TAM_LO_BRUTES_PER_WAVE = 2;
+export const TAM_LO_BRUTE_HP_MULT = 4;
+export const TAM_LO_BRUTE_DMG_MULT = 2.2;
+export const TAM_LO_BRUTE_SCALE = 1.3;
 export const TAM_LO_TOWER_HEAT_STEP = 0.25; // +25% consecutive shot vs same hero
 export const TAM_LO_TOWER_HEAT_MAX_STACKS = 4; // max +100%
 
@@ -87,8 +97,9 @@ export const TAM_LO_PRESSURE_STRUCT_PCT_PER_MIN = 0.15;
 export const TAM_LO_FOUNTAIN_RADIUS = 8;
 export const TAM_LO_FOUNTAIN_HEAL_PCT_PER_SEC = 0.1;
 export const TAM_LO_FOUNTAIN_DMG_PCT_PER_SEC = 0.25;
+/** 16an: respawn wait (real seconds) = 5 + 1.4 * (level - 1) (level 18 = 28.8s); no match-time term and no late-game pressure term. */
 export const TAM_LO_RESPAWN_BASE_SEC = 5;
-export const TAM_LO_RESPAWN_MAX_SEC = 15;
+export const TAM_LO_RESPAWN_PER_LEVEL_SEC = 1.4;
 export const TAM_LO_RECALL_REAL_SEC = 6;
 export const TAM_LO_RECALL_TICKS = TAM_LO_RECALL_REAL_SEC * TAM_LO_TICKS_PER_REAL_SEC; // 288
 
@@ -234,6 +245,13 @@ export const TAM_LO_STRUCTURES: readonly TamLoStructureDef[] = [
   { id: 211, teamId: 1, lane: 'bot', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Dưới (Đỏ)', x: 66, z: -9, facing: FACING_SOUTH, radius: TAM_LO_TOWER_RADIUS },
   { id: 212, teamId: 1, lane: 'bot', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Dưới (Đỏ)', x: 66, z: 36, facing: FACING_SOUTH, radius: TAM_LO_TOWER_RADIUS },
   { id: 213, teamId: 1, lane: 'base', structureKind: 'nexus', tier: 'nexus', name: 'Tổng đàn (Đỏ)', x: 66, z: 66, facing: FACING_SW, radius: TAM_LO_NEXUS_RADIUS },
+  // 16an barracks (ids 214..219): one per lane per team, centred ON the lane path 7.5m behind the inner tower toward the Nexus (whole footprint inside the tower's 11.5m range ring). Team 1 = exact 180-degree origin mirror of team 0.
+  { id: 214, teamId: 0, lane: 'top', structureKind: 'barracks', tier: 'barracks', name: 'Nhà lính Trên (Xanh)', x: -66, z: -43.5, facing: FACING_NORTH, radius: TAM_LO_BARRACKS_RADIUS },
+  { id: 215, teamId: 0, lane: 'mid', structureKind: 'barracks', tier: 'barracks', name: 'Nhà lính Giữa (Xanh)', x: -51.3, z: -51.3, facing: FACING_NE, radius: TAM_LO_BARRACKS_RADIUS },
+  { id: 216, teamId: 0, lane: 'bot', structureKind: 'barracks', tier: 'barracks', name: 'Nhà lính Dưới (Xanh)', x: -43.5, z: -66, facing: FACING_EAST, radius: TAM_LO_BARRACKS_RADIUS },
+  { id: 217, teamId: 1, lane: 'top', structureKind: 'barracks', tier: 'barracks', name: 'Nhà lính Trên (Đỏ)', x: 43.5, z: 66, facing: FACING_WEST, radius: TAM_LO_BARRACKS_RADIUS },
+  { id: 218, teamId: 1, lane: 'mid', structureKind: 'barracks', tier: 'barracks', name: 'Nhà lính Giữa (Đỏ)', x: 51.3, z: 51.3, facing: FACING_SW, radius: TAM_LO_BARRACKS_RADIUS },
+  { id: 219, teamId: 1, lane: 'bot', structureKind: 'barracks', tier: 'barracks', name: 'Nhà lính Dưới (Đỏ)', x: 66, z: 43.5, facing: FACING_SOUTH, radius: TAM_LO_BARRACKS_RADIUS },
 ];
 
 /**

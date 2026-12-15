@@ -407,7 +407,7 @@ describe('16ag Tam Lộ Tranh Hùng — models, render, HUD/minimap, input & off
     arena.update(1.5);
 
     const world = createTamLoWorld({ seed: 11 });
-    expect(world.structures.length).toBe(14);
+    expect(world.structures.length).toBe(20);
     const scene = new THREE.Scene();
     scene.add(arena.group);
 

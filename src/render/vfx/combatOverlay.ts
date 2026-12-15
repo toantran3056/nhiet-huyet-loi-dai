@@ -894,6 +894,8 @@ export function feedCombatOverlayEvents(
       case 'nhietDan':
       case 'kepDodge':
       case 'proc': {
+        // 16an: shop buy/sell procs are silent (no floating text).
+        if (ev.type === 'proc' && (ev.procId === 'itemBuy' || ev.procId === 'itemSell')) break;
         if (isTamLo) {
           const actorFighter = world.fighters.find((f) => f.id === ev.actor);
           if (

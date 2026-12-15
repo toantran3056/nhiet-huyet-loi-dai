@@ -124,7 +124,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     expect(world.fighters).toHaveLength(10);
     expect(world.phase).toBe('countdown');
     expect(world.phaseTicksLeft).toBe(180);
-    expect(world.structures).toHaveLength(14);
+    expect(world.structures).toHaveLength(20); // 14 towers/nexus + 6 barracks (16an)
     expect(world.minions).toHaveLength(0);
     expect(world.bosses).toHaveLength(0);
     expect(world.tamLo).not.toBeNull();
@@ -151,7 +151,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
   it('map geometry has exact origin symmetry, 34 non-blocking jungle obstacles with >=3m gaps, and clean hero sliding', () => {
     expect(TAM_LO_OBSTACLES.length).toBeGreaterThanOrEqual(25);
     expect(TAM_LO_OBSTACLES.length).toBeLessThanOrEqual(40);
-    expect(TAM_LO_STRUCTURES).toHaveLength(14);
+    expect(TAM_LO_STRUCTURES).toHaveLength(20);
 
     // 1. Origin symmetry for fountains, homes, structures, obstacles.
     expect(TAM_LO_HOMES[0].x).toBe(-TAM_LO_HOMES[1].x);
@@ -784,10 +784,10 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     runTicks(world, TAM_LO_TICKS_PER_REAL_SEC);
     expect(preBurnHp - e5.hp).toBeCloseTo(Math.round(e5.maxHp * 0.25), -1);
 
-    // 6. Respawn scaling (5 + fullMinutesPlayed)s real capped at 15s
-    expect(tamLoRespawnTicks(0)).toBe(5 * TAM_LO_TICKS_PER_REAL_SEC);
-    expect(tamLoRespawnTicks(6 * TAM_LO_TICKS_PER_REAL_MIN)).toBe(11 * TAM_LO_TICKS_PER_REAL_SEC);
-    expect(tamLoRespawnTicks(12 * TAM_LO_TICKS_PER_REAL_MIN)).toBe(15 * TAM_LO_TICKS_PER_REAL_SEC);
+    // 6. Respawn scaling (16an): 5s + 1.4s * (level - 1) real
+    expect(tamLoRespawnTicks(1)).toBe(5 * TAM_LO_TICKS_PER_REAL_SEC);
+    expect(tamLoRespawnTicks(6)).toBe(Math.round(12 * TAM_LO_TICKS_PER_REAL_SEC));
+    expect(tamLoRespawnTicks(18)).toBe(Math.round(28.8 * TAM_LO_TICKS_PER_REAL_SEC));
 
     // 7. Late pressure from 8:00 real: <8:00 = 0 stacks; 8:00..8:59 = 1 stack (+12%/+15%); 10:20 (wave 25) = 3 stacks (+36%/+45%)
     const pWorld = createTamLoWorld({ seed: 607 });

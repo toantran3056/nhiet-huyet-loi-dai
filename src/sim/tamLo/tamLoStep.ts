@@ -26,6 +26,7 @@ import { getSkillFor, SUY_NHUOC_DMG_MULT, SUY_NHUOC_VULN_MULT } from '../skills'
 import type { FighterState, MinionState, SimEvent, StructureState, TamLoLaneId, TeamId, World } from '../types';
 import { TAM_LO_MINION_ATTACK_INTERVAL_TICKS, TAM_LO_TOWER_DMG } from './balance';
 import {
+  TAM_LO_BRUTES_PER_WAVE,
   TAM_LO_FIRST_WAVE_TICKS,
   TAM_LO_FOUNTAIN_DMG_PCT_PER_SEC,
   TAM_LO_FOUNTAIN_HEAL_PCT_PER_SEC,
@@ -242,6 +243,16 @@ export function stepTamLoFountains(world: World, events: SimEvent[]): void {
 
 const MELEE_LATERAL_OFFSETS = [-1.2, 0, 1.2] as const;
 const RANGED_LATERAL_OFFSETS = [-0.8, 0.8] as const;
+const BRUTE_LATERAL_OFFSETS = [-0.7, 0.7] as const;
+
+/** 16an: true once `teamId`'s barracks on `lane` has been destroyed (its enemy then gets brute minions on that lane). */
+export function isTamLoBarracksDown(world: Pick<World, 'structures'>, teamId: TeamId, lane: TamLoLaneId): boolean {
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (s.structureKind === 'barracks' && s.teamId === teamId && s.lane === lane) return s.hp <= 0;
+  }
+  return false;
+}
 
 /** Spawn minion waves at 0:20 real and every 25s real thereafter. */
 export function stepTamLoWaveSpawn(world: World): void {
@@ -280,6 +291,17 @@ export function stepTamLoWaveSpawn(world: World): void {
         const minion = createTamLoMinion(world.tamLo.nextMinionId++, 'ranged', lane, teamId, x, z, facing, elapsed);
         world.minions.push(minion);
         refreshTamLoActorVisibilityForTeam(world, minion, enemyTeam);
+      }
+      if (isTamLoBarracksDown(world, enemyTeam, lane)) {
+        // 16an: the enemy lost its barracks on this lane -> 2 extra brutes lead this wave.
+        for (let i = 0; i < TAM_LO_BRUTES_PER_WAVE; i += 1) {
+          const lat = BRUTE_LATERAL_OFFSETS[i] ?? 0;
+          const x = route.spawn.x + route.forward.x * 1.6 + route.lateral.x * lat;
+          const z = route.spawn.z + route.forward.z * 1.6 + route.lateral.z * lat;
+          const minion = createTamLoMinion(world.tamLo.nextMinionId++, 'brute', lane, teamId, x, z, facing, elapsed);
+          world.minions.push(minion);
+          refreshTamLoActorVisibilityForTeam(world, minion, enemyTeam);
+        }
       }
       if (hasSiege) {
         const x = route.spawn.x - route.forward.x * 4.0;
@@ -686,6 +708,7 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
     if (!isStructureActive(s)) continue;
     if (s.hitReactTicks > 0) s.hitReactTicks -= 1;
     if (s.attackCooldown > 0) s.attackCooldown -= 1;
+    if (s.structureKind === 'barracks') continue; // 16an: barracks never shoot
 
     let cur = s.targetId !== null ? findAnyCombatTarget(world, s.targetId) : undefined;
     if (!cur || !isActorActive(cur) || cur.teamId === s.teamId || !isInStructureRange(s, cur)) {

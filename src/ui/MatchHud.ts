@@ -16,6 +16,7 @@ import type { Command, FighterState, SimEvent, World } from '../sim/types';
 import { TAM_LO_RECALL_TICKS, TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
 import { isStructureActive } from '../sim/tamLo/tamLo';
 import { createTamLoMinimap, type TamLoMinimapHandle } from './TamLoMinimap';
+import { createTamLoRoster, type TamLoRosterHandle } from './TamLoRoster';
 import { createTamLoShop, type TamLoShopHandle } from './TamLoShop';
 import { createTamLoFeedTracker, type TamLoFeedRow } from './tamLoKillFeed';
 import { buildTamLoFeedRowEl } from './tamLoKillFeedDom';
@@ -328,6 +329,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let tlcKillFeedEl: HTMLDivElement | null = null;
   let tamLoMinimap: TamLoMinimapHandle | null = null;
   let tamLoShop: TamLoShopHandle | null = null;
+  let tamLoRoster: TamLoRosterHandle | null = null;
+  let tamLoDeathEl: HTMLDivElement | null = null;
+  let tamLoDeathSecEl: HTMLDivElement | null = null;
   let tamLoAlertEl: HTMLDivElement | null = null;
   let tamLoAlertTimer = 0;
   const nexusAlertLastSec: [number, number] = [-99, -99];
@@ -1154,6 +1158,20 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           localPlayerId: opts.localPlayerId,
           onMoveTo: opts.onMinimapMove,
         });
+        // 16an layout: score pill top-right, 2x5 hero cells under it, target frame top-centre.
+        setClass(tlcCenterEl, `${styles.tlcScorePill ?? ''} ${styles.tamLoScorePill ?? ''}`);
+        setClass(p2Hud.root, `${styles.fighterFrame ?? ''} ${styles.fighterFrameRight ?? ''} ${styles.tamLoTargetFrame ?? ''}`);
+        tamLoRoster = createTamLoRoster();
+        tamLoDeathEl = document.createElement('div');
+        setClass(tamLoDeathEl, styles.tamLoDeathOverlay ?? '');
+        setData(tamLoDeathEl, 'testid', 'hud-tamlo-death');
+        setStyle(tamLoDeathEl, 'display', 'none');
+        const deathLabel = document.createElement('div');
+        setClass(deathLabel, styles.tamLoDeathLabel ?? '');
+        setText(deathLabel, t('tamLo.death.respawnIn'));
+        tamLoDeathSecEl = document.createElement('div');
+        setClass(tamLoDeathSecEl, styles.tamLoDeathSeconds ?? '');
+        tamLoDeathEl.append(deathLabel, tamLoDeathSecEl);
         tamLoAnnounceEl = document.createElement('div');
         setClass(tamLoAnnounceEl, styles.tamLoAnnounce ?? '');
         setData(tamLoAnnounceEl, 'testid', 'hud-tamlo-announce');
@@ -1219,6 +1237,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       }
       root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, freeCamHintEl, tlcRespawnEl, tlcKillFeedEl, bottomArea);
       if (tamLoMinimap) root.appendChild(tamLoMinimap.element);
+      if (tamLoRoster) root.appendChild(tamLoRoster.element);
+      if (tamLoDeathEl) root.appendChild(tamLoDeathEl);
       if (tamLoAlertEl) root.appendChild(tamLoAlertEl);
       if (tamLoAnnounceEl) root.appendChild(tamLoAnnounceEl);
       if (tamLoShop) root.appendChild(tamLoShop.panelElement);
@@ -1345,6 +1365,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       }
       if (isTamLo) {
         tamLoMinimap?.update(world);
+        tamLoRoster?.update(world, localId, fighterPortraits);
         tamLoShop?.update(world);
         if (tamLoAnnounceEl) {
           if (announceTimer > 0) announceTimer = Math.max(0, announceTimer - dt);
@@ -1567,10 +1588,20 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         if (showTlcRespawn) {
           const secRate = isTamLo ? TAM_LO_TICKS_PER_REAL_SEC : Math.max(1, world.config.tickRate);
           const sec = Math.max(1, Math.ceil(p0.respawnTicks / secRate));
-          setText(tlcRespawnEl, t('tlc.respawnCountdown', { sec }));
-          setStyle(tlcRespawnEl, 'display', 'block');
+          if (isTamLo) {
+            // 16an: big centre countdown instead of the top banner.
+            if (tamLoDeathEl && tamLoDeathSecEl) {
+              setText(tamLoDeathSecEl, String(sec));
+              setStyle(tamLoDeathEl, 'display', 'block');
+            }
+            setStyle(tlcRespawnEl, 'display', 'none');
+          } else {
+            setText(tlcRespawnEl, t('tlc.respawnCountdown', { sec }));
+            setStyle(tlcRespawnEl, 'display', 'block');
+          }
         } else {
           setStyle(tlcRespawnEl, 'display', 'none');
+          if (tamLoDeathEl) setStyle(tamLoDeathEl, 'display', 'none');
         }
       }
 
@@ -1770,6 +1801,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tlcKillFeedEl = null;
       tamLoMinimap?.dispose();
       tamLoMinimap = null;
+      tamLoRoster?.dispose();
+      tamLoRoster = null;
+      tamLoDeathEl = null;
+      tamLoDeathSecEl = null;
       tamLoAlertEl = null;
       tamLoAlertTimer = 0;
       tamLoAnnounceEl = null;

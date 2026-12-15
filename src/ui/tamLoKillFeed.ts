@@ -67,7 +67,17 @@ export function createTamLoFeedTracker(): TamLoFeedTracker {
           if (st.structureKind === 'nexus') continue;
           const destroyer: TeamId = st.teamId === 0 ? 1 : 0;
           rows.push({ kind: 'structure', teamId: destroyer, structureTier: st.tier, lane: st.lane });
-          announcements.push({ key: st.teamId === localTeamId ? 'tamLo.announce.towerLost' : 'tamLo.announce.towerTaken' });
+          const own = st.teamId === localTeamId;
+          announcements.push({
+            key:
+              st.structureKind === 'barracks'
+                ? own
+                  ? 'tamLo.announce.barracksLost'
+                  : 'tamLo.announce.barracksTaken'
+                : own
+                  ? 'tamLo.announce.towerLost'
+                  : 'tamLo.announce.towerTaken',
+          });
           continue;
         }
 

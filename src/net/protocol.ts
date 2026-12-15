@@ -9,7 +9,7 @@ import {
   getTamLoItem,
   type TamLoInvWire,
 } from '../sim/tamLo/items';
-import { TAM_LO_ARENA_HALF_SIZE, TAM_LO_OBSTACLES } from '../sim/tamLo/mapConfig';
+import { TAM_LO_ARENA_HALF_SIZE, TAM_LO_BRUTE_SCALE, TAM_LO_OBSTACLES } from '../sim/tamLo/mapConfig';
 import { createInitialTamLoState, createTamLoStructures, minionStatsForKind } from '../sim/tamLo/tamLo';
 import type {
   ActiveCast,
@@ -335,7 +335,7 @@ export type WireStructureEntry =
 
 export type WireMinionEntry = readonly [
   id: number,
-  kind: 0 | 1 | 2,
+  kind: 0 | 1 | 2 | 3,
   lane: 0 | 1 | 2,
   teamId: TeamId,
   x: number,
@@ -826,7 +826,7 @@ export function compressSnapshot(
   if (snap.minions.length > 0) {
     out.mn = snap.minions.map((m): WireMinionEntry => [
       m.id,
-      m.minionKind === 'melee' ? 0 : m.minionKind === 'ranged' ? 1 : 2,
+      m.minionKind === 'melee' ? 0 : m.minionKind === 'ranged' ? 1 : m.minionKind === 'siege' ? 2 : 3,
       m.lane === 'top' ? 0 : m.lane === 'mid' ? 1 : 2,
       m.teamId,
       normNum(m.x),
@@ -1137,7 +1137,7 @@ export function decompressSnapshot(
       : [];
 
   const minionsList: MinionState[] = (wire.mn ?? []).map((arr) => {
-    const kind: MinionKind = arr[1] === 0 ? 'melee' : arr[1] === 1 ? 'ranged' : 'siege';
+    const kind: MinionKind = arr[1] === 0 ? 'melee' : arr[1] === 1 ? 'ranged' : arr[1] === 2 ? 'siege' : 'brute';
     const lane: TamLoLaneId = arr[2] === 0 ? 'top' : arr[2] === 1 ? 'mid' : 'bot';
     const baseStats = minionStatsForKind(kind, 0);
     return {
@@ -1153,7 +1153,7 @@ export function decompressSnapshot(
       maxHp: arr[8],
       dmg: arr[9],
       structureDmgMult: arr[10],
-      radius: 0.38,
+      radius: kind === 'brute' ? 0.38 * TAM_LO_BRUTE_SCALE : 0.38,
       moveSpeed: 4.5,
       attackRange: baseStats.attackRange,
       waypointIndex: arr[11],

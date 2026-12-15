@@ -247,6 +247,8 @@ export const DEAD_FADE_SEC = 0.4;
 /** 16ak Tam Lộ: a fallen hero lies at full opacity this long, then stays slightly dimmed until it respawns at the fountain. */
 export const TAM_LO_CORPSE_DIM_AFTER_SEC = 1.5;
 export const TAM_LO_CORPSE_DIM_ALPHA = 0.6;
+/** 16an: opacity of the local hero / an ally standing in a bush (their weapon follows through `weaponHeadSnap`). */
+export const TAM_LO_ALLY_IN_BUSH_ALPHA = 0.45;
 /** Model opacity for a fighter dead for `secondsDead` (1 = fully visible, 0 = hidden). */
 export function deadFadeAlpha(secondsDead: number): number {
   if (secondsDead <= DEAD_HIDE_DELAY_SEC) return 1;
@@ -1451,7 +1453,7 @@ export function createMatchPresenter(
                   : 1
                 : deadFadeAlpha(v.deadSeconds);
             if (isTamLoMode && isAllyToLocal && f.hp > 0 && f.state !== 'dead' && getTamLoBushIndex(f.x, f.z) >= 0) {
-              a = Math.min(a, 0.58);
+              a = Math.min(a, TAM_LO_ALLY_IN_BUSH_ALPHA); // 16an: body 0.45 (was 0.58) so allies see they are hidden
             }
           }
           if (a !== v.deadAlpha) {

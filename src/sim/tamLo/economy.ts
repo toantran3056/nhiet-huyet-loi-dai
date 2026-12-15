@@ -9,7 +9,7 @@ import {
   recomputeTamLoItemHp,
   tamLoSellValue,
 } from './items';
-import { TAM_LO_FIRST_WAVE_TICKS, TAM_LO_FOUNTAINS, TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
+import { TAM_LO_BARRACKS_GOLD, TAM_LO_FIRST_WAVE_TICKS, TAM_LO_FOUNTAINS, TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
 
 /**
  * 16am Tam Lộ economy ("ngân lượng").
@@ -40,8 +40,11 @@ export const TAM_LO_GOLD_STREAK_MIN = 3;
 export const TAM_LO_GOLD_STREAK_MAX_BONUS = 300;
 export const TAM_LO_GOLD_FIRST_BLOOD = 100;
 export const TAM_LO_GOLD_TOWER = 300;
+/** 16an: brute minion (enlarged melee) pays 40. */
+export const TAM_LO_GOLD_BRUTE = 40;
 
 export function tamLoMinionGold(kind: MinionKind): number {
+  if (kind === 'brute') return TAM_LO_GOLD_BRUTE;
   if (kind === 'melee') return TAM_LO_GOLD_MELEE;
   if (kind === 'ranged') return TAM_LO_GOLD_RANGED;
   return TAM_LO_GOLD_SIEGE;
@@ -118,7 +121,9 @@ export function awardTamLoMinionGold(
 
 export function awardTamLoStructureGold(world: World, structure: StructureState, killerId: number, events: SimEvent[]): void {
   if (world.config.mode !== 'tamLo' || structure.structureKind === 'nexus') return;
-  awardTamLoGold(world, killerId, structure, TAM_LO_GOLD_TOWER, 'tower', events);
+  // 16an: barracks pay 250 (last-hit rule), towers 300.
+  const amount = structure.structureKind === 'barracks' ? TAM_LO_BARRACKS_GOLD : TAM_LO_GOLD_TOWER;
+  awardTamLoGold(world, killerId, structure, amount, 'tower', events);
 }
 
 /** A hero died: pay the killing hero (if any), advance its streak, and reset the victim's streak. */

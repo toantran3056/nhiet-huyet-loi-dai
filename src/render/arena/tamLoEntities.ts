@@ -4,7 +4,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { assetUrl } from '../../assetUrl';
 import { SIM_TICK_RATE } from '../../sim/config';
 import { bossExtraRadius, findAnyCombatTarget, isFighterActive } from '../../sim/entity';
-import { TAM_LO_RECALL_TICKS } from '../../sim/tamLo/mapConfig';
+import { TAM_LO_BRUTE_SCALE, TAM_LO_RECALL_TICKS } from '../../sim/tamLo/mapConfig';
 import {
   TAM_LO_MINION_ATTACK_INTERVAL_TICKS,
 } from '../../sim/tamLo/balance';
@@ -144,6 +144,22 @@ export function preloadTamLoModels(): Promise<void> {
   return preloadAllPromise;
 }
 
+/**
+ * 16an: the minion rigs (auto-built in tools/optimize-tamlo.mjs, identity rest rotations) reuse the hero run mocap, whose
+ * pelvis/spine pitch is authored for the hero skeleton: on the minions it leans the torso 36 deg (melee) / 60 deg (ranged).
+ * After the mixer ran, keep only a fraction of the torso rotation so the body stays upright while the legs still step.
+ */
+const MINION_RUN_TORSO_KEEP = 0.22;
+const MINION_TORSO_BONES = ['hips', 'spine', 'chest', 'neck', 'head'] as const;
+const _identityQ = new THREE.Quaternion();
+function straightenMinionTorso(model: CharacterModelHandle, anim: string): void {
+  if (anim !== 'run') return;
+  for (const name of MINION_TORSO_BONES) {
+    const bone = model.rig.boneMap[name];
+    if (bone) bone.quaternion.slerp(_identityQ, 1 - MINION_RUN_TORSO_KEEP);
+  }
+}
+
 const MINION_CULL_DIST_SQ = 56 * 56;
 const STRUCTURE_PROJECTILE_DURATION = 0.20;
 const MINION_DEATH_CLIP_SEC = 0.55;
@@ -155,6 +171,9 @@ interface StructureVisual {
   readonly kind: StructureState['structureKind'];
   readonly heightM: number;
   readonly radiusM: number;
+  /** Uniform model scale (barracks = Tổng đàn model at 0.5). */
+  readonly modelScale: number;
+  readonly hpBarW: number;
   readonly root: THREE.Group;
   readonly modelHolder: THREE.Group;
   modelMesh: THREE.Mesh;
@@ -193,6 +212,12 @@ interface MinionVisual {
   prevZ: number;
   walkPhase: number;
   attackRecoil: number;
+  /** 16an: smoothed on-screen pose (the sim moves in 1-tick steps; several frames see no new tick). */
+  visX: number;
+  visZ: number;
+  visFacing: number;
+  /** Seconds the minion still counts as 'moving' after its last sim step (keeps run from flickering to idle). */
+  moveHold: number;
 }
 
 interface TowerProjectile {
@@ -553,7 +578,10 @@ void main() {
 
   for (const s of world.structures) {
     const isNexus = s.structureKind === 'nexus';
-    const heightM = isNexus ? 10.0 : 7.0;
+    const isBarracks = s.structureKind === 'barracks';
+    const useNexusModel = isNexus || isBarracks;
+    const modelScale = isBarracks ? 0.5 : 1;
+    const heightM = isNexus ? 10.0 : isBarracks ? 5.0 : 7.0;
     const radiusM = s.radius;
     const root = new THREE.Group();
     root.name = `tam-lo-struct-${s.id}`;
@@ -561,10 +589,11 @@ void main() {
 
     const modelHolder = new THREE.Group();
     modelHolder.rotation.y = s.facing;
-    const key: StaticModelKey = isNexus ? 'nexus' : 'tower';
+    modelHolder.scale.setScalar(modelScale);
+    const key: StaticModelKey = useNexusModel ? 'nexus' : 'tower';
     const cached = staticAssetCache.get(key);
     const modelMesh = new THREE.Mesh(
-      cached ? cached.geometry : isNexus ? fallbackNexusGeo : fallbackTowerGeo,
+      cached ? cached.geometry : useNexusModel ? fallbackNexusGeo : fallbackTowerGeo,
       cached ? getFoggedStructMat(key, cached.material) : fallbackStructMat
     );
     modelMesh.castShadow = !isNexus;
@@ -576,14 +605,16 @@ void main() {
       structCrystalGeo,
       s.teamId === 0 ? blueCrystalMat : redCrystalMat
     );
-    accentCrystal.position.set(0, heightM + 0.55, 0);
+    accentCrystal.position.set(0, (heightM + 0.55) / modelScale, 0);
+    accentCrystal.scale.setScalar(isBarracks ? 1.4 : 1);
     modelHolder.add(accentCrystal);
 
     const teamRing = new THREE.Mesh(
-      isNexus ? nexusRingGeo : towerRingGeo,
+      useNexusModel ? nexusRingGeo : towerRingGeo,
       s.teamId === 0 ? blueRingMat : redRingMat
     );
     teamRing.position.y = 0.04;
+    teamRing.scale.setScalar(modelScale);
 
     const rangeR = s.attackRange + bossExtraRadius(s);
     const rangeRing = new THREE.Mesh(rangeRingGeo, s.teamId === 0 ? blueRangeMat : redRangeMat);
@@ -591,12 +622,13 @@ void main() {
     rangeRing.position.y = 0.02;
     rangeRing.renderOrder = -1;
     rangeRing.frustumCulled = false;
+    rangeRing.visible = !isBarracks; // barracks never shoot -> no range ring
 
     const shieldDome = new THREE.Mesh(
       shieldSphereGeo,
       s.teamId === 0 ? blueShieldMat : redShieldMat
     );
-    const shieldScale = isNexus ? 3.12 : 2.15;
+    const shieldScale = isNexus ? 3.12 : isBarracks ? 1.56 : 2.15;
     shieldDome.scale.set(shieldScale, heightM * 0.56, shieldScale);
     shieldDome.position.y = heightM * 0.45;
     const invulnInit = isStructureInvulnerable(world, s);
@@ -604,10 +636,11 @@ void main() {
     shieldDome.renderOrder = 3;
 
     const shieldFootRing = new THREE.Mesh(
-      isNexus ? shieldFootNexusGeo : shieldFootTowerGeo,
+      useNexusModel ? shieldFootNexusGeo : shieldFootTowerGeo,
       s.teamId === 0 ? blueShieldFootMat : redShieldFootMat
     );
     shieldFootRing.position.y = 0.06;
+    shieldFootRing.scale.setScalar(modelScale);
     shieldFootRing.visible = invulnInit;
 
     // Đống đổ nát đơn giản khi công trình bị phá
@@ -623,8 +656,9 @@ void main() {
       rubbleGroup.add(chunk);
     }
 
+    const hpBarW = isNexus ? 3.6 : isBarracks ? 2.2 : 2.6;
     const { hpGroup, hpFill } = buildHpBar(
-      isNexus ? 3.6 : 2.6,
+      hpBarW,
       isNexus ? 0.34 : 0.26,
       heightM + 1.45,
       s.teamId === 0 ? blueStructHpMat : redStructHpMat
@@ -639,6 +673,8 @@ void main() {
       kind: s.structureKind,
       heightM,
       radiusM,
+      modelScale,
+      hpBarW,
       root,
       modelHolder,
       modelMesh,
@@ -661,6 +697,7 @@ void main() {
   const dyingMinions: MinionVisual[] = [];
   const freePools: Record<MinionKind, MinionVisual[]> = {
     melee: [],
+    brute: [],
     ranged: [],
     siege: [],
   };
@@ -674,7 +711,7 @@ void main() {
       if (disposed) return;
       for (const sv of structureVisuals.values()) {
         if (sv.usesFallbackMesh) {
-          const ok = applyStaticMeshAsset(sv.modelMesh, sv.kind === 'nexus' ? 'nexus' : 'tower');
+          const ok = applyStaticMeshAsset(sv.modelMesh, sv.kind === 'tower' ? 'tower' : 'nexus');
           if (ok) sv.usesFallbackMesh = false;
         }
       }
@@ -707,8 +744,12 @@ void main() {
     const shadowDisc = new THREE.Mesh(shadowDiscGeo, shadowDiscMat);
     shadowDisc.position.y = 0.014;
     const isAlly = m.teamId === localTeamId;
-    const hpW = m.minionKind === 'siege' ? 1.1 : 0.78;
-    const hpY = m.minionKind === 'siege' ? 2.1 : 1.72;
+    const hpW = m.minionKind === 'siege' ? 1.1 : m.minionKind === 'brute' ? 1.0 : 0.78;
+    const hpY = m.minionKind === 'siege' ? 2.1 : m.minionKind === 'brute' ? 2.25 : 1.72;
+    if (m.minionKind === 'brute') {
+      ringMesh.scale.setScalar(TAM_LO_BRUTE_SCALE);
+      shadowDisc.scale.setScalar(TAM_LO_BRUTE_SCALE);
+    }
     const { hpGroup, hpFill } = buildHpBar(
       hpW,
       0.10,
@@ -739,6 +780,10 @@ void main() {
       prevZ: m.z,
       walkPhase: (m.id % 17) * 0.4,
       attackRecoil: 0,
+      visX: m.x,
+      visZ: m.z,
+      visFacing: m.facing,
+      moveHold: 0,
     };
 
     if (m.minionKind === 'siege') {
@@ -764,7 +809,7 @@ void main() {
 
       if (!skipAssetFetch && typeof fetch === 'function') {
         slot.loadingModel = true;
-        const charId = m.minionKind === 'melee' ? 'minionMelee' : 'minionRanged';
+        const charId = m.minionKind === 'ranged' ? 'minionRanged' : 'minionMelee';
         const variant = m.teamId === 0 ? 'azure' : 'crimson';
         void createCharacterModel({ characterId: charId, variant })
           .then((charModel) => {
@@ -807,9 +852,13 @@ void main() {
     slot.prevX = m.x;
     slot.prevZ = m.z;
     slot.attackRecoil = 0;
+    slot.visX = m.x;
+    slot.visZ = m.z;
+    slot.visFacing = m.facing;
+    slot.moveHold = 0;
     slot.bodyHolder.position.set(0, 0, 0);
     slot.bodyHolder.rotation.set(0, 0, 0);
-    slot.bodyHolder.scale.setScalar(1);
+    slot.bodyHolder.scale.setScalar(m.minionKind === 'brute' ? TAM_LO_BRUTE_SCALE : 1);
     slot.ringMesh.material = m.teamId === 0 ? blueRingMat : redRingMat;
     slot.ringMesh.visible = true;
     slot.shadowDisc.visible = true;
@@ -1211,16 +1260,16 @@ void main() {
           sv.modelHolder.position.y = 0;
           sv.rubbleGroup.visible = false;
           sv.teamRing.visible = true;
-          sv.rangeRing.visible = true;
+          sv.rangeRing.visible = sv.kind !== 'barracks';
           const invuln = isStructureInvulnerable(w, s);
           sv.shieldDome.visible = invuln;
           sv.shieldFootRing.visible = invuln;
           sv.shieldDome.rotation.y = elapsedSeconds * 0.35;
-          sv.accentCrystal.position.y = sv.heightM + 0.55 + Math.sin(elapsedSeconds * 3.0 + s.id) * 0.14;
+          sv.accentCrystal.position.y = (sv.heightM + 0.55 + Math.sin(elapsedSeconds * 3.0 + s.id) * 0.14) / sv.modelScale;
           sv.hpGroup.visible = true;
           sv.hpGroup.quaternion.copy(camera.quaternion);
           const ratio = Math.max(0.001, Math.min(1, s.hp / Math.max(1, s.maxHp)));
-          sv.hpFill.scale.x = (sv.kind === 'nexus' ? 3.6 : 2.6) * ratio;
+          sv.hpFill.scale.x = sv.hpBarW * ratio;
 
           if (s.teamId !== localTeamId && s.targetId === localPlayerId && localFighter && localFighter.hp > 0) {
             activeBeamTower = s;
@@ -1321,8 +1370,24 @@ void main() {
         _cullPt.set(m.x, 0.9, m.z);
         const visible = simVisible && inDist && _frustum.containsPoint(_cullPt);
 
-        mv.root.position.set(m.x, 0, m.z);
-        mv.root.rotation.y = m.facing;
+        // 16an: ease the drawn pose toward the sim pose (sim steps once per tick; frames between ticks used to look idle/snap).
+        {
+          const jump = Math.hypot(m.x - mv.visX, m.z - mv.visZ);
+          if (jump > 3) {
+            mv.visX = m.x;
+            mv.visZ = m.z;
+            mv.visFacing = m.facing;
+          } else {
+            const kp = 1 - Math.exp(-dt * 22);
+            mv.visX += (m.x - mv.visX) * kp;
+            mv.visZ += (m.z - mv.visZ) * kp;
+            let da = m.facing - mv.visFacing;
+            da -= Math.PI * 2 * Math.round(da / (Math.PI * 2));
+            mv.visFacing += da * (1 - Math.exp(-dt * 12));
+          }
+        }
+        mv.root.position.set(mv.visX, 0, mv.visZ);
+        mv.root.rotation.y = mv.visFacing;
 
         if (!visible) {
           mv.root.visible = false;
@@ -1332,14 +1397,16 @@ void main() {
         }
 
         mv.root.visible = true;
-        const moved = Math.hypot(m.x - mv.prevX, m.z - mv.prevZ) > 0.002;
+        if (Math.hypot(m.x - mv.prevX, m.z - mv.prevZ) > 0.002) mv.moveHold = 0.22;
+        else mv.moveHold = Math.max(0, mv.moveHold - dt);
+        const moved = mv.moveHold > 0;
         mv.prevX = m.x;
         mv.prevZ = m.z;
 
         const ratio = Math.max(0.01, Math.min(1, m.hp / Math.max(1, m.maxHp)));
-        const barW = m.minionKind === 'siege' ? 1.1 : 0.78;
+        const barW = m.minionKind === 'siege' ? 1.1 : m.minionKind === 'brute' ? 1.0 : 0.78;
         mv.hpFill.scale.x = barW * ratio;
-        _invRootQuat.setFromAxisAngle(_beamUp, -m.facing);
+        _invRootQuat.setFromAxisAngle(_beamUp, -mv.visFacing);
         mv.hpGroup.quaternion.copy(_invRootQuat).multiply(camera.quaternion);
 
         const isAttacking = m.attackCooldown > TAM_LO_MINION_ATTACK_INTERVAL_TICKS - 18;
@@ -1364,6 +1431,7 @@ void main() {
             mv.anim.play(desired, 0.06);
           }
           mv.anim.update(dt);
+          if (mv.charModel) straightenMinionTorso(mv.charModel, mv.anim.currentAnim);
         }
       }
 
@@ -1469,7 +1537,7 @@ void main() {
         return {
           x: mv.root.position.x,
           z: mv.root.position.z,
-          topY: mv.kind === 'siege' ? 2.0 : 1.65,
+          topY: mv.kind === 'siege' ? 2.0 : mv.kind === 'brute' ? 2.1 : 1.65,
         };
       }
       return null;
@@ -1497,8 +1565,8 @@ void main() {
       if (mv && !mv.dying) {
         const x = mv.root.position.x;
         const z = mv.root.position.z;
-        const r = mv.kind === 'siege' ? 0.72 : 0.45;
-        const h = mv.kind === 'siege' ? 1.85 : 1.55;
+        const r = mv.kind === 'siege' ? 0.72 : mv.kind === 'brute' ? 0.6 : 0.45;
+        const h = mv.kind === 'siege' ? 1.85 : mv.kind === 'brute' ? 2.0 : 1.55;
         return {
           x,
           z,

@@ -27,15 +27,29 @@ export interface TamLoMinimapHandle {
   dispose(): void;
 }
 
+/**
+ * 16an: the minimap shares the DEFAULT camera orientation of the viewing team (never the free-rotated camera):
+ * team 0 looks along +x (yaw -pi/2): screen-right = +z, screen-up = +x; team 1 looks along -x (yaw +pi/2): right = -z, up = -x.
+ * Either way the viewing team's home sits bottom-left. (The old north-up mapping sent a blue player running to the
+ * bottom-right of the screen to the top-left of the minimap.)
+ */
+export function minimapViewAxes(viewTeam: TeamId): { readonly rightX: number; readonly rightZ: number; readonly upX: number; readonly upZ: number } {
+  return viewTeam === 0 ? { rightX: 0, rightZ: 1, upX: 1, upZ: 0 } : { rightX: 0, rightZ: -1, upX: -1, upZ: 0 };
+}
+
 export function worldToMinimapPx(
   x: number,
   z: number,
   sizePx: number = TAM_LO_MINIMAP_SIZE_PX,
-  halfSize: number = TAM_LO_ARENA_HALF_SIZE
+  halfSize: number = TAM_LO_ARENA_HALF_SIZE,
+  viewTeam: TeamId = 0
 ): { readonly px: number; readonly py: number } {
   const span = Math.max(1, halfSize * 2);
-  const px = ((x + halfSize) / span) * sizePx;
-  const py = ((halfSize - z) / span) * sizePx;
+  const ax = minimapViewAxes(viewTeam);
+  const right = x * ax.rightX + z * ax.rightZ;
+  const up = x * ax.upX + z * ax.upZ;
+  const px = ((right + halfSize) / span) * sizePx;
+  const py = ((halfSize - up) / span) * sizePx;
   return {
     px: Math.max(0, Math.min(sizePx, px)),
     py: Math.max(0, Math.min(sizePx, py)),
@@ -46,14 +60,18 @@ export function minimapPxToWorld(
   px: number,
   py: number,
   sizePx: number = TAM_LO_MINIMAP_SIZE_PX,
-  halfSize: number = TAM_LO_ARENA_HALF_SIZE
+  halfSize: number = TAM_LO_ARENA_HALF_SIZE,
+  viewTeam: TeamId = 0
 ): { readonly x: number; readonly z: number } {
   const span = halfSize * 2;
   const u = Math.max(0, Math.min(1, px / Math.max(1, sizePx)));
   const v = Math.max(0, Math.min(1, py / Math.max(1, sizePx)));
+  const right = -halfSize + u * span;
+  const up = halfSize - v * span;
+  const ax = minimapViewAxes(viewTeam);
   return {
-    x: -halfSize + u * span,
-    z: halfSize - v * span,
+    x: right * ax.rightX + up * ax.upX,
+    z: right * ax.rightZ + up * ax.upZ,
   };
 }
 
@@ -79,6 +97,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
   wrap.appendChild(canvas);
 
   let lastHalfSize = TAM_LO_ARENA_HALF_SIZE;
+  let viewTeam: TeamId = 0;
 
   const stopOnly = (e: Event): void => {
     e.stopPropagation();
@@ -95,7 +114,8 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       (localX / w) * sizePx,
       (localY / h) * sizePx,
       sizePx,
-      lastHalfSize
+      lastHalfSize,
+      viewTeam
     );
     opts.onMoveTo(pt.x, pt.z);
   };
@@ -141,6 +161,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       lastHalfSize = half;
       const localFighter = world.fighters.find((f) => f.id === localId) ?? world.fighters[0];
       const localTeamId: TeamId = localFighter?.teamId ?? 0;
+      viewTeam = localTeamId;
 
       const visibleMinions = world.minions.filter(
         (m) => isMinionActive(m) && isActorVisibleToTeam(world, m, localTeamId)
@@ -165,14 +186,16 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         fillTamLoFogField(world, localTeamId, fogField, FOG_GRID);
         if (fogImgData && fogCtx) {
           const px = fogImgData.data;
+          const fogSpan = half * 2;
           for (let py = 0; py < FOG_GRID; py += 1) {
-            // World +Z maps to canvas top (py=0), while fogField gz=0 is -Z.
-            const gz = FOG_GRID - 1 - py;
-            const srcRow = gz * FOG_GRID;
             const dstRow = py * FOG_GRID;
-            for (let gx = 0; gx < FOG_GRID; gx += 1) {
-              const vis = fogField[srcRow + gx]!;
-              const off = (dstRow + gx) * 4;
+            for (let pxi = 0; pxi < FOG_GRID; pxi += 1) {
+              // 16an: canvas pixel -> world (viewer-oriented) -> fog cell (gx along x, gz along z).
+              const wp = minimapPxToWorld(((pxi + 0.5) / FOG_GRID) * sizePx, ((py + 0.5) / FOG_GRID) * sizePx, sizePx, half, localTeamId);
+              const gx = Math.max(0, Math.min(FOG_GRID - 1, Math.floor(((wp.x + half) / fogSpan) * FOG_GRID)));
+              const gz = Math.max(0, Math.min(FOG_GRID - 1, Math.floor(((wp.z + half) / fogSpan) * FOG_GRID)));
+              const vis = fogField[gz * FOG_GRID + gx]!;
+              const off = (dstRow + pxi) * 4;
               px[off] = 6;
               px[off + 1] = 10;
               px[off + 2] = 18;
@@ -196,13 +219,13 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       // Nền góc nhà chính xanh (trái-dưới) và đỏ (phải-trên)
       ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
       ctx.beginPath();
-      const blueBase = worldToMinimapPx(-67, -67, sizePx, half);
+      const blueBase = worldToMinimapPx(-67, -67, sizePx, half, localTeamId);
       ctx.arc(blueBase.px, blueBase.py, 17 * scale, 0, Math.PI * 2);
       ctx.fill();
 
       ctx.fillStyle = 'rgba(248, 113, 113, 0.18)';
       ctx.beginPath();
-      const redBase = worldToMinimapPx(67, 67, sizePx, half);
+      const redBase = worldToMinimapPx(67, 67, sizePx, half, localTeamId);
       ctx.arc(redBase.px, redBase.py, 17 * scale, 0, Math.PI * 2);
       ctx.fill();
 
@@ -219,7 +242,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         if (poly.length < 2) continue;
         ctx.beginPath();
         poly.forEach((pt, idx) => {
-          const p = worldToMinimapPx(pt.x, pt.z, sizePx, half);
+          const p = worldToMinimapPx(pt.x, pt.z, sizePx, half, localTeamId);
           if (idx === 0) ctx.moveTo(p.px, p.py);
           else ctx.lineTo(p.px, p.py);
         });
@@ -230,7 +253,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       const obstacles = world.config.obstacles.length > 0 ? world.config.obstacles : TAM_LO_OBSTACLES;
       ctx.fillStyle = '#25442d';
       for (const obs of obstacles) {
-        const p = worldToMinimapPx(obs.x, obs.z, sizePx, half);
+        const p = worldToMinimapPx(obs.x, obs.z, sizePx, half, localTeamId);
         ctx.beginPath();
         ctx.arc(p.px, p.py, Math.max(1.8, obs.r * scale), 0, Math.PI * 2);
         ctx.fill();
@@ -243,9 +266,28 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
 
       // 5. 14 công trình (màu đội, mờ khi bị phá)
       for (const s of world.structures) {
-        const p = worldToMinimapPx(s.x, s.z, sizePx, half);
+        const p = worldToMinimapPx(s.x, s.z, sizePx, half, localTeamId);
         const alive = isStructureActive(s);
-        const r = s.structureKind === 'nexus' ? 5.2 : 3.3;
+        const r = s.structureKind === 'nexus' ? 5.2 : s.structureKind === 'barracks' ? 3.0 : 3.3;
+        if (s.structureKind === 'barracks') {
+          // 16an: barracks icon = small diamond with a pale core.
+          ctx.fillStyle = alive ? (s.teamId === 0 ? '#38bdf8' : '#f87171') : s.teamId === 0 ? 'rgba(56, 189, 248, 0.25)' : 'rgba(248, 113, 113, 0.25)';
+          ctx.beginPath();
+          ctx.moveTo(p.px, p.py - r - 1);
+          ctx.lineTo(p.px + r + 1, p.py);
+          ctx.lineTo(p.px, p.py + r + 1);
+          ctx.lineTo(p.px - r - 1, p.py);
+          ctx.closePath();
+          ctx.fill();
+          if (alive) {
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            ctx.fillStyle = '#f8fafc';
+            ctx.fillRect(p.px - 1, p.py - 1, 2, 2);
+          }
+          continue;
+        }
         ctx.fillStyle = alive
           ? s.teamId === 0
             ? '#38bdf8'
@@ -263,10 +305,10 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
 
       // 6. Lính thấy được bởi đội người chơi (chấm nhỏ)
       for (const m of visibleMinions) {
-        const p = worldToMinimapPx(m.x, m.z, sizePx, half);
+        const p = worldToMinimapPx(m.x, m.z, sizePx, half, localTeamId);
         ctx.fillStyle = m.teamId === 0 ? '#93c5fd' : '#fca5a5';
         ctx.beginPath();
-        ctx.arc(p.px, p.py, m.minionKind === 'siege' ? 2.2 : 1.5, 0, Math.PI * 2);
+        ctx.arc(p.px, p.py, m.minionKind === 'siege' ? 2.2 : m.minionKind === 'brute' ? 2.4 : 1.5, 0, Math.PI * 2);
         ctx.fill();
       }
 
@@ -275,7 +317,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       for (const f of world.fighters) {
         if (f.state === 'dead' || f.state === 'respawnHidden' || f.hp <= 0) continue;
         if (f.teamId !== localTeamId && !isActorVisibleToTeam(world, f, localTeamId)) continue;
-        const p = worldToMinimapPx(f.x, f.z, sizePx, half);
+        const p = worldToMinimapPx(f.x, f.z, sizePx, half, localTeamId);
         if (f.id === localId) {
           localPt = { px: p.px, py: p.py, teamId: f.teamId };
           continue;

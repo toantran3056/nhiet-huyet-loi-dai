@@ -1,7 +1,7 @@
 import { getCharacter } from '../characters';
 import { distanceBetween } from '../entity';
 import type { FighterState, MinionKind, SimEvent, StructureState, TeamId, World } from '../types';
-import { TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
+import { TAM_LO_BARRACKS_XP, TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
 
 /**
  * 16ak Tam Lộ levels (1..18), experience and per-level stats. Pure deterministic integer/float math (no pow/trig).
@@ -114,7 +114,11 @@ export function grantTamLoXp(world: World, f: FighterState, amount: number, even
   }
 }
 
+/** 16an: brute minion XP pool. */
+export const TAM_LO_XP_BRUTE = 90;
+
 export function tamLoMinionXp(kind: MinionKind): number {
+  if (kind === 'brute') return TAM_LO_XP_BRUTE;
   if (kind === 'melee') return TAM_LO_XP_MELEE;
   if (kind === 'ranged') return TAM_LO_XP_RANGED;
   return TAM_LO_XP_SIEGE;
@@ -160,7 +164,7 @@ export function awardTamLoMinionXp(
 /** A non-Nexus structure was destroyed: last-hit rule on a 200 XP pool (minion last hit pays nobody). */
 export function awardTamLoStructureXp(world: World, structure: StructureState, killerId: number, events: SimEvent[]): void {
   if (world.config.mode !== 'tamLo' || structure.structureKind === 'nexus') return;
-  awardTamLoLastHitXp(world, killerId, structure, TAM_LO_XP_TOWER, events);
+  awardTamLoLastHitXp(world, killerId, structure, structure.structureKind === 'barracks' ? TAM_LO_BARRACKS_XP : TAM_LO_XP_TOWER, events);
 }
 
 /** Record fighter -> fighter damage for assists (called with the direct damage hook). */

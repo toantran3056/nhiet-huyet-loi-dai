@@ -482,6 +482,7 @@ export function isEnemyTowerSafeToEnter(
   teamId: TeamId,
 ): boolean {
   if (s.teamId === teamId || !isStructureActive(s)) return true;
+  if (s.structureKind === 'barracks') return true; // 16an: barracks never shoot
   if (s.targetId === null) return false;
   let targetIsAllyMinion = false;
   for (let i = 0; i < world.minions.length; i += 1) {

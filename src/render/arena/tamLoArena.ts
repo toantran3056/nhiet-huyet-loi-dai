@@ -22,6 +22,13 @@ import {
 } from '../materials';
 import { mergeNormalized, transformGeometry } from './geometryUtils';
 
+/**
+ * Opacity of the bush the local hero stands in (the whole tuft group of that bush is drawn with `bushFadedMat`).
+ * To swap in a new bush model later, replace `bushTuftGeo` (or the tuft instances) - this single constant + `setLocalPlayerBush`
+ * are the only places that decide how a bush fades.
+ */
+export const TAM_LO_BUSH_FADE_OPACITY = 0.35;
+
 export interface TamLoSceneEnv {
   readonly fogUniforms: TamLoFogUniforms;
   syncVision(world: World, viewerTeam: TeamId, localBushIdx: number, deltaSeconds: number): void;
@@ -429,7 +436,7 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
       metalness: 0,
       side: THREE.DoubleSide,
       transparent,
-      opacity: transparent ? 0.48 : 1.0,
+      opacity: transparent ? TAM_LO_BUSH_FADE_OPACITY : 1.0,
       depthWrite: !transparent,
     });
     mat.customProgramCacheKey = () => (transparent ? 'tam-lo-bush-faded-v1' : 'tam-lo-bush-solid-v1');
@@ -509,6 +516,9 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
   bushFadedInst.name = 'tam-lo-bushes-faded';
   bushFadedInst.count = 0;
   bushFadedInst.renderOrder = 4;
+  // 16an: this instanced mesh starts with count 0, so three caches an EMPTY bounding sphere at the origin and frustum-culls it
+  // everywhere else: the bush the local hero stood in used to vanish instead of fading. Never cull it.
+  bushFadedInst.frustumCulled = false;
 
   const bushRanges: Array<{ readonly start: number; readonly count: number }> = [];
   let cursor = 0;

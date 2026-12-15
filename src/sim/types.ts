@@ -402,15 +402,15 @@ export interface BossState {
 }
 
 export type TamLoLaneId = 'top' | 'mid' | 'bot';
-export type TamLoStructureTier = 'outer' | 'inner' | 'nexus';
+export type TamLoStructureTier = 'outer' | 'inner' | 'nexus' | 'barracks';
 
 export interface StructureState {
   id: number;
-  structureKind: 'tower' | 'nexus';
+  structureKind: 'tower' | 'nexus' | 'barracks';
   tier: TamLoStructureTier;
   lane: TamLoLaneId | 'base';
   teamId: TeamId;
-  characterId: 'tower' | 'nexus';
+  characterId: 'tower' | 'nexus' | 'barracks';
   name: string;
   x: number;
   z: number;
@@ -428,7 +428,8 @@ export interface StructureState {
   suyNhuocHpCut: number;
 }
 
-export type MinionKind = 'melee' | 'ranged' | 'siege';
+/** 'brute' (16an) = enlarged melee minion (x1.3 body, x4 HP, x2.2 dmg) spawned for the enemy of a team that lost a barracks. */
+export type MinionKind = 'melee' | 'ranged' | 'siege' | 'brute';
 
 export interface MinionState {
   id: number;

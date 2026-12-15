@@ -2083,7 +2083,7 @@ export function finalizeFighterDeath(
     }
     victim.respawnTicks = TLC_RESPAWN_DEAD_TICKS + tlcRespawnHiddenTicks(victim.tier);
   } else if (world.config.mode === 'tamLo') {
-    victim.respawnTicks = tamLoRespawnTicks(world.tamLo?.elapsedTicks ?? 0);
+    victim.respawnTicks = tamLoRespawnTicks(victim.level);
   }
   victim.state = 'dead';
   victim.cast = null;

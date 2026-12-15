@@ -37,8 +37,12 @@ import {
   TAM_LO_PRESSURE_START_TICKS,
   TAM_LO_PRESSURE_STRUCT_PCT_PER_MIN,
   TAM_LO_RANGED_RANGE,
+  TAM_LO_BARRACKS_HP,
+  TAM_LO_BRUTE_DMG_MULT,
+  TAM_LO_BRUTE_HP_MULT,
+  TAM_LO_BRUTE_SCALE,
   TAM_LO_RESPAWN_BASE_SEC,
-  TAM_LO_RESPAWN_MAX_SEC,
+  TAM_LO_RESPAWN_PER_LEVEL_SEC,
   TAM_LO_SIEGE_RANGE,
   TAM_LO_SPAWN_OFFSETS,
   TAM_LO_STRUCTURES,
@@ -95,7 +99,9 @@ export function createTamLoStructures(): StructureState[] {
         ? TAM_LO_OUTER_TOWER_HP
         : def.tier === 'inner'
           ? TAM_LO_INNER_TOWER_HP
-          : TAM_LO_NEXUS_HP;
+          : def.tier === 'barracks'
+            ? TAM_LO_BARRACKS_HP
+            : TAM_LO_NEXUS_HP;
     return {
       id: def.id,
       structureKind: def.structureKind,
@@ -110,7 +116,7 @@ export function createTamLoStructures(): StructureState[] {
       hp: maxHp,
       maxHp,
       radius: def.radius,
-      attackRange: TAM_LO_TOWER_RANGE,
+      attackRange: def.structureKind === 'barracks' ? 0 : TAM_LO_TOWER_RANGE,
       attackCooldown: 0,
       targetId: null,
       heatStacks: 0,
@@ -173,6 +179,14 @@ export function cloneTamLoState(tl: TamLoWorldState | null): TamLoWorldState | n
  * - The Nexus (Tổng đàn) is invulnerable until at least one inner tower of that team is destroyed.
  */
 export function isStructureInvulnerable(world: Pick<World, 'structures'>, s: Pick<StructureState, 'teamId' | 'lane' | 'structureKind' | 'tier'>): boolean {
+  if (s.structureKind === 'barracks') {
+    // 16an: a barracks is untouchable until the same team's inner tower on that lane has fallen.
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const other = world.structures[i]!;
+      if (other.teamId === s.teamId && other.tier === 'inner' && other.lane === s.lane) return other.hp > 0;
+    }
+    return false;
+  }
   if (s.structureKind === 'tower') {
     if (s.tier === 'outer') return false;
     for (let i = 0; i < world.structures.length; i += 1) {
@@ -213,10 +227,13 @@ export function tamLoStructureDmgMult(elapsedTicks: number): number {
   return 1 + TAM_LO_PRESSURE_STRUCT_PCT_PER_MIN * tamLoPressureStacks(elapsedTicks);
 }
 
-/** Respawn duration in base ticks: (5 + fullMinutesPlayed) real seconds, capped at 15s real. */
-export function tamLoRespawnTicks(elapsedTicks: number): number {
-  const fullMin = Math.floor(Math.max(0, elapsedTicks) / TAM_LO_TICKS_PER_REAL_MIN);
-  const realSec = Math.min(TAM_LO_RESPAWN_MAX_SEC, TAM_LO_RESPAWN_BASE_SEC + fullMin);
+/**
+ * Respawn duration in base ticks (16an): 5s + 1.4s * (level - 1) real (level 1 = 5s, level 18 = 28.8s).
+ * Match time and the 8:00 pressure no longer change it.
+ */
+export function tamLoRespawnTicks(level: number): number {
+  const lv = Math.max(1, Math.floor(level));
+  const realSec = TAM_LO_RESPAWN_BASE_SEC + TAM_LO_RESPAWN_PER_LEVEL_SEC * (lv - 1);
   return Math.round(realSec * SIM_TICK_RATE * DEFAULT_GAME_SPEED);
 }
 
@@ -245,6 +262,15 @@ export function minionStatsForKind(
     return {
       hp: Math.round(TAM_LO_MELEE_HP * mult),
       dmg: Math.round(TAM_LO_MELEE_DMG * mult),
+      structureDmgMult: TAM_LO_MINION_STRUCT_DMG_MULT,
+      attackRange: TAM_LO_MELEE_RANGE,
+      characterId: 'minionMelee',
+    };
+  }
+  if (kind === 'brute') {
+    return {
+      hp: Math.round(TAM_LO_MELEE_HP * TAM_LO_BRUTE_HP_MULT * mult),
+      dmg: Math.round(TAM_LO_MELEE_DMG * TAM_LO_BRUTE_DMG_MULT * mult),
       structureDmgMult: TAM_LO_MINION_STRUCT_DMG_MULT,
       attackRange: TAM_LO_MELEE_RANGE,
       characterId: 'minionMelee',
@@ -356,7 +382,7 @@ export function createTamLoMinion(
     maxHp: stats.hp,
     dmg: stats.dmg,
     structureDmgMult: stats.structureDmgMult,
-    radius: TAM_LO_MINION_RADIUS,
+    radius: kind === 'brute' ? TAM_LO_MINION_RADIUS * TAM_LO_BRUTE_SCALE : TAM_LO_MINION_RADIUS,
     moveSpeed: TAM_LO_MINION_SPEED,
     attackRange: stats.attackRange,
     waypointIndex: 0,

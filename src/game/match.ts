@@ -1852,6 +1852,13 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       getMinionCount(): number {
         return getWorld().minions.length;
       },
+      /** Debug-only: the three.js scene (captures inspect minion bones / bush meshes through it). */
+      getScene(): unknown {
+        return sceneHandle.scene;
+      },
+      getWorld(): unknown {
+        return getWorld();
+      },
     };
   }
 
@@ -2255,6 +2262,13 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       pAdd('combatOverlay', _p3);
       if (perf.on) perf.frames += 1;
       syncCountdownDisplay();
+      if (isTamLoMode) {
+        // 16an: the 3D view goes black-and-white while the local hero is dead (HUD stays in colour).
+        const lf = world.fighters.find((f) => f.id === localPlayerId);
+        const dead = !!lf && (lf.state === 'dead' || lf.state === 'respawnHidden') && world.phase !== 'matchEnd';
+        const want = dead ? 'grayscale(1)' : '';
+        if (sceneHandle.domElement.style.filter !== want) sceneHandle.domElement.style.filter = want;
+      }
       statsOverlay.update(fps, online ? online.client.getDebugStats(performance.now()) : null);
 
       if (debugHud) {
@@ -2298,6 +2312,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      if (isTamLoMode) sceneHandle.domElement.style.filter = '';
       document.removeEventListener('visibilitychange', onVisibilityChange);
       input.dispose();
       markers.dispose();
