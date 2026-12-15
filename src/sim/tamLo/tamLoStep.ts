@@ -1,0 +1,790 @@
+import { hoiXuanBonusOf, maxShieldOf } from '../characters';
+import {
+  cancelRecall,
+  clearTocKich,
+  clearTocKichOnTargetUnavailable,
+  dealNonFighterDamageToFighter,
+  applyDamageToMinion,
+  POISON_CUT,
+} from '../combat';
+import { BAO_DOC_V2_VULN_MULT } from '../characters';
+import { BOSS_BUFF_MAX_HP } from '../config';
+import {
+  bossExtraRadius,
+  clampToArena,
+  clearV2Effects,
+  deterministicAtan2,
+  distanceBetween,
+  facingToward,
+  findAnyCombatTarget,
+  findFighter,
+  isActorActive,
+  isFighterActive,
+  resolvePositionWithObstacles,
+} from '../entity';
+import { getSkillFor, SUY_NHUOC_DMG_MULT, SUY_NHUOC_VULN_MULT } from '../skills';
+import type { FighterState, MinionState, SimEvent, StructureState, TamLoLaneId, TeamId, World } from '../types';
+import { TAM_LO_MINION_ATTACK_INTERVAL_TICKS, TAM_LO_TOWER_DMG } from './balance';
+import {
+  TAM_LO_FIRST_WAVE_TICKS,
+  TAM_LO_FOUNTAIN_DMG_PCT_PER_SEC,
+  TAM_LO_FOUNTAIN_HEAL_PCT_PER_SEC,
+  TAM_LO_FOUNTAINS,
+  TAM_LO_LANE_ROUTES,
+  TAM_LO_MELEE_PER_WAVE,
+  TAM_LO_MINION_AGGRO_MEMORY_TICKS,
+  TAM_LO_MINION_AGGRO_RADIUS,
+  TAM_LO_MINION_CALL_FOR_HELP_RADIUS,
+  TAM_LO_MINION_LEASH_DIST,
+  TAM_LO_MINION_RETURN_DIST,
+  TAM_LO_MINION_RETARGET_TICKS,
+  TAM_LO_MINION_SEPARATION_DIST,
+  TAM_LO_RANGED_PER_WAVE,
+  TAM_LO_RECALL_TICKS,
+  TAM_LO_SIEGE_EVERY_WAVES,
+  TAM_LO_SIEGE_START_WAVE,
+  TAM_LO_TICKS_PER_REAL_SEC,
+  TAM_LO_TOWER_ATTACK_INTERVAL_TICKS,
+  TAM_LO_TOWER_HEAT_MAX_STACKS,
+  TAM_LO_TOWER_HEAT_STEP,
+  TAM_LO_WAVE_INTERVAL_TICKS,
+} from './mapConfig';
+import {
+  applyDamageToStructure,
+  clearTamLoReferencesToTarget,
+  computeTamLoSpawn,
+  createTamLoMinion,
+  isMinionActive,
+  isMinionActor,
+  isStructureActive,
+  isStructureActor,
+  isStructureInvulnerable,
+  nearestPointOnLane,
+  tamLoStructureDmgMult,
+} from './tamLo';
+
+const LANES: readonly TamLoLaneId[] = ['top', 'mid', 'bot'];
+const RANGE_EPSILON = 1e-9;
+
+function slotInTeamOf(world: World, fighter: FighterState): number {
+  let slot = 0;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.id === fighter.id) return slot;
+    if (f.teamId === fighter.teamId) slot += 1;
+  }
+  return slot;
+}
+
+function isFighterActor(actor: { id: number } & object): actor is FighterState {
+  return !('kind' in actor) && !('structureKind' in actor) && !('minionKind' in actor);
+}
+
+/** Advance Tam Lộ death -> respawn at team fountain after (5 + fullMinutesPlayed)s real (max 15s). */
+export function tickTamLoRespawn(world: World, fighter: FighterState, events: SimEvent[]): void {
+  if (world.config.mode !== 'tamLo' || fighter.state !== 'dead' || fighter.respawnTicks <= 0) {
+    return;
+  }
+  fighter.respawnTicks -= 1;
+  if (fighter.respawnTicks > 0) return;
+
+  if (fighter.poisonTicks > 0) {
+    fighter.maxHp += POISON_CUT;
+    fighter.poisonTicks = 0;
+  }
+  if (fighter.suyNhuocTicks > 0) {
+    fighter.maxHp += fighter.suyNhuocHpCut;
+    fighter.suyNhuocTicks = 0;
+    fighter.suyNhuocHpCut = 0;
+  }
+  if (fighter.hoiXuanTicks > 0) {
+    fighter.maxHp = Math.max(1, fighter.maxHp - hoiXuanBonusOf(world.config.balance));
+    fighter.hoiXuanTicks = 0;
+  }
+  fighter.hoiXuanZoneTicks = 0;
+  fighter.kinhCongTicks = 0;
+  if (fighter.bossBuffTicks > 0) {
+    fighter.maxHp = Math.max(1, fighter.maxHp - BOSS_BUFF_MAX_HP);
+    fighter.bossBuffTicks = 0;
+  }
+  fighter.rootTicks = 0;
+  fighter.storedBonus = 0;
+  fighter.storedBonusTicks = 0;
+  fighter.dodgeBuff = 0;
+  fighter.combo = 0;
+  fighter.comboTicks = 0;
+  fighter.hitReactTicks = 0;
+  fighter.recallTicks = 0;
+  clearTocKich(fighter);
+  clearV2Effects(fighter);
+  fighter.hp = fighter.maxHp;
+  fighter.mp = fighter.maxMp;
+  fighter.shield = maxShieldOf(world.config, fighter.characterId, fighter.tier);
+  fighter.uatKhi = 0;
+  fighter.hpPotions = world.config.hpPotionsPerRound;
+  fighter.mpPotions = world.config.mpPotionsPerRound;
+  fighter.hpPotionCd = 0;
+  fighter.mpPotionCd = 0;
+  fighter.autoPotionCd = 0;
+  fighter.targetId = null;
+  fighter.autoAttack = false;
+  fighter.moveTarget = null;
+  fighter.rememberedMove = null;
+  fighter.chaseSkillId = null;
+  fighter.cast = null;
+  fighter.queuedSkillId = null;
+  fighter.state = 'idle';
+  const pt = computeTamLoSpawn(slotInTeamOf(world, fighter), fighter.teamId);
+  fighter.x = pt.x;
+  fighter.z = pt.z;
+  fighter.facing = pt.facing;
+  events.push({ type: 'respawn', tick: world.tick, actor: fighter.id });
+}
+
+/** Handle 'recall' command (6s real channel -> teleport to team fountain). */
+export function handleRecallCommand(world: World, fighter: FighterState, events: SimEvent[]): void {
+  if (world.config.mode !== 'tamLo' || world.phase !== 'fighting' || !isFighterActive(fighter)) {
+    return;
+  }
+  if (fighter.recallTicks > 0) return;
+
+  if (fighter.cast !== null) {
+    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich);
+    if (activeSkill?.uninterruptible) {
+      return;
+    }
+    events.push({ type: 'cancel', tick: world.tick, actor: fighter.id, skillId: fighter.cast.skillId });
+    fighter.cast = null;
+  }
+
+  fighter.moveTarget = null;
+  fighter.rememberedMove = null;
+  fighter.chaseSkillId = null;
+  fighter.queuedSkillId = null;
+  fighter.autoAttack = false;
+  fighter.state = 'idle';
+  fighter.recallTicks = TAM_LO_RECALL_TICKS;
+}
+
+/** Advance Recall channel and teleport to team fountain on completion. */
+export function tickTamLoRecall(world: World, fighter: FighterState, events: SimEvent[]): void {
+  if (world.config.mode !== 'tamLo' || fighter.recallTicks <= 0) return;
+  if (!isFighterActive(fighter)) {
+    fighter.recallTicks = 0;
+    return;
+  }
+  fighter.recallTicks -= 1;
+  if (fighter.recallTicks === 0) {
+    const pt = computeTamLoSpawn(slotInTeamOf(world, fighter), fighter.teamId);
+    fighter.x = pt.x;
+    fighter.z = pt.z;
+    fighter.facing = pt.facing;
+    fighter.moveTarget = null;
+    fighter.rememberedMove = null;
+    fighter.chaseSkillId = null;
+    fighter.autoAttack = false;
+    fighter.state = 'idle';
+    events.push({
+      type: 'proc',
+      tick: world.tick,
+      actor: fighter.id,
+      procId: 'recall',
+      targetId: fighter.id,
+    });
+  }
+}
+
+/** Fountain healing (10% maxHp/s for allies) & laser damage (25% maxHp/s for enemies). */
+export function stepTamLoFountains(world: World, events: SimEvent[]): void {
+  if (world.config.mode !== 'tamLo' || !world.tamLo) return;
+  const n = world.tamLo.elapsedTicks;
+  for (const f of world.fighters) {
+    if (!isFighterActive(f)) continue;
+    const own = TAM_LO_FOUNTAINS[f.teamId];
+    if (distanceBetween(f, own) <= own.r + RANGE_EPSILON) {
+      if (f.hp < f.maxHp) {
+        const perSec = f.maxHp * TAM_LO_FOUNTAIN_HEAL_PCT_PER_SEC;
+        const heal =
+          Math.floor((perSec * (n + 1)) / TAM_LO_TICKS_PER_REAL_SEC) -
+          Math.floor((perSec * n) / TAM_LO_TICKS_PER_REAL_SEC);
+        if (heal > 0) {
+          f.hp = Math.min(f.maxHp, f.hp + heal);
+        }
+      }
+      continue;
+    }
+    const enemyTeam: TeamId = f.teamId === 0 ? 1 : 0;
+    const enemy = TAM_LO_FOUNTAINS[enemyTeam];
+    if (distanceBetween(f, enemy) <= enemy.r + RANGE_EPSILON) {
+      const perSec = f.maxHp * TAM_LO_FOUNTAIN_DMG_PCT_PER_SEC;
+      const dmg =
+        Math.floor((perSec * (n + 1)) / TAM_LO_TICKS_PER_REAL_SEC) -
+        Math.floor((perSec * n) / TAM_LO_TICKS_PER_REAL_SEC);
+      if (dmg > 0) {
+        const enemyNexusId = enemyTeam === 0 ? 206 : 213;
+        dealNonFighterDamageToFighter(world, enemyNexusId, f, dmg, 'fountain', events);
+      }
+    }
+  }
+}
+
+const MELEE_LATERAL_OFFSETS = [-1.2, 0, 1.2] as const;
+const RANGED_LATERAL_OFFSETS = [-0.8, 0.8] as const;
+
+/** Spawn minion waves at 0:20 real and every 25s real thereafter. */
+export function stepTamLoWaveSpawn(world: World): void {
+  if (world.config.mode !== 'tamLo' || !world.tamLo) return;
+  const elapsed = world.tamLo.elapsedTicks;
+  if (
+    elapsed < TAM_LO_FIRST_WAVE_TICKS ||
+    (elapsed - TAM_LO_FIRST_WAVE_TICKS) % TAM_LO_WAVE_INTERVAL_TICKS !== 0
+  ) {
+    return;
+  }
+
+  world.tamLo.waveCount += 1;
+  const waveNum = world.tamLo.waveCount;
+  const hasSiege =
+    waveNum >= TAM_LO_SIEGE_START_WAVE &&
+    (waveNum - TAM_LO_SIEGE_START_WAVE) % TAM_LO_SIEGE_EVERY_WAVES === 0;
+
+  for (const teamId of [0, 1] as const) {
+    for (const lane of LANES) {
+      const route = TAM_LO_LANE_ROUTES[teamId][lane];
+      const facing = deterministicAtan2(route.forward.x, route.forward.z);
+      for (let i = 0; i < TAM_LO_MELEE_PER_WAVE; i += 1) {
+        const lat = MELEE_LATERAL_OFFSETS[i] ?? 0;
+        const x = route.spawn.x + route.lateral.x * lat;
+        const z = route.spawn.z + route.lateral.z * lat;
+        world.minions.push(createTamLoMinion(world.tamLo.nextMinionId++, 'melee', lane, teamId, x, z, facing, elapsed));
+      }
+      for (let i = 0; i < TAM_LO_RANGED_PER_WAVE; i += 1) {
+        const lat = RANGED_LATERAL_OFFSETS[i] ?? 0;
+        const x = route.spawn.x - route.forward.x * 2.2 + route.lateral.x * lat;
+        const z = route.spawn.z - route.forward.z * 2.2 + route.lateral.z * lat;
+        world.minions.push(createTamLoMinion(world.tamLo.nextMinionId++, 'ranged', lane, teamId, x, z, facing, elapsed));
+      }
+      if (hasSiege) {
+        const x = route.spawn.x - route.forward.x * 4.0;
+        const z = route.spawn.z - route.forward.z * 4.0;
+        world.minions.push(createTamLoMinion(world.tamLo.nextMinionId++, 'siege', lane, teamId, x, z, facing, elapsed));
+      }
+    }
+  }
+}
+
+function stepMinionToward(
+  world: World,
+  m: MinionState,
+  targetX: number,
+  targetZ: number,
+  maxStep: number,
+): void {
+  if (maxStep <= 0) return;
+  const startX = m.x;
+  const startZ = m.z;
+  const halfSize = world.config.arenaHalfSize;
+  const clamped = clampToArena(targetX, targetZ, halfSize);
+  const dx = clamped.x - startX;
+  const dz = clamped.z - startZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist <= 1e-9) return;
+
+  const stepLen = Math.min(dist, maxStep);
+  const ratio = stepLen / dist;
+  const candX = startX + dx * ratio;
+  const candZ = startZ + dz * ratio;
+
+  let next = resolvePositionWithObstacles(
+    candX,
+    candZ,
+    halfSize,
+    world.config.obstacles,
+    startX,
+    startZ,
+    world.structures,
+  );
+  let moved = Math.hypot(next.x - startX, next.z - startZ);
+
+  // Deterministic tangential slide around circular jungle obstacles / towers if straight step stalls.
+  if (moved < stepLen * 0.55) {
+    let blockerX = 0;
+    let blockerZ = 0;
+    let blockerDist = Infinity;
+    for (const obs of world.config.obstacles) {
+      if (obs.r <= 0) continue;
+      const d = Math.hypot(candX - obs.x, candZ - obs.z);
+      if (d < obs.r + 0.05 && d < blockerDist) {
+        blockerDist = d;
+        blockerX = obs.x;
+        blockerZ = obs.z;
+      }
+    }
+    for (const st of world.structures) {
+      if (st.hp <= 0) continue;
+      const d = Math.hypot(candX - st.x, candZ - st.z);
+      if (d < st.radius + 0.05 && d < blockerDist) {
+        blockerDist = d;
+        blockerX = st.x;
+        blockerZ = st.z;
+      }
+    }
+    if (blockerDist < Infinity) {
+      const rx = startX - blockerX;
+      const rz = startZ - blockerZ;
+      const rLen = Math.hypot(rx, rz);
+      if (rLen > 1e-9) {
+        const t1x = -rz / rLen;
+        const t1z = rx / rLen;
+        const t2x = -t1x;
+        const t2z = -t1z;
+        const dot1 = t1x * dx + t1z * dz;
+        const dot2 = t2x * dx + t2z * dz;
+        const tx = dot1 >= dot2 ? t1x : t2x;
+        const tz = dot1 >= dot2 ? t1z : t2z;
+        next = resolvePositionWithObstacles(
+          startX + tx * stepLen,
+          startZ + tz * stepLen,
+          halfSize,
+          world.config.obstacles,
+          startX,
+          startZ,
+          world.structures,
+        );
+        moved = Math.hypot(next.x - startX, next.z - startZ);
+      }
+    }
+  }
+
+  if (moved > 1e-5) {
+    m.facing = facingToward(startX, startZ, next.x, next.z, m.facing);
+  } else {
+    m.facing = facingToward(startX, startZ, clamped.x, clamped.z, m.facing);
+  }
+  m.x = next.x;
+  m.z = next.z;
+}
+
+function selectMinionTarget(world: World, m: MinionState): number | null {
+  // (a) Enemy hero within 6m who recently damaged an ally hero
+  if (world.tamLo && world.tamLo.heroAggro.length > 0) {
+    let bestHeroId: number | null = null;
+    let bestHeroDist = Infinity;
+    for (const rec of world.tamLo.heroAggro) {
+      if (rec.attackerTeam === m.teamId) continue;
+      if (world.tick - rec.tick > TAM_LO_MINION_AGGRO_MEMORY_TICKS) continue;
+      const attacker = findFighter(world, rec.attackerId);
+      const victim = findFighter(world, rec.victimId);
+      if (!attacker || !victim || !isFighterActive(attacker) || !isFighterActive(victim)) continue;
+      if (victim.teamId !== m.teamId) continue;
+      const d = distanceBetween(m, attacker);
+      if (d <= TAM_LO_MINION_CALL_FOR_HELP_RADIUS + RANGE_EPSILON) {
+        if (d < bestHeroDist - RANGE_EPSILON || (Math.abs(d - bestHeroDist) <= RANGE_EPSILON && (bestHeroId === null || attacker.id < bestHeroId))) {
+          bestHeroId = attacker.id;
+          bestHeroDist = d;
+        }
+      }
+    }
+    if (bestHeroId !== null) return bestHeroId;
+  }
+
+  // (b) Nearest enemy minion within 7m
+  let bestMinionId: number | null = null;
+  let bestMinionDist = Infinity;
+  for (const em of world.minions) {
+    if (em.teamId === m.teamId || !isMinionActive(em)) continue;
+    const d = distanceBetween(m, em);
+    if (d <= TAM_LO_MINION_AGGRO_RADIUS + RANGE_EPSILON) {
+      if (d < bestMinionDist - RANGE_EPSILON || (Math.abs(d - bestMinionDist) <= RANGE_EPSILON && (bestMinionId === null || em.id < bestMinionId))) {
+        bestMinionId = em.id;
+        bestMinionDist = d;
+      }
+    }
+  }
+  if (bestMinionId !== null) return bestMinionId;
+
+  // (c) Vulnerable enemy structure within minion's own attack range
+  let bestStructId: number | null = null;
+  let bestStructDist = Infinity;
+  for (const s of world.structures) {
+    if (s.teamId === m.teamId || !isStructureActive(s) || isStructureInvulnerable(world, s)) continue;
+    const effDist = Math.max(0, distanceBetween(m, s) - bossExtraRadius(s));
+    if (effDist <= m.attackRange + RANGE_EPSILON) {
+      if (effDist < bestStructDist - RANGE_EPSILON || (Math.abs(effDist - bestStructDist) <= RANGE_EPSILON && (bestStructId === null || s.id < bestStructId))) {
+        bestStructId = s.id;
+        bestStructDist = effDist;
+      }
+    }
+  }
+  if (bestStructId !== null) return bestStructId;
+
+  // (d) Nearest enemy fighter within 7m
+  let bestHeroId: number | null = null;
+  let bestHeroDist = Infinity;
+  for (const f of world.fighters) {
+    if (f.teamId === m.teamId || !isFighterActive(f)) continue;
+    const d = distanceBetween(m, f);
+    if (d <= TAM_LO_MINION_AGGRO_RADIUS + RANGE_EPSILON) {
+      if (d < bestHeroDist - RANGE_EPSILON || (Math.abs(d - bestHeroDist) <= RANGE_EPSILON && (bestHeroId === null || f.id < bestHeroId))) {
+        bestHeroId = f.id;
+        bestHeroDist = d;
+      }
+    }
+  }
+  return bestHeroId;
+}
+
+interface QueuedMinionAttack {
+  readonly attacker: MinionState;
+  readonly targetId: number;
+  readonly dmg: number;
+  readonly skillId: 'minionMelee' | 'minionRanged' | 'minionSiege';
+}
+
+function minionSkillIdOf(m: Pick<MinionState, 'minionKind'>): 'minionMelee' | 'minionRanged' | 'minionSiege' {
+  if (m.minionKind === 'ranged') return 'minionRanged';
+  if (m.minionKind === 'siege') return 'minionSiege';
+  return 'minionMelee';
+}
+
+/** Advance all Tam Lộ minions: timers, deterministic soft separation, AI target eval (0.25s), leash (8m), move/attack. */
+export function stepTamLoMinions(world: World, events: SimEvent[]): void {
+  if (world.config.mode !== 'tamLo' || world.minions.length === 0) return;
+
+  const active: MinionState[] = [];
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (!isMinionActive(m)) continue;
+    if (m.hitReactTicks > 0) m.hitReactTicks -= 1;
+    if (m.rootTicks > 0) m.rootTicks -= 1;
+    if (m.poisonTicks > 0) {
+      m.poisonTicks -= 1;
+      if (m.poisonTicks === 0) m.maxHp += POISON_CUT;
+    }
+    if (m.suyNhuocTicks > 0) {
+      m.suyNhuocTicks -= 1;
+      if (m.suyNhuocTicks === 0 && m.suyNhuocHpCut > 0) {
+        m.maxHp += m.suyNhuocHpCut;
+        m.suyNhuocHpCut = 0;
+      }
+    }
+    if (m.attackCooldown > 0) m.attackCooldown -= 1;
+    if (m.retargetCooldown > 0) m.retargetCooldown -= 1;
+    active.push(m);
+  }
+
+  // Symmetric pairwise soft separation (order-independent delta accumulation).
+  const n = active.length;
+  if (n > 1) {
+    const sepX = new Float64Array(n);
+    const sepZ = new Float64Array(n);
+    const sep = TAM_LO_MINION_SEPARATION_DIST;
+    for (let i = 0; i < n; i += 1) {
+      const a = active[i]!;
+      for (let j = i + 1; j < n; j += 1) {
+        const b = active[j]!;
+        const dx = b.x - a.x;
+        if (dx > sep || dx < -sep) continue;
+        const dz = b.z - a.z;
+        if (dz > sep || dz < -sep) continue;
+        const dist = Math.hypot(dx, dz);
+        if (dist >= sep) continue;
+        let nx: number;
+        let nz: number;
+        if (dist > 1e-6) {
+          nx = dx / dist;
+          nz = dz / dist;
+        } else {
+          // Symmetric tie-break using team/id parity
+          nx = a.teamId === 0 ? 1 : -1;
+          nz = 0;
+        }
+        const push = Math.min(0.06, (sep - dist) * 0.25);
+        sepX[i] = sepX[i]! - nx * push;
+        sepZ[i] = sepZ[i]! - nz * push;
+        sepX[j] = sepX[j]! + nx * push;
+        sepZ[j] = sepZ[j]! + nz * push;
+      }
+    }
+    for (let i = 0; i < n; i += 1) {
+      const sx = sepX[i]!;
+      const sz = sepZ[i]!;
+      if (sx !== 0 || sz !== 0) {
+        const m = active[i]!;
+        const resolved = resolvePositionWithObstacles(
+          m.x + sx,
+          m.z + sz,
+          world.config.arenaHalfSize,
+          world.config.obstacles,
+          m.x,
+          m.z,
+          world.structures,
+        );
+        m.x = resolved.x;
+        m.z = resolved.z;
+      }
+    }
+  }
+
+  const queuedAttacks: QueuedMinionAttack[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const m = active[i]!;
+    const lanePt = nearestPointOnLane(m.x, m.z, m.lane);
+    if (!m.returning && lanePt.dist > TAM_LO_MINION_LEASH_DIST) {
+      m.returning = true;
+      m.targetId = null;
+    } else if (m.returning && lanePt.dist <= TAM_LO_MINION_RETURN_DIST) {
+      m.returning = false;
+    }
+
+    if (!m.returning) {
+      if (m.targetId !== null) {
+        const cur = findAnyCombatTarget(world, m.targetId);
+        const invalid =
+          !cur ||
+          !isActorActive(cur) ||
+          cur.teamId === m.teamId ||
+          (isStructureActor(cur) && isStructureInvulnerable(world, cur)) ||
+          Math.max(0, distanceBetween(m, cur) - bossExtraRadius(cur)) > Math.max(m.attackRange, TAM_LO_MINION_AGGRO_RADIUS) + 1.5;
+        if (invalid) {
+          m.targetId = null;
+        }
+      }
+      if (m.retargetCooldown === 0 || m.targetId === null) {
+        m.retargetCooldown = TAM_LO_MINION_RETARGET_TICKS;
+        m.targetId = selectMinionTarget(world, m);
+      }
+    }
+
+    const stepDist = m.rootTicks > 0 ? 0 : m.moveSpeed / world.config.tickRate;
+
+    if (!m.returning && m.targetId !== null) {
+      const target = findAnyCombatTarget(world, m.targetId);
+      if (target && isActorActive(target)) {
+        const effDist = Math.max(0, distanceBetween(m, target) - bossExtraRadius(target));
+        if (effDist <= m.attackRange + RANGE_EPSILON) {
+          m.facing = facingToward(m.x, m.z, target.x, target.z, m.facing);
+          if (m.attackCooldown === 0) {
+            let dmg = m.dmg;
+            if (m.suyNhuocTicks > 0) dmg *= SUY_NHUOC_DMG_MULT;
+            if (isStructureActor(target)) {
+              dmg = Math.round(dmg * m.structureDmgMult * tamLoStructureDmgMult(world.tamLo?.elapsedTicks ?? 0));
+            } else {
+              if (target.suyNhuocTicks > 0) dmg *= SUY_NHUOC_VULN_MULT;
+              if (world.config.balance === 'v2' && target.poisonTicks > 0) dmg *= BAO_DOC_V2_VULN_MULT;
+              dmg = Math.round(dmg);
+            }
+            queuedAttacks.push({
+              attacker: m,
+              targetId: target.id,
+              dmg,
+              skillId: minionSkillIdOf(m),
+            });
+            m.attackCooldown = TAM_LO_MINION_ATTACK_INTERVAL_TICKS;
+          }
+          continue;
+        }
+        stepMinionToward(world, m, target.x, target.z, stepDist);
+        continue;
+      }
+      m.targetId = null;
+    }
+
+    if (m.returning) {
+      stepMinionToward(world, m, lanePt.x, lanePt.z, stepDist);
+      continue;
+    }
+
+    const route = TAM_LO_LANE_ROUTES[m.teamId][m.lane];
+    let wp = route.waypoints[m.waypointIndex] ?? route.waypoints[route.waypoints.length - 1]!;
+    if (distanceBetween(m, wp) <= 1.5 && m.waypointIndex + 1 < route.waypoints.length) {
+      m.waypointIndex += 1;
+      wp = route.waypoints[m.waypointIndex]!;
+    }
+    stepMinionToward(world, m, wp.x, wp.z, stepDist);
+  }
+
+  // Resolve all same-tick minion attacks after every minion has acted so wave-vs-wave symmetry holds.
+  for (let i = 0; i < queuedAttacks.length; i += 1) {
+    if (world.phase === 'matchEnd') break;
+    const qa = queuedAttacks[i]!;
+    const target = findAnyCombatTarget(world, qa.targetId);
+    if (!target || !isActorActive(target)) continue;
+    if (isStructureActor(target)) {
+      events.push({
+        type: 'hit',
+        tick: world.tick,
+        actor: qa.attacker.id,
+        targetId: target.id,
+        skillId: qa.skillId,
+        dmg: qa.dmg,
+        evaded: false,
+        hitIndex: 0,
+        multiplier: 1,
+      });
+      applyDamageToStructure(world, target, qa.attacker.id, qa.dmg, events);
+    } else if (isMinionActor(target)) {
+      events.push({
+        type: 'hit',
+        tick: world.tick,
+        actor: qa.attacker.id,
+        targetId: target.id,
+        skillId: qa.skillId,
+        dmg: qa.dmg,
+        evaded: false,
+        hitIndex: 0,
+        multiplier: 1,
+      });
+      applyDamageToMinion(world, target, qa.attacker.id, qa.dmg, events);
+    } else if (isFighterActor(target)) {
+      dealNonFighterDamageToFighter(world, qa.attacker.id, target, qa.dmg, qa.skillId, events);
+    }
+  }
+}
+
+export function pruneDeadTamLoMinions(world: World): void {
+  if (world.minions.length === 0) return;
+  let hasDead = false;
+  for (let i = 0; i < world.minions.length; i += 1) {
+    if (world.minions[i]!.hp <= 0) {
+      hasDead = true;
+      break;
+    }
+  }
+  if (!hasDead) return;
+  world.minions = world.minions.filter((m) => m.hp > 0);
+}
+
+export function pruneTamLoHeroAggro(world: World): void {
+  const list = world.tamLo?.heroAggro;
+  if (!list || list.length === 0) return;
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (world.tick - list[i]!.tick > TAM_LO_MINION_AGGRO_MEMORY_TICKS) {
+      list.splice(i, 1);
+    }
+  }
+}
+
+function isInStructureRange(s: StructureState, target: { readonly x: number; readonly z: number } & ({ readonly radius: number; readonly structureKind?: string; readonly kind?: string; readonly minionKind?: string } | { readonly id: number })): boolean {
+  const targetExtra = 'kind' in target || 'structureKind' in target ? bossExtraRadius(target as never) : 0;
+  return distanceBetween(s, target) <= s.attackRange + bossExtraRadius(s) + targetExtra + RANGE_EPSILON;
+}
+
+/** Advance all 14 Tam Lộ structures (towers + nexuses): aggro priority, +25%/shot heat up to +100%, 1 shot/1.0s real. */
+export function stepTamLoStructures(world: World, events: SimEvent[]): void {
+  if (world.config.mode !== 'tamLo' || world.structures.length === 0) return;
+
+  for (const s of world.structures) {
+    if (world.phase === 'matchEnd') break;
+    if (!isStructureActive(s)) continue;
+    if (s.hitReactTicks > 0) s.hitReactTicks -= 1;
+    if (s.attackCooldown > 0) s.attackCooldown -= 1;
+
+    let cur = s.targetId !== null ? findAnyCombatTarget(world, s.targetId) : undefined;
+    if (!cur || !isActorActive(cur) || cur.teamId === s.teamId || !isInStructureRange(s, cur)) {
+      s.targetId = null;
+      s.heatStacks = 0;
+      cur = undefined;
+    }
+
+    // Call-for-help: if current target is NOT already a hero, switch to any enemy hero in range
+    // who damaged an ally hero in range on this tick (keep current hero target if already locked onto a hero).
+    if ((cur === undefined || !isFighterActor(cur)) && world.tamLo && world.tamLo.heroAggro.length > 0) {
+      let aggroHero: FighterState | undefined;
+      let aggroDist = Infinity;
+      for (const rec of world.tamLo.heroAggro) {
+        if (rec.tick !== world.tick || rec.attackerTeam === s.teamId) continue;
+        const attacker = findFighter(world, rec.attackerId);
+        const victim = findFighter(world, rec.victimId);
+        if (!attacker || !victim || !isFighterActive(attacker) || !isFighterActive(victim)) continue;
+        if (victim.teamId !== s.teamId) continue;
+        if (!isInStructureRange(s, attacker) || !isInStructureRange(s, victim)) continue;
+        const d = distanceBetween(s, attacker);
+        if (d < aggroDist - RANGE_EPSILON || (Math.abs(d - aggroDist) <= RANGE_EPSILON && (!aggroHero || attacker.id < aggroHero.id))) {
+          aggroHero = attacker;
+          aggroDist = d;
+        }
+      }
+      if (aggroHero) {
+        s.targetId = aggroHero.id;
+        s.heatStacks = 0;
+        cur = aggroHero;
+      }
+    }
+
+    // Acquire new target if unset: nearest enemy minion in range > nearest enemy hero in range.
+    if (cur === undefined) {
+      let bestMinion: MinionState | undefined;
+      let bestMinionDist = Infinity;
+      for (const m of world.minions) {
+        if (m.teamId === s.teamId || !isMinionActive(m) || !isInStructureRange(s, m)) continue;
+        const d = distanceBetween(s, m);
+        if (d < bestMinionDist - RANGE_EPSILON || (Math.abs(d - bestMinionDist) <= RANGE_EPSILON && (!bestMinion || m.id < bestMinion.id))) {
+          bestMinion = m;
+          bestMinionDist = d;
+        }
+      }
+      if (bestMinion) {
+        s.targetId = bestMinion.id;
+        s.heatStacks = 0;
+        cur = bestMinion;
+      } else {
+        let bestHero: FighterState | undefined;
+        let bestHeroDist = Infinity;
+        for (const f of world.fighters) {
+          if (f.teamId === s.teamId || !isFighterActive(f) || !isInStructureRange(s, f)) continue;
+          const d = distanceBetween(s, f);
+          if (d < bestHeroDist - RANGE_EPSILON || (Math.abs(d - bestHeroDist) <= RANGE_EPSILON && (!bestHero || f.id < bestHero.id))) {
+            bestHero = f;
+            bestHeroDist = d;
+          }
+        }
+        if (bestHero) {
+          s.targetId = bestHero.id;
+          s.heatStacks = 0;
+          cur = bestHero;
+        }
+      }
+    }
+
+    if (!cur) continue;
+    s.facing = facingToward(s.x, s.z, cur.x, cur.z, s.facing);
+    if (s.attackCooldown > 0) continue;
+
+    let dmg = TAM_LO_TOWER_DMG;
+    if (isFighterActor(cur)) {
+      const heatMult = 1 + Math.min(TAM_LO_TOWER_HEAT_MAX_STACKS, s.heatStacks) * TAM_LO_TOWER_HEAT_STEP;
+      dmg = Math.round(TAM_LO_TOWER_DMG * heatMult);
+      s.heatStacks = Math.min(TAM_LO_TOWER_HEAT_MAX_STACKS, s.heatStacks + 1);
+    } else {
+      s.heatStacks = 0;
+    }
+
+    s.attackCooldown = TAM_LO_TOWER_ATTACK_INTERVAL_TICKS;
+
+    if (isMinionActor(cur)) {
+      events.push({
+        type: 'hit',
+        tick: world.tick,
+        actor: s.id,
+        targetId: cur.id,
+        skillId: 'towerShot',
+        dmg,
+        evaded: false,
+        hitIndex: 0,
+        multiplier: 1,
+      });
+      applyDamageToMinion(world, cur, s.id, dmg, events);
+      if (cur.hp <= 0) {
+        s.targetId = null;
+        s.heatStacks = 0;
+      }
+    } else if (isFighterActor(cur)) {
+      dealNonFighterDamageToFighter(world, s.id, cur, dmg, 'towerShot', events);
+      if (!isFighterActive(cur)) {
+        s.targetId = null;
+        s.heatStacks = 0;
+      }
+    }
+  }
+}

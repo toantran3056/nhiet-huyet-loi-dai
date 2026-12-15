@@ -1,6 +1,6 @@
 import { getCharacter } from './characters';
 import { RAGE_CHANCE_BONUS, TLC_SUPER_HARD_CHANCE_BONUS } from './config';
-import { findCombatTarget } from './entity';
+import { findAnyCombatTarget } from './entity';
 import { nextRandom } from './rng';
 import { NO_CHUONG_CHANCE_HIGH, NO_CHUONG_HIGH_COMBO } from './skills';
 import type { FighterState, FighterTier, World } from './types';
@@ -74,7 +74,7 @@ export function rollProcs(world: World, fighter: FighterState, skillId: string, 
       }
     }
   }
-  const target = targetId !== undefined ? findCombatTarget(world, targetId) : undefined;
+  const target = targetId !== undefined ? findAnyCombatTarget(world, targetId) : undefined;
   for (const p of procs) {
     if (p.group !== 'independent' || p.upgradeOf !== undefined) continue;
     const roll = nextRandom(world.rngState);

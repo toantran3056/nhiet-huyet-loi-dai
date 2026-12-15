@@ -2,6 +2,8 @@ import { createInitialBoss } from '../sim/boss';
 import { DEFAULT_CHARACTER_ID, getCharacter, maxShieldOf } from '../sim/characters';
 import { DEFAULT_CONFIG, TLC_BOSS_IDS, TLC_TEAM_SIZE, TLC_TIER_HP_MULT, resolveConfig } from '../sim/config';
 import { getSkill } from '../sim/skills';
+import { TAM_LO_ARENA_HALF_SIZE, TAM_LO_OBSTACLES } from '../sim/tamLo/mapConfig';
+import { createInitialTamLoState, createTamLoStructures, minionStatsForKind } from '../sim/tamLo/tamLo';
 import type {
   ActiveCast,
   ArenaBounds,
@@ -16,9 +18,14 @@ import type {
   FighterTier,
   KepBank,
   MatchPhase,
+  MinionKind,
+  MinionState,
   PendingHit,
   SimConfig,
   SimMatchMode,
+  StructureState,
+  TamLoLaneId,
+  TamLoWorldState,
   TeamId,
   TlcWinReason,
 } from '../sim/types';
@@ -98,7 +105,7 @@ export function isLobbyMessageType(t: unknown): boolean {
 
 export type LobbyBotDifficulty = 'easy' | 'normal' | 'hard';
 export type LobbyStage = 'waiting' | 'playing';
-export type LobbyGameMode = SimMatchMode;
+export type LobbyGameMode = 'loiDai' | 'theLucChien';
 
 export interface LobbyRoomSummary {
   readonly id: string;
@@ -164,7 +171,8 @@ export type WireCmd =
   | readonly [0, number, number, number]
   | readonly [1, number, number, 0 | 1]
   | readonly [2, number, number | string]
-  | readonly [3, number, 0 | 1];
+  | readonly [3, number, 0 | 1]
+  | readonly [4, number];
 
 export interface WireFighterInit {
   readonly id: number;
@@ -264,6 +272,8 @@ export interface WireFighterSparse {
   readonly hr?: number;
   /** stats [kills, deaths, damage, bestKep, contribution?] */
   readonly sk?: readonly [number, number, number, number] | readonly [number, number, number, number, number];
+  /** 16af Tam Lộ recall channel ticks (omitted when 0). */
+  readonly rc?: number;
 }
 
 export type WireFighterEntry =
@@ -291,6 +301,50 @@ export type WireBossEntry =
   | readonly [id: number, x: number, z: number, facing: number]
   | readonly [id: number, x: number, z: number, facing: number, sparse: WireBossSparse];
 
+export interface WireStructureSparse {
+  readonly hp?: number;
+  readonly cd?: number;
+  readonly tid?: number | null;
+  readonly hs?: number;
+  readonly hr?: number;
+  readonly f?: number;
+}
+
+export type WireStructureEntry =
+  | readonly [id: number]
+  | readonly [id: number, sparse: WireStructureSparse];
+
+export type WireMinionEntry = readonly [
+  id: number,
+  kind: 0 | 1 | 2,
+  lane: 0 | 1 | 2,
+  teamId: TeamId,
+  x: number,
+  z: number,
+  facing: number,
+  hp: number,
+  maxHp: number,
+  dmg: number,
+  structureDmgMult: number,
+  waypointIndex: number,
+  targetId: number | null,
+  attackCooldown: number,
+  retargetCooldown: number,
+  returning: 0 | 1,
+  hitReactTicks: number,
+  rootTicks: number,
+  poisonTicks: number,
+  suyNhuocTicks: number,
+  suyNhuocHpCut: number,
+];
+
+export type WireTamLoState = readonly [
+  elapsedTicks: number,
+  waveCount: number,
+  nextMinionId: number,
+  heroAggro: readonly (readonly [number, number, TeamId, number])[],
+];
+
 export interface CompactWorldSnapshot {
   readonly t: number;
   readonly r?: number;
@@ -305,6 +359,9 @@ export interface CompactWorldSnapshot {
   readonly nhi?: number;
   readonly f: readonly WireFighterEntry[];
   readonly b?: readonly WireBossEntry[];
+  readonly st?: readonly WireStructureEntry[];
+  readonly mn?: readonly WireMinionEntry[];
+  readonly tl?: WireTamLoState;
   readonly ph?: readonly WirePendingHit[];
 }
 
@@ -324,8 +381,8 @@ export interface CompactConfigOverrides {
   readonly unlimitedMp?: boolean;
   readonly hpPotionsPerRound?: number;
   readonly mpPotionsPerRound?: number;
-  /** 16r: only sent when 'v2' (absent = v1). */
-  readonly balance?: 'v2';
+  /** 16r/16af: 'v2' or 'v1' (omitted = default for mode). */
+  readonly balance?: BalanceId;
 }
 
 export interface MatchStartPayload {
@@ -404,15 +461,22 @@ export function encodeCommand(cmd: Command): WireCmd {
       return [2, cmd.actor, encodeSkillRef(cmd.skillId)];
     case 'potion':
       return [3, cmd.actor, cmd.kind === 'hp' ? 0 : 1];
+    case 'recall':
+      return [4, cmd.actor];
   }
 }
 
 /** Validate and decode a compact wire array into a sim Command (returns null if invalid). */
 export function decodeCommand(raw: unknown): Command | null {
-  if (!Array.isArray(raw) || raw.length < 3) return null;
+  if (!Array.isArray(raw) || raw.length < 2) return null;
   const kind = raw[0];
   const actor = raw[1];
   if (typeof actor !== 'number' || !Number.isInteger(actor) || actor < 0) return null;
+
+  if (kind === 4) {
+    return { actor, type: 'recall' };
+  }
+  if (raw.length < 3) return null;
 
   if (kind === 0 && raw.length >= 4) {
     const x = raw[2];
@@ -469,8 +533,18 @@ export function compressConfigOverrides(cfg: SimConfig): CompactConfigOverrides 
   if (cfg.arenaBounds !== undefined) out.arenaBounds = cfg.arenaBounds;
   if (cfg.mode === 'theLucChien' && cfg.obstacles.length > 0) {
     out.obstacles = cfg.obstacles;
+  } else if (cfg.mode === 'tamLo') {
+    const sameObstacles =
+      cfg.obstacles.length === TAM_LO_OBSTACLES.length &&
+      cfg.obstacles.every((o, i) => {
+        const d = TAM_LO_OBSTACLES[i]!;
+        return o.x === d.x && o.z === d.z && o.r === d.r;
+      });
+    if (!sameObstacles) out.obstacles = cfg.obstacles;
   }
   if (cfg.mode === 'theLucChien' && cfg.arenaHalfSize !== 57.5) {
+    out.arenaHalfSize = cfg.arenaHalfSize;
+  } else if (cfg.mode === 'tamLo' && cfg.arenaHalfSize !== TAM_LO_ARENA_HALF_SIZE) {
     out.arenaHalfSize = cfg.arenaHalfSize;
   } else if (cfg.mode === 'loiDai' && cfg.arenaHalfSize !== DEFAULT_CONFIG.arenaHalfSize) {
     out.arenaHalfSize = cfg.arenaHalfSize;
@@ -487,7 +561,9 @@ export function compressConfigOverrides(cfg: SimConfig): CompactConfigOverrides 
   if (cfg.mpPotionsPerRound !== DEFAULT_CONFIG.mpPotionsPerRound) {
     out.mpPotionsPerRound = encodeInfinity(cfg.mpPotionsPerRound);
   }
-  if (cfg.balance === 'v2') out.balance = 'v2';
+  if (cfg.balance === 'v2' || (cfg.mode === 'tamLo' && cfg.balance === 'v1')) {
+    out.balance = cfg.balance;
+  }
   return out as CompactConfigOverrides;
 }
 
@@ -516,7 +592,7 @@ export function decompressConfigOverrides(overrides?: CompactConfigOverrides): S
       overrides.mpPotionsPerRound !== undefined
         ? decodeInfinity(overrides.mpPotionsPerRound)
         : undefined,
-    ...(overrides.balance === 'v2' ? { balance: 'v2' as const } : {}),
+    ...(overrides.balance !== undefined ? { balance: overrides.balance } : {}),
   });
 }
 
@@ -621,6 +697,7 @@ export function compressSnapshot(
         ? [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep, f.stats.contribution]
         : [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
     }
+    if (f.recallTicks !== 0) sp.rc = f.recallTicks;
 
     const hasSparse = Object.keys(sp).length > 0;
     return hasSparse
@@ -678,6 +755,55 @@ export function compressSnapshot(
         ? ([b.id, nx, nz, nf, sp as WireBossSparse] as const)
         : ([b.id, nx, nz, nf] as const);
     });
+  }
+  if (snap.structures.length > 0) {
+    const baseStructs = createTamLoStructures();
+    const byId = new Map<number, StructureState>();
+    for (const bs of baseStructs) byId.set(bs.id, bs);
+    out.st = snap.structures.map((s): WireStructureEntry => {
+      const def = byId.get(s.id);
+      const sp: Record<string, unknown> = {};
+      if (!def || s.hp !== def.hp) sp.hp = s.hp;
+      if (s.attackCooldown !== 0) sp.cd = s.attackCooldown;
+      if (s.targetId !== null) sp.tid = s.targetId;
+      if (s.heatStacks !== 0) sp.hs = s.heatStacks;
+      if (s.hitReactTicks !== 0) sp.hr = s.hitReactTicks;
+      if (def && normNum(s.facing) !== normNum(def.facing)) sp.f = normNum(s.facing);
+      return Object.keys(sp).length > 0 ? ([s.id, sp as WireStructureSparse] as const) : ([s.id] as const);
+    });
+  }
+  if (snap.minions.length > 0) {
+    out.mn = snap.minions.map((m): WireMinionEntry => [
+      m.id,
+      m.minionKind === 'melee' ? 0 : m.minionKind === 'ranged' ? 1 : 2,
+      m.lane === 'top' ? 0 : m.lane === 'mid' ? 1 : 2,
+      m.teamId,
+      normNum(m.x),
+      normNum(m.z),
+      normNum(m.facing),
+      m.hp,
+      m.maxHp,
+      m.dmg,
+      m.structureDmgMult,
+      m.waypointIndex,
+      m.targetId,
+      m.attackCooldown,
+      m.retargetCooldown,
+      m.returning ? 1 : 0,
+      m.hitReactTicks,
+      m.rootTicks,
+      m.poisonTicks,
+      m.suyNhuocTicks,
+      m.suyNhuocHpCut,
+    ]);
+  }
+  if (snap.tamLo !== null) {
+    out.tl = [
+      snap.tamLo.elapsedTicks,
+      snap.tamLo.waveCount,
+      snap.tamLo.nextMinionId,
+      snap.tamLo.heroAggro.map((a) => [a.attackerId, a.victimId, a.attackerTeam, a.tick] as const),
+    ];
   }
   if (snap.pendingHits.length > 0) {
     out.ph = snap.pendingHits.map((h) => {
@@ -857,6 +983,7 @@ export function decompressSnapshot(
       bleedSrc: sp.bd?.[2] ?? 0,
       anSat: sp.an?.[0] ?? 0,
       anSatTicks: sp.an?.[1] ?? 0,
+      recallTicks: sp.rc ?? 0,
     };
   });
 
@@ -926,6 +1053,77 @@ export function decompressSnapshot(
     ...(arr[19] !== undefined && arr[19] !== null ? { fxGroupId: arr[19] } : {}),
   }));
 
+  const structuresList: StructureState[] = wire.st
+    ? (() => {
+        const baseStructs = createTamLoStructures();
+        const byId = new Map<number, StructureState>();
+        for (const bs of baseStructs) byId.set(bs.id, bs);
+        return wire.st.map((entry) => {
+          const id = entry[0];
+          const s = byId.get(id)!;
+          const sp: WireStructureSparse = entry.length > 1 ? entry[1]! : {};
+          if (sp.hp !== undefined) s.hp = sp.hp;
+          if (sp.cd !== undefined) s.attackCooldown = sp.cd;
+          if (sp.tid !== undefined) s.targetId = sp.tid;
+          if (sp.hs !== undefined) s.heatStacks = sp.hs;
+          if (sp.hr !== undefined) s.hitReactTicks = sp.hr;
+          if (sp.f !== undefined) s.facing = normNum(sp.f);
+          return s;
+        });
+      })()
+    : config.mode === 'tamLo'
+      ? createTamLoStructures()
+      : [];
+
+  const minionsList: MinionState[] = (wire.mn ?? []).map((arr) => {
+    const kind: MinionKind = arr[1] === 0 ? 'melee' : arr[1] === 1 ? 'ranged' : 'siege';
+    const lane: TamLoLaneId = arr[2] === 0 ? 'top' : arr[2] === 1 ? 'mid' : 'bot';
+    const baseStats = minionStatsForKind(kind, 0);
+    return {
+      id: arr[0],
+      minionKind: kind,
+      lane,
+      teamId: arr[3],
+      characterId: baseStats.characterId,
+      x: normNum(arr[4]),
+      z: normNum(arr[5]),
+      facing: normNum(arr[6]),
+      hp: arr[7],
+      maxHp: arr[8],
+      dmg: arr[9],
+      structureDmgMult: arr[10],
+      radius: 0.38,
+      moveSpeed: 4.5,
+      attackRange: baseStats.attackRange,
+      waypointIndex: arr[11],
+      targetId: arr[12],
+      attackCooldown: arr[13],
+      retargetCooldown: arr[14],
+      returning: arr[15] === 1,
+      hitReactTicks: arr[16],
+      rootTicks: arr[17],
+      poisonTicks: arr[18],
+      suyNhuocTicks: arr[19],
+      suyNhuocHpCut: arr[20],
+    };
+  });
+
+  const tamLoState: TamLoWorldState | null = wire.tl
+    ? {
+        elapsedTicks: wire.tl[0],
+        waveCount: wire.tl[1],
+        nextMinionId: wire.tl[2],
+        heroAggro: wire.tl[3].map((a) => ({
+          attackerId: a[0],
+          victimId: a[1],
+          attackerTeam: a[2],
+          tick: a[3],
+        })),
+      }
+    : config.mode === 'tamLo'
+      ? createInitialTamLoState()
+      : null;
+
   return {
     tick: wire.t,
     round: wire.r ?? 1,
@@ -941,6 +1139,9 @@ export function decompressSnapshot(
     config,
     fighters: fightersList as [FighterState, FighterState, ...FighterState[]],
     bosses: bossesList,
+    structures: structuresList,
+    minions: minionsList,
+    tamLo: tamLoState,
     pendingHits,
   };
 }

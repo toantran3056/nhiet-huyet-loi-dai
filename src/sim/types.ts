@@ -1,4 +1,4 @@
-export type SimMatchMode = 'loiDai' | 'theLucChien';
+export type SimMatchMode = 'loiDai' | 'theLucChien' | 'tamLo';
 
 export type FighterTier = 'human' | 'superHard' | 'hard' | 'normal' | 'easy';
 
@@ -149,7 +149,8 @@ export type Command =
       readonly autoAttack?: boolean;
     }
   | { readonly actor: number; readonly type: 'skill'; readonly skillId: string }
-  | { readonly actor: number; readonly type: 'potion'; readonly kind: 'hp' | 'mp' };
+  | { readonly actor: number; readonly type: 'potion'; readonly kind: 'hp' | 'mp' }
+  | { readonly actor: number; readonly type: 'recall' };
 
 export type KepLostReason = 'switch' | 'wrongTarget' | 'expire' | 'death' | 'whiff';
 
@@ -383,7 +384,79 @@ export interface BossState {
   suyNhuocHpCut: number;
 }
 
+export type TamLoLaneId = 'top' | 'mid' | 'bot';
+export type TamLoStructureTier = 'outer' | 'inner' | 'nexus';
+
+export interface StructureState {
+  id: number;
+  structureKind: 'tower' | 'nexus';
+  tier: TamLoStructureTier;
+  lane: TamLoLaneId | 'base';
+  teamId: TeamId;
+  characterId: 'tower' | 'nexus';
+  name: string;
+  x: number;
+  z: number;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  attackRange: number;
+  attackCooldown: number;
+  targetId: number | null;
+  heatStacks: number;
+  hitReactTicks: number;
+  poisonTicks: number;
+  suyNhuocTicks: number;
+  suyNhuocHpCut: number;
+}
+
+export type MinionKind = 'melee' | 'ranged' | 'siege';
+
+export interface MinionState {
+  id: number;
+  minionKind: MinionKind;
+  lane: TamLoLaneId;
+  teamId: TeamId;
+  characterId: 'minionMelee' | 'minionRanged' | 'minionSiege';
+  x: number;
+  z: number;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  dmg: number;
+  structureDmgMult: number;
+  radius: number;
+  moveSpeed: number;
+  attackRange: number;
+  waypointIndex: number;
+  targetId: number | null;
+  attackCooldown: number;
+  retargetCooldown: number;
+  returning: boolean;
+  hitReactTicks: number;
+  rootTicks: number;
+  poisonTicks: number;
+  suyNhuocTicks: number;
+  suyNhuocHpCut: number;
+}
+
+export interface TamLoHeroAggroRecord {
+  attackerId: number;
+  victimId: number;
+  attackerTeam: TeamId;
+  tick: number;
+}
+
+export interface TamLoWorldState {
+  elapsedTicks: number;
+  waveCount: number;
+  nextMinionId: number;
+  heroAggro: TamLoHeroAggroRecord[];
+}
+
 export type CombatTarget = FighterState | BossState;
+export type AnyCombatTarget = CombatTarget | StructureState | MinionState;
 
 export type FighterPhaseState = 'idle' | 'move' | 'chase' | 'startup' | 'recovery' | 'dead' | 'respawnHidden';
 
@@ -506,6 +579,8 @@ export interface FighterState {
   /** 16s v2 Ninja Ấn Sát marks (0..5) and ticks until they expire (360). */
   anSat: number;
   anSatTicks: number;
+  /** 16af Tam Lộ Recall channel remaining ticks (0 = inactive; counts down from 288 = 6s real). */
+  recallTicks: number;
 }
 
 export interface FighterStats {
@@ -588,6 +663,9 @@ export interface World {
   config: SimConfig;
   fighters: [FighterState, FighterState, ...FighterState[]];
   bosses: BossState[];
+  structures: StructureState[];
+  minions: MinionState[];
+  tamLo: TamLoWorldState | null;
   pendingHits: PendingHit[];
 }
 

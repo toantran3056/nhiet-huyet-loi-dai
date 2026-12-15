@@ -30,7 +30,7 @@ export function createSnowCitadelArena(
   const group = new THREE.Group();
   const ownsTextures = !sharedTextures;
   const textures = sharedTextures ?? createArenaTextures();
-  const backdrop = createArenaBackdrop(sunDirection, mode);
+  const backdrop = createArenaBackdrop(sunDirection, mode === 'theLucChien' ? 'theLucChien' : 'loiDai');
   const snow = createFallingSnow();
 
   if (mode === 'theLucChien') {

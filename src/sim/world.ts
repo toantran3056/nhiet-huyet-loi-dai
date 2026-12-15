@@ -34,6 +34,26 @@ import { initRngState, nextRandom } from './rng';
 
 /** Vietnamese bot tier labels for Thế Lực Chiến bot names (display only). */
 const TLC_TIER_LABEL_VI: Record<string, string> = { superHard: 'Siêu khó', hard: 'Khó', normal: 'Thường', easy: 'Dễ' };
+import { TAM_LO_TEAM_SIZE } from './tamLo/mapConfig';
+import {
+  cloneMinion,
+  cloneStructure,
+  cloneTamLoState,
+  computeTamLoSpawn,
+  createInitialTamLoState,
+  createTamLoStructures,
+} from './tamLo/tamLo';
+import {
+  handleRecallCommand,
+  pruneDeadTamLoMinions,
+  pruneTamLoHeroAggro,
+  stepTamLoFountains,
+  stepTamLoMinions,
+  stepTamLoStructures,
+  stepTamLoWaveSpawn,
+  tickTamLoRecall,
+  tickTamLoRespawn,
+} from './tamLo/tamLoStep';
 import type {
   ActiveCast,
   ArenaBounds,
@@ -45,9 +65,12 @@ import type {
   FighterTier,
   KepBank,
   MatchPhase,
+  MinionState,
   PendingHit,
   SimConfig,
   SimEvent,
+  StructureState,
+  TamLoWorldState,
   TeamId,
   TlcRosterPlayerInput,
   TlcRosterSlot,
@@ -62,6 +85,14 @@ export interface CreateWorldOptions {
 }
 
 export interface CreateTheLucChienWorldOptions {
+  readonly seed: number;
+  readonly players?: readonly TlcRosterPlayerInput[];
+  readonly roster?: readonly TlcRosterSlot[];
+  readonly teamSize?: number;
+  readonly config?: Partial<SimConfig>;
+}
+
+export interface CreateTamLoWorldOptions {
   readonly seed: number;
   readonly players?: readonly TlcRosterPlayerInput[];
   readonly roster?: readonly TlcRosterSlot[];
@@ -114,6 +145,9 @@ export function createWorld(opts: CreateWorldOptions): World {
     config,
     fighters,
     bosses: config.mode === 'theLucChien' ? createTlcBosses() : [],
+    structures: config.mode === 'tamLo' ? createTamLoStructures() : [],
+    minions: [],
+    tamLo: config.mode === 'tamLo' ? createInitialTamLoState() : null,
     pendingHits: [],
   };
 }
@@ -331,6 +365,54 @@ export function createTheLucChienWorld(opts: CreateTheLucChienWorldOptions): Wor
   });
 }
 
+/**
+ * Pure deterministic Tam Lộ Tranh Hùng 5v5 roster builder (`teamSize` 1..5, default 5).
+ * Uses the same tier-fill and class-balancing rules as TLC, placing spawns inside team fountains.
+ */
+export function buildTamLoRoster(
+  players: readonly TlcRosterPlayerInput[],
+  seed: number,
+  teamSize: number = TAM_LO_TEAM_SIZE,
+): TlcRosterSlot[] {
+  const n = Math.floor(teamSize);
+  if (!Number.isFinite(n) || n < 1 || n > TAM_LO_TEAM_SIZE) {
+    throw new Error(`Tam Lộ team size must be between 1 and ${TAM_LO_TEAM_SIZE} (got ${teamSize})`);
+  }
+  const base = buildTheLucChienRoster(players, seed, n);
+  const perTeamCount: [number, number] = [0, 0];
+  return base.map((slot) => {
+    const slotInTeam = perTeamCount[slot.teamId];
+    perTeamCount[slot.teamId] = slotInTeam + 1;
+    return {
+      ...slot,
+      spawn: computeTamLoSpawn(slotInTeam, slot.teamId),
+    };
+  });
+}
+
+/** Create a Tam Lộ Tranh Hùng 5v5 world from a roster or player list, spawning teams around their fountains. */
+export function createTamLoWorld(opts: CreateTamLoWorldOptions): World {
+  const roster = opts.roster ?? buildTamLoRoster(opts.players ?? [], opts.seed, opts.teamSize);
+  if (roster.length < 2) {
+    throw new Error(`Tam Lộ roster must contain at least 2 slots (got ${roster.length})`);
+  }
+  const fighters = roster.map((slot) => ({
+    id: slot.id,
+    teamId: slot.teamId,
+    name: slot.name,
+    characterId: slot.characterId,
+    tier: slot.tier,
+    x: slot.spawn.x,
+    z: slot.spawn.z,
+    facing: slot.spawn.facing,
+  })) as [FighterInit, FighterInit, ...FighterInit[]];
+  return createWorld({
+    seed: opts.seed,
+    config: { ...opts.config, mode: 'tamLo' },
+    fighters,
+  });
+}
+
 /** Warm-up tick: only 'move' commands are honoured, positions clamped to the team rectangle. */
 function stepWarmup(world: World, cmds: readonly Command[], events: SimEvent[]): void {
   if (!world.roundStartEmitted) {
@@ -390,7 +472,7 @@ function stepTlcWait(world: World, cmds: readonly Command[], events: SimEvent[])
 }
 
 /** Advance simulation by exactly 1 tick, mutating world and returning emitted events. */
-export function step(world: World, cmds: readonly Command[]): SimEvent[] {
+export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
   if (world.phase === 'matchEnd') {
     return [];
   }
@@ -453,11 +535,18 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
     for (const fighter of world.fighters) {
       tickTlcRespawn(world, fighter, events);
     }
+  } else if (world.config.mode === 'tamLo') {
+    for (const fighter of world.fighters) {
+      tickTamLoRespawn(world, fighter, events);
+    }
   }
 
   syncTocKichTargets(world, events);
   for (const fighter of world.fighters) {
     tickFighterTimers(fighter, world.tick, events, world.config);
+    if (world.config.mode === 'tamLo') {
+      tickTamLoRecall(world, fighter, events);
+    }
     trackBachPhongHp(world, fighter);
   }
   for (const fighter of world.fighters) {
@@ -482,10 +571,13 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
         handleMoveCommand(world, actor, cmd.x, cmd.z, events);
         break;
       case 'target':
-        handleTargetCommand(world, actor, cmd.targetId, cmd.autoAttack ?? true);
+        handleTargetCommand(world, actor, cmd.targetId, cmd.autoAttack ?? true, events);
         break;
       case 'skill':
         handleSkillCommand(world, actor, cmd.skillId, events);
+        break;
+      case 'recall':
+        handleRecallCommand(world, actor, events);
         break;
     }
   }
@@ -499,7 +591,26 @@ export function step(world: World, cmds: readonly Command[]): SimEvent[] {
 
   stepBosses(world, events);
 
+  if (world.config.mode === 'tamLo') {
+    stepTamLoFountains(world, events);
+    stepTamLoWaveSpawn(world);
+    stepTamLoMinions(world, events);
+  }
+
   resolvePendingHits(world, events);
+
+  if (world.config.mode === 'tamLo') {
+    if (world.phase === 'fighting') {
+      pruneDeadTamLoMinions(world);
+      stepTamLoStructures(world, events);
+      pruneTamLoHeroAggro(world);
+      if (world.phase === 'fighting' && world.tamLo) {
+        world.tamLo.elapsedTicks += 1;
+      }
+    }
+    world.tick += 1;
+    return events;
+  }
 
   if (world.config.mode === 'theLucChien') {
     if (world.phase === 'fighting') {
@@ -623,6 +734,9 @@ export interface WorldSnapshot {
   readonly config: SimConfig;
   readonly fighters: readonly [FighterState, FighterState, ...FighterState[]];
   readonly bosses: readonly BossState[];
+  readonly structures: readonly StructureState[];
+  readonly minions: readonly MinionState[];
+  readonly tamLo: TamLoWorldState | null;
   readonly pendingHits: readonly PendingHit[];
 }
 
@@ -735,6 +849,7 @@ function cloneFighter(f: FighterState): FighterState {
     bleedSrc: f.bleedSrc,
     anSat: f.anSat,
     anSatTicks: f.anSatTicks,
+    recallTicks: f.recallTicks,
   };
 }
 
@@ -855,6 +970,9 @@ export function snapshotWorld(world: World): WorldSnapshot {
     config: cloneConfig(world.config),
     fighters: [f0, f1, ...extra],
     bosses: world.bosses.map(cloneBoss),
+    structures: world.structures.map(cloneStructure),
+    minions: world.minions.map(cloneMinion),
+    tamLo: cloneTamLoState(world.tamLo),
     pendingHits: world.pendingHits.map(clonePendingHit),
   };
 }
@@ -885,6 +1003,9 @@ export function restoreWorld(snap: WorldSnapshot): World {
     config: cloneConfig(snap.config),
     fighters: [f0, f1, ...extra],
     bosses: snap.bosses.map(cloneBoss),
+    structures: snap.structures.map(cloneStructure),
+    minions: snap.minions.map(cloneMinion),
+    tamLo: cloneTamLoState(snap.tamLo),
     pendingHits: snap.pendingHits.map(clonePendingHit),
   };
 }
@@ -1124,6 +1245,9 @@ export function hashWorld(world: World): number {
       h = fnvMixU32(h, f.anSat);
       h = fnvMixU32(h, f.anSatTicks);
     }
+    if (cfg.mode === 'tamLo') {
+      h = fnvMixU32(h, f.recallTicks);
+    }
   }
 
   h = fnvMixU32(h, world.bosses.length);
@@ -1197,6 +1321,64 @@ export function hashWorld(world: World): number {
     h = fnvMixNullableStr(h, hit.proc ?? null);
     h = fnvMixBool(h, hit.nguTinhOnly === true);
     if (v2) h = fnvMixNullableF64(h, hit.fxGroupId ?? null); // 16s (v2 only, v1 hashes stay as before)
+  }
+
+  if (cfg.mode === 'tamLo') {
+    h = fnvMixU32(h, world.structures.length);
+    for (const s of world.structures) {
+      h = fnvMixU32(h, s.id);
+      h = fnvMixU32(h, s.teamId);
+      h = fnvMixStr(h, s.tier);
+      h = fnvMixStr(h, s.lane);
+      h = fnvMixF64(h, s.x);
+      h = fnvMixF64(h, s.z);
+      h = fnvMixF64(h, s.facing);
+      h = fnvMixF64(h, s.hp);
+      h = fnvMixF64(h, s.maxHp);
+      h = fnvMixU32(h, s.attackCooldown);
+      h = fnvMixNullableF64(h, s.targetId);
+      h = fnvMixU32(h, s.heatStacks);
+      h = fnvMixU32(h, s.hitReactTicks);
+    }
+    h = fnvMixU32(h, world.minions.length);
+    for (const m of world.minions) {
+      h = fnvMixU32(h, m.id);
+      h = fnvMixStr(h, m.minionKind);
+      h = fnvMixStr(h, m.lane);
+      h = fnvMixU32(h, m.teamId);
+      h = fnvMixF64(h, m.x);
+      h = fnvMixF64(h, m.z);
+      h = fnvMixF64(h, m.facing);
+      h = fnvMixF64(h, m.hp);
+      h = fnvMixF64(h, m.maxHp);
+      h = fnvMixF64(h, m.dmg);
+      h = fnvMixF64(h, m.structureDmgMult);
+      h = fnvMixU32(h, m.waypointIndex);
+      h = fnvMixNullableF64(h, m.targetId);
+      h = fnvMixU32(h, m.attackCooldown);
+      h = fnvMixU32(h, m.retargetCooldown);
+      h = fnvMixBool(h, m.returning);
+      h = fnvMixU32(h, m.hitReactTicks);
+      h = fnvMixU32(h, m.rootTicks);
+      h = fnvMixU32(h, m.poisonTicks);
+      h = fnvMixU32(h, m.suyNhuocTicks);
+      h = fnvMixF64(h, m.suyNhuocHpCut);
+    }
+    if (world.tamLo === null) {
+      h = fnvMixByte(h, 0);
+    } else {
+      h = fnvMixByte(h, 1);
+      h = fnvMixU32(h, world.tamLo.elapsedTicks);
+      h = fnvMixU32(h, world.tamLo.waveCount);
+      h = fnvMixU32(h, world.tamLo.nextMinionId);
+      h = fnvMixU32(h, world.tamLo.heroAggro.length);
+      for (const a of world.tamLo.heroAggro) {
+        h = fnvMixU32(h, a.attackerId);
+        h = fnvMixU32(h, a.victimId);
+        h = fnvMixU32(h, a.attackerTeam);
+        h = fnvMixU32(h, a.tick);
+      }
+    }
   }
 
   return h >>> 0;

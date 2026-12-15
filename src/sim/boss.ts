@@ -24,17 +24,17 @@ import {
   TLC_RIGHT_WAIT_RECT,
 } from './config';
 import type {
+  AnyCombatTarget,
   ArenaBounds,
   ArenaRect,
   BossState,
-  CombatTarget,
   FighterState,
   SimEvent,
   TeamId,
   World,
 } from './types';
 
-export function isBossActor(actor: CombatTarget): actor is BossState {
+export function isBossActor(actor: AnyCombatTarget): actor is BossState {
   return 'kind' in actor;
 }
 

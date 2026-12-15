@@ -9,16 +9,29 @@ import {
   TLC_WALLS,
   WARMUP_ZONES,
 } from './config';
+import { TAM_LO_STRUCTURES } from './tamLo/mapConfig';
+import {
+  computeTamLoSpawn,
+  findMinion,
+  findStructure,
+  isMinionActive,
+  isMinionActor,
+  isStructureActive,
+  isStructureActor,
+  isStructureInvulnerable,
+} from './tamLo/tamLo';
 import type {
+  AnyCombatTarget,
   ArenaBounds,
   ArenaObstacle,
   ArenaRect,
   ArenaWall,
-  CombatTarget,
+  BossState,
   FighterInit,
   FighterState,
   FighterTier,
   SimConfig,
+  StructureState,
   TeamId,
   World,
 } from './types';
@@ -308,6 +321,35 @@ export function traceSegmentInBounds(
   return { x: normalizeZero(hx), z: normalizeZero(hz), t: tHit };
 }
 
+/** Resolve single circular obstacle push-out; returns adjusted candidate or null if already clear. */
+function pushOutOfCircle(
+  posX: number,
+  posZ: number,
+  cx: number,
+  cz: number,
+  r: number,
+  fallbackFromX: number,
+  fallbackFromZ: number,
+): { x: number; z: number } | null {
+  if (r <= 0) return null;
+  const dx = posX - cx;
+  const dz = posZ - cz;
+  const dist = dist2d(dx, dz);
+  if (dist >= r) return null;
+  if (dist > 1e-9) {
+    const scale = r / dist;
+    return { x: cx + dx * scale, z: cz + dz * scale };
+  }
+  const fdx = fallbackFromX - cx;
+  const fdz = fallbackFromZ - cz;
+  const fdist = dist2d(fdx, fdz);
+  if (fdist > 1e-9) {
+    const scale = r / fdist;
+    return { x: cx + fdx * scale, z: cz + fdz * scale };
+  }
+  return { x: cx, z: cz + r };
+}
+
 /** Resolve target/dash movement in bounds + circular obstacles without crossing walls. */
 export function resolvePositionInBounds(
   x: number,
@@ -316,6 +358,7 @@ export function resolvePositionInBounds(
   obstacles: readonly ArenaObstacle[],
   fallbackFromX = x,
   fallbackFromZ = z,
+  extraStructures?: readonly Pick<StructureState, 'x' | 'z' | 'radius' | 'hp'>[],
 ): { x: number; z: number } {
   let pos = clampToArenaBounds(x, z, bounds);
   if ((bounds.walls.length > 0 || bounds.rects.length > 1) && isPointInBounds(fallbackFromX, fallbackFromZ, bounds)) {
@@ -334,44 +377,37 @@ export function resolvePositionInBounds(
       }
     }
   }
-  if (obstacles.length === 0) {
+  const hasExtra = extraStructures !== undefined && extraStructures.length > 0;
+  if (obstacles.length === 0 && !hasExtra) {
     return pos;
   }
+
+  const applyPush = (cand: { x: number; z: number }): void => {
+    const clamped = clampToArenaBounds(cand.x, cand.z, bounds);
+    if ((bounds.walls.length > 0 || bounds.rects.length > 1) && isPointInBounds(fallbackFromX, fallbackFromZ, bounds)) {
+      const traced = traceSegmentInBounds(fallbackFromX, fallbackFromZ, clamped.x, clamped.z, bounds);
+      pos = { x: traced.x, z: traced.z };
+    } else {
+      pos = clamped;
+    }
+  };
 
   for (let pass = 0; pass < 3; pass += 1) {
     let adjusted = false;
     for (const obs of obstacles) {
-      if (obs.r <= 0) continue;
-      const dx = pos.x - obs.x;
-      const dz = pos.z - obs.z;
-      const dist = dist2d(dx, dz);
-      if (dist < obs.r) {
+      const cand = pushOutOfCircle(pos.x, pos.z, obs.x, obs.z, obs.r, fallbackFromX, fallbackFromZ);
+      if (cand) {
         adjusted = true;
-        let candX: number;
-        let candZ: number;
-        if (dist > 1e-9) {
-          const scale = obs.r / dist;
-          candX = obs.x + dx * scale;
-          candZ = obs.z + dz * scale;
-        } else {
-          const fdx = fallbackFromX - obs.x;
-          const fdz = fallbackFromZ - obs.z;
-          const fdist = dist2d(fdx, fdz);
-          if (fdist > 1e-9) {
-            const scale = obs.r / fdist;
-            candX = obs.x + fdx * scale;
-            candZ = obs.z + fdz * scale;
-          } else {
-            candX = obs.x;
-            candZ = obs.z + obs.r;
-          }
-        }
-        const clamped = clampToArenaBounds(candX, candZ, bounds);
-        if ((bounds.walls.length > 0 || bounds.rects.length > 1) && isPointInBounds(fallbackFromX, fallbackFromZ, bounds)) {
-          const traced = traceSegmentInBounds(fallbackFromX, fallbackFromZ, clamped.x, clamped.z, bounds);
-          pos = { x: traced.x, z: traced.z };
-        } else {
-          pos = clamped;
+        applyPush(cand);
+      }
+    }
+    if (hasExtra) {
+      for (const st of extraStructures!) {
+        if (st.hp <= 0) continue;
+        const cand = pushOutOfCircle(pos.x, pos.z, st.x, st.z, st.radius, fallbackFromX, fallbackFromZ);
+        if (cand) {
+          adjusted = true;
+          applyPush(cand);
         }
       }
     }
@@ -390,6 +426,7 @@ export function resolveSegmentInArena(
   toZ: number,
   config: SimConfig,
   gateOpen: boolean,
+  extraStructures?: readonly Pick<StructureState, 'x' | 'z' | 'radius' | 'hp'>[],
 ): { x: number; z: number } {
   if (config.mode === 'loiDai' && !config.arenaBounds) {
     return resolvePositionWithObstacles(
@@ -399,10 +436,11 @@ export function resolveSegmentInArena(
       config.obstacles,
       fromX,
       fromZ,
+      extraStructures,
     );
   }
   const bounds = getArenaBounds(config, gateOpen);
-  return resolvePositionInBounds(toX, toZ, bounds, config.obstacles, fromX, fromZ);
+  return resolvePositionInBounds(toX, toZ, bounds, config.obstacles, fromX, fromZ, extraStructures);
 }
 
 /** Clamp a world-space coordinate pair to the playable square arena. */
@@ -437,34 +475,30 @@ export function resolvePositionWithObstacles(
   obstacles: readonly ArenaObstacle[],
   fallbackFromX = 0,
   fallbackFromZ = 1,
+  extraStructures?: readonly Pick<StructureState, 'x' | 'z' | 'radius' | 'hp'>[],
 ): { x: number; z: number } {
   let pos = clampToArena(x, z, arenaHalfSize);
-  if (obstacles.length === 0) {
+  const hasExtra = extraStructures !== undefined && extraStructures.length > 0;
+  if (obstacles.length === 0 && !hasExtra) {
     return pos;
   }
 
   for (let pass = 0; pass < 3; pass += 1) {
     let adjusted = false;
     for (const obs of obstacles) {
-      if (obs.r <= 0) continue;
-      const dx = pos.x - obs.x;
-      const dz = pos.z - obs.z;
-      const dist = dist2d(dx, dz);
-      if (dist < obs.r) {
+      const cand = pushOutOfCircle(pos.x, pos.z, obs.x, obs.z, obs.r, fallbackFromX, fallbackFromZ);
+      if (cand) {
         adjusted = true;
-        if (dist > 1e-9) {
-          const scale = obs.r / dist;
-          pos = clampToArena(obs.x + dx * scale, obs.z + dz * scale, arenaHalfSize);
-        } else {
-          const fdx = fallbackFromX - obs.x;
-          const fdz = fallbackFromZ - obs.z;
-          const fdist = dist2d(fdx, fdz);
-          if (fdist > 1e-9) {
-            const scale = obs.r / fdist;
-            pos = clampToArena(obs.x + fdx * scale, obs.z + fdz * scale, arenaHalfSize);
-          } else {
-            pos = clampToArena(obs.x, obs.z + obs.r, arenaHalfSize);
-          }
+        pos = clampToArena(cand.x, cand.z, arenaHalfSize);
+      }
+    }
+    if (hasExtra) {
+      for (const st of extraStructures!) {
+        if (st.hp <= 0) continue;
+        const cand = pushOutOfCircle(pos.x, pos.z, st.x, st.z, st.radius, fallbackFromX, fallbackFromZ);
+        if (cand) {
+          adjusted = true;
+          pos = clampToArena(cand.x, cand.z, arenaHalfSize);
         }
       }
     }
@@ -554,6 +588,9 @@ export function computeTeamSpawn(
   if (config.mode === 'theLucChien') {
     return computeTlcSpawn(slotInTeam, teamId);
   }
+  if (config.mode === 'tamLo') {
+    return computeTamLoSpawn(slotInTeam, teamId);
+  }
 
   if (config.warmupTicks > 0) {
     const zone = WARMUP_ZONES[teamId];
@@ -600,6 +637,9 @@ export function createFighter(
           config.obstacles,
           teamId === 0 ? rawX - 0.1 : rawX + 0.1,
           rawZ,
+          config.mode === 'tamLo'
+            ? TAM_LO_STRUCTURES.map((s) => ({ x: s.x, z: s.z, radius: s.radius, hp: 1 }))
+            : undefined,
         );
   const character = getCharacter(init.characterId, config.balance);
   const tier: FighterTier = init.tier ?? 'human';
@@ -681,6 +721,7 @@ export function createFighter(
     bleedSrc: 0,
     anSat: 0,
     anSatTicks: 0,
+    recallTicks: 0,
   };
 }
 
@@ -765,6 +806,7 @@ export function resetFighterForRound(
   fighter.mpPotionCd = 0;
   fighter.autoPotionCd = 0;
   fighter.hitReactTicks = 0;
+  fighter.recallTicks = 0;
 }
 
 /** Find a fighter by numeric id (O(1) fast path when indexed sequentially). */
@@ -780,24 +822,35 @@ export function findFighter(world: World, id: number): FighterState | undefined 
   return undefined;
 }
 
-/** Find a fighter or boss combat target by numeric id. */
-export function findCombatTarget(world: World, id: number): CombatTarget | undefined {
+/** Find a fighter or TLC boss combat target by numeric id (legacy signature for game/AI callers). */
+export function findCombatTarget(world: World, id: number): FighterState | BossState | undefined {
   return findFighter(world, id) ?? findBoss(world, id);
 }
 
-/** True when a fighter or boss is alive and active in combat. */
-export function isActorActive(actor: CombatTarget): boolean {
-  return isBossActor(actor) ? isBossActive(actor) : isFighterActive(actor);
+/** Find any combat target (fighter, boss, structure, or minion) by numeric id. */
+export function findAnyCombatTarget(world: World, id: number): AnyCombatTarget | undefined {
+  return findFighter(world, id) ?? findBoss(world, id) ?? findStructure(world, id) ?? findMinion(world, id);
 }
 
-/** Extra body radius above standard TLC fighter radius for large/small bosses. */
-export function bossExtraRadius(target: CombatTarget): number {
-  return isBossActor(target) ? Math.max(0, target.radius - TLC_FIGHTER_RADIUS) : 0;
+/** True when a combat actor is alive and active in combat. */
+export function isActorActive(actor: AnyCombatTarget): boolean {
+  if (isBossActor(actor)) return isBossActive(actor);
+  if (isStructureActor(actor)) return isStructureActive(actor);
+  if (isMinionActor(actor)) return isMinionActive(actor);
+  return isFighterActive(actor);
 }
 
-/** Find nearest alive active enemy fighter or boss (deterministic distance + id tie-break). */
-export function findNearestEnemy(world: World, actor: FighterState): CombatTarget | null {
-  let best: CombatTarget | null = null;
+/** Extra body radius above standard TLC fighter radius for bosses and structures. */
+export function bossExtraRadius(target: AnyCombatTarget): number {
+  if (isBossActor(target) || isStructureActor(target)) {
+    return Math.max(0, target.radius - TLC_FIGHTER_RADIUS);
+  }
+  return 0;
+}
+
+/** Find nearest alive active attackable enemy (deterministic distance + id tie-break; skips invulnerable structures). */
+export function findNearestEnemy(world: World, actor: FighterState): AnyCombatTarget | null {
+  let best: AnyCombatTarget | null = null;
   let bestDist = Infinity;
   for (let i = 0; i < world.fighters.length; i += 1) {
     const f = world.fighters[i]!;
@@ -818,6 +871,28 @@ export function findNearestEnemy(world: World, actor: FighterState): CombatTarge
     const d = Math.max(0, dist2d(b.x - actor.x, b.z - actor.z) - Math.max(0, b.radius - TLC_FIGHTER_RADIUS));
     if (d < bestDist - 1e-9 || (Math.abs(d - bestDist) <= 1e-9 && (!best || b.id < best.id))) {
       best = b;
+      bestDist = d;
+    }
+  }
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (m.teamId === actor.teamId || !isMinionActive(m)) {
+      continue;
+    }
+    const d = dist2d(m.x - actor.x, m.z - actor.z);
+    if (d < bestDist - 1e-9 || (Math.abs(d - bestDist) <= 1e-9 && (!best || m.id < best.id))) {
+      best = m;
+      bestDist = d;
+    }
+  }
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (s.teamId === actor.teamId || !isStructureActive(s) || isStructureInvulnerable(world, s)) {
+      continue;
+    }
+    const d = Math.max(0, dist2d(s.x - actor.x, s.z - actor.z) - Math.max(0, s.radius - TLC_FIGHTER_RADIUS));
+    if (d < bestDist - 1e-9 || (Math.abs(d - bestDist) <= 1e-9 && (!best || s.id < best.id))) {
+      best = s;
       bestDist = d;
     }
   }
@@ -845,6 +920,7 @@ export function stepTowards(
   maxStep: number,
   arenaHalfSize: number,
   obstacles: readonly ArenaObstacle[] = [],
+  extraStructures?: readonly Pick<StructureState, 'x' | 'z' | 'radius' | 'hp'>[],
 ): boolean {
   const startX = fighter.x;
   const startZ = fighter.z;
@@ -866,6 +942,7 @@ export function stepTowards(
       obstacles,
       startX,
       startZ,
+      extraStructures,
     );
   } else {
     const ratio = maxStep / dist;
@@ -876,6 +953,7 @@ export function stepTowards(
       obstacles,
       startX,
       startZ,
+      extraStructures,
     );
   }
 
@@ -903,6 +981,7 @@ export function stepTowardsInBounds(
   maxStep: number,
   bounds: ArenaBounds,
   obstacles: readonly ArenaObstacle[] = [],
+  extraStructures?: readonly Pick<StructureState, 'x' | 'z' | 'radius' | 'hp'>[],
 ): boolean {
   const startX = fighter.x;
   const startZ = fighter.z;
@@ -947,9 +1026,10 @@ export function stepTowardsInBounds(
     }
   }
 
+  const hasExtra = extraStructures !== undefined && extraStructures.length > 0;
   const next =
-    obstacles.length > 0
-      ? resolvePositionInBounds(curX, curZ, bounds, obstacles, startX, startZ)
+    obstacles.length > 0 || hasExtra
+      ? resolvePositionInBounds(curX, curZ, bounds, obstacles, startX, startZ, extraStructures)
       : { x: curX, z: curZ };
 
   const moved = dist2d(next.x - startX, next.z - startZ);

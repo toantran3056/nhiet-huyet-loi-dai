@@ -1,3 +1,4 @@
+import { TAM_LO_ARENA_HALF_SIZE, TAM_LO_OBSTACLES } from './tamLo/mapConfig';
 import type { ArenaObstacle, ArenaRect, ArenaWall, FighterTier, SimConfig, SimMatchMode } from './types';
 
 /** Fixed simulation tick rate (Hz) defined by PLAN. */
@@ -355,12 +356,15 @@ export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
   }
   const mode: SimMatchMode = partial.mode ?? DEFAULT_CONFIG.mode;
   const isTlc = mode === 'theLucChien';
+  const isTamLo = mode === 'tamLo';
   return {
     mode,
     tickRate: partial.tickRate ?? DEFAULT_CONFIG.tickRate,
     maxMp: partial.maxMp ?? DEFAULT_CONFIG.maxMp,
     moveSpeed: partial.moveSpeed ?? DEFAULT_CONFIG.moveSpeed,
-    arenaHalfSize: partial.arenaHalfSize ?? (isTlc ? 57.5 : DEFAULT_CONFIG.arenaHalfSize),
+    arenaHalfSize:
+      partial.arenaHalfSize ??
+      (isTlc ? 57.5 : isTamLo ? TAM_LO_ARENA_HALF_SIZE : DEFAULT_CONFIG.arenaHalfSize),
     ...(partial.arenaBounds !== undefined
       ? {
           arenaBounds: {
@@ -370,24 +374,29 @@ export function resolveConfig(partial?: Partial<SimConfig>): SimConfig {
           },
         }
       : {}),
-    obstacles: (partial.obstacles ?? (isTlc ? [] : DEFAULT_CONFIG.obstacles)).map((o) => ({ ...o })),
+    obstacles: (
+      partial.obstacles ?? (isTlc ? [] : isTamLo ? TAM_LO_OBSTACLES : DEFAULT_CONFIG.obstacles)
+    ).map((o) => ({ ...o })),
     spawnDistance: partial.spawnDistance ?? DEFAULT_CONFIG.spawnDistance,
     hpPotionHeal: partial.hpPotionHeal ?? DEFAULT_CONFIG.hpPotionHeal,
     mpPotionRestore: partial.mpPotionRestore ?? DEFAULT_CONFIG.mpPotionRestore,
     potionCooldownTicks: partial.potionCooldownTicks ?? DEFAULT_CONFIG.potionCooldownTicks,
-    hpPotionsPerRound: partial.hpPotionsPerRound ?? DEFAULT_CONFIG.hpPotionsPerRound,
-    mpPotionsPerRound: partial.mpPotionsPerRound ?? DEFAULT_CONFIG.mpPotionsPerRound,
+    hpPotionsPerRound: partial.hpPotionsPerRound ?? (isTamLo ? 0 : DEFAULT_CONFIG.hpPotionsPerRound),
+    mpPotionsPerRound: partial.mpPotionsPerRound ?? (isTamLo ? 0 : DEFAULT_CONFIG.mpPotionsPerRound),
     evadeChance: partial.evadeChance ?? DEFAULT_CONFIG.evadeChance,
     hitReactTicks: partial.hitReactTicks ?? DEFAULT_CONFIG.hitReactTicks,
     kepWindowTicks: partial.kepWindowTicks ?? DEFAULT_CONFIG.kepWindowTicks,
     kepBankExpireTicks: partial.kepBankExpireTicks ?? DEFAULT_CONFIG.kepBankExpireTicks,
     countdownTicks: isTlc ? 0 : (partial.countdownTicks ?? DEFAULT_CONFIG.countdownTicks),
-    warmupTicks: isTlc ? 0 : (partial.warmupTicks ?? DEFAULT_CONFIG.warmupTicks),
-    tlcWaitTicks: partial.tlcWaitTicks ?? DEFAULT_CONFIG.tlcWaitTicks,
+    warmupTicks: isTlc || isTamLo ? 0 : (partial.warmupTicks ?? DEFAULT_CONFIG.warmupTicks),
+    tlcWaitTicks: isTamLo ? 0 : (partial.tlcWaitTicks ?? DEFAULT_CONFIG.tlcWaitTicks),
     tlcMatchTicks: partial.tlcMatchTicks ?? DEFAULT_CONFIG.tlcMatchTicks,
     roundEndWaitTicks: partial.roundEndWaitTicks ?? DEFAULT_CONFIG.roundEndWaitTicks,
-    rounds: partial.rounds ?? (isTlc ? 1 : DEFAULT_CONFIG.rounds),
+    rounds: partial.rounds ?? (isTlc || isTamLo ? 1 : DEFAULT_CONFIG.rounds),
     unlimitedMp: partial.unlimitedMp ?? DEFAULT_CONFIG.unlimitedMp,
-    balance: partial.balance === 'v2' ? 'v2' : 'v1',
+    balance: partial.balance === 'v2' ? 'v2' : partial.balance === 'v1' ? 'v1' : isTamLo ? 'v2' : 'v1',
   };
 }
+
+/** Alias of resolveConfig for creating a full SimConfig from partial mode/overrides. */
+export const createConfig = resolveConfig;

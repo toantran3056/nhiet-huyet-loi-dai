@@ -89,8 +89,29 @@ export {
   BOSS_BUFF_DEF_MULT,
   BOSS_LEFT_SMALL_ZONE,
   BOSS_RIGHT_SMALL_ZONE,
+  createConfig,
   resolveConfig,
 } from './config';
+export * from './tamLo/mapConfig';
+export * from './tamLo/balance';
+export {
+  findStructure,
+  findMinion,
+  isStructureActive,
+  isStructureActor,
+  isMinionActive,
+  isMinionActor,
+  isStructureInvulnerable,
+  tamLoPressureStacks,
+  tamLoMinionPressureMult,
+  tamLoStructureDmgMult,
+  tamLoRespawnTicks,
+  computeTamLoSpawn,
+  getTamLoFountain,
+  nearestPointOnLane,
+  createTamLoStructures,
+  createInitialTamLoState,
+} from './tamLo/tamLo';
 export {
   findBoss,
   isBossActive,
@@ -116,17 +137,21 @@ export {
   createWorld,
   createTheLucChienWorld,
   buildTheLucChienRoster,
+  createTamLoWorld,
+  buildTamLoRoster,
   step,
   snapshot,
   snapshotWorld,
   restoreWorld,
   hashWorld,
 } from './world';
-export type { CreateWorldOptions, CreateTheLucChienWorldOptions, WorldSnapshot } from './world';
+export type { CreateWorldOptions, CreateTheLucChienWorldOptions, CreateTamLoWorldOptions, WorldSnapshot } from './world';
 export { isGateOpen } from './combat';
 export {
   deterministicAtan2,
+  findAnyCombatTarget,
   findCombatTarget,
+  findFighter,
   isActorActive,
   isFighterActive,
   getArenaBounds,
@@ -139,6 +164,7 @@ export {
 } from './entity';
 export type {
   ActiveCast,
+  AnyCombatTarget,
   ArenaBounds,
   ArenaObstacle,
   ArenaRect,
@@ -158,6 +184,8 @@ export type {
   KepBank,
   KepLostReason,
   MatchPhase,
+  MinionKind,
+  MinionState,
   PendingHit,
   ProcDef,
   SimConfig,
@@ -165,6 +193,11 @@ export type {
   SimMatchMode,
   SkillDef,
   SkillHitDef,
+  StructureState,
+  TamLoHeroAggroRecord,
+  TamLoLaneId,
+  TamLoStructureTier,
+  TamLoWorldState,
   TeamId,
   TlcRosterPlayerInput,
   TlcRosterSlot,

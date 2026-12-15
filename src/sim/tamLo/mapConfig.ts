@@ -1,0 +1,244 @@
+import type { ArenaObstacle, TamLoLaneId, TamLoStructureTier, TeamId } from '../types';
+
+export interface TamLoPoint {
+  readonly x: number;
+  readonly z: number;
+}
+
+export interface TamLoFountainDef {
+  readonly x: number;
+  readonly z: number;
+  readonly r: number;
+}
+
+export interface TamLoStructureDef {
+  readonly id: number;
+  readonly teamId: TeamId;
+  readonly lane: TamLoLaneId | 'base';
+  readonly structureKind: 'tower' | 'nexus';
+  readonly tier: TamLoStructureTier;
+  readonly name: string;
+  readonly x: number;
+  readonly z: number;
+  readonly facing: number;
+  readonly radius: number;
+}
+
+export const TAM_LO_ARENA_HALF_SIZE = 80;
+export const TAM_LO_TEAM_SIZE = 5;
+export const TAM_LO_MAX_FIGHTERS = 10;
+
+/** 16af: real-second conversion using SIM_TICK_RATE (60) * DEFAULT_GAME_SPEED (0.8) -> 48 base ticks per real second. */
+export const TAM_LO_TICKS_PER_REAL_SEC = 48;
+export const TAM_LO_TICKS_PER_REAL_MIN = 60 * TAM_LO_TICKS_PER_REAL_SEC; // 2880 ticks
+
+/** Minion wave cadence (first wave at 0:20 real, then every 25s real; siege from wave 7 every 3 waves). */
+export const TAM_LO_FIRST_WAVE_REAL_SEC = 20;
+export const TAM_LO_WAVE_INTERVAL_REAL_SEC = 25;
+export const TAM_LO_FIRST_WAVE_TICKS = TAM_LO_FIRST_WAVE_REAL_SEC * TAM_LO_TICKS_PER_REAL_SEC; // 960
+export const TAM_LO_WAVE_INTERVAL_TICKS = TAM_LO_WAVE_INTERVAL_REAL_SEC * TAM_LO_TICKS_PER_REAL_SEC; // 1200
+export const TAM_LO_MELEE_PER_WAVE = 3;
+export const TAM_LO_RANGED_PER_WAVE = 2;
+export const TAM_LO_SIEGE_START_WAVE = 7;
+export const TAM_LO_SIEGE_EVERY_WAVES = 3;
+
+/** Minion movement & AI parameters. */
+export const TAM_LO_MINION_SPEED = 4.5; // sim units per 60 base ticks (heroes = 7)
+export const TAM_LO_MINION_RADIUS = 0.38;
+export const TAM_LO_MINION_SEPARATION_DIST = 0.85;
+export const TAM_LO_MINION_RETARGET_TICKS = Math.round(0.25 * TAM_LO_TICKS_PER_REAL_SEC); // 12 ticks (0.25s real)
+export const TAM_LO_MINION_AGGRO_MEMORY_TICKS = TAM_LO_TICKS_PER_REAL_SEC; // 48 ticks (1.0s real)
+export const TAM_LO_MINION_CALL_FOR_HELP_RADIUS = 6.0;
+export const TAM_LO_MINION_AGGRO_RADIUS = 7.0;
+export const TAM_LO_MINION_LEASH_DIST = 8.0;
+export const TAM_LO_MINION_RETURN_DIST = 2.0;
+export const TAM_LO_MELEE_RANGE = 1.5;
+export const TAM_LO_RANGED_RANGE = 6.0;
+export const TAM_LO_SIEGE_RANGE = 7.0;
+
+/** Structure geometry & combat parameters. */
+export const TAM_LO_STRUCTURE_ID_BASE = 200;
+export const TAM_LO_MINION_ID_BASE = 1000;
+export const TAM_LO_TOWER_ATTACK_INTERVAL_TICKS = TAM_LO_TICKS_PER_REAL_SEC; // 48 ticks (1.0s real)
+export const TAM_LO_TOWER_RANGE = 11.5; // > Cung Thủ 11m
+export const TAM_LO_TOWER_RADIUS = 1.5;
+export const TAM_LO_NEXUS_RADIUS = 3.0;
+export const TAM_LO_TOWER_HEAT_STEP = 0.25; // +25% consecutive shot vs same hero
+export const TAM_LO_TOWER_HEAT_MAX_STACKS = 4; // max +100%
+
+/** Late-game pressure starting at 8:00 real: +12% minion HP/dmg & +15% structure damage taken per minute. */
+export const TAM_LO_PRESSURE_START_MIN = 8;
+export const TAM_LO_PRESSURE_START_TICKS = TAM_LO_PRESSURE_START_MIN * TAM_LO_TICKS_PER_REAL_MIN; // 23040
+export const TAM_LO_PRESSURE_MINION_PCT_PER_MIN = 0.12;
+export const TAM_LO_PRESSURE_STRUCT_PCT_PER_MIN = 0.15;
+
+/** Fountain, respawn & recall parameters. */
+export const TAM_LO_FOUNTAIN_RADIUS = 8;
+export const TAM_LO_FOUNTAIN_HEAL_PCT_PER_SEC = 0.1;
+export const TAM_LO_FOUNTAIN_DMG_PCT_PER_SEC = 0.25;
+export const TAM_LO_RESPAWN_BASE_SEC = 5;
+export const TAM_LO_RESPAWN_MAX_SEC = 15;
+export const TAM_LO_RECALL_REAL_SEC = 6;
+export const TAM_LO_RECALL_TICKS = TAM_LO_RECALL_REAL_SEC * TAM_LO_TICKS_PER_REAL_SEC; // 288
+
+export const TAM_LO_LANE_WIDTH = 12;
+export const TAM_LO_LANE_HALF_WIDTH = TAM_LO_LANE_WIDTH / 2;
+
+export const TAM_LO_HOMES: readonly [TamLoPoint, TamLoPoint] = [
+  { x: -66, z: -66 },
+  { x: 66, z: 66 },
+];
+
+export const TAM_LO_FOUNTAINS: readonly [TamLoFountainDef, TamLoFountainDef] = [
+  { x: -74, z: -74, r: TAM_LO_FOUNTAIN_RADIUS },
+  { x: 74, z: 74, r: TAM_LO_FOUNTAIN_RADIUS },
+];
+
+/** 5 origin-symmetric offsets around each team's fountain center (all <= 3m from center, >= 3m apart). */
+export const TAM_LO_SPAWN_OFFSETS: readonly TamLoPoint[] = [
+  { x: 0, z: 0 },
+  { x: 3, z: 0 },
+  { x: 0, z: 3 },
+  { x: -3, z: 0 },
+  { x: 0, z: -3 },
+];
+
+/** Canonical lane centerlines from Team 0 home (-66,-66) to Team 1 home (66,66). */
+export const TAM_LO_LANE_POLYLINES: Readonly<Record<TamLoLaneId, readonly TamLoPoint[]>> = {
+  top: [
+    { x: -66, z: -66 },
+    { x: -66, z: 66 },
+    { x: 66, z: 66 },
+  ],
+  mid: [
+    { x: -66, z: -66 },
+    { x: 66, z: 66 },
+  ],
+  bot: [
+    { x: -66, z: -66 },
+    { x: 66, z: -66 },
+    { x: 66, z: 66 },
+  ],
+};
+
+/** Minion spawn anchor & ordered waypoints per team and lane (origin-symmetric across teams). */
+export const TAM_LO_LANE_ROUTES: Readonly<
+  Record<TeamId, Readonly<Record<TamLoLaneId, { readonly spawn: TamLoPoint; readonly forward: TamLoPoint; readonly lateral: TamLoPoint; readonly waypoints: readonly TamLoPoint[] }>>>
+> = {
+  0: {
+    top: {
+      spawn: { x: -66, z: -60.5 },
+      forward: { x: 0, z: 1 },
+      lateral: { x: 1, z: 0 },
+      waypoints: [
+        { x: -66, z: 66 },
+        { x: 66, z: 66 },
+      ],
+    },
+    mid: {
+      spawn: { x: -62, z: -62 },
+      forward: { x: Math.SQRT1_2, z: Math.SQRT1_2 },
+      lateral: { x: Math.SQRT1_2, z: -Math.SQRT1_2 },
+      waypoints: [{ x: 66, z: 66 }],
+    },
+    bot: {
+      spawn: { x: -60.5, z: -66 },
+      forward: { x: 1, z: 0 },
+      lateral: { x: 0, z: -1 },
+      waypoints: [
+        { x: 66, z: -66 },
+        { x: 66, z: 66 },
+      ],
+    },
+  },
+  1: {
+    top: {
+      spawn: { x: 60.5, z: 66 },
+      forward: { x: -1, z: 0 },
+      lateral: { x: 0, z: 1 },
+      waypoints: [
+        { x: -66, z: 66 },
+        { x: -66, z: -66 },
+      ],
+    },
+    mid: {
+      spawn: { x: 62, z: 62 },
+      forward: { x: -Math.SQRT1_2, z: -Math.SQRT1_2 },
+      lateral: { x: -Math.SQRT1_2, z: Math.SQRT1_2 },
+      waypoints: [{ x: -66, z: -66 }],
+    },
+    bot: {
+      spawn: { x: 66, z: 60.5 },
+      forward: { x: 0, z: -1 },
+      lateral: { x: -1, z: 0 },
+      waypoints: [
+        { x: 66, z: -66 },
+        { x: -66, z: -66 },
+      ],
+    },
+  },
+};
+
+/**
+ * 14 structures (7 per team), origin-symmetric around (0, 0).
+ * Distances along lane from team home (-66,-66) / (66,66):
+ * - Side inner towers: 30m -> (-66,-36), (-36,-66) | (36,66), (66,36)
+ * - Side outer towers: 75m -> (-66, 9), (9,-66)    | (-9,66), (66,-9)
+ * - Mid inner towers: 28.28m (~28m) -> (-46,-46)   | (46,46)
+ * - Mid outer towers: 55.15m (~55m) -> (-27,-27)   | (27,27)
+ * - Nexus (Tổng đàn): 0m -> (-66,-66)             | (66,66)
+ */
+const FACING_NORTH = 0;
+const FACING_EAST = Math.PI / 2;
+const FACING_SOUTH = Math.PI;
+const FACING_WEST = -Math.PI / 2;
+const FACING_NE = Math.PI / 4;
+const FACING_SW = -(3 * Math.PI) / 4;
+
+export const TAM_LO_STRUCTURES: readonly TamLoStructureDef[] = [
+  // Team 0 (200..206)
+  { id: 200, teamId: 0, lane: 'top', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Trên (Xanh)', x: -66, z: 9, facing: FACING_NORTH, radius: TAM_LO_TOWER_RADIUS },
+  { id: 201, teamId: 0, lane: 'top', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Trên (Xanh)', x: -66, z: -36, facing: FACING_NORTH, radius: TAM_LO_TOWER_RADIUS },
+  { id: 202, teamId: 0, lane: 'mid', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Giữa (Xanh)', x: -27, z: -27, facing: FACING_NE, radius: TAM_LO_TOWER_RADIUS },
+  { id: 203, teamId: 0, lane: 'mid', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Giữa (Xanh)', x: -46, z: -46, facing: FACING_NE, radius: TAM_LO_TOWER_RADIUS },
+  { id: 204, teamId: 0, lane: 'bot', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Dưới (Xanh)', x: 9, z: -66, facing: FACING_EAST, radius: TAM_LO_TOWER_RADIUS },
+  { id: 205, teamId: 0, lane: 'bot', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Dưới (Xanh)', x: -36, z: -66, facing: FACING_EAST, radius: TAM_LO_TOWER_RADIUS },
+  { id: 206, teamId: 0, lane: 'base', structureKind: 'nexus', tier: 'nexus', name: 'Tổng đàn (Xanh)', x: -66, z: -66, facing: FACING_NE, radius: TAM_LO_NEXUS_RADIUS },
+  // Team 1 (207..213): exact 180-degree origin symmetry (x, z) -> (-x, -z)
+  { id: 207, teamId: 1, lane: 'top', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Trên (Đỏ)', x: -9, z: 66, facing: FACING_WEST, radius: TAM_LO_TOWER_RADIUS },
+  { id: 208, teamId: 1, lane: 'top', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Trên (Đỏ)', x: 36, z: 66, facing: FACING_WEST, radius: TAM_LO_TOWER_RADIUS },
+  { id: 209, teamId: 1, lane: 'mid', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Giữa (Đỏ)', x: 27, z: 27, facing: FACING_SW, radius: TAM_LO_TOWER_RADIUS },
+  { id: 210, teamId: 1, lane: 'mid', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Giữa (Đỏ)', x: 46, z: 46, facing: FACING_SW, radius: TAM_LO_TOWER_RADIUS },
+  { id: 211, teamId: 1, lane: 'bot', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Dưới (Đỏ)', x: 66, z: -9, facing: FACING_SOUTH, radius: TAM_LO_TOWER_RADIUS },
+  { id: 212, teamId: 1, lane: 'bot', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Dưới (Đỏ)', x: 66, z: 36, facing: FACING_SOUTH, radius: TAM_LO_TOWER_RADIUS },
+  { id: 213, teamId: 1, lane: 'base', structureKind: 'nexus', tier: 'nexus', name: 'Tổng đàn (Đỏ)', x: 66, z: 66, facing: FACING_SW, radius: TAM_LO_NEXUS_RADIUS },
+];
+
+/**
+ * 17 circular tree/rock jungle clusters in the Upper-Left jungle (z > x + 20), mirrored 180° across origin
+ * into Lower-Right jungle -> 34 total circular obstacles (within 25–40), clear of all 12m lanes, all gaps >= 3m.
+ */
+const UPPER_LEFT_JUNGLE_CLUSTERS: readonly ArenaObstacle[] = [
+  { x: -52, z: -26, r: 3.0 },
+  { x: -46, z: -12, r: 3.2 },
+  { x: -34, z: -14, r: 2.8 },
+  { x: -50, z: 4, r: 3.4 },
+  { x: -38, z: 12, r: 3.5 },
+  { x: -24, z: 0, r: 3.0 },
+  { x: -48, z: 24, r: 3.2 },
+  { x: -30, z: 28, r: 3.6 },
+  { x: -52, z: 42, r: 3.2 },
+  { x: -44, z: 52, r: 3.0 },
+  { x: -26, z: 46, r: 3.4 },
+  { x: -14, z: 16, r: 2.8 },
+  { x: -12, z: 34, r: 3.2 },
+  { x: -6, z: 52, r: 3.4 },
+  { x: 6, z: 26, r: 2.8 },
+  { x: 14, z: 44, r: 3.2 },
+  { x: 28, z: 52, r: 2.8 },
+];
+
+export const TAM_LO_OBSTACLES: readonly ArenaObstacle[] = [
+  ...UPPER_LEFT_JUNGLE_CLUSTERS,
+  ...UPPER_LEFT_JUNGLE_CLUSTERS.map((c) => ({ x: -c.x, z: -c.z, r: c.r })),
+];
