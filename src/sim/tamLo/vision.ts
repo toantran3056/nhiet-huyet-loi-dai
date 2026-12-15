@@ -140,6 +140,18 @@ function isPointInTeamOpenVision(world: World, x: number, z: number, viewerTeam:
 }
 
 /**
+ * 16ak display visibility of a FIGHTER body for `viewerTeam` (render-only, never feeds the sim).
+ * Alive fighters use the deterministic `visibleMask`. A dead (lying) enemy keeps no mask (the sim clears it), so its corpse is
+ * shown while its position is inside the viewer team's vision (open vision, or a bush one of its units stands in).
+ */
+export function isTamLoFighterBodyVisibleToTeam(world: World, f: FighterState, viewerTeam: TeamId): boolean {
+  if (world.config.mode !== 'tamLo' || f.teamId === viewerTeam) return true;
+  if (isUnitActive(f)) return ((f.visibleMask ?? 3) & (1 << viewerTeam)) !== 0;
+  const bushIdx = getTamLoBushIndex(f.x, f.z);
+  return bushIdx >= 0 ? teamHasUnitInBush(world, viewerTeam, bushIdx) : isPointInTeamOpenVision(world, f.x, f.z, viewerTeam);
+}
+
+/**
  * Refresh visibility of a single unit (`fighter` or `minion`) to `viewerTeam` immediately
  * (used on spawn/respawn, reveal expiry, or tower target release without waiting up to 14 ticks).
  */

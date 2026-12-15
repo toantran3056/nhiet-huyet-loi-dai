@@ -51,6 +51,7 @@ import {
   TAM_LO_TOWER_RANGE,
   TAM_LO_WAVE_INTERVAL_TICKS,
   tamLoRespawnTicks,
+  tamLoTowerDamageVsFighter,
 } from '../index';
 import { setForcedProcs } from '../procs';
 import type { Command, SimEvent, TamLoLaneId, World } from '../types';
@@ -546,13 +547,16 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     expect(towerHits.length).toBe(6);
     expect(towerHits.every((h) => !h.evaded && h.targetId === ninja.id)).toBe(true);
     // 114, 143 (+25%), 171 (+50%), 200 (+75%), 228 (+100%), 228 (+100% cap)
+    // 16ak: first shot on a hero = 12% of its maxHp (level 1), then the same heat ramp.
+    const firstShot = tamLoTowerDamageVsFighter(5000, 1);
+    expect(firstShot).toBe(600);
     expect(towerHits.map((h) => h.dmg)).toEqual([
-      TAM_LO_TOWER_DMG,
-      Math.round(TAM_LO_TOWER_DMG * 1.25),
-      Math.round(TAM_LO_TOWER_DMG * 1.5),
-      Math.round(TAM_LO_TOWER_DMG * 1.75),
-      TAM_LO_TOWER_DMG * 2,
-      TAM_LO_TOWER_DMG * 2,
+      firstShot,
+      Math.round(firstShot * 1.25),
+      Math.round(firstShot * 1.5),
+      Math.round(firstShot * 1.75),
+      firstShot * 2,
+      firstShot * 2,
     ]);
 
     // 4. Target switch resets heat back to 0 stacks (first hit on new hero = 114).
@@ -565,7 +569,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     const afterSwitchHits = runTicks(world, TAM_LO_TOWER_ATTACK_INTERVAL_TICKS)
       .filter((e): e is Extract<SimEvent, { type: 'hit' }> => e.type === 'hit' && e.actor === tower.id);
     expect(afterSwitchHits[0]?.targetId).toBe(cung.id);
-    expect(afterSwitchHits[0]?.dmg).toBe(TAM_LO_TOWER_DMG);
+    expect(afterSwitchHits[0]?.dmg).toBe(tamLoTowerDamageVsFighter(2000, 1));
   });
 
   it('enforces outer -> inner -> nexus invulnerability, rejects invalid target, disables kẹp/procs on structures, and ends match on nexus destruction', () => {

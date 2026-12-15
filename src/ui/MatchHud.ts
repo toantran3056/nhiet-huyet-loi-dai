@@ -16,6 +16,9 @@ import type { FighterState, SimEvent, World } from '../sim/types';
 import { TAM_LO_RECALL_TICKS, TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
 import { isStructureActive } from '../sim/tamLo/tamLo';
 import { createTamLoMinimap, type TamLoMinimapHandle } from './TamLoMinimap';
+import { createTamLoFeedTracker, type TamLoFeedRow } from './tamLoKillFeed';
+import { buildTamLoFeedRowEl } from './tamLoKillFeedDom';
+import { TAM_LO_MAX_LEVEL, TAM_LO_XP_THRESHOLDS } from '../sim/tamLo/levels';
 import {
   compareTlcLeaderboardStats,
   createTlcFactionPanelDom,
@@ -117,6 +120,10 @@ interface FighterHudEls {
   readonly kepLabel: HTMLDivElement | null;
   readonly kepSubLabel: HTMLDivElement | null;
   readonly kepTimerFill: HTMLDivElement | null;
+  /** 16ak Tam Lộ (player card only): level badge + thin XP bar row, hidden outside Tam Lộ. */
+  readonly xpRow: HTMLDivElement | null;
+  readonly levelBadge: HTMLSpanElement | null;
+  readonly xpFill: HTMLDivElement | null;
   lastHp: number;
   trailHp: number;
   trailHoldTimer: number;
@@ -185,6 +192,9 @@ function createFighterHudCard(
   let rageWrap: HTMLDivElement | null = null;
   let rageMainFill: HTMLDivElement | null = null;
   let rageText: HTMLSpanElement | null = null;
+  let xpRow: HTMLDivElement | null = null;
+  let levelBadge: HTMLSpanElement | null = null;
+  let xpFill: HTMLDivElement | null = null;
   if (isOpponent) {
     subEl = document.createElement('div');
     setData(subEl, 'testid', 'hud-target-sub');
@@ -206,7 +216,21 @@ function createFighterHudCard(
     setText(rageText, t('hud.ragePct', { pct: '0' }));
 
     rageWrap.append(rageMainFill, rageText);
-    barsCol.append(nameEl, hpWrap, mpWrap, rageWrap);
+    xpRow = document.createElement('div');
+    setClass(xpRow, styles.tamLoXpRow ?? '');
+    setData(xpRow, 'testid', 'hud-tamlo-xp-row');
+    setStyle(xpRow, 'display', 'none');
+    levelBadge = document.createElement('span');
+    setClass(levelBadge, styles.tamLoLevelBadge ?? '');
+    setData(levelBadge, 'testid', 'hud-tamlo-level');
+    const xpTrack = document.createElement('div');
+    setClass(xpTrack, styles.tamLoXpTrack ?? '');
+    xpFill = document.createElement('div');
+    setClass(xpFill, styles.tamLoXpFill ?? '');
+    setData(xpFill, 'testid', 'hud-tamlo-xp-fill');
+    xpTrack.appendChild(xpFill);
+    xpRow.append(levelBadge, xpTrack);
+    barsCol.append(nameEl, hpWrap, mpWrap, rageWrap, xpRow);
   }
   root.append(portraitBox, barsCol);
 
@@ -255,6 +279,9 @@ function createFighterHudCard(
     kepLabel,
     kepSubLabel,
     kepTimerFill,
+    xpRow,
+    levelBadge,
+    xpFill,
     lastHp: 1000,
     trailHp: 1000,
     trailHoldTimer: 0,
@@ -325,7 +352,17 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     readonly text: string;
     readonly killerTeamId: 0 | 1;
     age: number;
+    /** 16ak Tam Lộ rich line (portraits + names); `text` is then only a fallback. */
+    readonly row?: TamLoFeedRow;
+    fading?: boolean;
   }
+  const KILL_FEED_ROW_HOLD_SEC = 6;
+  const KILL_FEED_ROW_FADE_SEC = 0.8;
+  const tamLoFeedTracker = createTamLoFeedTracker();
+  /** Centre-screen announcements (Khai Huyết, Song Sát, ...), shown one at a time for 2s each. */
+  const announceQueue: string[] = [];
+  let announceTimer = 0;
+  let tamLoAnnounceEl: HTMLDivElement | null = null;
   const killFeedEntries: KillFeedEntry[] = [];
   let killFeedDirty = false;
 
@@ -740,6 +777,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         tbodyTestId: team === 0 ? 'tlc-tab-tbody-blue' : 'tlc-tab-tbody-red',
         tableClassName: styles.tlcTabTable ?? '',
         wrapClassName: styles.tlcTabWrap ?? '',
+        ...(opts.mode === 'tamLo' ? { tierColKey: 'tamLo.level' } : {}),
       });
       tlcTabScoreEls[team] = panelDom.scoreEl;
       tlcTabTbodies[team] = panelDom.tbody;
@@ -831,6 +869,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         deaths: f.stats.deaths,
         damage: f.stats.damage,
         contribution: f.stats.contribution,
+        ...(world.config.mode === 'tamLo' ? { level: f.level } : {}),
       };
       tlcTabScratch[f.teamId].push({ row, dom });
     }
@@ -1111,6 +1150,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           localPlayerId: opts.localPlayerId,
           onMoveTo: opts.onMinimapMove,
         });
+        tamLoAnnounceEl = document.createElement('div');
+        setClass(tamLoAnnounceEl, styles.tamLoAnnounce ?? '');
+        setData(tamLoAnnounceEl, 'testid', 'hud-tamlo-announce');
+        setStyle(tamLoAnnounceEl, 'display', 'none');
         tamLoAlertEl = document.createElement('div');
         setClass(tamLoAlertEl, styles.tamLoAlertBanner ?? '');
         setData(tamLoAlertEl, 'testid', 'hud-tamlo-alert');
@@ -1162,6 +1205,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, freeCamHintEl, tlcRespawnEl, tlcKillFeedEl, bottomArea);
       if (tamLoMinimap) root.appendChild(tamLoMinimap.element);
       if (tamLoAlertEl) root.appendChild(tamLoAlertEl);
+      if (tamLoAnnounceEl) root.appendChild(tamLoAnnounceEl);
       if (opts.mode === 'theLucChien' || opts.mode === 'tamLo') {
         ensureTlcTabDom();
       }
@@ -1188,25 +1232,21 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           }
         };
         const elapsedSec = (world.tamLo?.elapsedTicks ?? 0) / TAM_LO_TICKS_PER_REAL_SEC;
+        // 16ak: rich kill feed lines + centre announcements (Khai Huyết, Song Sát, ...).
+        const localTeam = world.fighters.find((f) => f.id === (opts.localPlayerId ?? 0))?.teamId ?? 0;
+        const upd = tamLoFeedTracker.process(events, world, localTeam);
+        for (const row of upd.rows) {
+          const rowTeam = row.kind === 'kill' ? row.killerTeam : row.teamId;
+          killFeedEntries.unshift({ text: '', killerTeamId: rowTeam, age: 0, row });
+          if (killFeedEntries.length > 5) killFeedEntries.length = 5;
+          killFeedDirty = true;
+        }
+        for (const a of upd.announcements) {
+          announceQueue.push(t(a.key));
+          if (announceQueue.length > 3) announceQueue.shift();
+        }
         for (const ev of events) {
-          if (ev.type === 'death') {
-            const st = world.structures.find((s) => s.id === ev.actor);
-            if (st) {
-              const teamLabel = t(st.teamId === 0 ? 'tlc.teamBlue' : 'tlc.teamRed');
-              const laneLabel = t(`tamLo.lane.${st.lane}`);
-              const msg = t('tamLo.alert.towerDestroyed', { team: teamLabel, lane: laneLabel });
-              showBanner(msg, 3.2);
-              pushFeed(msg, st.teamId === 0 ? 1 : 0);
-              continue;
-            }
-            if (ev.killerId !== null) {
-              const killer = world.fighters.find((f) => f.id === ev.killerId);
-              const victim = world.fighters.find((f) => f.id === ev.actor);
-              if (killer && victim) {
-                pushFeed(`${killer.name} → ${victim.name}`, killer.teamId);
-              }
-            }
-          } else if (ev.type === 'hit') {
+          if (ev.type === 'hit') {
             const st = world.structures.find((s) => s.id === ev.targetId && s.structureKind === 'nexus');
             if (st && elapsedSec - nexusAlertLastSec[st.teamId] >= 6.0) {
               nexusAlertLastSec[st.teamId] = elapsedSec;
@@ -1288,6 +1328,23 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       }
       if (isTamLo) {
         tamLoMinimap?.update(world);
+        if (tamLoAnnounceEl) {
+          if (announceTimer > 0) announceTimer = Math.max(0, announceTimer - dt);
+          if (announceTimer === 0) {
+            const next = announceQueue.shift();
+            if (next !== undefined) {
+              setText(tamLoAnnounceEl, next);
+              setStyle(tamLoAnnounceEl, 'display', 'block');
+              // Restart the pop-in animation for every new line.
+              setClass(tamLoAnnounceEl, styles.tamLoAnnounce ?? '');
+              void tamLoAnnounceEl.offsetWidth;
+              setClass(tamLoAnnounceEl, `${styles.tamLoAnnounce ?? ''} ${styles.tamLoAnnounceAnim ?? ''}`);
+              announceTimer = 2;
+            } else {
+              setStyle(tamLoAnnounceEl, 'display', 'none');
+            }
+          }
+        }
         if (tamLoAlertEl && tamLoAlertTimer > 0) {
           tamLoAlertTimer = Math.max(0, tamLoAlertTimer - dt);
           if (tamLoAlertTimer === 0) {
@@ -1392,6 +1449,20 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
             : undefined;
 
       updateFighterCard(p1Hud, p0, world, dt);
+      if (p1Hud.xpRow && p1Hud.levelBadge && p1Hud.xpFill) {
+        if (isTamLo) {
+          const lvl = Math.max(1, Math.min(TAM_LO_MAX_LEVEL, p0.level));
+          const floor = TAM_LO_XP_THRESHOLDS[lvl] ?? 0;
+          const ceil = lvl >= TAM_LO_MAX_LEVEL ? floor : (TAM_LO_XP_THRESHOLDS[lvl + 1] ?? floor);
+          const pct = lvl >= TAM_LO_MAX_LEVEL || ceil <= floor ? 100 : Math.max(0, Math.min(100, ((p0.xp - floor) / (ceil - floor)) * 100));
+          setStyle(p1Hud.xpRow, 'display', 'flex');
+          setText(p1Hud.levelBadge, t('tamLo.levelShort', { level: lvl }));
+          setStyle(p1Hud.xpFill, 'width', `${pct.toFixed(1)}%`);
+          p1Hud.xpRow.title = t('tamLo.xpTip', { xp: p0.xp, next: lvl >= TAM_LO_MAX_LEVEL ? p0.xp : ceil });
+        } else if (p1Hud.xpRow.style.display !== 'none') {
+          setStyle(p1Hud.xpRow, 'display', 'none');
+        }
+      }
       if (targetCardFighter) {
         setStyle(p2Hud.root, 'visibility', 'visible');
         setData(p2Hud.root, 'targetId', String(targetCardFighter.id));
@@ -1399,7 +1470,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         const red = targetCardFighter.teamId === 1;
         setText(p2Hud.nameEl, targetCardFighter.name);
         if (p2Hud.subEl) {
-          setText(p2Hud.subEl, `${t(ch.nameKey)} · ${t(red ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}`);
+          setText(
+            p2Hud.subEl,
+            `${t(ch.nameKey)} · ${t(red ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}${isTamLo ? ` · ${t('tamLo.levelShort', { level: targetCardFighter.level })}` : ''}`
+          );
           setStyle(p2Hud.subEl, 'color', red ? '#ff9a8c' : '#8fd3ff');
         }
         if (shownTargetPortraitId !== targetCardFighter.id) {
@@ -1484,8 +1558,19 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
       if (tlcKillFeedEl) {
         for (let i = killFeedEntries.length - 1; i >= 0; i -= 1) {
-          killFeedEntries[i]!.age += dt;
-          if (killFeedEntries[i]!.age >= 4.5) {
+          const entry = killFeedEntries[i]!;
+          entry.age += dt;
+          if (entry.row) {
+            // 16ak: rich lines stay 6s, then fade out over 0.8s.
+            if (!entry.fading && entry.age >= KILL_FEED_ROW_HOLD_SEC) {
+              entry.fading = true;
+              killFeedDirty = true;
+            }
+            if (entry.age >= KILL_FEED_ROW_HOLD_SEC + KILL_FEED_ROW_FADE_SEC) {
+              killFeedEntries.splice(i, 1);
+              killFeedDirty = true;
+            }
+          } else if (entry.age >= 4.5) {
             killFeedEntries.splice(i, 1);
             killFeedDirty = true;
           }
@@ -1497,6 +1582,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
             tlcKillFeedEl.replaceChildren();
           } else {
             const nodes = killFeedEntries.map((entry, idx) => {
+              if (entry.row) {
+                const rowEl = buildTamLoFeedRowEl(entry.row, { styles, portraits: fighterPortraits });
+                rowEl.dataset.testid = `tamlo-feed-item-${idx}`;
+                if (entry.fading) rowEl.className = `${rowEl.className} ${styles.tamLoFeedFading ?? ''}`;
+                return rowEl;
+              }
               const item = document.createElement('div');
               item.dataset.testid = `tlc-kill-feed-item-${idx}`;
               item.className = `${styles.tlcKillFeedItem ?? ''} ${entry.killerTeamId === 1 ? (styles.tlcKillFeedItemRed ?? '') : ''}`;
@@ -1663,6 +1754,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tamLoMinimap = null;
       tamLoAlertEl = null;
       tamLoAlertTimer = 0;
+      tamLoAnnounceEl = null;
+      announceQueue.length = 0;
+      announceTimer = 0;
       tamLoRecallEl = null;
       tamLoRecallTextEl = null;
       tamLoRecallFillEl = null;

@@ -94,6 +94,7 @@ export {
 } from './config';
 export * from './tamLo/mapConfig';
 export * from './tamLo/balance';
+export * from './tamLo/levels';
 export {
   findStructure,
   findMinion,

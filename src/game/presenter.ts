@@ -10,7 +10,7 @@ import { getBodyLodThresholds, pickLodLevel } from '../render/character/lod';
 import { isBossActive, isBossActor } from '../sim/boss';
 import { findAnyCombatTarget, isActorActive } from '../sim/entity';
 import { isFighterActor, isMinionActor, isStructureActor } from '../sim/tamLo/tamLo';
-import { getTamLoBushIndex, isActorVisibleToTeam } from '../sim/tamLo/vision';
+import { getTamLoBushIndex, isActorVisibleToTeam, isTamLoFighterBodyVisibleToTeam } from '../sim/tamLo/vision';
 import type { BossState, FighterState, SimEvent, World } from '../sim/types';
 import { createTamLoEntities, type TamLoEntitiesHandle } from '../render/arena/tamLoEntities';
 import {
@@ -244,6 +244,9 @@ function collectStandardMaterials(
 /** Defeated fighters stay visible this long (seconds) before fading out. */
 export const DEAD_HIDE_DELAY_SEC = 3;
 export const DEAD_FADE_SEC = 0.4;
+/** 16ak Tam Lộ: a fallen hero lies at full opacity this long, then stays slightly dimmed until it respawns at the fountain. */
+export const TAM_LO_CORPSE_DIM_AFTER_SEC = 1.5;
+export const TAM_LO_CORPSE_DIM_ALPHA = 0.6;
 /** Model opacity for a fighter dead for `secondsDead` (1 = fully visible, 0 = hidden). */
 export function deadFadeAlpha(secondsDead: number): number {
   if (secondsDead <= DEAD_HIDE_DELAY_SEC) return 1;
@@ -1427,7 +1430,8 @@ export function createMatchPresenter(
         // 16ah Tam Lộ: hide fogged enemies completely; make visible allies standing in a bush slightly translucent.
         const isRespawnHidden = f.state === 'respawnHidden';
         const isAllyToLocal = f.teamId === localTeamId;
-        const fogHidden = isTamLoMode && !isAllyToLocal && !isActorVisibleToTeam(world, f, localTeamId);
+        // 16ak: a dead enemy has no vision mask (the sim clears it), so test its corpse position instead of the mask.
+        const fogHidden = isTamLoMode && !isAllyToLocal && !isTamLoFighterBodyVisibleToTeam(world, f, localTeamId);
         {
           let a: number;
           if (fogHidden) {
@@ -1438,7 +1442,14 @@ export function createMatchPresenter(
             a = isAllyToLocal ? 0.35 : 0;
           } else {
             v.deadSeconds = f.state === 'dead' ? v.deadSeconds + dt : 0;
-            a = deadFadeAlpha(v.deadSeconds);
+            // 16ak root cause of 'other fighters vanish on death': the 3.4s fade (built for Lôi đài / TLC) hid every corpse long before
+            // the 5-15s Tam Lộ respawn, and dead enemies were also culled by the fog mask. Tam Lộ corpses now lie there until respawn.
+            a =
+              isTamLoMode && f.state === 'dead'
+                ? v.deadSeconds > TAM_LO_CORPSE_DIM_AFTER_SEC
+                  ? TAM_LO_CORPSE_DIM_ALPHA
+                  : 1
+                : deadFadeAlpha(v.deadSeconds);
             if (isTamLoMode && isAllyToLocal && f.hp > 0 && f.state !== 'dead' && getTamLoBushIndex(f.x, f.z) >= 0) {
               a = Math.min(a, 0.58);
             }
@@ -1883,7 +1894,7 @@ export function createMatchPresenter(
         const v = findVisual(f.id);
         if (v) {
           const isRespawnHidden = f.state === 'respawnHidden';
-          const fogHidden = isTamLoMode && f.teamId !== localTeamId && !isActorVisibleToTeam(world, f, localTeamId);
+          const fogHidden = isTamLoMode && f.teamId !== localTeamId && !isTamLoFighterBodyVisibleToTeam(world, f, localTeamId);
           const aliveVis = f.state !== 'dead' && !isRespawnHidden && !fogHidden;
           if (f.characterId === 'bachPhong') {
             const bpSkill = f.cast !== null && aliveVis ? getSkillFor(f, f.cast.skillId) : undefined;

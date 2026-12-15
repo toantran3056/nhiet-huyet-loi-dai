@@ -24,6 +24,7 @@ import {
   TAM_LO_SIEGE_HP,
   TAM_LO_SIEGE_STRUCT_DMG_MULT,
 } from './balance';
+import { awardTamLoStructureXp, recordTamLoAssist } from './levels';
 import {
   TAM_LO_FOUNTAINS,
   TAM_LO_LANE_POLYLINES,
@@ -126,6 +127,7 @@ export function createInitialTamLoState(): TamLoWorldState {
     waveCount: 0,
     nextMinionId: TAM_LO_MINION_ID_BASE,
     heroAggro: [],
+    assistLog: [],
   };
 }
 
@@ -157,6 +159,7 @@ export function cloneTamLoState(tl: TamLoWorldState | null): TamLoWorldState | n
     waveCount: tl.waveCount,
     nextMinionId: tl.nextMinionId,
     heroAggro: tl.heroAggro.map((r) => ({ ...r })),
+    assistLog: tl.assistLog.map((r) => ({ ...r })),
   };
 }
 
@@ -308,6 +311,7 @@ export function recordTamLoHeroAggro(
 ): void {
   if (world.config.mode !== 'tamLo' || !world.tamLo) return;
   if (attacker.teamId === victim.teamId) return;
+  recordTamLoAssist(world, attacker, victim);
   const list = world.tamLo.heroAggro;
   for (let i = 0; i < list.length; i += 1) {
     const rec = list[i]!;
@@ -423,6 +427,7 @@ export function applyDamageToStructure(
       actor: structure.id,
       killerId: attackerId,
     });
+    awardTamLoStructureXp(world, structure, events);
     if (structure.structureKind === 'nexus') {
       const killerTeam: TeamId = structure.teamId === 0 ? 1 : 0;
       world.winner = killerTeam;

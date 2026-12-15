@@ -19,6 +19,13 @@ import {
   tamLoRespawnTicks,
   tamLoStructureDmgMult,
 } from './tamLo/tamLo';
+import {
+  awardTamLoKillXp,
+  awardTamLoMinionXp,
+  collectTamLoAssists,
+  tamLoLevelDamageMult,
+  tamLoLevelDefenseMult,
+} from './tamLo/levels';
 import { isActorVisibleToTeam, revealActorToTeam } from './tamLo/vision';
 import {
   AN_SAT_BURST_PER_MARK,
@@ -2047,12 +2054,15 @@ export function finalizeFighterDeath(
   victim.kinhCongTicks = 0;
   victim.recallTicks = 0;
   clearV2Effects(victim);
+  const assists = world.config.mode === 'tamLo' ? collectTamLoAssists(world, victim, attackerId) : [];
   events.push({
     type: 'death',
     tick: world.tick,
     actor: victim.id,
     killerId: attackerId,
+    ...(assists.length > 0 ? { assists } : {}),
   });
+  if (world.config.mode === 'tamLo') awardTamLoKillXp(world, victim, attackerId, assists, events);
   if (world.config.mode !== 'theLucChien') {
     if (victim.rageTicks > 0) {
       victim.rageTicks = 0;
@@ -2093,6 +2103,7 @@ export function applyDamageToMinion(
       actor: minion.id,
       killerId: attackerId,
     });
+    awardTamLoMinionXp(world, minion, events);
   }
 }
 
@@ -2525,6 +2536,9 @@ function computeIncomingDamage(
     if (attacker && world.config.mode === 'theLucChien') {
       baseDamage *= TLC_TIER_DMG_MULT[attacker.tier];
     }
+    if (attacker && world.config.mode === 'tamLo') {
+      baseDamage *= tamLoLevelDamageMult(attacker.level);
+    }
     if (attacker && attacker.rageTicks > 0) {
       baseDamage *= RAGE_DAMAGE_DEALT_MULT;
       const atkRage = getCharacter(attacker.characterId, world.config.balance).rage;
@@ -2749,13 +2763,17 @@ export function dealHitOutcome(
   }
 
   // 16r: v2 defensive passives (Thiết Cốt / Kim Thân / Hộ Thể / Thiết Bích / Nhu Thân / Khắc Chế), then shield -> HP below.
-  const rawDmg =
+  let rawDmg =
     targetIsFighter && !fromNonFighter && !isReflected
       ? applyDefensePassives(world, target, attacker, incomingDmg, events)
       : incomingDmg;
   if (rawDmg === 0 && incomingDmg > 0) {
     // Thiết Cốt: the hit is ignored completely (no hit event, no damage, no reaction).
     return { landed: false, evaded: false, targetActive: true };
+  }
+  // 16ak Tam Lộ level armour: -1.5% damage taken per level, after every other reduction (never vs tower shots).
+  if (targetIsFighter && world.config.mode === 'tamLo' && hit.skillId !== 'towerShot' && rawDmg > 0 && target.level > 1) {
+    rawDmg = Math.max(1, Math.round(rawDmg * tamLoLevelDefenseMult(target.level)));
   }
 
   const dmg = targetIsStructure

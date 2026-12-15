@@ -278,6 +278,9 @@ export interface WireFighterSparse {
   readonly vm?: number;
   /** 16ah Tam Lộ reveal ticks [team0, team1] (omitted when [0, 0]). */
   readonly rv?: readonly [number, number];
+  /** 16ak Tam Lộ level (omitted = 1) and cumulative XP (omitted = 0). */
+  readonly lv?: number;
+  readonly xp?: number;
 }
 
 export type WireFighterEntry =
@@ -350,6 +353,7 @@ export type WireTamLoState = readonly [
   waveCount: number,
   nextMinionId: number,
   heroAggro: readonly (readonly [number, number, TeamId, number])[],
+  assistLog?: readonly (readonly [number, number, TeamId, number])[],
 ];
 
 export interface CompactWorldSnapshot {
@@ -707,6 +711,8 @@ export function compressSnapshot(
     if (f.recallTicks !== 0) sp.rc = f.recallTicks;
     if (f.visibleMask !== 3) sp.vm = f.visibleMask;
     if (f.revealTicks[0] !== 0 || f.revealTicks[1] !== 0) sp.rv = [f.revealTicks[0], f.revealTicks[1]];
+    if (f.level !== 1) sp.lv = f.level;
+    if (f.xp !== 0) sp.xp = f.xp;
 
     const hasSparse = Object.keys(sp).length > 0;
     return hasSparse
@@ -815,6 +821,7 @@ export function compressSnapshot(
       snap.tamLo.waveCount,
       snap.tamLo.nextMinionId,
       snap.tamLo.heroAggro.map((a) => [a.attackerId, a.victimId, a.attackerTeam, a.tick] as const),
+      snap.tamLo.assistLog.map((a) => [a.attackerId, a.victimId, a.attackerTeam, a.tick] as const),
     ];
   }
   if (snap.pendingHits.length > 0) {
@@ -998,6 +1005,8 @@ export function decompressSnapshot(
       recallTicks: sp.rc ?? 0,
       visibleMask: sp.vm ?? 3,
       revealTicks: sp.rv ? [sp.rv[0], sp.rv[1]] : [0, 0],
+      level: sp.lv ?? 1,
+      xp: sp.xp ?? 0,
     };
   });
 
@@ -1130,6 +1139,12 @@ export function decompressSnapshot(
         waveCount: wire.tl[1],
         nextMinionId: wire.tl[2],
         heroAggro: wire.tl[3].map((a) => ({
+          attackerId: a[0],
+          victimId: a[1],
+          attackerTeam: a[2],
+          tick: a[3],
+        })),
+        assistLog: (wire.tl[4] ?? []).map((a) => ({
           attackerId: a[0],
           victimId: a[1],
           attackerTeam: a[2],

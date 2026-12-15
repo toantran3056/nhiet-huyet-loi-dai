@@ -869,6 +869,8 @@ function cloneFighter(f: FighterState): FighterState {
     recallTicks: f.recallTicks,
     visibleMask: f.visibleMask,
     revealTicks: [f.revealTicks[0], f.revealTicks[1]],
+    level: f.level,
+    xp: f.xp,
   };
 }
 
@@ -1269,6 +1271,8 @@ export function hashWorld(world: World): number {
       h = fnvMixU32(h, f.visibleMask);
       h = fnvMixU32(h, f.revealTicks[0]);
       h = fnvMixU32(h, f.revealTicks[1]);
+      h = fnvMixU32(h, f.level);
+      h = fnvMixU32(h, f.xp);
     }
   }
 
@@ -1398,6 +1402,13 @@ export function hashWorld(world: World): number {
       h = fnvMixU32(h, world.tamLo.nextMinionId);
       h = fnvMixU32(h, world.tamLo.heroAggro.length);
       for (const a of world.tamLo.heroAggro) {
+        h = fnvMixU32(h, a.attackerId);
+        h = fnvMixU32(h, a.victimId);
+        h = fnvMixU32(h, a.attackerTeam);
+        h = fnvMixU32(h, a.tick);
+      }
+      h = fnvMixU32(h, world.tamLo.assistLog.length);
+      for (const a of world.tamLo.assistLog) {
         h = fnvMixU32(h, a.attackerId);
         h = fnvMixU32(h, a.victimId);
         h = fnvMixU32(h, a.attackerTeam);

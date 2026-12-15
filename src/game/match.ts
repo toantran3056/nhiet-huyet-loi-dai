@@ -40,6 +40,7 @@ import {
 import { DEFAULT_GAME_SPEED, SIM_TICK_RATE, TLC_TEAM_SIZE, WARMUP_TICKS, getGameSpeed, setGameSpeed } from '../sim/config';
 import { pAdd, pNow, perf } from './perfProbe';
 import { bossExtraRadius } from '../sim/entity';
+import { finalizeFighterDeath } from '../sim/combat';
 import {
   TAM_LO_TEAM_SIZE,
   buildTamLoRoster,
@@ -1760,6 +1761,18 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       getFighters(): Array<{ id: number; team: number; x: number; z: number; hp: number; state: string; recall: number }> {
         return getWorld().fighters.map((f) => ({ id: f.id, team: f.teamId, x: Math.round(f.x), z: Math.round(f.z), hp: f.hp, state: f.state, recall: f.recallTicks }));
       },
+      /** Debug: kill a fighter right now (killer = first enemy fighter) and dispatch the death events to the presenter/HUD. */
+      killFighter(id: number): boolean {
+        const w = getWorld();
+        const victim = w.fighters.find((f) => f.id === id);
+        if (!victim || victim.state === 'dead') return false;
+        const killer = w.fighters.find((f) => f.teamId !== victim.teamId) ?? victim;
+        victim.hp = 0;
+        const evs: SimEvent[] = [];
+        finalizeFighterDeath(w, victim, killer.id, evs);
+        dispatchVisualCues(evs, w, false);
+        return true;
+      },
       setHeroPos(x: number, z: number, snapCam = true): void {
         const w = getWorld();
         const me = w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0];
@@ -2164,6 +2177,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
                 characterId: f.characterId,
                 tier: f.tier,
                 contribution: f.stats.contribution,
+                ...(isTamLoMode ? { level: f.level } : {}),
               })),
               localFighterId: localPlayerId,
               winnerTeam: isTamLoMode

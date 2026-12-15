@@ -56,6 +56,8 @@ export interface ParticipantStat {
   readonly characterId?: string;
   readonly tier?: FighterTier;
   readonly contribution?: number;
+  /** 16ak Tam Lộ final level. */
+  readonly level?: number;
 }
 
 export interface MatchResultSummary {

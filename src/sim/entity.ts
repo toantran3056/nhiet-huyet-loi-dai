@@ -725,6 +725,8 @@ export function createFighter(
     recallTicks: 0,
     visibleMask: config.mode === 'tamLo' ? 1 << teamId : 3,
     revealTicks: [0, 0],
+    level: 1,
+    xp: 0,
   };
 }
 

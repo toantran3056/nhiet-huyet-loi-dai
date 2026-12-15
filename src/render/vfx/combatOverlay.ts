@@ -160,6 +160,8 @@ export interface NametagSlotState {
   hoiXuan?: boolean;
   /** 16s v2 debuff bits shown like Suy Nhược: 1 Cấm Dược, 2 Phá Khí, 4 Phá Thể, 8 Chảy Máu (0 = none). */
   fxBits?: number;
+  /** 16ak Tam Lộ hero level shown in a small box before the name (0/undefined = hidden). */
+  level?: number;
   worldX: number;
   worldY: number;
   worldZ: number;
@@ -635,6 +637,7 @@ export function syncNametagPoolState(
       slot.shieldRatio = maxShield > 0 ? Math.max(0, Math.min(1, f.shield / maxShield)) : 0;
       slot.combo = f.combo;
       slot.comboSeconds = f.comboTicks / 60;
+      slot.level = world.config?.mode === 'tamLo' ? f.level : 0;
       // Status badges only on self and the selected target, to keep crowded TLC fights readable.
       const showStatus = f.id === playerId || isSelected;
       slot.suyNhuoc = showStatus && f.suyNhuocTicks > 0;
@@ -677,6 +680,7 @@ export function syncNametagPoolState(
     slot.isAlly = isAlly;
     slot.teamId = b.teamId;
     slot.isBoss = true;
+    slot.level = 0;
     slot.alwaysShowHp = true;
     slot.isSelected = !isAlly && selectedTargetId === b.id;
     slot.isHovered = !isAlly && hoveredFighterId === b.id;
@@ -834,6 +838,34 @@ export function feedCombatOverlayEvents(
         slot.text = t(ev.skillId === 'longNham' ? 'combat.longNham' : 'combat.bangPhien');
         applyPopupTypography(slot, 30, true, isTlc, 'proc');
         stackPopupOnTarget(state, ev.bossId, slot, isTlc);
+        break;
+      }
+      case 'levelUp': {
+        // 16ak Tam Lộ: "Lên cấp N" floats above the local hero only (the light pillar is shown for everyone visible).
+        if (!isTamLo || ev.actor !== localId) break;
+        const pos = getFighterPos(ev.actor);
+        const baseY = Math.max(
+          DAMAGE_START_WORLD_Y,
+          (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.9
+        );
+        const slot = allocateSlot(state, POPUP_PRIORITY_RELEASE);
+        slot.active = true;
+        slot.age = 0;
+        slot.duration = PROC_POPUP_DURATION * 1.4;
+        slot.kind = 'proc';
+        slot.priority = POPUP_PRIORITY_RELEASE;
+        slot.targetId = ev.actor;
+        slot.multiplier = 1;
+        slot.worldX = pos.x;
+        slot.worldY = baseY;
+        slot.worldZ = pos.z;
+        slot.riseMeters = 0.9;
+        slot.color = '#fde047';
+        slot.critPrefix = '';
+        slot.badgeText = '';
+        slot.text = t('tamLo.levelUp', { level: ev.level });
+        applyPopupTypography(slot, 34, true, isTlc, 'proc');
+        stackPopupOnTarget(state, ev.actor, slot, isTlc);
         break;
       }
       case 'combo':
@@ -1276,6 +1308,7 @@ interface NametagSlotDom {
   lastZIndex: string;
   readonly root: HTMLDivElement;
   readonly nameEl: HTMLDivElement;
+  readonly levelEl: HTMLSpanElement;
   readonly hpBarEl: HTMLDivElement;
   readonly hpFillEl: HTMLDivElement;
   readonly shieldEl: HTMLDivElement;
@@ -1435,7 +1468,26 @@ export function createCombatOverlay(
     statusEl.style.border = '1px solid rgba(255, 255, 255, 0.18)';
     statusEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
     statusEl.style.whiteSpace = 'nowrap';
-    el.append(statusEl, comboEl, nameEl, hpBarEl);
+    const levelEl = document.createElement('span');
+    levelEl.dataset.testid = 'nametag-level';
+    levelEl.style.display = 'none';
+    levelEl.style.padding = '0 4px';
+    levelEl.style.minWidth = '16px';
+    levelEl.style.textAlign = 'center';
+    levelEl.style.borderRadius = '4px';
+    levelEl.style.border = '1px solid #fbbf24';
+    levelEl.style.background = 'rgba(61, 42, 12, 0.92)';
+    levelEl.style.color = '#fde68a';
+    levelEl.style.fontWeight = '800';
+    levelEl.style.lineHeight = '1.15';
+    levelEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
+    const nameRowEl = document.createElement('div');
+    nameRowEl.style.display = 'flex';
+    nameRowEl.style.alignItems = 'center';
+    nameRowEl.style.justifyContent = 'center';
+    nameRowEl.style.gap = '3px';
+    nameRowEl.append(levelEl, nameEl);
+    el.append(statusEl, comboEl, nameRowEl, hpBarEl);
     nametagPoolEl.appendChild(el);
     nametagNodes.push({
       lastStaticKey: '',
@@ -1444,6 +1496,7 @@ export function createCombatOverlay(
       lastZIndex: '2',
       root: el,
       nameEl,
+      levelEl,
       hpBarEl,
       hpFillEl,
       shieldEl,
@@ -1716,7 +1769,7 @@ export function createCombatOverlay(
         const fxb = tag.fxBits ?? 0;
         const isBoss = tag.isBoss === true;
         const teamFlag = tag.teamId ?? 0;
-        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}${isBoss ? 1 : 0}${teamFlag}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}|${fxb}`;
+        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}${isBoss ? 1 : 0}${teamFlag}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}|${fxb}|${tag.level ?? 0}`;
         if (staticKey === dom.lastStaticKey) continue;
         dom.lastStaticKey = staticKey;
 
@@ -1752,6 +1805,14 @@ export function createCombatOverlay(
         }
         if (dom.nameEl.textContent !== tag.name) {
           dom.nameEl.textContent = tag.name;
+        }
+        if (tag.level !== undefined && tag.level > 0) {
+          const lt = String(tag.level);
+          if (dom.levelEl.textContent !== lt) dom.levelEl.textContent = lt;
+          dom.levelEl.style.display = 'inline-block';
+          dom.levelEl.style.fontSize = `${Math.max(9, fontSize - 2)}px`;
+        } else if (dom.levelEl.style.display !== 'none') {
+          dom.levelEl.style.display = 'none';
         }
         dom.nameEl.style.fontSize = `${isBoss ? fontSize + 2 : fontSize}px`;
         if (tag.isHovered) {

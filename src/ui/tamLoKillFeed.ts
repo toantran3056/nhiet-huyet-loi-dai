@@ -1,0 +1,133 @@
+import { TAM_LO_MINION_ID_BASE } from '../sim/tamLo/mapConfig';
+import type { SimEvent, TamLoLaneId, TamLoStructureTier, TeamId, World } from '../sim/types';
+
+/** Consecutive hero kills by the same hero within this many ticks (10s real at 48 ticks/s) chain into Song/Tam/Tứ/Ngũ Sát. */
+export const TAM_LO_MULTIKILL_WINDOW_TICKS = 10 * 48;
+
+export type TamLoFeedKillerIcon = 'hero' | 'tower' | 'minion';
+
+export type TamLoFeedRow =
+  | {
+      readonly kind: 'kill';
+      readonly killerId: number;
+      readonly killerIcon: TamLoFeedKillerIcon;
+      readonly killerName: string;
+      readonly killerTeam: TeamId;
+      readonly victimId: number;
+      readonly victimName: string;
+      readonly victimTeam: TeamId;
+      readonly assists: number;
+    }
+  | {
+      readonly kind: 'structure';
+      /** Team that destroyed the structure. */
+      readonly teamId: TeamId;
+      readonly structureTier: TamLoStructureTier;
+      readonly lane: TamLoLaneId | 'base';
+    };
+
+/** An i18n key (+ optional params) for the big centre-screen announcement. */
+export interface TamLoAnnouncement {
+  readonly key: string;
+}
+
+export interface TamLoFeedUpdate {
+  readonly rows: TamLoFeedRow[];
+  readonly announcements: TamLoAnnouncement[];
+}
+
+export interface TamLoFeedTracker {
+  /** Feed Tam Lộ sim events (in order). `localTeamId` decides the tower announcements (ours / theirs). */
+  process(events: readonly SimEvent[], world: World, localTeamId: TeamId): TamLoFeedUpdate;
+}
+
+/**
+ * Pure (DOM free) kill feed + announcement logic for Tam Lộ:
+ * - Khai Huyết on the first hero kill of the match;
+ * - Song/Tam/Tứ/Ngũ Sát when one hero chains kills with <= 10s between them;
+ * - Đang Hăng Máu / Không Ai Cản Nổi / Huyền Thoại Giang Hồ at 3 / 5 / 8 kills without dying;
+ * - Chặn Đứng Chuỗi Hạ when a hero with a streak >= 3 is killed by an enemy hero;
+ * - tower lost / taken.
+ */
+export function createTamLoFeedTracker(): TamLoFeedTracker {
+  let firstBloodDone = false;
+  const streak = new Map<number, number>();
+  const lastKillTick = new Map<number, number>();
+  const multiCount = new Map<number, number>();
+
+  return {
+    process(events, world, localTeamId): TamLoFeedUpdate {
+      const rows: TamLoFeedRow[] = [];
+      const announcements: TamLoAnnouncement[] = [];
+      for (const ev of events) {
+        if (ev.type !== 'death') continue;
+
+        const st = world.structures.find((s) => s.id === ev.actor);
+        if (st) {
+          if (st.structureKind === 'nexus') continue;
+          const destroyer: TeamId = st.teamId === 0 ? 1 : 0;
+          rows.push({ kind: 'structure', teamId: destroyer, structureTier: st.tier, lane: st.lane });
+          announcements.push({ key: st.teamId === localTeamId ? 'tamLo.announce.towerLost' : 'tamLo.announce.towerTaken' });
+          continue;
+        }
+
+        const victim = world.fighters.find((f) => f.id === ev.actor);
+        if (!victim) continue; // minion / boss death: no feed line
+
+        const killerHero = ev.killerId !== null ? world.fighters.find((f) => f.id === ev.killerId) : undefined;
+        const victimStreak = streak.get(victim.id) ?? 0;
+        streak.set(victim.id, 0);
+        multiCount.set(victim.id, 0);
+
+        if (killerHero && killerHero.teamId !== victim.teamId) {
+          rows.push({
+            kind: 'kill',
+            killerId: killerHero.id,
+            killerIcon: 'hero',
+            killerName: killerHero.name,
+            killerTeam: killerHero.teamId,
+            victimId: victim.id,
+            victimName: victim.name,
+            victimTeam: victim.teamId,
+            assists: ev.assists?.length ?? 0,
+          });
+
+          if (!firstBloodDone) {
+            firstBloodDone = true;
+            announcements.push({ key: 'tamLo.announce.firstBlood' });
+          }
+
+          const last = lastKillTick.get(killerHero.id);
+          const chained = last !== undefined && ev.tick - last <= TAM_LO_MULTIKILL_WINDOW_TICKS;
+          const count = chained ? (multiCount.get(killerHero.id) ?? 0) + 1 : 1;
+          multiCount.set(killerHero.id, count);
+          lastKillTick.set(killerHero.id, ev.tick);
+          if (count >= 2) announcements.push({ key: `tamLo.announce.multi${Math.min(5, count)}` });
+
+          const ks = (streak.get(killerHero.id) ?? 0) + 1;
+          streak.set(killerHero.id, ks);
+          if (ks === 3 || ks === 5 || ks === 8) announcements.push({ key: `tamLo.announce.streak${ks}` });
+
+          if (victimStreak >= 3) announcements.push({ key: 'tamLo.announce.shutdown' });
+        } else {
+          // Killed by a tower / the fountain laser / a minion: the dead hero loses their streak, no hero gets credit.
+          const byMinion = ev.killerId !== null && ev.killerId >= TAM_LO_MINION_ID_BASE;
+          const killerStruct = ev.killerId !== null ? world.structures.find((s) => s.id === ev.killerId) : undefined;
+          const killerTeam: TeamId = killerStruct ? killerStruct.teamId : victim.teamId === 0 ? 1 : 0;
+          rows.push({
+            kind: 'kill',
+            killerId: ev.killerId ?? -1,
+            killerIcon: byMinion ? 'minion' : 'tower',
+            killerName: '',
+            killerTeam,
+            victimId: victim.id,
+            victimName: victim.name,
+            victimTeam: victim.teamId,
+            assists: 0,
+          });
+        }
+      }
+      return { rows, announcements };
+    },
+  };
+}

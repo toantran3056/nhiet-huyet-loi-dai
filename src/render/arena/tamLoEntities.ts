@@ -1006,6 +1006,9 @@ void main() {
     readonly discMat: THREE.MeshBasicMaterial;
     readonly colMat: THREE.MeshBasicMaterial;
     age: number;
+    /** 16ak: level-up flash follows its hero and lasts longer than the recall flash. */
+    readonly followId?: number;
+    readonly durSec?: number;
   }
   const recallFlashes: RecallFlash[] = [];
   const RECALL_FLASH_SEC = 0.55;
@@ -1067,8 +1070,8 @@ void main() {
     fx.pointGeo.dispose();
   };
 
-  const spawnRecallFlash = (x: number, z: number, teamId: TeamId): void => {
-    const hex = RECALL_COLORS[teamId];
+  const spawnRecallFlash = (x: number, z: number, teamId: TeamId, levelUpOf?: number): void => {
+    const hex = levelUpOf !== undefined ? 0xfde047 : RECALL_COLORS[teamId];
     const groupFl = new THREE.Group();
     groupFl.position.set(x, 0, z);
     const discMat = makeRecallMat(recallDiscTex, hex);
@@ -1080,7 +1083,15 @@ void main() {
     column.renderOrder = 3;
     groupFl.add(disc, column);
     group.add(groupFl);
-    recallFlashes.push({ group: groupFl, disc, column, discMat, colMat, age: 0 });
+    recallFlashes.push({
+      group: groupFl,
+      disc,
+      column,
+      discMat,
+      colMat,
+      age: 0,
+      ...(levelUpOf !== undefined ? { followId: levelUpOf, durSec: 1.0 } : {}),
+    });
   };
 
   const syncRecallFx = (w: World, localTeamId: TeamId, dt: number, elapsedSeconds: number): void => {
@@ -1128,7 +1139,11 @@ void main() {
     for (let i = recallFlashes.length - 1; i >= 0; i -= 1) {
       const fl = recallFlashes[i]!;
       fl.age += dt;
-      const t = fl.age / RECALL_FLASH_SEC;
+      if (fl.followId !== undefined) {
+        const hero = w.fighters.find((f) => f.id === fl.followId);
+        if (hero) fl.group.position.set(hero.x, 0, hero.z);
+      }
+      const t = fl.age / (fl.durSec ?? RECALL_FLASH_SEC);
       if (t >= 1) {
         group.remove(fl.group);
         fl.discMat.dispose();
@@ -1421,6 +1436,14 @@ void main() {
           const caster = w.fighters.find((f) => f.id === ev.actor);
           if (caster && (caster.teamId === lt || isActorVisibleToTeam(w, caster, lt))) {
             spawnRecallFlash(caster.x, caster.z, caster.teamId);
+          }
+        } else if (ev.type === 'levelUp') {
+          // 16ak: short golden light pillar + ring under every visible hero that levels up.
+          const lf = w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0];
+          const lvTeam: TeamId = lf?.teamId ?? 0;
+          const hero = w.fighters.find((f) => f.id === ev.actor);
+          if (hero && (hero.teamId === lvTeam || isActorVisibleToTeam(w, hero, lvTeam))) {
+            spawnRecallFlash(hero.x, hero.z, hero.teamId, hero.id);
           }
         } else if (ev.type === 'death') {
           const sv = structureVisuals.get(ev.actor);

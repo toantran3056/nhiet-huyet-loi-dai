@@ -27,6 +27,8 @@ export interface TlcLeaderboardRowData {
   readonly deaths: number;
   readonly damage: number;
   readonly contribution: number;
+  /** 16ak Tam Lộ level (when set the tier column shows "Cấp N"). */
+  readonly level?: number;
 }
 
 export interface TlcLeaderboardRowDom {
@@ -50,6 +52,8 @@ export interface TlcFactionPanelOptions {
   readonly tbodyTestId: string;
   readonly tableClassName?: string;
   readonly wrapClassName?: string;
+  /** 16ak: i18n key of the tier column header (Tam Lộ uses the level column). */
+  readonly tierColKey?: string;
 }
 
 export interface TlcFactionPanelDom {
@@ -70,12 +74,12 @@ export function compareTlcLeaderboardStats(a: TlcLeaderboardRowData, b: TlcLeade
   );
 }
 
-export function createTlcLeaderboardHead(): HTMLTableSectionElement {
+export function createTlcLeaderboardHead(tierColKey = 'tlc.colTier'): HTMLTableSectionElement {
   const thead = document.createElement('thead');
   const hr = document.createElement('tr');
   for (const key of TLC_LEADERBOARD_COL_KEYS) {
     const th = document.createElement('th');
-    th.textContent = t(key);
+    th.textContent = t(key === 'tlc.colTier' ? tierColKey : key);
     if (key === 'tlc.colName' || key === 'tlc.colChar' || key === 'tlc.colTier') {
       th.style.textAlign = 'left';
     }
@@ -114,7 +118,7 @@ export function createTlcFactionPanelDom(opts: TlcFactionPanelOptions): TlcFacti
   const tbody = document.createElement('tbody');
   tbody.dataset.testid = opts.tbodyTestId;
 
-  table.append(createTlcLeaderboardHead(), tbody);
+  table.append(createTlcLeaderboardHead(opts.tierColKey), tbody);
   tableWrap.appendChild(table);
   panel.append(header, tableWrap);
   return { panel, header, scoreEl, tableWrap, table, tbody };
@@ -167,7 +171,7 @@ export function syncTlcLeaderboardRowDom(
   const isTarget = !me && selectedTargetId !== null && row.id === selectedTargetId;
   const charId = row.characterId ?? DEFAULT_CHARACTER_ID;
   const tier = row.tier ?? 'human';
-  const key = `${rank}|${row.teamId}|${row.name}|${charId}|${tier}|${row.kills}|${row.deaths}|${row.damage}|${row.contribution}|${me ? 1 : 0}|${isTarget ? 1 : 0}`;
+  const key = `${rank}|${row.teamId}|${row.name}|${charId}|${tier}|${row.kills}|${row.deaths}|${row.damage}|${row.contribution}|${row.level ?? 0}|${me ? 1 : 0}|${isTarget ? 1 : 0}`;
   if (dom.lastKey === key) return;
   dom.lastKey = key;
 
@@ -196,7 +200,7 @@ export function syncTlcLeaderboardRowDom(
   dom.nameTd.textContent = displayName;
   dom.nameTd.style.color = row.teamId === 0 ? '#1d4ed8' : '#b91c1c';
   dom.charTd.textContent = t(ch.nameKey);
-  dom.tierTd.textContent = t(tierKey);
+  dom.tierTd.textContent = row.level !== undefined ? t('tamLo.levelShort', { level: row.level }) : t(tierKey);
   dom.killsTd.textContent = String(row.kills);
   dom.deathsTd.textContent = String(row.deaths);
   dom.damageTd.textContent = String(row.damage);
@@ -245,6 +249,7 @@ export function buildTheLucChienLeaderboard(summary: MatchResultSummary): HTMLDi
       scoreTestId: team === 0 ? 'tlc-score-blue' : 'tlc-score-red',
       tableTestId: team === 0 ? 'tlc-leaderboard-table-blue' : 'tlc-leaderboard-table-red',
       tbodyTestId: team === 0 ? 'tlc-leaderboard-tbody-blue' : 'tlc-leaderboard-tbody-red',
+      ...(summary.mode === 'tamLo' ? { tierColKey: 'tamLo.level' } : {}),
     });
     panelDom.scoreEl.textContent = t('tlc.panelScore', { score: summary.scores[team] });
 
@@ -263,6 +268,7 @@ export function buildTheLucChienLeaderboard(summary: MatchResultSummary): HTMLDi
           deaths: p.deaths,
           damage: p.damage,
           contribution: p.contribution ?? 0,
+          ...(summary.mode === 'tamLo' && p.level !== undefined ? { level: p.level } : {}),
         },
         localId,
         i + 1

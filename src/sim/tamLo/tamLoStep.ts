@@ -48,6 +48,7 @@ import {
   TAM_LO_TOWER_HEAT_STEP,
   TAM_LO_WAVE_INTERVAL_TICKS,
 } from './mapConfig';
+import { pruneTamLoAssistLog, tamLoTowerDamageVsFighter } from './levels';
 import {
   applyDamageToStructure,
   clearTamLoReferencesToTarget,
@@ -660,6 +661,7 @@ export function pruneDeadTamLoMinions(world: World): void {
 }
 
 export function pruneTamLoHeroAggro(world: World): void {
+  pruneTamLoAssistLog(world);
   const list = world.tamLo?.heroAggro;
   if (!list || list.length === 0) return;
   for (let i = list.length - 1; i >= 0; i -= 1) {
@@ -771,7 +773,8 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
     let dmg = TAM_LO_TOWER_DMG;
     if (isFighterActor(cur)) {
       const heatMult = 1 + Math.min(TAM_LO_TOWER_HEAT_MAX_STACKS, s.heatStacks) * TAM_LO_TOWER_HEAT_STEP;
-      dmg = Math.round(TAM_LO_TOWER_DMG * heatMult);
+      // 16ak: first shot on a hero = 12% of its (level-boosted) maxHp, softened up to 15% at level 18; then +25%/shot heat.
+      dmg = Math.round(tamLoTowerDamageVsFighter(cur.maxHp, cur.level) * heatMult);
       s.heatStacks = Math.min(TAM_LO_TOWER_HEAT_MAX_STACKS, s.heatStacks + 1);
     } else {
       s.heatStacks = 0;

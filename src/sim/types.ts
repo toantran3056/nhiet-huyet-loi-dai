@@ -301,7 +301,8 @@ export type SimEvent =
   | { readonly type: 'rageEnd'; readonly tick: number; readonly actor: number }
   | { readonly type: 'tocKichStart'; readonly tick: number; readonly actor: number; readonly targetId: number }
   | { readonly type: 'tocKichEnd'; readonly tick: number; readonly actor: number }
-  | { readonly type: 'death'; readonly tick: number; readonly actor: number; readonly killerId: number | null }
+  | { readonly type: 'death'; readonly tick: number; readonly actor: number; readonly killerId: number | null; /** 16ak Tam Lộ: fighter assists on a fighter kill. */ readonly assists?: readonly number[] }
+  | { readonly type: 'levelUp'; readonly tick: number; readonly actor: number; readonly level: number }
   | { readonly type: 'gateOpen'; readonly tick: number }
   | {
       readonly type: 'tlcEnd';
@@ -457,6 +458,8 @@ export interface TamLoWorldState {
   waveCount: number;
   nextMinionId: number;
   heroAggro: TamLoHeroAggroRecord[];
+  /** 16ak: fighter -> fighter damage log (10s) for assists. */
+  assistLog: TamLoHeroAggroRecord[];
 }
 
 export type CombatTarget = FighterState | BossState;
@@ -589,6 +592,10 @@ export interface FighterState {
   visibleMask: number;
   /** 16ah Tam Lộ remaining reveal ticks to [team 0, team 1] (damaged enemy hero/structure -> 1.5s real). */
   revealTicks: [number, number];
+  /** 16ak Tam Lộ level 1..18 (1 in every other mode). */
+  level: number;
+  /** 16ak Tam Lộ cumulative experience points. */
+  xp: number;
 }
 
 export interface FighterStats {
