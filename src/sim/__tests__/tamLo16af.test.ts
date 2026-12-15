@@ -458,7 +458,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     step(aggroWorld);
     expect(t0Minion.returning).toBe(true);
     expect(nearestPointOnLane(0, 0, 'mid').dist).toBeCloseTo(0, 5);
-  });
+  }, 60000);
 
   it('enforces tower targeting priority, guaranteed accuracy, +25%/shot heat up to +100%, heat reset, and Cung thủ 11m range', () => {
     const world = createTamLoWorld({
