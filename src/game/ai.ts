@@ -65,6 +65,7 @@ import {
   createTlcBotPersonality,
   type TlcBotPersonality,
 } from './aiTlc';
+import { createTamLoAiBrain } from './aiTamLo';
 import type { AiDifficulty } from './flow';
 
 export {
@@ -2727,7 +2728,10 @@ export function createAiController(
       prevHpPotionCd = selfView.hpPotionCd;
       return cmd;
     },
-    resetCombatState() {
+    resetCombatState: resetCombatShared,
+  });
+
+  function resetCombatShared(): void {
       wasFighting = false;
       releaseDefenseTicksLeft = 0;
       potionWaitTicks = null;
@@ -2742,11 +2746,32 @@ export function createAiController(
       tlcRepositionedSinceAttack = false;
       cachedTeamPlan = null;
       duoFocusTargetId = null;
+  }
+
+  const tamLoBrain = createTamLoAiBrain({
+    difficulty,
+    actorId,
+    seed,
+    personality: tlcPersonality,
+    execCombat(obs, clampPoint) {
+      const hardOpts: CombatExecOpts = { ...tlcHardOpts, clampPoint };
+      const stdOpts: CombatExecOpts = { ...tlcStandardOpts, clampPoint };
+      if (difficulty === 'hard') {
+        return hardNextCommandsFromObs(obs, hardOpts);
+      }
+      if ((obs.self.characterId ?? DEFAULT_CHARACTER_ID) !== DEFAULT_CHARACTER_ID) {
+        return tlcSimpleCharacterCommands(obs, difficulty === 'normal', tlcPersonality);
+      }
+      return standardNextCommandsFromObs(obs, stdOpts);
     },
+    resetCombatState: resetCombatShared,
   });
 
   const baseNextCommands = (world: World): Command[] => {
-    if (world.config.mode === 'theLucChien' || world.config.mode === 'tamLo') {
+    if (world.config.mode === 'tamLo') {
+      return tamLoBrain.nextCommands(world);
+    }
+    if (world.config.mode === 'theLucChien') {
       return tlcBrain.nextCommands(world);
     }
     if (difficulty !== 'hard') {
@@ -2787,6 +2812,7 @@ export function createAiController(
     difficulty,
     actorId,
     observeEvents(events: readonly SimEvent[]): void {
+      tamLoBrain.observeEvents(events);
       for (const ev of events) {
         if (ev.type === 'roundStart' || (ev.type === 'death' && ev.actor === actorId)) {
           releaseDefenseTicksLeft = 0;

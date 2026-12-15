@@ -1758,6 +1758,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
   if (isDebug && isTamLoMode && typeof window !== 'undefined') {
     (window as unknown as Record<string, unknown>).__tamLoDebug = {
+      getFighters(): Array<{ id: number; team: number; x: number; z: number; hp: number; state: string; recall: number }> {
+        return getWorld().fighters.map((f) => ({ id: f.id, team: f.teamId, x: Math.round(f.x), z: Math.round(f.z), hp: f.hp, state: f.state, recall: f.recallTicks }));
+      },
       setHeroPos(x: number, z: number, snapCam = true): void {
         const w = getWorld();
         const me = w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0];

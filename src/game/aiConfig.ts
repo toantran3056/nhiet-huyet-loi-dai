@@ -117,3 +117,88 @@ export const AI_DIFFICULTY_CONFIG: Readonly<Record<AiDifficulty, AiLevelConfig>>
     sidestepOnOpponentCast: true,
   },
 };
+
+export type TamLoDifficultyTier = 'easy' | 'normal' | 'hard' | 'superHard';
+
+export interface TamLoLevelConfig {
+  /** Re-evaluation cadence in ticks (10–15 ticks). */
+  readonly recalcIntervalTicks: number;
+  /** Reaction delay range [min, max] ticks on urgent transitions. */
+  readonly reactionDelayTicks: readonly [number, number];
+  /** HP ratio below which the bot retreats and attempts Recall. */
+  readonly retreatHpFrac: number;
+  /** Minimum local combat advantage score required to engage enemy heroes. */
+  readonly engageAdvantageThreshold: number;
+  /** Whether the bot checks minion HP <= v2 normal damage to prioritize last-hitting. */
+  readonly lastHitMinions: boolean;
+  /** Offset along lane from lead ally minion (negative = behind toward home, positive = deeper). */
+  readonly standDepthOffsetM: number;
+  /** Extra meters Easy bots may wander past outer tower without ally minions. */
+  readonly pushWithoutWaveMarginM: number;
+  /** Prefer routing through safe stealth bushes when retreating. */
+  readonly bushRetreatEscape: boolean;
+  /** Group onto the lane with the weakest enemy tower from 8:00 real onward. */
+  readonly groupPushAt8Min: boolean;
+  /** Proactively use nearby lane bushes for ambush when healthy and waiting. */
+  readonly lanerBushAmbush: boolean;
+  /** Focus-fire priority on low-HP visible enemy heroes. */
+  readonly focusFinishLowHp: boolean;
+}
+
+/**
+ * Tam Lộ Tranh Hùng tactical behavior configuration per difficulty tier.
+ */
+export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamLoLevelConfig>> = {
+  easy: {
+    recalcIntervalTicks: 15,
+    reactionDelayTicks: [6, 10],
+    retreatHpFrac: 0.2,
+    engageAdvantageThreshold: -0.55,
+    lastHitMinions: false,
+    standDepthOffsetM: 1.0,
+    pushWithoutWaveMarginM: 14.0,
+    bushRetreatEscape: false,
+    groupPushAt8Min: false,
+    lanerBushAmbush: false,
+    focusFinishLowHp: false,
+  },
+  normal: {
+    recalcIntervalTicks: 13,
+    reactionDelayTicks: [3, 5],
+    retreatHpFrac: 0.25,
+    engageAdvantageThreshold: -0.15,
+    lastHitMinions: true,
+    standDepthOffsetM: -3.0,
+    pushWithoutWaveMarginM: 0,
+    bushRetreatEscape: false,
+    groupPushAt8Min: false,
+    lanerBushAmbush: false,
+    focusFinishLowHp: true,
+  },
+  hard: {
+    recalcIntervalTicks: 11,
+    reactionDelayTicks: [1, 3],
+    retreatHpFrac: 0.3,
+    engageAdvantageThreshold: -0.05,
+    lastHitMinions: true,
+    standDepthOffsetM: -3.0,
+    pushWithoutWaveMarginM: 0,
+    bushRetreatEscape: true,
+    groupPushAt8Min: true,
+    lanerBushAmbush: false,
+    focusFinishLowHp: true,
+  },
+  superHard: {
+    recalcIntervalTicks: 10,
+    reactionDelayTicks: [0, 2],
+    retreatHpFrac: 0.35,
+    engageAdvantageThreshold: -0.08,
+    lastHitMinions: true,
+    standDepthOffsetM: -3.0,
+    pushWithoutWaveMarginM: 0,
+    bushRetreatEscape: true,
+    groupPushAt8Min: true,
+    lanerBushAmbush: true,
+    focusFinishLowHp: true,
+  },
+};
