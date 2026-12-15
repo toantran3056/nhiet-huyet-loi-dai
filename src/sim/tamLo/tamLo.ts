@@ -38,6 +38,7 @@ import {
   TAM_LO_PRESSURE_STRUCT_PCT_PER_MIN,
   TAM_LO_RANGED_RANGE,
   TAM_LO_BARRACKS_HP,
+  TAM_LO_BARRACKS_RESPAWN_TICKS,
   TAM_LO_BRUTE_DMG_MULT,
   TAM_LO_BRUTE_HP_MULT,
   TAM_LO_BRUTE_SCALE,
@@ -120,6 +121,7 @@ export function createTamLoStructures(): StructureState[] {
       attackCooldown: 0,
       targetId: null,
       heatStacks: 0,
+      respawnTicks: 0,
       hitReactTicks: 0,
       poisonTicks: 0,
       suyNhuocTicks: 0,
@@ -449,6 +451,7 @@ export function applyDamageToStructure(
   if (structure.hp <= 0) {
     structure.targetId = null;
     structure.heatStacks = 0;
+    if (structure.structureKind === 'barracks') structure.respawnTicks = TAM_LO_BARRACKS_RESPAWN_TICKS; // 16ao
     clearTamLoReferencesToTarget(world, structure.id);
     events.push({
       type: 'death',

@@ -12,7 +12,12 @@ import type { TeamId, World } from '../sim/types';
 import { t } from '../i18n';
 import styles from './styles/ui.module.css';
 
-export const TAM_LO_MINIMAP_SIZE_PX = 180;
+/** 16ao: minimap is 1.5x the 16an size (180 -> 270). */
+export const TAM_LO_MINIMAP_SIZE_PX = 270;
+const TAM_LO_MINIMAP_BASE_PX = 180;
+/** 16ao hero marker radii (px): ~2x the old 3.6px dot, own hero a little bigger with a thick gold border. */
+export const TAM_LO_MINIMAP_HERO_RADIUS = 7.5;
+export const TAM_LO_MINIMAP_SELF_RADIUS = 8.6;
 
 export interface TamLoMinimapOptions {
   readonly sizePx?: number;
@@ -23,7 +28,7 @@ export interface TamLoMinimapOptions {
 export interface TamLoMinimapHandle {
   readonly element: HTMLDivElement;
   readonly canvas: HTMLCanvasElement;
-  update(world: World): void;
+  update(world: World, portraits?: ReadonlyMap<number, string | null>): void;
   dispose(): void;
 }
 
@@ -150,13 +155,26 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       fogImgData = null;
     }
   }
+  // 16ao: hero portrait images (same URLs the top-right roster uses), loaded lazily and cached.
+  const portraitImgs = new Map<string, HTMLImageElement>();
+  const getPortraitImg = (url: string | null | undefined): HTMLImageElement | null => {
+    if (!url || typeof Image === 'undefined') return null;
+    let img = portraitImgs.get(url);
+    if (!img) {
+      img = new Image();
+      img.src = url;
+      portraitImgs.set(url, img);
+    }
+    return img.complete && img.naturalWidth > 0 ? img : null;
+  };
+  const ui = sizePx / TAM_LO_MINIMAP_BASE_PX;
   let lastFogBucket = -1;
   let lastFogTeam: TeamId | -1 = -1;
 
   return {
     element: wrap,
     canvas,
-    update(world: World): void {
+    update(world: World, portraits?: ReadonlyMap<number, string | null>): void {
       const half = world.config.arenaHalfSize > 0 ? world.config.arenaHalfSize : TAM_LO_ARENA_HALF_SIZE;
       lastHalfSize = half;
       const localFighter = world.fighters.find((f) => f.id === localId) ?? world.fighters[0];
@@ -268,7 +286,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       for (const s of world.structures) {
         const p = worldToMinimapPx(s.x, s.z, sizePx, half, localTeamId);
         const alive = isStructureActive(s);
-        const r = s.structureKind === 'nexus' ? 5.2 : s.structureKind === 'barracks' ? 3.0 : 3.3;
+        const r = (s.structureKind === 'nexus' ? 5.2 : s.structureKind === 'barracks' ? 3.0 : 3.3) * ui;
         if (s.structureKind === 'barracks') {
           // 16an: barracks icon = small diamond with a pale core.
           ctx.fillStyle = alive ? (s.teamId === 0 ? '#38bdf8' : '#f87171') : s.teamId === 0 ? 'rgba(56, 189, 248, 0.25)' : 'rgba(248, 113, 113, 0.25)';
@@ -308,37 +326,58 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         const p = worldToMinimapPx(m.x, m.z, sizePx, half, localTeamId);
         ctx.fillStyle = m.teamId === 0 ? '#93c5fd' : '#fca5a5';
         ctx.beginPath();
-        ctx.arc(p.px, p.py, m.minionKind === 'siege' ? 2.2 : m.minionKind === 'brute' ? 2.4 : 1.5, 0, Math.PI * 2);
+        ctx.arc(p.px, p.py, (m.minionKind === 'siege' ? 2.2 : m.minionKind === 'brute' ? 2.4 : 1.5) * ui, 0, Math.PI * 2);
         ctx.fill();
       }
 
-      // 7. Nhân vật thấy được bởi đội người chơi (mình nổi bật với viền vàng sáng)
-      let localPt: { px: number; py: number; teamId: 0 | 1 } | null = null;
+      // 7. 16ao: heroes visible to the local team = round portrait logo with a team-coloured border (own hero: thick gold border, drawn last).
+      const drawHero = (f: (typeof world.fighters)[number], isSelf: boolean): void => {
+        const p = worldToMinimapPx(f.x, f.z, sizePx, half, localTeamId);
+        const r = isSelf ? TAM_LO_MINIMAP_SELF_RADIUS : TAM_LO_MINIMAP_HERO_RADIUS;
+        const teamCol = f.teamId === 0 ? '#38bdf8' : '#f87171';
+        const bw = isSelf ? 3 : 2;
+        ctx!.save();
+        ctx!.beginPath();
+        ctx!.arc(p.px, p.py, r, 0, Math.PI * 2);
+        ctx!.closePath();
+        ctx!.fillStyle = f.teamId === 0 ? '#1e3a8a' : '#7f1d1d';
+        ctx!.fill();
+        ctx!.clip();
+        const img = getPortraitImg(portraits?.get(f.id));
+        if (img) {
+          ctx!.drawImage(img, p.px - r, p.py - r, r * 2, r * 2);
+        } else {
+          ctx!.fillStyle = '#f8fafc';
+          ctx!.font = `bold ${Math.round(r * 1.2)}px sans-serif`;
+          ctx!.textAlign = 'center';
+          ctx!.textBaseline = 'middle';
+          ctx!.fillText((f.name.trim().charAt(0) || '?').toUpperCase(), p.px, p.py + 0.5);
+        }
+        ctx!.restore();
+        ctx!.beginPath();
+        ctx!.arc(p.px, p.py, r - bw / 2, 0, Math.PI * 2);
+        ctx!.strokeStyle = isSelf ? '#fde047' : teamCol;
+        ctx!.lineWidth = bw;
+        ctx!.stroke();
+        if (isSelf) {
+          ctx!.beginPath();
+          ctx!.arc(p.px, p.py, r + 1, 0, Math.PI * 2);
+          ctx!.strokeStyle = teamCol;
+          ctx!.lineWidth = 1.5;
+          ctx!.stroke();
+        }
+      };
+      let selfHero: (typeof world.fighters)[number] | null = null;
       for (const f of world.fighters) {
         if (f.state === 'dead' || f.state === 'respawnHidden' || f.hp <= 0) continue;
         if (f.teamId !== localTeamId && !isActorVisibleToTeam(world, f, localTeamId)) continue;
-        const p = worldToMinimapPx(f.x, f.z, sizePx, half, localTeamId);
         if (f.id === localId) {
-          localPt = { px: p.px, py: p.py, teamId: f.teamId };
+          selfHero = f;
           continue;
         }
-        ctx.fillStyle = f.teamId === 0 ? '#2563eb' : '#dc2626';
-        ctx.strokeStyle = '#f8fafc';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.arc(p.px, p.py, 3.6, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
+        drawHero(f, false);
       }
-      if (localPt) {
-        ctx.fillStyle = localPt.teamId === 0 ? '#38bdf8' : '#f87171';
-        ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 2;
-        ctx.beginPath();
-        ctx.arc(localPt.px, localPt.py, 4.8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-      }
+      if (selfHero) drawHero(selfHero, true);
 
       // Viền ranh giới bản đồ
       ctx.strokeStyle = 'rgba(212, 168, 83, 0.72)';

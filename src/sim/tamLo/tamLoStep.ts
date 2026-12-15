@@ -705,7 +705,17 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
 
   for (const s of world.structures) {
     if (world.phase === 'matchEnd') break;
-    if (!isStructureActive(s)) continue;
+    if (!isStructureActive(s)) {
+      // 16ao: a fallen barracks is rebuilt at full HP once its respawn timer runs out.
+      if (s.structureKind === 'barracks' && s.respawnTicks > 0) {
+        s.respawnTicks -= 1;
+        if (s.respawnTicks === 0) {
+          s.hp = s.maxHp;
+          s.hitReactTicks = 0;
+        }
+      }
+      continue;
+    }
     if (s.hitReactTicks > 0) s.hitReactTicks -= 1;
     if (s.attackCooldown > 0) s.attackCooldown -= 1;
     if (s.structureKind === 'barracks') continue; // 16an: barracks never shoot

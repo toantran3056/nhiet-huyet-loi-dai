@@ -11,7 +11,6 @@ import {
 import {
   isMinionActive,
   isStructureActive,
-  isStructureInvulnerable,
 } from '../../sim/tamLo/tamLo';
 import { getTamLoBushIndex, isActorVisibleToTeam } from '../../sim/tamLo/vision';
 import type { MinionKind, MinionState, SimEvent, StructureState, TeamId, World } from '../../sim/types';
@@ -165,6 +164,10 @@ const STRUCTURE_PROJECTILE_DURATION = 0.20;
 const MINION_DEATH_CLIP_SEC = 0.55;
 const MINION_DEATH_FADE_SEC = 0.42;
 
+/** 16ao: every tower / Tổng đàn / barracks is drawn and collides 25% smaller than in 16an. */
+const STRUCTURE_SCALE = 0.75;
+const STRUCTURE_TOP_LIFT = 0.55 * STRUCTURE_SCALE;
+
 interface StructureVisual {
   readonly id: number;
   readonly teamId: TeamId;
@@ -180,8 +183,6 @@ interface StructureVisual {
   readonly accentCrystal: THREE.Mesh;
   readonly teamRing: THREE.Mesh;
   readonly rangeRing: THREE.Mesh;
-  readonly shieldDome: THREE.Mesh;
-  readonly shieldFootRing: THREE.Mesh;
   readonly rubbleGroup: THREE.Group;
   readonly hpGroup: THREE.Group;
   readonly hpFill: THREE.Mesh;
@@ -357,60 +358,6 @@ export function createTamLoEntities(
     transparent: true,
     opacity: 0.92,
   });
-  const createShieldRimMaterial = (hex: number): THREE.ShaderMaterial =>
-    new THREE.ShaderMaterial({
-      transparent: true,
-      depthWrite: false,
-      side: THREE.FrontSide,
-      uniforms: {
-        uColor: { value: new THREE.Color(hex) },
-        uPulse: { value: 1.0 },
-      },
-      vertexShader: /* glsl */ `
-varying vec3 vNormalView;
-varying vec3 vViewDir;
-varying float vLocalY;
-void main() {
-  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-  vNormalView = normalize(normalMatrix * normal);
-  vViewDir = normalize(-mvPos.xyz);
-  vLocalY = position.y * 0.5 + 0.5;
-  gl_Position = projectionMatrix * mvPos;
-}`,
-      fragmentShader: /* glsl */ `
-uniform vec3 uColor;
-uniform float uPulse;
-varying vec3 vNormalView;
-varying vec3 vViewDir;
-varying float vLocalY;
-void main() {
-  float ndotv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
-  // Steep Fresnel power keeps the entire wood facade crystal-clear while tracing a delicate edge rim.
-  float rim = pow(1.0 - ndotv, 5.2);
-  float bandFade = smoothstep(0.02, 0.25, vLocalY) * (1.0 - 0.35 * smoothstep(0.75, 1.0, vLocalY));
-  float alpha = rim * 0.28 * bandFade * uPulse;
-  if (alpha < 0.008) discard;
-  gl_FragColor = vec4(uColor, alpha);
-}`,
-    });
-
-  const blueShieldMat = createShieldRimMaterial(0x7dd3fc);
-  const redShieldMat = createShieldRimMaterial(0xfca5a5);
-  const blueShieldFootMat = new THREE.MeshBasicMaterial({
-    color: 0x7dd3fc,
-    transparent: true,
-    opacity: 0.58,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-  const redShieldFootMat = new THREE.MeshBasicMaterial({
-    color: 0xfca5a5,
-    transparent: true,
-    opacity: 0.58,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-
   const minionRingGeo = new THREE.RingGeometry(0.42, 0.53, 16);
   minionRingGeo.rotateX(-Math.PI / 2);
   const shadowDiscGeo = new THREE.CircleGeometry(0.45, 12);
@@ -441,11 +388,6 @@ void main() {
   towerRingGeo.rotateX(-Math.PI / 2);
   const nexusRingGeo = new THREE.RingGeometry(2.65, 3.1, 36);
   nexusRingGeo.rotateX(-Math.PI / 2);
-  const shieldFootTowerGeo = new THREE.RingGeometry(2.26, 2.52, 40);
-  shieldFootTowerGeo.rotateX(-Math.PI / 2);
-  const shieldFootNexusGeo = new THREE.RingGeometry(3.22, 3.55, 48);
-  shieldFootNexusGeo.rotateX(-Math.PI / 2);
-  const shieldSphereGeo = new THREE.SphereGeometry(1, 20, 14);
   const rubbleRockGeo = new THREE.DodecahedronGeometry(0.55, 0);
   const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.9 });
   const projSphereGeo = new THREE.SphereGeometry(0.30, 10, 8);
@@ -481,12 +423,6 @@ void main() {
     rangeRingGeo,
     blueCrystalMat,
     redCrystalMat,
-    blueShieldMat,
-    redShieldMat,
-    blueShieldFootMat,
-    redShieldFootMat,
-    shieldFootTowerGeo,
-    shieldFootNexusGeo,
     minionRingGeo,
     shadowDiscGeo,
     shadowDiscMat,
@@ -501,7 +437,6 @@ void main() {
     structCrystalGeo,
     towerRingGeo,
     nexusRingGeo,
-    shieldSphereGeo,
     rubbleRockGeo,
     rubbleMat,
     projSphereGeo,
@@ -580,8 +515,8 @@ void main() {
     const isNexus = s.structureKind === 'nexus';
     const isBarracks = s.structureKind === 'barracks';
     const useNexusModel = isNexus || isBarracks;
-    const modelScale = isBarracks ? 0.5 : 1;
-    const heightM = isNexus ? 10.0 : isBarracks ? 5.0 : 7.0;
+    const modelScale = (isBarracks ? 0.5 : 1) * STRUCTURE_SCALE;
+    const heightM = (isNexus ? 10.0 : isBarracks ? 5.0 : 7.0) * STRUCTURE_SCALE;
     const radiusM = s.radius;
     const root = new THREE.Group();
     root.name = `tam-lo-struct-${s.id}`;
@@ -605,7 +540,7 @@ void main() {
       structCrystalGeo,
       s.teamId === 0 ? blueCrystalMat : redCrystalMat
     );
-    accentCrystal.position.set(0, (heightM + 0.55) / modelScale, 0);
+    accentCrystal.position.set(0, (heightM + STRUCTURE_TOP_LIFT) / modelScale, 0);
     accentCrystal.scale.setScalar(isBarracks ? 1.4 : 1);
     modelHolder.add(accentCrystal);
 
@@ -624,31 +559,13 @@ void main() {
     rangeRing.frustumCulled = false;
     rangeRing.visible = !isBarracks; // barracks never shoot -> no range ring
 
-    const shieldDome = new THREE.Mesh(
-      shieldSphereGeo,
-      s.teamId === 0 ? blueShieldMat : redShieldMat
-    );
-    const shieldScale = isNexus ? 3.12 : isBarracks ? 1.56 : 2.15;
-    shieldDome.scale.set(shieldScale, heightM * 0.56, shieldScale);
-    shieldDome.position.y = heightM * 0.45;
-    const invulnInit = isStructureInvulnerable(world, s);
-    shieldDome.visible = invulnInit;
-    shieldDome.renderOrder = 3;
-
-    const shieldFootRing = new THREE.Mesh(
-      useNexusModel ? shieldFootNexusGeo : shieldFootTowerGeo,
-      s.teamId === 0 ? blueShieldFootMat : redShieldFootMat
-    );
-    shieldFootRing.position.y = 0.06;
-    shieldFootRing.scale.setScalar(modelScale);
-    shieldFootRing.visible = invulnInit;
-
     // Đống đổ nát đơn giản khi công trình bị phá
     const rubbleGroup = new THREE.Group();
+    rubbleGroup.scale.setScalar(STRUCTURE_SCALE);
     rubbleGroup.visible = s.hp <= 0;
     for (let k = 0; k < 5; k += 1) {
       const ang = (k / 5) * Math.PI * 2;
-      const dist = k === 0 ? 0 : radiusM * 0.52;
+      const dist = k === 0 ? 0 : (radiusM / STRUCTURE_SCALE) * 0.52;
       const chunk = new THREE.Mesh(rubbleRockGeo, rubbleMat);
       chunk.position.set(Math.cos(ang) * dist, 0.25, Math.sin(ang) * dist);
       chunk.scale.set(1.1 - k * 0.08, 0.65 + (k % 2) * 0.25, 1.0);
@@ -656,15 +573,15 @@ void main() {
       rubbleGroup.add(chunk);
     }
 
-    const hpBarW = isNexus ? 3.6 : isBarracks ? 2.2 : 2.6;
+    const hpBarW = (isNexus ? 3.6 : isBarracks ? 2.2 : 2.6) * STRUCTURE_SCALE;
     const { hpGroup, hpFill } = buildHpBar(
       hpBarW,
-      isNexus ? 0.34 : 0.26,
-      heightM + 1.45,
+      (isNexus ? 0.34 : 0.26) * STRUCTURE_SCALE,
+      heightM + 1.45 * STRUCTURE_SCALE,
       s.teamId === 0 ? blueStructHpMat : redStructHpMat
     );
 
-    root.add(modelHolder, teamRing, rangeRing, shieldDome, shieldFootRing, rubbleGroup, hpGroup);
+    root.add(modelHolder, teamRing, rangeRing, rubbleGroup, hpGroup);
     group.add(root);
 
     structureVisuals.set(s.id, {
@@ -681,8 +598,6 @@ void main() {
       accentCrystal,
       teamRing,
       rangeRing,
-      shieldDome,
-      shieldFootRing,
       rubbleGroup,
       hpGroup,
       hpFill,
@@ -944,7 +859,7 @@ void main() {
       opacity: 0.95,
     });
     const mesh = new THREE.Mesh(projSphereGeo, mat);
-    const startY = tower.heightM + 0.55; // top crystal
+    const startY = tower.heightM + STRUCTURE_TOP_LIFT; // top crystal
     mesh.position.set(tower.root.position.x, startY, tower.root.position.z);
     group.add(mesh);
     projectiles.push({
@@ -1238,10 +1153,6 @@ void main() {
         tamLoEnv.syncVision(w, localTeamId, localBushIdx, dt);
       }
 
-      const shieldPulse = 0.84 + 0.16 * Math.sin(elapsedSeconds * 3.2);
-      blueShieldMat.uniforms.uPulse!.value = shieldPulse;
-      redShieldMat.uniforms.uPulse!.value = shieldPulse;
-
       camera.updateMatrixWorld();
       _projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       _frustum.setFromProjectionMatrix(_projScreen);
@@ -1261,11 +1172,7 @@ void main() {
           sv.rubbleGroup.visible = false;
           sv.teamRing.visible = true;
           sv.rangeRing.visible = sv.kind !== 'barracks';
-          const invuln = isStructureInvulnerable(w, s);
-          sv.shieldDome.visible = invuln;
-          sv.shieldFootRing.visible = invuln;
-          sv.shieldDome.rotation.y = elapsedSeconds * 0.35;
-          sv.accentCrystal.position.y = (sv.heightM + 0.55 + Math.sin(elapsedSeconds * 3.0 + s.id) * 0.14) / sv.modelScale;
+          sv.accentCrystal.position.y = (sv.heightM + STRUCTURE_TOP_LIFT + Math.sin(elapsedSeconds * 3.0 + s.id) * 0.14) / sv.modelScale;
           sv.hpGroup.visible = true;
           sv.hpGroup.quaternion.copy(camera.quaternion);
           const ratio = Math.max(0.001, Math.min(1, s.hp / Math.max(1, s.maxHp)));
@@ -1276,8 +1183,6 @@ void main() {
           }
         } else {
           sv.destroyed = true;
-          sv.shieldDome.visible = false;
-          sv.shieldFootRing.visible = false;
           sv.hpGroup.visible = false;
           sv.teamRing.visible = false;
           sv.rangeRing.visible = false;
@@ -1293,7 +1198,7 @@ void main() {
       }
 
       if (activeBeamTower && localFighter) {
-        _beamStart.set(activeBeamTower.x, (activeBeamTower.structureKind === 'nexus' ? 10.0 : 7.0) + 0.55, activeBeamTower.z);
+        _beamStart.set(activeBeamTower.x, ((activeBeamTower.structureKind === 'nexus' ? 10.0 : 7.0) * STRUCTURE_SCALE) + STRUCTURE_TOP_LIFT, activeBeamTower.z);
         _beamEnd.set(localFighter.x, 1.05, localFighter.z);
         _beamDir.subVectors(_beamEnd, _beamStart);
         const len = _beamDir.length();

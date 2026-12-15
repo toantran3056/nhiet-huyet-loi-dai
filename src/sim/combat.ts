@@ -1303,7 +1303,7 @@ export function triggerCommit(
       const qc = fighterDef.quanChien;
       let n = 0;
       for (const f of world.fighters) {
-        if (f.teamId !== fighter.teamId && isFighterActive(f) && distanceBetween(fighter, f) <= qc.radius + RANGE_EPSILON) n += 1;
+        if (f.teamId !== fighter.teamId && isFighterActive(f) && isActorVisibleToTeam(world, f, fighter.teamId) && distanceBetween(fighter, f) <= qc.radius + RANGE_EPSILON) n += 1;
       }
       for (const b of world.bosses) {
         if (b.teamId !== fighter.teamId && isBossActive(b) && distanceBetween(fighter, b) <= qc.radius + RANGE_EPSILON) n += 1;

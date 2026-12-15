@@ -327,6 +327,8 @@ export interface WireStructureSparse {
   readonly hs?: number;
   readonly hr?: number;
   readonly f?: number;
+  /** 16ao barracks respawn ticks left. */
+  readonly rt?: number;
 }
 
 export type WireStructureEntry =
@@ -818,6 +820,7 @@ export function compressSnapshot(
       if (s.attackCooldown !== 0) sp.cd = s.attackCooldown;
       if (s.targetId !== null) sp.tid = s.targetId;
       if (s.heatStacks !== 0) sp.hs = s.heatStacks;
+      if (s.respawnTicks !== 0) sp.rt = s.respawnTicks;
       if (s.hitReactTicks !== 0) sp.hr = s.hitReactTicks;
       if (def && normNum(s.facing) !== normNum(def.facing)) sp.f = normNum(s.facing);
       return Object.keys(sp).length > 0 ? ([s.id, sp as WireStructureSparse] as const) : ([s.id] as const);
@@ -1127,6 +1130,7 @@ export function decompressSnapshot(
           if (sp.cd !== undefined) s.attackCooldown = sp.cd;
           if (sp.tid !== undefined) s.targetId = sp.tid;
           if (sp.hs !== undefined) s.heatStacks = sp.hs;
+          if (sp.rt !== undefined) s.respawnTicks = sp.rt;
           if (sp.hr !== undefined) s.hitReactTicks = sp.hr;
           if (sp.f !== undefined) s.facing = normNum(sp.f);
           return s;

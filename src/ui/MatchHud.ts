@@ -14,7 +14,6 @@ import {
 } from '../game/hotbar';
 import type { Command, FighterState, SimEvent, World } from '../sim/types';
 import { TAM_LO_RECALL_TICKS, TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
-import { isStructureActive } from '../sim/tamLo/tamLo';
 import { createTamLoMinimap, type TamLoMinimapHandle } from './TamLoMinimap';
 import { createTamLoRoster, type TamLoRosterHandle } from './TamLoRoster';
 import { createTamLoShop, type TamLoShopHandle } from './TamLoShop';
@@ -1364,7 +1363,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         root.appendChild(tamLoMinimap.element);
       }
       if (isTamLo) {
-        tamLoMinimap?.update(world);
+        tamLoMinimap?.update(world, fighterPortraits);
         tamLoRoster?.update(world, localId, fighterPortraits);
         tamLoShop?.update(world);
         if (tamLoAnnounceEl) {
@@ -1665,15 +1664,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
           const ss = String(elapsedSec % 60).padStart(2, '0');
           setText(tlcTimerEl, `${mm}:${ss}`);
-          let blueTowers = 0;
-          let redTowers = 0;
-          for (const s of world.structures) {
-            if (s.structureKind === 'tower' && isStructureActive(s)) {
-              if (s.teamId === 0) blueTowers += 1;
-              else redTowers += 1;
-            }
-          }
-          setText(tlcWaitEl, t('tamLo.towersRemaining', { blue: blueTowers, red: redTowers }));
+          // 16ao: under the clock show the local player's own kills / deaths instead of per-team tower counts.
+          const me = world.fighters.find((f) => f.id === opts.localPlayerId) ?? world.fighters[0];
+          setText(tlcWaitEl, t('tamLo.kd', { kills: me?.stats.kills ?? 0, deaths: me?.stats.deaths ?? 0 }));
           setStyle(tlcWaitEl, 'display', 'block');
         } else if (isTlc) {
           setStyle(roundCenterEl, 'display', 'none');

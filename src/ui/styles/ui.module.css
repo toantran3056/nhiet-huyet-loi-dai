@@ -2341,11 +2341,11 @@
 /* ==================== TAM LỘ TRANH HÙNG (16ag) ==================== */
 .tamLoMinimapWrap {
   position: fixed;
-  /* 16an: bottom-right corner, above the audio pill (bottom ~3.4rem), clear of the skill bar + shop bar in the centre. */
-  bottom: 3.7rem;
+  /* 16ao: bottom-right corner, 1.5x bigger (270px); the mute pill moved to the bottom-left, so the map sits snug in the corner. */
+  bottom: 0.9rem;
   right: 0.78rem;
-  width: 180px;
-  height: 180px;
+  width: 270px;
+  height: 270px;
   padding: 2px;
   border-radius: 10px;
   background: rgba(16, 12, 8, 0.92);

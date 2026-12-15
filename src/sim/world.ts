@@ -1390,6 +1390,7 @@ export function hashWorld(world: World): number {
       h = fnvMixU32(h, s.attackCooldown);
       h = fnvMixNullableF64(h, s.targetId);
       h = fnvMixU32(h, s.heatStacks);
+      h = fnvMixU32(h, s.respawnTicks);
       h = fnvMixU32(h, s.hitReactTicks);
     }
     h = fnvMixU32(h, world.minions.length);

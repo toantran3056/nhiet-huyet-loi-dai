@@ -361,7 +361,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
         syncScreen('title');
       },
       onMatchActive: (active) => {
-        audioPill.setPlacement(active ? 'bottom-right' : 'top-right');
+        audioPill.setPlacement(active ? 'bottom-left' : 'top-right');
         void audioEngine.playMusic(active ? 'bgm_battle' : 'bgm_menu', 1.0);
       },
     });
@@ -501,7 +501,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
       resultScreen?.unmount();
       resultScreen = null;
 
-      audioPill.setPlacement('bottom-right');
+      audioPill.setPlacement('bottom-left');
       void audioEngine.playMusic('bgm_battle', 1.0);
       if (matchSession) {
         matchSession.setPaused(false);

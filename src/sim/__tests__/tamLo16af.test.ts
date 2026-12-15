@@ -185,7 +185,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     const t0MidInner = TAM_LO_STRUCTURES.find((s) => s.teamId === 0 && s.lane === 'mid' && s.tier === 'inner')!;
     const t0MidOuter = TAM_LO_STRUCTURES.find((s) => s.teamId === 0 && s.lane === 'mid' && s.tier === 'outer')!;
     expect(Math.hypot(t0TopInner.x - (-66), t0TopInner.z - (-66))).toBeCloseTo(30, 1);
-    expect(Math.hypot(t0TopOuter.x - (-66), t0TopOuter.z - (-66))).toBeCloseTo(75, 1);
+    expect(t0TopOuter.z - (-66)).toBeCloseTo(75, 1); // 16ao: 75m along the lane, shifted 5m to its right edge
     expect(Math.hypot(t0MidInner.x - (-66), t0MidInner.z - (-66))).toBeCloseTo(28.3, 0);
     expect(Math.hypot(t0MidOuter.x - (-66), t0MidOuter.z - (-66))).toBeCloseTo(55.2, 0);
 
@@ -262,14 +262,14 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     const waveWorld = createTamLoWorld({ seed: 77 });
     advanceCountdown(waveWorld);
     // Park all fighters far away inside fountains so they never aggro mid-map.
-    const t1TopOuter = waveWorld.structures.find((s) => s.id === 207)!; // (-9, 66)
+    const t1TopOuter = waveWorld.structures.find((s) => s.id === 207)!; // (-9, 61)
     const startHp = t1TopOuter.hp;
     waveWorld.minions = [
-      { id: TAM_LO_MINION_ID_BASE + 1, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 65, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
-      { id: TAM_LO_MINION_ID_BASE + 2, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 66, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
-      { id: TAM_LO_MINION_ID_BASE + 3, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 67, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
-      { id: TAM_LO_MINION_ID_BASE + 4, minionKind: 'ranged', characterId: 'minionRanged', teamId: 0, lane: 'top', x: -15, z: 65.2, facing: Math.PI / 2, hp: TAM_LO_RANGED_HP, maxHp: TAM_LO_RANGED_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 6.0, dmg: TAM_LO_RANGED_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
-      { id: TAM_LO_MINION_ID_BASE + 5, minionKind: 'ranged', characterId: 'minionRanged', teamId: 0, lane: 'top', x: -15, z: 66.8, facing: Math.PI / 2, hp: TAM_LO_RANGED_HP, maxHp: TAM_LO_RANGED_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 6.0, dmg: TAM_LO_RANGED_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
+      { id: TAM_LO_MINION_ID_BASE + 1, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 60, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
+      { id: TAM_LO_MINION_ID_BASE + 2, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 61, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
+      { id: TAM_LO_MINION_ID_BASE + 3, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 62, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
+      { id: TAM_LO_MINION_ID_BASE + 4, minionKind: 'ranged', characterId: 'minionRanged', teamId: 0, lane: 'top', x: -15, z: 60.2, facing: Math.PI / 2, hp: TAM_LO_RANGED_HP, maxHp: TAM_LO_RANGED_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 6.0, dmg: TAM_LO_RANGED_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
+      { id: TAM_LO_MINION_ID_BASE + 5, minionKind: 'ranged', characterId: 'minionRanged', teamId: 0, lane: 'top', x: -15, z: 61.8, facing: Math.PI / 2, hp: TAM_LO_RANGED_HP, maxHp: TAM_LO_RANGED_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 6.0, dmg: TAM_LO_RANGED_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
     ];
     // Prevent new wave spawn while observing this single wave
     waveWorld.tamLo!.elapsedTicks = 1;
@@ -470,7 +470,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
       ],
     });
     advanceCountdown(world);
-    // Clear minions first, place Team 1 outer mid tower (id=209 at 27, 27)
+    // Clear minions first, place Team 1 outer mid tower (id=209 at 30.54, 23.46)
     const tower = world.structures.find((s) => s.id === 209)!;
     const enemyMinion = {
       id: 9001,
@@ -478,8 +478,8 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
       characterId: 'minionMelee' as const,
       teamId: 0 as const,
       lane: 'mid' as const,
-      x: 22,
-      z: 22,
+      x: 25.54,
+      z: 18.46,
       facing: Math.PI / 4,
       hp: 500,
       maxHp: 500,
@@ -504,14 +504,14 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     const cung = findFighter(world, 0)!;
     const ninja = findFighter(world, 1)!;
     const defenderHero = findFighter(world, 5)!;
-    // Tower center (27, 27), range = 11.5 + towerExtra(1.05) = 12.55m center-to-center.
-    // Place Cung thủ inside tower range at distance 12.3m (within tower's 12.55m, outside Cung thủ 11 + 1.05 = 12.05m!).
-    cung.x = 27 - 12.3;
-    cung.z = 27;
-    ninja.x = 22;
-    ninja.z = 27;
-    defenderHero.x = 23.5;
-    defenderHero.z = 27;
+    // Tower center (30.54, 23.46), range = 11.5 + towerExtra(0.675) = 12.175m center-to-center (16ao: radius 1.125).
+    // Place Cung thủ inside tower range at distance 12.0m (within tower's 12.175m, outside Cung thủ 11 + 0.675 = 11.675m!).
+    cung.x = 30.54 - 12.0;
+    cung.z = 23.46;
+    ninja.x = 25.54;
+    ninja.z = 23.46;
+    defenderHero.x = 27.04;
+    defenderHero.z = 23.46;
     recomputeTamLoVision(world);
 
     // 1. Tower acquires minion over heroes and fires at it while heroes do not attack each other.
@@ -523,8 +523,8 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     const towerStartHp = tower.hp;
     step(world, [{ actor: cung.id, type: 'target', targetId: tower.id }]);
     step(world);
-    // Cung thủ has to chase slightly closer (<12.05m), still strictly inside tower range (12.55m).
-    expect(Math.hypot(cung.x - tower.x, cung.z - tower.z)).toBeLessThanOrEqual(TAM_LO_TOWER_RANGE + 1.05 + 0.01);
+    // Cung thủ has to chase slightly closer (<11.675m), still strictly inside tower range (12.175m).
+    expect(Math.hypot(cung.x - tower.x, cung.z - tower.z)).toBeLessThanOrEqual(TAM_LO_TOWER_RANGE + 0.675 + 0.01);
     void towerStartHp;
 
     // 2. Keep Ninja next to defenderHero -> Ninja hits defenderHero -> tower switches off minion onto Ninja!

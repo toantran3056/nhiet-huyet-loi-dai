@@ -72,11 +72,17 @@ export const TAM_LO_STRUCTURE_ID_BASE = 200;
 export const TAM_LO_MINION_ID_BASE = 1000;
 export const TAM_LO_TOWER_ATTACK_INTERVAL_TICKS = TAM_LO_TICKS_PER_REAL_SEC; // 48 ticks (1.0s real)
 export const TAM_LO_TOWER_RANGE = 11.5; // > Cung Thủ 11m
-export const TAM_LO_TOWER_RADIUS = 1.5;
-export const TAM_LO_NEXUS_RADIUS = 3.0;
+/** 16ao: all structure bodies are 25% smaller (towers 1.5 -> 1.125, Tổng đàn 3.0 -> 2.25, barracks follow Tổng đàn at 50%). */
+/** Tam Lộ: automatic target acquisition (auto-attack, Tab cycle) only considers enemies within this many metres. */
+export const TAM_LO_AUTO_TARGET_RANGE = 15;
+
+export const TAM_LO_TOWER_RADIUS = 1.125;
+export const TAM_LO_NEXUS_RADIUS = 2.25;
 /** 16an barracks ("nhà lính"): 15000 HP, never shoots, Tổng đàn model at 50% scale, only attackable once the same lane's inner tower has fallen. */
 export const TAM_LO_BARRACKS_RADIUS = TAM_LO_NEXUS_RADIUS * 0.5; // Tổng đàn model at 50%
 export const TAM_LO_BARRACKS_HP = 15000;
+/** 16ao: a destroyed barracks is rebuilt (full HP) 180 real seconds after it fell. */
+export const TAM_LO_BARRACKS_RESPAWN_TICKS = 180 * TAM_LO_TICKS_PER_REAL_SEC; // 8640
 export const TAM_LO_BARRACKS_GOLD = 250;
 export const TAM_LO_BARRACKS_XP = 150;
 /** Brute minions: extra per wave for the enemy of a team whose barracks on that lane is destroyed. */
@@ -216,9 +222,9 @@ export const TAM_LO_LANE_ROUTES: Readonly<
  * 14 structures (7 per team), origin-symmetric around (0, 0).
  * Distances along lane from team home (-66,-66) / (66,66):
  * - Side inner towers: 30m -> (-66,-36), (-36,-66) | (36,66), (66,36)
- * - Side outer towers: 75m -> (-66, 9), (9,-66)    | (-9,66), (66,-9)
+ * - Side outer towers: 75m along lane, 5m to the RIGHT of the lane centre (16ao) -> (-71, 9), (9,-61) | (-9,61), (71,-9)
  * - Mid inner towers: 28.28m (~28m) -> (-46,-46)   | (46,46)
- * - Mid outer towers: 55.15m (~55m) -> (-27,-27)   | (27,27)
+ * - Mid outer towers: 55.15m (~55m) along lane, 5m right of centre (16ao) -> (-30.54,-23.46) | (30.54,23.46)
  * - Nexus (Tổng đàn): 0m -> (-66,-66)             | (66,66)
  */
 const FACING_NORTH = 0;
@@ -230,19 +236,19 @@ const FACING_SW = -(3 * Math.PI) / 4;
 
 export const TAM_LO_STRUCTURES: readonly TamLoStructureDef[] = [
   // Team 0 (200..206)
-  { id: 200, teamId: 0, lane: 'top', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Trên (Xanh)', x: -66, z: 9, facing: FACING_NORTH, radius: TAM_LO_TOWER_RADIUS },
+  { id: 200, teamId: 0, lane: 'top', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Trên (Xanh)', x: -71, z: 9, facing: FACING_NORTH, radius: TAM_LO_TOWER_RADIUS },
   { id: 201, teamId: 0, lane: 'top', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Trên (Xanh)', x: -66, z: -36, facing: FACING_NORTH, radius: TAM_LO_TOWER_RADIUS },
-  { id: 202, teamId: 0, lane: 'mid', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Giữa (Xanh)', x: -27, z: -27, facing: FACING_NE, radius: TAM_LO_TOWER_RADIUS },
+  { id: 202, teamId: 0, lane: 'mid', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Giữa (Xanh)', x: -30.54, z: -23.46, facing: FACING_NE, radius: TAM_LO_TOWER_RADIUS },
   { id: 203, teamId: 0, lane: 'mid', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Giữa (Xanh)', x: -46, z: -46, facing: FACING_NE, radius: TAM_LO_TOWER_RADIUS },
-  { id: 204, teamId: 0, lane: 'bot', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Dưới (Xanh)', x: 9, z: -66, facing: FACING_EAST, radius: TAM_LO_TOWER_RADIUS },
+  { id: 204, teamId: 0, lane: 'bot', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Dưới (Xanh)', x: 9, z: -61, facing: FACING_EAST, radius: TAM_LO_TOWER_RADIUS },
   { id: 205, teamId: 0, lane: 'bot', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Dưới (Xanh)', x: -36, z: -66, facing: FACING_EAST, radius: TAM_LO_TOWER_RADIUS },
   { id: 206, teamId: 0, lane: 'base', structureKind: 'nexus', tier: 'nexus', name: 'Tổng đàn (Xanh)', x: -66, z: -66, facing: FACING_NE, radius: TAM_LO_NEXUS_RADIUS },
   // Team 1 (207..213): exact 180-degree origin symmetry (x, z) -> (-x, -z)
-  { id: 207, teamId: 1, lane: 'top', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Trên (Đỏ)', x: -9, z: 66, facing: FACING_WEST, radius: TAM_LO_TOWER_RADIUS },
+  { id: 207, teamId: 1, lane: 'top', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Trên (Đỏ)', x: -9, z: 61, facing: FACING_WEST, radius: TAM_LO_TOWER_RADIUS },
   { id: 208, teamId: 1, lane: 'top', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Trên (Đỏ)', x: 36, z: 66, facing: FACING_WEST, radius: TAM_LO_TOWER_RADIUS },
-  { id: 209, teamId: 1, lane: 'mid', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Giữa (Đỏ)', x: 27, z: 27, facing: FACING_SW, radius: TAM_LO_TOWER_RADIUS },
+  { id: 209, teamId: 1, lane: 'mid', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Giữa (Đỏ)', x: 30.54, z: 23.46, facing: FACING_SW, radius: TAM_LO_TOWER_RADIUS },
   { id: 210, teamId: 1, lane: 'mid', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Giữa (Đỏ)', x: 46, z: 46, facing: FACING_SW, radius: TAM_LO_TOWER_RADIUS },
-  { id: 211, teamId: 1, lane: 'bot', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Dưới (Đỏ)', x: 66, z: -9, facing: FACING_SOUTH, radius: TAM_LO_TOWER_RADIUS },
+  { id: 211, teamId: 1, lane: 'bot', structureKind: 'tower', tier: 'outer', name: 'Tháp ngoài Dưới (Đỏ)', x: 71, z: -9, facing: FACING_SOUTH, radius: TAM_LO_TOWER_RADIUS },
   { id: 212, teamId: 1, lane: 'bot', structureKind: 'tower', tier: 'inner', name: 'Tháp trong Dưới (Đỏ)', x: 66, z: 36, facing: FACING_SOUTH, radius: TAM_LO_TOWER_RADIUS },
   { id: 213, teamId: 1, lane: 'base', structureKind: 'nexus', tier: 'nexus', name: 'Tổng đàn (Đỏ)', x: 66, z: 66, facing: FACING_SW, radius: TAM_LO_NEXUS_RADIUS },
   // 16an barracks (ids 214..219): one per lane per team, centred ON the lane path 7.5m behind the inner tower toward the Nexus (whole footprint inside the tower's 11.5m range ring). Team 1 = exact 180-degree origin mirror of team 0.

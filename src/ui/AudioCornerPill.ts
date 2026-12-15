@@ -15,7 +15,7 @@ export interface AudioCornerPillOptions {
 }
 
 export interface AudioCornerPillHandle extends UiScreenHandle {
-  setPlacement(placement: 'top-right' | 'bottom-right'): void;
+  setPlacement(placement: 'top-right' | 'bottom-right' | 'bottom-left'): void;
 }
 
 /**
@@ -25,15 +25,23 @@ export function createAudioCornerPill(opts: AudioCornerPillOptions): AudioCorner
   let button: HTMLButtonElement | null = null;
   let unsub: (() => void) | null = null;
   let unbindHover: (() => void) | null = null;
-  let currentPlacement: 'top-right' | 'bottom-right' = 'top-right';
+  let currentPlacement: 'top-right' | 'bottom-right' | 'bottom-left' = 'top-right';
 
   const applyPlacement = (): void => {
     if (!button) return;
-    if (currentPlacement === 'bottom-right') {
+    if (currentPlacement === 'bottom-left') {
+      // 16ao: in a match the mute pill sits snug in the bottom-left corner (clear of the centred skill bar and the right-side minimap).
       button.style.top = 'auto';
       button.style.bottom = '0.9rem';
+      button.style.right = 'auto';
+      button.style.left = '1rem';
+    } else if (currentPlacement === 'bottom-right') {
+      button.style.top = 'auto';
+      button.style.bottom = '0.9rem';
+      button.style.left = 'auto';
       button.style.right = '1rem';
     } else {
+      button.style.left = 'auto';
       button.style.bottom = 'auto';
       button.style.top = '0.9rem';
       button.style.right = '1rem';
@@ -98,7 +106,7 @@ export function createAudioCornerPill(opts: AudioCornerPillOptions): AudioCorner
       unsub = opts.audio.subscribe(syncVisual);
       container.appendChild(button);
     },
-    setPlacement(placement: 'top-right' | 'bottom-right'): void {
+    setPlacement(placement: 'top-right' | 'bottom-right' | 'bottom-left'): void {
       currentPlacement = placement;
       applyPlacement();
     },

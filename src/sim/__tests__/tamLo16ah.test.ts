@@ -135,15 +135,15 @@ describe('16ah Tam Lộ deterministic vision, stealth bushes & targeting rules',
     recomputeTamLoVision(world);
     expect(isActorVisibleToTeam(world, hero5, 0)).toBe(false);
 
-    // Blue outer mid tower (-27, -27) sees 14m; inner mid tower & nexus visible everywhere to both teams
+    // Blue outer mid tower (-30.54, -23.46) sees 14m; inner mid tower & nexus visible everywhere to both teams
     hero0.x = -74;
     hero0.z = -74;
     world.minions = [];
-    hero5.x = -27 + 13.7;
-    hero5.z = -27;
+    hero5.x = -30.54 + 13.7;
+    hero5.z = -23.46;
     recomputeTamLoVision(world);
     expect(isActorVisibleToTeam(world, hero5, 0)).toBe(true);
-    hero5.x = -27 + 14.3;
+    hero5.x = -30.54 + 14.3;
     recomputeTamLoVision(world);
     expect(isActorVisibleToTeam(world, hero5, 0)).toBe(false);
 
@@ -408,7 +408,7 @@ describe('16ah Tam Lộ deterministic vision, stealth bushes & targeting rules',
     // Explicit wire roundtrip check on non-default visibleMask & revealTicks for minion & fighter
     wA.fighters[0]!.visibleMask = 1;
     wA.fighters[0]!.revealTicks = [0, 37];
-    const mTest = createTamLoMinion(TAM_LO_MINION_ID_BASE + 99, 'melee', 'mid', 1, 0, 0, 0, 0);
+    const mTest = createTamLoMinion(TAM_LO_MINION_ID_BASE + 99999, 'melee', 'mid', 1, 0, 0, 0, 0);
     mTest.visibleMask = 2;
     mTest.revealTicks = [19, 0];
     mTest.hp = TAM_LO_MELEE_HP;

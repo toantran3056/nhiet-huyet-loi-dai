@@ -565,7 +565,7 @@ export const vi: Record<string, string> = {
   'tamLo.minion.melee': 'Lính Cận',
   'tamLo.minion.ranged': 'Lính Xa',
   'tamLo.minion.siege': 'Xe Công Thành',
-  'tamLo.towersRemaining': 'Tháp: {blue} – {red}',
+  'tamLo.kd': 'Hạ {kills} · Bị hạ {deaths}',
   'tamLo.recallBar': 'Đang về thành... {sec}s (Phím B)',
   'tamLo.alert.towerDestroyed': 'Tháp {team} ({lane}) bị phá!',
   'tamLo.alert.nexusUnderAttack': 'Tổng đàn {team} đang bị tấn công!',

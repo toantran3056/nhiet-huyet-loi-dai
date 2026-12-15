@@ -5,6 +5,8 @@ import { isBossActive, isBossActor } from '../sim/boss';
 import { findAnyCombatTarget, isActorActive, isFighterActive } from '../sim/entity';
 import { isMinionActive, isMinionActor, isStructureActive, isStructureActor, isStructureInvulnerable } from '../sim/tamLo/tamLo';
 import { isActorVisibleToTeam } from '../sim/tamLo/vision';
+import { TAM_LO_AUTO_TARGET_RANGE } from '../sim/tamLo/mapConfig';
+import { TLC_FIGHTER_RADIUS } from '../sim/config';
 import { getCharacter } from '../sim/characters';
 import type { FighterPickBounds } from './presenter';
 import { HP_POTION_ACTION, actionForSlot, getHotbarStore, slotForKey } from './hotbar';
@@ -304,7 +306,18 @@ export function isPointInScreenRect(x: number, y: number, rect: ScreenRect): boo
 }
 
 /**
+ * 16ao click priority in a crowd (lower = preferred): any hero/boss (0), big minion "brute" (1),
+ * normal minions incl. siege (2), structures (3).
+ */
+export function pickPriorityClass(actor: AnyCombatTarget): number {
+  if (isStructureActor(actor)) return 3;
+  if (isMinionActor(actor)) return actor.minionKind === 'brute' ? 1 : 2;
+  return 0;
+}
+
+/**
  * Chooses the best opponent among multiple overlapping pick hits:
+ * - 16ao: only the best priority class present is considered (hero > brute > normal minion > structure).
  * - If depths differ by > 0.5m, picks the one closer to the camera (smaller `depth`).
  * - At comparable depth (side-by-side), picks the one closer to the ray (`rayPerpDist`).
  */
@@ -312,9 +325,19 @@ export function selectBestPickCandidate(
   candidates: readonly PickCandidateMetrics[]
 ): AnyCombatTarget | null {
   if (candidates.length === 0) return null;
-  let best = candidates[0]!;
-  for (let i = 1; i < candidates.length; i += 1) {
+  let bestClass = Infinity;
+  for (let i = 0; i < candidates.length; i += 1) {
+    const c = pickPriorityClass(candidates[i]!.fighter);
+    if (c < bestClass) bestClass = c;
+  }
+  let best: PickCandidateMetrics | null = null;
+  for (let i = 0; i < candidates.length; i += 1) {
     const cur = candidates[i]!;
+    if (pickPriorityClass(cur.fighter) !== bestClass) continue;
+    if (!best) {
+      best = cur;
+      continue;
+    }
     const depthDiff = cur.depth - best.depth;
     if (Math.abs(depthDiff) > PICK_DEPTH_TIE_M) {
       if (depthDiff < 0) best = cur;
@@ -329,7 +352,7 @@ export function selectBestPickCandidate(
       best = cur;
     }
   }
-  return best.fighter;
+  return best ? best.fighter : null;
 }
 
 /**
@@ -362,6 +385,13 @@ export function selectNextEnemyTarget(world: World, playerId: number): AnyCombat
       if (s.teamId !== player.teamId && isStructureActive(s) && !isStructureInvulnerable(world, s)) {
         enemies.push(s);
       }
+    }
+  }
+  if (world.config.mode === 'tamLo') {
+    for (let i = enemies.length - 1; i >= 0; i -= 1) {
+      const e = enemies[i]!;
+      const edge = Math.max(0, Math.hypot(e.x - player.x, e.z - player.z) - (isStructureActor(e) ? Math.max(0, e.radius - TLC_FIGHTER_RADIUS) : 0));
+      if (edge > TAM_LO_AUTO_TARGET_RANGE) enemies.splice(i, 1);
     }
   }
   if (enemies.length === 0) return null;

@@ -422,6 +422,8 @@ export interface StructureState {
   attackCooldown: number;
   targetId: number | null;
   heatStacks: number;
+  /** 16ao: barracks only - ticks left until a destroyed barracks is rebuilt (0 = none pending). */
+  respawnTicks: number;
   hitReactTicks: number;
   poisonTicks: number;
   suyNhuocTicks: number;

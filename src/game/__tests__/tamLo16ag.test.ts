@@ -463,9 +463,9 @@ describe('16ag Tam Lộ Tranh Hùng — models, render, HUD/minimap, input & off
     const entitiesGroup = scene.getObjectByName('tam-lo-entities');
     expect(entitiesGroup).toBeDefined();
     expect(world.minions.filter((m) => isMinionActive(m)).length).toBeGreaterThanOrEqual(18);
-    expect(presenter.getHeadTopY(200)).toBeGreaterThan(6.5);
+    expect(presenter.getHeadTopY(200)).toBeGreaterThan(5.0); // 16ao: tower 25% smaller (5.25 + 0.5)
     const towerBounds = presenter.getFighterPickBounds(200);
-    expect(towerBounds.maxY).toBe(7.0);
+    expect(towerBounds.maxY).toBeCloseTo(5.25, 9);
   });
 
   it('HUD & minimap hiển thị đồng hồ/tỉ số/số tháp/thanh B về thành và click minimap di chuyển không lỗi', () => {
@@ -506,7 +506,7 @@ describe('16ag Tam Lộ Tranh Hùng — models, render, HUD/minimap, input & off
 
     expect(timerEl?.textContent).toBe('01:05');
     expect(blueScoreEl?.textContent).toBe('2');
-    expect(towerEl?.textContent).toContain('6 – 6');
+    expect(towerEl?.textContent).toContain('Hạ 2 · Bị hạ 0'); // 16ao: personal K / D under the clock
     expect(recallEl?.style.display).toBe('block');
     expect(alertEl?.style.display).toBe('block');
 
@@ -517,15 +517,15 @@ describe('16ag Tam Lộ Tranh Hùng — models, render, HUD/minimap, input & off
 
     // Kiểm tra ánh xạ toạ độ minimap & click để di chuyển
     const pxCenter = worldToMinimapPx(0, 0);
-    expect(pxCenter.px).toBeCloseTo(90, 2);
-    expect(pxCenter.py).toBeCloseTo(90, 2);
+    expect(pxCenter.px).toBeCloseTo(135, 2); // 16ao: minimap is 270px
+    expect(pxCenter.py).toBeCloseTo(135, 2);
     const back = minimapPxToWorld(pxCenter.px, pxCenter.py);
     expect(back.x).toBeCloseTo(0, 2);
     expect(back.z).toBeCloseTo(0, 2);
 
     expect(minimapCanvas).not.toBeNull();
-    (minimapCanvas as unknown as StubEl).rect = { left: 0, top: 0, width: 180, height: 180 };
-    minimapCanvas!.dispatch('pointerdown', { button: 0, clientX: 45, clientY: 135 });
+    (minimapCanvas as unknown as StubEl).rect = { left: 0, top: 0, width: 270, height: 270 };
+    minimapCanvas!.dispatch('pointerdown', { button: 0, clientX: 67.5, clientY: 202.5 });
     expect(moveTargets.length).toBe(1);
     expect(moveTargets[0]!.x).toBeGreaterThan(-TAM_LO_ARENA_HALF_SIZE);
     expect(moveTargets[0]!.z).toBeLessThan(0);
@@ -628,8 +628,16 @@ describe('16ag Tam Lộ Tranh Hùng — models, render, HUD/minimap, input & off
     dom.win.dispatch('pointerup', { button: 2, clientX: 640, clientY: 360, timeStamp: 140 });
     expect(input.pollTickCommands(world.tick).some((c) => c.type === 'target')).toBe(false);
 
-    // Q target cycling tìm được trụ ngoài địch đang không bất tử (id 207)
+    // Q target cycling tìm được trụ ngoài địch đang không bất tử (id 207) khi đứng trong 15m (16ao)
+    const qPlayer = world.fighters.find((f) => f.id === 0)!;
+    const qTower = world.structures.find((st) => st.id === 207)!;
+    const qOldX = qPlayer.x;
+    const qOldZ = qPlayer.z;
+    qPlayer.x = qTower.x;
+    qPlayer.z = qTower.z - 10;
     const nextEnemy = selectNextEnemyTarget(world, 0);
+    qPlayer.x = qOldX;
+    qPlayer.z = qOldZ;
     expect(nextEnemy).not.toBeNull();
 
     // Preloader + SelectScreen + Flow + AI 5v5 chạy không lỗi qua 350 tick

@@ -10,7 +10,7 @@ import {
   WARMUP_ZONES,
 } from './config';
 import { createFighterItems } from './tamLo/items';
-import { TAM_LO_STRUCTURES } from './tamLo/mapConfig';
+import { TAM_LO_AUTO_TARGET_RANGE, TAM_LO_STRUCTURES } from './tamLo/mapConfig';
 import {
   computeTamLoSpawn,
   findMinion,
@@ -910,6 +910,9 @@ export function findNearestEnemy(world: World, actor: FighterState): AnyCombatTa
       best = s;
       bestDist = d;
     }
+  }
+  if (world.config.mode === 'tamLo' && bestDist > TAM_LO_AUTO_TARGET_RANGE) {
+    return null;
   }
   return best;
 }
