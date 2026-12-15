@@ -699,7 +699,7 @@ function isInStructureRange(s: StructureState, target: { readonly x: number; rea
   return distanceBetween(s, target) <= s.attackRange + bossExtraRadius(s) + targetExtra + RANGE_EPSILON;
 }
 
-/** Advance all 14 Tam Lộ structures (towers + nexuses): aggro priority, +25%/shot heat up to +100%, 1 shot/1.0s real. */
+/** Advance all 14 Tam Lộ structures: only the 12 towers shoot (aggro priority, +25%/shot heat up to +100%, 1 shot/1.0s real); barracks and the Tổng đàn never shoot (16aq). */
 export function stepTamLoStructures(world: World, events: SimEvent[]): void {
   if (world.config.mode !== 'tamLo' || world.structures.length === 0) return;
 
@@ -718,7 +718,7 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
     }
     if (s.hitReactTicks > 0) s.hitReactTicks -= 1;
     if (s.attackCooldown > 0) s.attackCooldown -= 1;
-    if (s.structureKind === 'barracks') continue; // 16an: barracks never shoot
+    if (s.structureKind === 'barracks' || s.structureKind === 'nexus') continue; // 16an/16aq: barracks and Tổng đàn never shoot
 
     let cur = s.targetId !== null ? findAnyCombatTarget(world, s.targetId) : undefined;
     if (!cur || !isActorActive(cur) || cur.teamId === s.teamId || !isInStructureRange(s, cur)) {

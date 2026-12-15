@@ -417,13 +417,25 @@ export function buildMatchParticipants(
       config.seed,
       TAM_LO_TEAM_SIZE
     );
+    // 16aq: every Tam Lộ bot runs config.aiDifficulty; in 'hard' matches the roster's superHard slot stays superHard.
+    // The roster name carries a TLC tier label, so rewrite it to the tier the bot really plays at.
+    const tamLoTier = (slot: (typeof roster)[number]): FighterTier =>
+      slot.isHuman
+        ? slot.tier
+        : config.aiDifficulty === 'hard' && slot.tier === 'superHard'
+          ? 'superHard'
+          : config.aiDifficulty;
+    const tamLoName = (slot: (typeof roster)[number]): string =>
+      slot.isHuman
+        ? slot.name
+        : slot.name.replace(/Siêu khó|Khó|Thường|Dễ/, t(`tlc.tier.${tamLoTier(slot)}` as Parameters<typeof t>[0]));
     return roster.map((slot) => ({
       init: {
         id: slot.id,
         teamId: slot.teamId,
-        name: slot.name,
+        name: tamLoName(slot),
         characterId: slot.characterId,
-        tier: slot.isHuman ? slot.tier : config.aiDifficulty,
+        tier: tamLoTier(slot),
         x: slot.spawn.x,
         z: slot.spawn.z,
         facing: slot.spawn.facing,
@@ -1136,7 +1148,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       : isTlcMode
         ? { minX: -58, maxX: 58, minZ: -23, maxZ: 23 }
         : CAMERA_LIMITS.freeBounds,
-    ...(isTamLoMode ? { clampCameraPos: { minX: -80, maxX: 80, minZ: -80, maxZ: 80 } } : {}),
+    ...(isTamLoMode ? { clampCameraPos: { minX: -110, maxX: 110, minZ: -110, maxZ: 110 } } : {}),
   });
 
   const scriptRunner = scriptMode ? createScriptRunner(scriptMode) : null;

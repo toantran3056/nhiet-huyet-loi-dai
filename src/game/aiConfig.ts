@@ -143,6 +143,39 @@ export interface TamLoLevelConfig {
   readonly lanerBushAmbush: boolean;
   /** Focus-fire priority on low-HP visible enemy heroes. */
   readonly focusFinishLowHp: boolean;
+  // ---- 16aq: smarter "hard" logic (all off for easy/normal; normal == the pre-16aq hard) ----
+  /** Sec 1: explicit macro intents with a minimum commitment time, hysteresis and idle detection. */
+  readonly purposefulPlan: boolean;
+  /** Minimum ticks an intent (farm / push / roam / search) is kept unless danger or opportunity interrupts it. */
+  readonly planCommitTicks: number;
+  /** Ticks without damage, movement progress or healing before a forced re-plan. */
+  readonly idleReplanTicks: number;
+  /** Sec 2: help allies on adjacent lanes (roam gank). */
+  readonly allyAssist: boolean;
+  /** Max walk time (ticks) to start an assist; continuing is allowed 25% longer. */
+  readonly assistMaxWalkTicks: number;
+  /** Min own HP fraction to start an assist (continuing needs 0.1 less). */
+  readonly assistMinHpFrac: number;
+  /** Max bots of the team roaming at once (including this bot). */
+  readonly assistMaxRoamers: number;
+  /** Sec 3: estimate the fight outcome (kill / win window) before chasing or engaging. */
+  readonly chaseEval: boolean;
+  /** Fight evaluation window in ticks (~3-4 s real). */
+  readonly chaseWindowTicks: number;
+  /** Ticks a chase / disengage decision is kept unless something big changes. */
+  readonly chaseCommitTicks: number;
+  /** Sec 4: use every off-cooldown damage skill on minions, towers, barracks and the Tổng đàn. */
+  readonly skillOnAll: boolean;
+  /** Sec 5: recall only from a safe point; walk away from enemies first. */
+  readonly safeRecall: boolean;
+  /** Safe-recall clearance (m) from visible enemy heroes. */
+  readonly recallSafeEnemyRadius: number;
+  /** Safe soft recall below this HP fraction (0 = off). */
+  readonly softRecallHpFrac: number;
+  /** Sec 6: remember enemies that vanished into a brush and search or avoid it. */
+  readonly brushMemory: boolean;
+  /** How long (ticks) a vanished enemy is assumed to still be inside its brush. */
+  readonly brushMemoryTicks: number;
 }
 
 /**
@@ -161,19 +194,52 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     groupPushAt8Min: false,
     lanerBushAmbush: false,
     focusFinishLowHp: false,
+    purposefulPlan: false,
+    planCommitTicks: 0,
+    idleReplanTicks: 0,
+    allyAssist: false,
+    assistMaxWalkTicks: 0,
+    assistMinHpFrac: 1,
+    assistMaxRoamers: 0,
+    chaseEval: false,
+    chaseWindowTicks: 0,
+    chaseCommitTicks: 0,
+    skillOnAll: false,
+    safeRecall: false,
+    recallSafeEnemyRadius: 12,
+    softRecallHpFrac: 0,
+    brushMemory: false,
+    brushMemoryTicks: 0,
   },
+  // 16aq: 'normal' is exactly the pre-16aq 'hard' (same numbers, none of the new smart flags).
   normal: {
-    recalcIntervalTicks: 13,
-    reactionDelayTicks: [3, 5],
-    retreatHpFrac: 0.25,
-    engageAdvantageThreshold: -0.15,
+    recalcIntervalTicks: 11,
+    reactionDelayTicks: [1, 3],
+    retreatHpFrac: 0.3,
+    engageAdvantageThreshold: -0.05,
     lastHitMinions: true,
     standDepthOffsetM: -3.0,
     pushWithoutWaveMarginM: 0,
-    bushRetreatEscape: false,
-    groupPushAt8Min: false,
+    bushRetreatEscape: true,
+    groupPushAt8Min: true,
     lanerBushAmbush: false,
     focusFinishLowHp: true,
+    purposefulPlan: false,
+    planCommitTicks: 0,
+    idleReplanTicks: 0,
+    allyAssist: false,
+    assistMaxWalkTicks: 0,
+    assistMinHpFrac: 1,
+    assistMaxRoamers: 0,
+    chaseEval: false,
+    chaseWindowTicks: 0,
+    chaseCommitTicks: 0,
+    skillOnAll: false,
+    safeRecall: false,
+    recallSafeEnemyRadius: 12,
+    softRecallHpFrac: 0,
+    brushMemory: false,
+    brushMemoryTicks: 0,
   },
   hard: {
     recalcIntervalTicks: 11,
@@ -187,6 +253,22 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     groupPushAt8Min: true,
     lanerBushAmbush: false,
     focusFinishLowHp: true,
+    purposefulPlan: true,
+    planCommitTicks: 168,
+    idleReplanTicks: 192,
+    allyAssist: true,
+    assistMaxWalkTicks: 528,
+    assistMinHpFrac: 0.5,
+    assistMaxRoamers: 2,
+    chaseEval: true,
+    chaseWindowTicks: 192,
+    chaseCommitTicks: 144,
+    skillOnAll: true,
+    safeRecall: true,
+    recallSafeEnemyRadius: 14,
+    softRecallHpFrac: 0.45,
+    brushMemory: true,
+    brushMemoryTicks: 168,
   },
   superHard: {
     recalcIntervalTicks: 10,
@@ -200,5 +282,21 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     groupPushAt8Min: true,
     lanerBushAmbush: true,
     focusFinishLowHp: true,
+    purposefulPlan: true,
+    planCommitTicks: 144,
+    idleReplanTicks: 160,
+    allyAssist: true,
+    assistMaxWalkTicks: 576,
+    assistMinHpFrac: 0.5,
+    assistMaxRoamers: 2,
+    chaseEval: true,
+    chaseWindowTicks: 192,
+    chaseCommitTicks: 120,
+    skillOnAll: true,
+    safeRecall: true,
+    recallSafeEnemyRadius: 14,
+    softRecallHpFrac: 0.5,
+    brushMemory: true,
+    brushMemoryTicks: 192,
   },
 };

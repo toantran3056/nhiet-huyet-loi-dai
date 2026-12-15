@@ -2756,11 +2756,12 @@ export function createAiController(
     execCombat(obs, clampPoint) {
       const hardOpts: CombatExecOpts = { ...tlcHardOpts, clampPoint };
       const stdOpts: CombatExecOpts = { ...tlcStandardOpts, clampPoint };
-      if (difficulty === 'hard') {
+      // 16aq: Tam Lộ 'normal' = the old 'hard' bot, including the hard combat executor
+      if (difficulty === 'hard' || difficulty === 'normal') {
         return hardNextCommandsFromObs(obs, hardOpts);
       }
       if ((obs.self.characterId ?? DEFAULT_CHARACTER_ID) !== DEFAULT_CHARACTER_ID) {
-        return tlcSimpleCharacterCommands(obs, difficulty === 'normal', tlcPersonality);
+        return tlcSimpleCharacterCommands(obs, false, tlcPersonality);
       }
       return standardNextCommandsFromObs(obs, stdOpts);
     },
