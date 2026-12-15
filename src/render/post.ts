@@ -303,7 +303,18 @@ export function setupLightingAndPost(
     },
     setArenaMode(mode: SimMatchMode): void {
       currentArenaMode = mode;
-      if (mode === 'theLucChien') {
+      if (mode === 'tamLo') {
+        sunLight.position.set(36, 58, 38);
+        sunLight.shadow.camera.left = -84;
+        sunLight.shadow.camera.right = 84;
+        sunLight.shadow.camera.top = 84;
+        sunLight.shadow.camera.bottom = -84;
+        sunLight.shadow.camera.far = 180;
+        if (scene.fog instanceof THREE.Fog) {
+          scene.fog.near = 135;
+          scene.fog.far = 290;
+        }
+      } else if (mode === 'theLucChien') {
         sunLight.position.set(24, 38, 26);
         sunLight.shadow.camera.left = -52;
         sunLight.shadow.camera.right = 52;
@@ -341,7 +352,7 @@ export function setupLightingAndPost(
       // invisible at 60 Hz but halves the shadow-pass cost. Slow frames (<24 fps) refresh every frame so shadows never go visibly stale.
       shadowFrame += 1;
       sunLight.shadow.autoUpdate = false;
-      if (currentArenaMode === 'theLucChien') {
+      if (currentArenaMode === 'theLucChien' || currentArenaMode === 'tamLo') {
         // In 36-fighter TLC, refresh shadow map every 2nd frame (or 3rd when slow) to avoid slow-frame cascade.
         const cadence = deltaSeconds !== undefined && deltaSeconds > 1 / 24 ? 3 : 2;
         if (shadowFrame % cadence === 0 || !sunLight.shadow.map) {

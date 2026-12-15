@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import type { NametagHitRect } from '../render/vfx/combatOverlay';
-import type { CombatTarget, Command, World } from '../sim/types';
+import type { AnyCombatTarget, Command, World } from '../sim/types';
 import { isBossActive, isBossActor } from '../sim/boss';
-import { isFighterActive } from '../sim/entity';
+import { findAnyCombatTarget, isActorActive, isFighterActive } from '../sim/entity';
+import { isMinionActive, isMinionActor, isStructureActive, isStructureActor, isStructureInvulnerable } from '../sim/tamLo/tamLo';
 import { getCharacter } from '../sim/characters';
 import type { FighterPickBounds } from './presenter';
 import { HP_POTION_ACTION, actionForSlot, getHotbarStore, slotForKey } from './hotbar';
@@ -22,6 +23,7 @@ export interface MatchInputOptions {
 
 export interface MatchInputHandle {
   pollTickCommands(currentTick: number): Command[];
+  issueMoveCommand(x: number, z: number): void;
   refreshHover(): void;
   getHoveredTargetId(): number | null;
   setDisabled(disabled: boolean): void;
@@ -166,7 +168,7 @@ export interface ViewportRect {
 }
 
 export interface PickCandidateMetrics {
-  readonly fighter: CombatTarget;
+  readonly fighter: AnyCombatTarget;
   readonly depth: number;
   readonly rayPerpDist: number;
 }
@@ -304,7 +306,7 @@ export function isPointInScreenRect(x: number, y: number, rect: ScreenRect): boo
  */
 export function selectBestPickCandidate(
   candidates: readonly PickCandidateMetrics[]
-): CombatTarget | null {
+): AnyCombatTarget | null {
   if (candidates.length === 0) return null;
   let best = candidates[0]!;
   for (let i = 1; i < candidates.length; i += 1) {
@@ -330,11 +332,11 @@ export function selectBestPickCandidate(
  * Picks the next alive enemy fighter in ascending distance order (deterministic ID tie-break),
  * cycling from the player's currently selected target for Tab-key target switching.
  */
-export function selectNextEnemyTarget(world: World, playerId: number): CombatTarget | null {
+export function selectNextEnemyTarget(world: World, playerId: number): AnyCombatTarget | null {
   const player = world.fighters.find((f) => f.id === playerId);
   if (!player || player.state === 'dead') return null;
 
-  const enemies: CombatTarget[] = world.fighters.filter(
+  const enemies: AnyCombatTarget[] = world.fighters.filter(
     (f) =>
       f.id !== playerId &&
       f.teamId !== player.teamId &&
@@ -343,6 +345,18 @@ export function selectNextEnemyTarget(world: World, playerId: number): CombatTar
   for (const b of world.bosses) {
     if (b.teamId !== player.teamId && isBossActive(b)) {
       enemies.push(b);
+    }
+  }
+  if (world.config.mode === 'tamLo') {
+    for (const m of world.minions) {
+      if (m.teamId !== player.teamId && isMinionActive(m)) {
+        enemies.push(m);
+      }
+    }
+    for (const s of world.structures) {
+      if (s.teamId !== player.teamId && isStructureActive(s) && !isStructureInvulnerable(world, s)) {
+        enemies.push(s);
+      }
     }
   }
   if (enemies.length === 0) return null;
@@ -407,20 +421,28 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   let lastMoveTick = -HOLD_MOVE_INTERVAL_TICKS;
   let latestTickSeen = 0;
   let hoveredTargetId: number | null = null;
+  let hoveredForbidden = false;
   /** Ninja F1 auto-repeat (client-side input generation): re-sends the skill each time its cast ends. */
   let repeat: { skillId: string; phase: 'pending' | 'casting'; since: number } | null = null;
 
-  const setHoveredTarget = (nextId: number | null): void => {
-    if (hoveredTargetId !== nextId) {
+  const setHoveredTarget = (nextId: number | null, forbidden: boolean = false): void => {
+    const nextForbidden = nextId === null && forbidden;
+    if (hoveredTargetId !== nextId || hoveredForbidden !== nextForbidden) {
       hoveredTargetId = nextId;
+      hoveredForbidden = nextForbidden;
       if (domElement.style) {
-        domElement.style.cursor = nextId !== null ? HOVER_TARGET_CURSOR : '';
+        domElement.style.cursor = nextId !== null ? HOVER_TARGET_CURSOR : nextForbidden ? 'not-allowed' : '';
       }
       if (domElement.dataset) {
         if (nextId !== null) {
           domElement.dataset.hoveredTargetId = String(nextId);
         } else {
           delete domElement.dataset.hoveredTargetId;
+        }
+        if (nextForbidden) {
+          domElement.dataset.cursorForbidden = 'true';
+        } else {
+          delete domElement.dataset.cursorForbidden;
         }
       }
       onHoverChange?.(nextId);
@@ -466,9 +488,12 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     return !me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0;
   };
 
-  const pickOpponentAt = (clientX: number, clientY: number): CombatTarget | null => {
+  const pickOpponentDetailsAt = (
+    clientX: number,
+    clientY: number
+  ): { target: AnyCombatTarget | null; forbidden: boolean } => {
     const rayInfo = updateRayFromClient(clientX, clientY);
-    if (!rayInfo) return null;
+    if (!rayInfo) return { target: null, forbidden: false };
     const { ray, viewport } = rayInfo;
 
     const world = getWorld();
@@ -479,16 +504,27 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       localPlayer.state === 'respawnHidden' ||
       localPlayer.hp <= 0
     ) {
-      return null;
+      return { target: null, forbidden: false };
     }
-    if (world.phase === 'tlcWait') return null;
+    if (world.phase === 'tlcWait') return { target: null, forbidden: false };
     const localTeamId = localPlayer.teamId;
     const nametagRects = getOpponentNametagRects ? getOpponentNametagRects() : [];
     const candidates: PickCandidateMetrics[] = [];
-    const useCoarseReject = world.fighters.length > 10;
+    const useCoarseReject = world.fighters.length > 10 || world.config.mode === 'tamLo';
+    let invulnerableHit = false;
 
-    const evaluateCandidate = (f: CombatTarget): void => {
-      const capScale = isBossActor(f) ? (f.kind === 'large' ? 2.0 : 1.5) : 1.0;
+    const evaluateCandidate = (f: AnyCombatTarget): void => {
+      const isStruct = isStructureActor(f);
+      const isMinion = isMinionActor(f);
+      const capScale = isBossActor(f)
+        ? f.kind === 'large'
+          ? 2.0
+          : 1.5
+        : isStruct
+          ? Math.max(1.5, f.radius / PICK_CAPSULE_RADIUS)
+          : isMinion && f.minionKind === 'siege'
+            ? 1.15
+            : 1.0;
       let nametagHit = false;
       for (const nr of nametagRects) {
         if (nr.fighterId === f.id && isPointInScreenRect(clientX, clientY, nr)) {
@@ -498,22 +534,24 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       }
 
       if (useCoarseReject && !nametagHit) {
+        const refY = isStruct ? 3.5 : 1.0 * capScale;
         const fx = f.x - ray.origin.x;
-        const fy = 1.0 * capScale - ray.origin.y;
+        const fy = refY - ray.origin.y;
         const fz = f.z - ray.origin.z;
         const proj = Math.max(0, fx * ray.direction.x + fy * ray.direction.y + fz * ray.direction.z);
         const cx = ray.origin.x + ray.direction.x * proj - f.x;
-        const cy = ray.origin.y + ray.direction.y * proj - 1.0 * capScale;
+        const cy = ray.origin.y + ray.direction.y * proj - refY;
         const cz = ray.origin.z + ray.direction.z * proj - f.z;
-        const rejectR = 3.5 * capScale;
+        const rejectR = isStruct ? f.radius + 3.0 : 3.5 * capScale;
         if (cx * cx + cy * cy + cz * cz > rejectR * rejectR) {
           return;
         }
       }
 
       const bounds = resolvePickBounds(f.id);
-      const yMin = isBossActor(f) ? bounds.minY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MIN_Y;
-      const yMax = isBossActor(f) ? bounds.maxY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MAX_Y;
+      const yMin = isBossActor(f) || isStruct ? bounds.minY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MIN_Y;
+      const yMax = isBossActor(f) || isStruct ? bounds.maxY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MAX_Y;
+      const capRadius = isStruct ? f.radius : PICK_CAPSULE_RADIUS * capScale;
 
       const capsuleHit = rayHitsVerticalCapsule(
         ray,
@@ -521,11 +559,11 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         bounds.z,
         yMin,
         yMax,
-        PICK_CAPSULE_RADIUS * capScale
+        capRadius
       );
 
       let screenHit = false;
-      if (!capsuleHit) {
+      if (!capsuleHit && !(isStruct && isStructureInvulnerable(world, f))) {
         const screenRect = projectBoundsToScreenRect(bounds, viewport, camera, PICK_SCREEN_MARGIN_PX);
         if (screenRect && isPointInScreenRect(clientX, clientY, screenRect)) {
           screenHit = true;
@@ -533,6 +571,11 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       }
 
       if (!capsuleHit && !screenHit && !nametagHit) {
+        return;
+      }
+
+      if (isStruct && isStructureInvulnerable(world, f)) {
+        invulnerableHit = true;
         return;
       }
 
@@ -566,17 +609,32 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       }
       evaluateCandidate(b);
     }
+    if (world.config.mode === 'tamLo') {
+      for (const m of world.minions) {
+        if (m.teamId === localTeamId || !isMinionActive(m)) {
+          continue;
+        }
+        evaluateCandidate(m);
+      }
+      for (const s of world.structures) {
+        if (s.teamId === localTeamId || !isStructureActive(s)) {
+          continue;
+        }
+        evaluateCandidate(s);
+      }
+    }
 
-    return selectBestPickCandidate(candidates);
+    const chosen = selectBestPickCandidate(candidates);
+    return { target: chosen, forbidden: chosen === null && invulnerableHit };
   };
 
   const refreshHoverInternal = (): void => {
     if (disabled || !hasPointerPos || isLeftDragging || rightClassifier.isDrag()) {
-      setHoveredTarget(null);
+      setHoveredTarget(null, false);
       return;
     }
-    const hit = pickOpponentAt(lastClientX, lastClientY);
-    setHoveredTarget(hit ? hit.id : null);
+    const res = pickOpponentDetailsAt(lastClientX, lastClientY);
+    setHoveredTarget(res.target ? res.target.id : null, res.forbidden);
   };
 
   const raycastGround = (ray: THREE.Ray): { x: number; z: number } | null => {
@@ -611,9 +669,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       return;
     }
 
-    const hitOpponent = pickOpponentAt(e.clientX, e.clientY);
-    if (hitOpponent) {
-      setHoveredTarget(hitOpponent.id);
+    const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY);
+    if (pickRes.target) {
+      const hitOpponent = pickRes.target;
+      setHoveredTarget(hitOpponent.id, false);
       // First click only selects; clicking the already-selected target chases + attacks.
       let selectedId: number | null =
         world.fighters.find((f) => f.id === playerId)?.targetId ?? null;
@@ -626,6 +685,11 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         targetId: hitOpponent.id,
         autoAttack: selectedId === hitOpponent.id,
       });
+      isLeftDragging = false;
+      return;
+    }
+    if (pickRes.forbidden) {
+      setHoveredTarget(null, true);
       isLeftDragging = false;
       return;
     }
@@ -698,17 +762,24 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
           : performance.now();
       const gesture = rightClassifier.end(e.clientX, e.clientY, ts);
       if (!disabled && gesture === 'click') {
-        const hitOpponent = pickOpponentAt(e.clientX, e.clientY);
-        if (hitOpponent) {
-          setHoveredTarget(hitOpponent.id);
+        const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY);
+        if (pickRes.target) {
+          const hitOpponent = pickRes.target;
+          setHoveredTarget(hitOpponent.id, false);
           // 16l: characters without a normal attack of their own (Bách Phong) attack with F1 on a right click too.
+          // 16ag Tam Lộ: click chuột phải lên lính/công trình địch sẽ nhắm & tự đánh ngay.
           const meChar = getWorld().fighters.find((f) => f.id === playerId)?.characterId;
           pendingCommands.push({
             actor: playerId,
             type: 'target',
             targetId: hitOpponent.id,
-            autoAttack: getCharacter(meChar).normalIsF1 === true,
+            autoAttack:
+              getCharacter(meChar).normalIsF1 === true ||
+              isMinionActor(hitOpponent) ||
+              isStructureActor(hitOpponent),
           });
+        } else if (pickRes.forbidden) {
+          setHoveredTarget(null, true);
         }
       }
       if (hasPointerPos && e.target === domElement) {
@@ -732,13 +803,19 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     if (disabled || e.repeat) return;
 
     const world = getWorld();
-    const isTlc = world.config.mode === 'theLucChien';
+    const isTlc = world.config.mode === 'theLucChien' || world.config.mode === 'tamLo';
     const me = world.fighters.find((f) => f.id === playerId);
     if (!me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0) {
       repeat = null;
       return;
     }
     if (world.phase === 'tlcWait') {
+      repeat = null;
+      return;
+    }
+
+    if (world.config.mode === 'tamLo' && (e.code === 'KeyB' || e.key === 'b' || e.key === 'B')) {
+      pendingCommands.push({ actor: playerId, type: 'recall' });
       repeat = null;
       return;
     }
@@ -796,10 +873,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         } else {
           const w = getWorld();
           const me = w.fighters.find((f) => f.id === playerId);
-          const tgt = me && me.targetId !== null ? w.fighters.find((f) => f.id === me.targetId) : undefined;
+          const tgt = me && me.targetId !== null ? findAnyCombatTarget(w, me.targetId) : undefined;
           // Right after the key press the sim may not have auto-selected a target yet (resolved when the cast command runs).
           const waitingForTarget = !tgt && rp.phase === 'pending' && currentTick - rp.since < 20;
-          if (!me || me.state === 'dead' || w.phase !== 'fighting' || (!waitingForTarget && (!tgt || tgt.state === 'dead'))) {
+          if (!me || me.state === 'dead' || w.phase !== 'fighting' || (!waitingForTarget && (!tgt || !isActorActive(tgt)))) {
             repeat = null;
           } else if (rp.phase === 'pending') {
             if (me.cast?.skillId === rp.skillId) rp.phase = 'casting';
@@ -838,6 +915,15 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       }
 
       return out;
+    },
+    issueMoveCommand(x: number, z: number): void {
+      if (disabled || isLocalDead()) return;
+      repeat = null;
+      pendingCommands.push({ actor: playerId, type: 'move', x, z });
+      lastSentMoveX = x;
+      lastSentMoveZ = z;
+      lastMoveTick = latestTickSeen;
+      onGroundMoveMarker?.(x, z);
     },
     refreshHover(): void {
       refreshHoverInternal();

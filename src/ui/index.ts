@@ -14,6 +14,14 @@ export {
 export { createCountdownOverlay, type CountdownOverlayHandle } from './CountdownOverlay';
 export { createLoadingScreen, type LoadingScreenHandle } from './LoadingScreen';
 export { createMatchHud, type MatchHudHandle, type MatchHudOptions } from './MatchHud';
+export {
+  TAM_LO_MINIMAP_SIZE_PX,
+  createTamLoMinimap,
+  minimapPxToWorld,
+  worldToMinimapPx,
+  type TamLoMinimapHandle,
+  type TamLoMinimapOptions,
+} from './TamLoMinimap';
 export { createPauseMenu, type PauseMenuHandle, type PauseMenuOptions } from './PauseMenu';
 export {
   TLC_LEADERBOARD_COL_KEYS,

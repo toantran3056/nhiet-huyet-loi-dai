@@ -14,3 +14,6 @@ docs/models-src/vkkiem.glb
 docs/models-src/*.glb
 docs/models-src/opt/
 docs/anims/newchar/
+
+# 16ag: raw AI meshes for the Tam Lo map (70-80MB each) stay local
+docs/models-src/lol/

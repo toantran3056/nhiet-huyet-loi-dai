@@ -9,7 +9,7 @@ export type CharacterId = 'thuong';
 export type OpponentKind = 'ai' | 'dummy';
 export type AiDifficulty = 'easy' | 'normal' | 'hard';
 export type MatchRoundOption = 1 | 3 | 5;
-export type MatchMode = 'solo' | 'team' | 'theLucChien';
+export type MatchMode = 'solo' | 'team' | 'theLucChien' | 'tamLo';
 export type TeamSizeOption = 1 | 2 | 3 | 4 | 5;
 
 export interface MatchConfig {
@@ -75,8 +75,8 @@ export interface MatchResultSummary {
   readonly localFighterId?: number;
   /** Team that won the match (by round score), null on a tie. */
   readonly winnerTeam?: 0 | 1 | null;
-  /** Thế Lực Chiến victory reason ('bossLarge' or 'points'). */
-  readonly winReason?: 'bossLarge' | 'points' | null;
+  /** Thế Lực Chiến / Tam Lộ victory reason. */
+  readonly winReason?: 'bossLarge' | 'points' | 'nexus' | null;
 }
 
 export type FlowEvent =
@@ -204,11 +204,13 @@ function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): Ma
   const mode: MatchMode =
     partial.mode === 'theLucChien'
       ? 'theLucChien'
-      : partial.mode === 'team'
-        ? 'team'
-        : partial.mode === 'solo'
-          ? 'solo'
-          : base.mode;
+      : partial.mode === 'tamLo'
+        ? 'tamLo'
+        : partial.mode === 'team'
+          ? 'team'
+          : partial.mode === 'solo'
+            ? 'solo'
+            : base.mode;
   const playerTeam: 0 | 1 = partial.playerTeam === 1 ? 1 : partial.playerTeam === 0 ? 0 : base.playerTeam;
   const rawTlcSize = partial.tlcTeamSize ?? base.tlcTeamSize ?? TLC_TEAM_SIZE;
   const tlcTeamSize =

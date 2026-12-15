@@ -169,6 +169,8 @@ export interface OrbitCameraOptions {
   colliders?: readonly CameraCollider[];
   freeMoveSpeed?: number;
   freeBounds?: number | FreeBoundsRect;
+  /** Optional world XZ clamp for both camera target and eye position (e.g. 160x160m Tam Lộ map). */
+  clampCameraPos?: FreeBoundsRect;
 }
 
 export interface OrbitCameraHandle {
@@ -449,6 +451,7 @@ export function createOrbitCamera(
   const freeMaxX = typeof fb === 'number' ? fb : fb.maxX;
   const freeMinZ = typeof fb === 'number' ? -fb : fb.minZ;
   const freeMaxZ = typeof fb === 'number' ? fb : fb.maxZ;
+  const camPosClamp = options.clampCameraPos ?? null;
 
   let targetYaw = options.yaw ?? 0;
   let targetPitchDeg = clamp(
@@ -523,6 +526,10 @@ export function createOrbitCamera(
     let lookX = currentBaseTarget.x;
     let lookY = currentFocusY;
     let lookZ = currentBaseTarget.z;
+    if (camPosClamp) {
+      camX = clamp(camX, camPosClamp.minX, camPosClamp.maxX);
+      camZ = clamp(camZ, camPosClamp.minZ, camPosClamp.maxZ);
+    }
 
     if (shakeTimer > 0 && shakeDuration > 0 && shakeAmplitude > 0) {
       const progress = 1 - shakeTimer / shakeDuration;
@@ -654,7 +661,9 @@ export function createOrbitCamera(
 
   return {
     setTarget(x: number, y: number, z: number, snap: boolean = false): void {
-      desiredBaseTarget.set(x, y, z);
+      const tx = camPosClamp ? clamp(x, camPosClamp.minX, camPosClamp.maxX) : x;
+      const tz = camPosClamp ? clamp(z, camPosClamp.minZ, camPosClamp.maxZ) : z;
+      desiredBaseTarget.set(tx, y, tz);
       if (snap) {
         currentBaseTarget.copy(desiredBaseTarget);
         currentFocusY = liftTarget

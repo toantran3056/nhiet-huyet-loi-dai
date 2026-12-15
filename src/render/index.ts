@@ -30,6 +30,14 @@ export type { RenderQuality };
 export { getQualityPixelRatio };
 export * from './character';
 export * from './vfx';
+export {
+  createTamLoEntities,
+  preloadTamLoModels,
+  type TamLoEntitiesHandle,
+  type TamLoEntitiesOptions,
+  type TamLoEntitiesStats,
+  type TamLoPickBounds,
+} from './arena/tamLoEntities';
 
 export interface ArenaSceneOptions {
   /** Preserves the WebGL drawing buffer so 2D filmstrip canvases can copy rendered frames reliably. */
@@ -149,7 +157,7 @@ export function createArenaScene(
 
   const width = Math.max(1, Math.round(options.initialWidth ?? (window.innerWidth || 1)));
   const height = Math.max(1, Math.round(options.initialHeight ?? (window.innerHeight || 1)));
-  const camera = new THREE.PerspectiveCamera(56, width / height, 0.2, 260);
+  const camera = new THREE.PerspectiveCamera(56, width / height, 0.2, 380);
 
   const renderer = new THREE.WebGLRenderer({
     powerPreference: 'high-performance',

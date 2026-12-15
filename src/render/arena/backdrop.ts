@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SimMatchMode } from '../../sim/types';
 import { PALETTE } from '../palette';
 import { createSurfaceMaterial } from '../materials';
 import {
@@ -22,11 +23,13 @@ function makeSeededRng(seed: number): () => number {
   };
 }
 
-function outerHillHeight(x: number, z: number, mode: 'loiDai' | 'theLucChien' = 'loiDai'): number {
+function outerHillHeight(x: number, z: number, mode: SimMatchMode = 'loiDai'): number {
   const boxDist =
-    mode === 'theLucChien'
-      ? Math.max(Math.max(0, Math.abs(x) - 62.0), Math.max(0, Math.abs(z) - 27.0))
-      : Math.max(0, Math.max(Math.abs(x), Math.abs(z)) - 22.5);
+    mode === 'tamLo'
+      ? Math.max(0, Math.max(Math.abs(x), Math.abs(z)) - 82.0)
+      : mode === 'theLucChien'
+        ? Math.max(Math.max(0, Math.abs(x) - 62.0), Math.max(0, Math.abs(z) - 27.0))
+        : Math.max(0, Math.max(Math.abs(x), Math.abs(z)) - 22.5);
   if (boxDist <= 0) return -0.06;
   const t = Math.min(1, boxDist / 55);
   const wave =
@@ -41,15 +44,16 @@ function outerHillHeight(x: number, z: number, mode: 'loiDai' | 'theLucChien' = 
  */
 export function createArenaBackdrop(
   sunDirection: THREE.Vector3,
-  mode: 'loiDai' | 'theLucChien' = 'loiDai'
+  mode: SimMatchMode = 'loiDai'
 ): BackdropHandle {
   const isTlc = mode === 'theLucChien';
+  const isTamLo = mode === 'tamLo';
   const group = new THREE.Group();
   group.name = 'arena-backdrop';
   const resources: Array<{ dispose(): void }> = [];
 
   // 1. Daytime Sky Gradient Dome
-  const skyGeo = new THREE.SphereGeometry(isTlc ? 195 : 145, 24, 16);
+  const skyGeo = new THREE.SphereGeometry(isTamLo ? 260 : isTlc ? 195 : 145, 24, 16);
   const skyMat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
@@ -94,8 +98,8 @@ void main() {
   group.add(skyMesh);
   resources.push(skyGeo, skyMat);
 
-  // 2. Outer Undulating Snowy Ground Skirt
-  const outerSize = isTlc ? 340 : 240;
+  // 2. Outer Undulating Terrain Skirt
+  const outerSize = isTamLo ? 440 : isTlc ? 340 : 240;
   const outerGroundGeo = new THREE.PlaneGeometry(outerSize, outerSize, 48, 48);
   outerGroundGeo.rotateX(-Math.PI / 2);
   const ogPos = outerGroundGeo.getAttribute('position');
@@ -106,8 +110,8 @@ void main() {
   }
   outerGroundGeo.computeVertexNormals();
 
-  const outerGroundMat = createSurfaceMaterial('snow', {
-    color: PALETTE.snowTint,
+  const outerGroundMat = createSurfaceMaterial(isTamLo ? 'courtyard' : 'snow', {
+    color: isTamLo ? 0x1b301f : PALETTE.snowTint,
     repeat: [16, 16],
     rimStrength: 0,
     specularStrength: 0.05,
@@ -122,13 +126,15 @@ void main() {
   const rng = makeSeededRng(202612);
   const treePositions: Array<{ x: number; y: number; z: number; s: number; ry: number }> = [];
 
-  for (let i = 0; i < (isTlc ? 200 : 120) && treePositions.length < 88; i++) {
+  for (let i = 0; i < (isTamLo || isTlc ? 200 : 120) && treePositions.length < 88; i++) {
     const angle = rng() * Math.PI * 2;
-    const radius = isTlc ? 34 + rng() * 82 : 26.5 + rng() * 52;
+    const radius = isTamLo ? 92 + rng() * 76 : isTlc ? 34 + rng() * 82 : 26.5 + rng() * 52;
     const x = Math.cos(angle) * radius;
     const z = Math.sin(angle) * radius;
 
-    if (isTlc) {
+    if (isTamLo) {
+      if (Math.abs(x) < 84 && Math.abs(z) < 84) continue;
+    } else if (isTlc) {
       if (Math.abs(x) < 64.5 && Math.abs(z) < 29.5) continue;
     } else {
       // Keep North Hall & South Gate approaches visually clear
@@ -200,7 +206,14 @@ void main() {
   resources.push(dTrunkGeo, dTrunkMat, dFolGeo, dFolMat, dSnowGeo, dSnowMat);
 
   // 4. Distant Misty Town Pavilion Silhouettes (InstancedMesh)
-  const pavCoords: Array<{ x: number; z: number; ry: number; s: number }> = isTlc
+  const pavCoords: Array<{ x: number; z: number; ry: number; s: number }> = isTamLo
+    ? [
+        { x: -102, z: -55, ry: 0.2, s: 1.3 },
+        { x: 102, z: 55, ry: -0.2, s: 1.3 },
+        { x: -102, z: 45, ry: 0.4, s: 1.25 },
+        { x: 102, z: -45, ry: -0.4, s: 1.25 },
+      ]
+    : isTlc
     ? [
         { x: -74, z: -26, ry: 0.25, s: 1.2 },
         { x: -76, z: 0, ry: Math.PI / 2, s: 1.15 },

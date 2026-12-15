@@ -100,7 +100,12 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       tlcBtn.dataset.testid = 'mode-the-luc-chien';
       tlcBtn.textContent = t('select.modeTheLucChien');
 
-      modeWrap.append(soloBtn, teamBtn, tlcBtn);
+      const tamLoBtn = document.createElement('button');
+      tamLoBtn.type = 'button';
+      tamLoBtn.dataset.testid = 'mode-tam-lo';
+      tamLoBtn.textContent = t('select.modeTamLo');
+
+      modeWrap.append(soloBtn, teamBtn, tlcBtn, tamLoBtn);
       header.append(headingBox, modeWrap);
 
       // Left Panel: Character Roster
@@ -407,6 +412,9 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         if (currentConfig.mode === 'solo') {
           diffGroup.style.display = kind === 'ai' ? 'flex' : 'none';
           potRow.style.display = kind === 'dummy' ? 'flex' : 'none';
+        } else if (currentConfig.mode === 'tamLo') {
+          diffGroup.style.display = 'flex';
+          potRow.style.display = 'none';
         } else {
           diffGroup.style.display = 'none';
           potRow.style.display = 'none';
@@ -503,21 +511,28 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         soloBtn.className = `${styles.modeBtn ?? ''} ${mode === 'solo' ? (styles.modeBtnActive ?? '') : ''}`;
         teamBtn.className = `${styles.modeBtn ?? ''} ${mode === 'team' ? (styles.modeBtnActive ?? '') : ''}`;
         tlcBtn.className = `${styles.modeBtn ?? ''} ${mode === 'theLucChien' ? (styles.modeBtnActive ?? '') : ''}`;
+        tamLoBtn.className = `${styles.modeBtn ?? ''} ${mode === 'tamLo' ? (styles.modeBtnActive ?? '') : ''}`;
         const isTeam = mode === 'team';
         const isTlc = mode === 'theLucChien';
+        const isTamLo = mode === 'tamLo';
         if (teamLobby) {
           teamLobby.root.style.display = isTeam ? 'flex' : 'none';
         }
         stageBar.style.display = isTeam ? 'none' : 'flex';
         centerStage.style.justifyContent = isTeam ? 'center' : 'flex-end';
         centerStage.style.cursor = isTeam ? 'default' : 'grab';
-        roundsGroup.style.display = isTlc ? 'none' : 'flex';
-        oppCharGroup.style.display = isTeam || isTlc ? 'none' : 'flex';
-        oppGroup.style.display = isTeam || isTlc ? 'none' : 'flex';
-        tlcGroup.style.display = isTlc ? 'flex' : 'none';
+        roundsGroup.style.display = isTlc || isTamLo ? 'none' : 'flex';
+        oppCharGroup.style.display = isTeam || isTlc || isTamLo ? 'none' : 'flex';
+        oppGroup.style.display = isTeam || isTlc || isTamLo ? 'none' : 'flex';
+        tlcGroup.style.display = isTlc || isTamLo ? 'flex' : 'none';
+        tlcSizeHdr.style.display = isTlc ? 'flex' : 'none';
+        tlcSizeSelect.style.display = isTlc ? 'block' : 'none';
         if (isTlc) {
           syncTlcTeamUi(currentConfig.playerTeam);
           syncTlcSizeUi(currentConfig.tlcTeamSize ?? TLC_TEAM_SIZE);
+        } else if (isTamLo) {
+          syncTlcTeamUi(currentConfig.playerTeam);
+          tlcInfo.textContent = t('select.tamLoDesc');
         }
         syncOpponentUi(currentConfig.opponentKind);
       };
@@ -545,17 +560,29 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
           syncModeUi('theLucChien');
         }
       };
+      const onTamLoMode = () => {
+        opts.uiAudio.playClick();
+        if (currentConfig.mode !== 'tamLo') {
+          const variant: CharacterVariant = currentConfig.playerTeam === 0 ? 'azure' : 'crimson';
+          updateCfg({ mode: 'tamLo', playerVariant: variant });
+          opts.onVariantChange?.(variant);
+          syncModeUi('tamLo');
+        }
+      };
       soloBtn.addEventListener('click', onSoloMode);
       teamBtn.addEventListener('click', onTeamMode);
       tlcBtn.addEventListener('click', onTlcMode);
+      tamLoBtn.addEventListener('click', onTamLoMode);
       cleanups.push(
         bindUiHoverAudio(soloBtn, opts.uiAudio),
         bindUiHoverAudio(teamBtn, opts.uiAudio),
         bindUiHoverAudio(tlcBtn, opts.uiAudio),
+        bindUiHoverAudio(tamLoBtn, opts.uiAudio),
         () => {
           soloBtn.removeEventListener('click', onSoloMode);
           teamBtn.removeEventListener('click', onTeamMode);
           tlcBtn.removeEventListener('click', onTlcMode);
+          tamLoBtn.removeEventListener('click', onTamLoMode);
         }
       );
 

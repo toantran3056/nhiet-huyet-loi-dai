@@ -29,6 +29,12 @@ export interface CharacterModelConfig {
   readonly bodyUrl: string;
   /** Visual-only uniform body scale about the feet (render only; sim hitbox unchanged). Default 1. */
   readonly bodyScale?: number;
+  /** Optional scale multiplier applied to clip root `hips.position` keys (e.g. 1.5/1.8 for 1.5m minions reusing 1.8m clips). */
+  readonly clipPosScale?: number;
+  /** Share one compiled MeshStandardMaterial across all instances (for 70+ minions). */
+  readonly sharedMaterial?: boolean;
+  /** Whether body mesh casts/receives shadow maps (default true; disable for 70+ minions). */
+  readonly castShadow?: boolean;
   /** Thương Khách only: Long Nguyệt Kích (head + pommel + procedural shaft) and the 4-halberd back fan. */
   readonly spear: boolean;
   /** 0, 1 or 2 hand-held weapons (spear characters use the dedicated spear builder instead). */
@@ -177,6 +183,36 @@ const CONFIGS: Readonly<Record<string, CharacterModelConfig>> = {
       ['normal', clip('bachPhong', 'normal')],
       ['bachPhongF1', clip('bachPhong', 'bachPhongF1')],
       ['bachPhongF2', clip('bachPhong', 'bachPhongF1')],
+      DEATH_CLIP,
+    ],
+  },
+  minionMelee: {
+    id: 'minionMelee',
+    bodyUrl: assetUrl('/models/tl-linh-can.glb'),
+    clipPosScale: 1.5 / 1.8,
+    sharedMaterial: true,
+    castShadow: false,
+    spear: false,
+    weapons: [],
+    anims: [
+      ['idle', clip('kiemKhach', 'idle')],
+      ['run', clip('kiemKhach', 'run')],
+      ['normal', clip('kiemKhach', 'normal')],
+      DEATH_CLIP,
+    ],
+  },
+  minionRanged: {
+    id: 'minionRanged',
+    bodyUrl: assetUrl('/models/tl-linh-xa.glb'),
+    clipPosScale: 1.5 / 1.8,
+    sharedMaterial: true,
+    castShadow: false,
+    spear: false,
+    weapons: [],
+    anims: [
+      ['idle', clip('cungThu', 'idle')],
+      ['run', clip('cungThu', 'run')],
+      ['normal', clip('cungThu', 'normal')],
       DEATH_CLIP,
     ],
   },

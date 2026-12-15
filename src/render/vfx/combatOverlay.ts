@@ -91,6 +91,7 @@ export const PROC_COLORS: Readonly<Record<string, string>> = {
   longNo: '#ef4444',
   chayMau: '#dc2626',
   giaiDoc: '#4ade80',
+  recall: '#38bdf8',
 };
 export const KEP_LOST_POPUP_DURATION = 0.8;
 export const ROUND_BANNER_DURATION = 2.0;
@@ -699,8 +700,11 @@ export function feedCombatOverlayEvents(
   const localId = state.localPlayerId;
   const localFighter = world.fighters.find((f) => f.id === localId);
   const localTeamId = localFighter?.teamId ?? 0;
-  const isTlc = world.config?.mode === 'theLucChien';
+  const isTlc = world.config?.mode === 'theLucChien' || world.config?.mode === 'tamLo';
+  const isTamLo = world.config?.mode === 'tamLo';
   let cleansedTargets: Set<number> | null = null;
+  const isFighterPosId = (id: number): boolean =>
+    world.fighters.some((f) => f.id === id) || (world.bosses?.some((b) => b.id === id) ?? false);
 
   popupLocalId = localId;
   for (const ev of events) {
@@ -720,6 +724,9 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'hit': {
+        if (isTamLo && ev.actor !== localId && ev.targetId !== localId && (!isFighterPosId(ev.actor) || !isFighterPosId(ev.targetId))) {
+          break;
+        }
         const pos = getFighterPos(ev.targetId);
         const baseY = Math.max(
           DAMAGE_START_WORLD_Y,

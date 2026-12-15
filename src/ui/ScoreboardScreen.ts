@@ -359,6 +359,8 @@ export function createScoreboardScreen(opts: ScoreboardScreenOptions): Scoreboar
       if (root) return;
       const { summary } = opts;
       const isTlc = summary.mode === 'theLucChien';
+      const isTamLo = summary.mode === 'tamLo';
+      const isFaction = isTlc || isTamLo;
       root = document.createElement('div');
       root.className = `${styles.modalBackdrop ?? ''} ${styles.overlayInteractive ?? ''}`;
       root.dataset.testid = 'scoreboard-screen';
@@ -372,7 +374,7 @@ export function createScoreboardScreen(opts: ScoreboardScreenOptions): Scoreboar
       banner.className = `${styles.scoreBanner ?? ''} ${wt === 0 ? (styles.scoreBannerBlue ?? '') : wt === 1 ? (styles.scoreBannerRed ?? '') : (styles.roundSummaryDraw ?? '')}`;
       banner.dataset.testid = 'score-banner';
       banner.dataset.winnerTeam = wt === null ? '' : String(wt);
-      if (isTlc) {
+      if (isFaction) {
         banner.textContent = wt === null ? t('tlc.draw') : t(wt === 0 ? 'tlc.winBlue' : 'tlc.winRed');
       } else {
         banner.textContent = wt === null ? t('score.tie') : t(wt === 0 ? 'score.winBlue' : 'score.winRed');
@@ -380,7 +382,7 @@ export function createScoreboardScreen(opts: ScoreboardScreenOptions): Scoreboar
 
       const scoreEl = document.createElement('div');
       scoreEl.className = styles.resultScore ?? '';
-      scoreEl.textContent = isTlc
+      scoreEl.textContent = isFaction
         ? `${t('tlc.teamBlue')} ${summary.scores[0]} – ${summary.scores[1]} ${t('tlc.teamRed')}`
         : t('result.score', { p1: summary.scores[0], p2: summary.scores[1] });
 

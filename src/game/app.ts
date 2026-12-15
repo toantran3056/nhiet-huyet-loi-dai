@@ -46,7 +46,13 @@ import {
   type OpponentKind,
   type ScreenState,
 } from './flow';
-import { createMatchSession, type GameDebugState, type MatchSessionHandle } from './match';
+import {
+  createMatchPreloader,
+  createMatchSession,
+  type GameDebugState,
+  type MatchPreloaderHandle,
+  type MatchSessionHandle,
+} from './match';
 import {
   createOnlineController,
   readSavedOnlineSession,
@@ -120,6 +126,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
   let pauseMenu: PauseMenuHandle | null = null;
   let resultScreen: ResultScreenHandle | null = null;
   let settingsModal: SettingsModalHandle | null = null;
+  let selectPreloader: MatchPreloaderHandle | null = null;
   let matchSession: MatchSessionHandle | null = null;
   let onlineCtl: OnlineController | null = null;
   const onlineServerUrl = resolveOnlineServerUrl(searchParams);
@@ -171,6 +178,8 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
 
   const disposeSelectPreview = (): void => {
     previewLoadSeq += 1;
+    selectPreloader?.dispose();
+    selectPreloader = null;
     previewReady = false;
     previewSkillPlaying = false;
     previewSlamTriggered = false;
@@ -297,7 +306,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
       sceneHandle,
       container: document.body,
       config: cfg,
-      countdownTicks: cfg.mode === 'theLucChien' ? 0 : 180,
+      countdownTicks: cfg.mode === 'theLucChien' || cfg.mode === 'tamLo' ? 0 : 180,
       isDebug: false,
       scriptMode: null,
       settingsStore,
@@ -388,6 +397,17 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
       void audioEngine.playMusic('bgm_menu', 1.0);
       previewYaw = SELECT_MODEL_YAW;
 
+      const scheduleSelectPreload = (cfg: MatchConfig): void => {
+        if (cfg.mode !== 'tamLo') return;
+        if (!selectPreloader) {
+          selectPreloader = createMatchPreloader({ sceneHandle });
+        }
+        selectPreloader.schedule({
+          mode: 'tamLo',
+          characterIds: [cfg.playerCharacter ?? 'thietThuong'],
+        });
+      };
+
       selectScreen = createSelectScreen({
         initialConfig: flow.config,
         uiAudio,
@@ -396,6 +416,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
             void loadSelectPreviewVariant(nextCfg.playerVariant, nextCfg.playerCharacter ?? 'thietThuong');
           }
           flow.updateConfig(nextCfg);
+          scheduleSelectPreload(nextCfg);
         },
         onPreviewSkill: () => {
           if (!previewCtrl || !previewModel || previewSkillPlaying) return;
@@ -463,6 +484,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
         colliders: ARENA_CAMERA_COLLIDERS,
       });
       void loadSelectPreviewVariant(flow.config.playerVariant);
+      scheduleSelectPreload(flow.config);
       return;
     }
 
@@ -529,11 +551,11 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
       const summary = flow.lastResult;
       if (summary) {
         const localWin =
-          summary.mode === 'theLucChien'
+          summary.mode === 'theLucChien' || summary.mode === 'tamLo'
             ? summary.winnerTeam === flow.config.playerTeam
             : summary.winner === 0;
         const localLose =
-          summary.mode === 'theLucChien'
+          summary.mode === 'theLucChien' || summary.mode === 'tamLo'
             ? summary.winnerTeam !== null && summary.winnerTeam !== flow.config.playerTeam
             : summary.winner === 1;
         if (localWin) {
@@ -709,7 +731,13 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
               mode: 'team' as const,
               teamSize: Math.max(1, Math.min(5, Math.round(parseNumberParam(searchParams, 'size', 5)))) as 1 | 2 | 3 | 4 | 5,
             }
-          : searchParams.get('mode') === 'theLucChien'
+          : searchParams.get('mode') === 'tamLo'
+            ? {
+                mode: 'tamLo' as const,
+                playerTeam: (searchParams.get('team') === '1' ? 1 : 0) as 0 | 1,
+                playerVariant: (searchParams.get('team') === '1' ? 'crimson' : 'azure') as 'azure' | 'crimson',
+              }
+            : searchParams.get('mode') === 'theLucChien'
             ? {
                 mode: 'theLucChien' as const,
                 playerTeam: (searchParams.get('team') === '1' ? 1 : 0) as 0 | 1,

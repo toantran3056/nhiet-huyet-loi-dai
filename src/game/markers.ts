@@ -2,8 +2,8 @@ import * as THREE from 'three';
 import { WARMUP_ZONES } from '../sim/config';
 
 export interface ArenaMarkersHandle {
-  setTargetIndicator(visible: boolean, x: number, z: number): void;
-  setHoverIndicator(visible: boolean, x: number, z: number): void;
+  setTargetIndicator(visible: boolean, x: number, z: number, scale?: number): void;
+  setHoverIndicator(visible: boolean, x: number, z: number, scale?: number): void;
   triggerClickMarker(x: number, z: number): void;
   triggerCancelRing(x: number, z: number): void;
   /** Online warm-up team rectangles. opacity 0 hides them (fade out by lowering over time). */
@@ -197,16 +197,18 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
       zoneGroup.visible = o > 0.001;
       for (const z of zoneMats) z.mat.opacity = z.base * o;
     },
-    setTargetIndicator(visible: boolean, x: number, z: number): void {
+    setTargetIndicator(visible: boolean, x: number, z: number, scale: number = 1): void {
       targetGroup.visible = visible;
       if (visible) {
         targetGroup.position.set(x, 0.035, z);
+        targetGroup.scale.setScalar(scale);
       }
     },
-    setHoverIndicator(visible: boolean, x: number, z: number): void {
+    setHoverIndicator(visible: boolean, x: number, z: number, scale: number = 1): void {
       hoverGroup.visible = visible;
       if (visible) {
         hoverGroup.position.set(x, 0.032, z);
+        hoverGroup.scale.setScalar(scale);
       }
     },
     triggerClickMarker(x: number, z: number): void {

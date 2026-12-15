@@ -8,6 +8,7 @@ import { createArenaProps } from './props';
 import { createArenaBackdrop } from './backdrop';
 import { createFallingSnow } from './snow';
 import { createTheLucChienArena } from './theLucChienArena';
+import { createTamLoArena } from './tamLoArena';
 
 export interface SnowCitadelArenaHandle {
   group: THREE.Group;
@@ -30,8 +31,33 @@ export function createSnowCitadelArena(
   const group = new THREE.Group();
   const ownsTextures = !sharedTextures;
   const textures = sharedTextures ?? createArenaTextures();
-  const backdrop = createArenaBackdrop(sunDirection, mode === 'theLucChien' ? 'theLucChien' : 'loiDai');
+  const backdrop = createArenaBackdrop(sunDirection, mode);
   const snow = createFallingSnow();
+
+  if (mode === 'tamLo') {
+    group.name = 'tam-lo-arena-root';
+    const tamLo = createTamLoArena(textures, sunDirection);
+    group.add(backdrop.group, tamLo.group);
+    backdrop.group.traverse((o) => {
+      o.updateMatrix();
+      o.matrixAutoUpdate = false;
+    });
+    snow.dispose();
+    return {
+      group,
+      mode,
+      setGatesOpen(): void {},
+      setGateElapsed(): void {},
+      update(elapsedSeconds: number): void {
+        tamLo.update(elapsedSeconds);
+      },
+      dispose(disposeTextures = ownsTextures): void {
+        backdrop.dispose();
+        tamLo.dispose();
+        if (disposeTextures) textures.dispose();
+      },
+    };
+  }
 
   if (mode === 'theLucChien') {
     group.name = 'snow-citadel-arena-tlc';

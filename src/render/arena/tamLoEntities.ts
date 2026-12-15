@@ -1,0 +1,1131 @@
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
+import { assetUrl } from '../../assetUrl';
+import { SIM_TICK_RATE } from '../../sim/config';
+import { findAnyCombatTarget } from '../../sim/entity';
+import {
+  TAM_LO_MINION_ATTACK_INTERVAL_TICKS,
+} from '../../sim/tamLo/balance';
+import {
+  isMinionActive,
+  isStructureActive,
+  isStructureInvulnerable,
+} from '../../sim/tamLo/tamLo';
+import type { MinionKind, MinionState, SimEvent, StructureState, TeamId, World } from '../../sim/types';
+import {
+  createCharacterAnimController,
+  type CharacterAnimController,
+} from '../character/anims';
+import {
+  createCharacterModel,
+  preloadCharacterAssets,
+  type CharacterModelHandle,
+} from '../character/model';
+import { getCharacterEnvMap } from '../character/textures';
+
+export interface TamLoPickBounds {
+  readonly x: number;
+  readonly z: number;
+  readonly yOffset: number;
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+  readonly minZ: number;
+  readonly maxZ: number;
+}
+
+export interface TamLoEntitiesOptions {
+  readonly localPlayerId?: number;
+  readonly skipAssetFetch?: boolean;
+}
+
+export interface TamLoEntitiesStats {
+  readonly structureCount: number;
+  readonly visibleMinions: number;
+  readonly totalTrackedMinions: number;
+  readonly activeProjectiles: number;
+}
+
+export interface TamLoEntitiesHandle {
+  sync(
+    world: World,
+    deltaSeconds: number,
+    elapsedSeconds: number,
+    camera: THREE.Camera,
+    focus: THREE.Vector3
+  ): void;
+  onTickEvents(events: readonly SimEvent[], world: World): void;
+  getActorPos(actorId: number): { readonly x: number; readonly z: number; readonly topY: number } | null;
+  getActorPickBounds(actorId: number): TamLoPickBounds | null;
+  getStats(): TamLoEntitiesStats;
+  dispose(): void;
+}
+
+interface StaticGlbAsset {
+  readonly geometry: THREE.BufferGeometry;
+  readonly material: THREE.MeshStandardMaterial;
+}
+
+type StaticModelKey = 'tower' | 'nexus' | 'siege';
+
+const STATIC_MODEL_URLS: Readonly<Record<StaticModelKey, string>> = {
+  tower: assetUrl('/models/tl-thap.glb'),
+  nexus: assetUrl('/models/tl-tong-dan.glb'),
+  siege: assetUrl('/models/tl-xe-cong-thanh.glb'),
+};
+
+const staticAssetCache = new Map<StaticModelKey, StaticGlbAsset>();
+const staticAssetPromises = new Map<StaticModelKey, Promise<StaticGlbAsset | null>>();
+let preloadAllPromise: Promise<void> | null = null;
+
+async function loadStaticGlb(key: StaticModelKey): Promise<StaticGlbAsset | null> {
+  const cached = staticAssetCache.get(key);
+  if (cached) return cached;
+  if (typeof fetch !== 'function') return null;
+
+  let pending = staticAssetPromises.get(key);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        await MeshoptDecoder.ready;
+        const loader = new GLTFLoader();
+        loader.setMeshoptDecoder(MeshoptDecoder);
+        const gltf = await loader.loadAsync(STATIC_MODEL_URLS[key]);
+        let foundMesh: THREE.Mesh | null = null;
+        gltf.scene.traverse((obj) => {
+          if (obj instanceof THREE.Mesh && !foundMesh) foundMesh = obj;
+        });
+        if (!foundMesh) return null;
+        const mesh = foundMesh as THREE.Mesh;
+        const srcMat = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
+        const mat =
+          srcMat instanceof THREE.MeshStandardMaterial
+            ? srcMat.clone()
+            : new THREE.MeshStandardMaterial({ color: 0xd1d5db });
+        mat.envMap = getCharacterEnvMap();
+        mat.envMapIntensity = 0.85;
+        mat.side = THREE.FrontSide;
+        const asset: StaticGlbAsset = { geometry: mesh.geometry, material: mat };
+        staticAssetCache.set(key, asset);
+        return asset;
+      } catch {
+        return null;
+      }
+    })();
+    staticAssetPromises.set(key, pending);
+  }
+  return pending;
+}
+
+/**
+ * Tải trước toàn bộ 5 mô hình `tl-*` (3 mô hình tĩnh + 2 mô hình lính có xương & clip chuyển động).
+ * Gọi khi chuẩn bị vào trận Tam Lộ Tranh Hùng hoặc trong background preloader.
+ */
+export function preloadTamLoModels(): Promise<void> {
+  if (!preloadAllPromise) {
+    preloadAllPromise = Promise.all([
+      loadStaticGlb('tower'),
+      loadStaticGlb('nexus'),
+      loadStaticGlb('siege'),
+      preloadCharacterAssets('minionMelee'),
+      preloadCharacterAssets('minionRanged'),
+    ])
+      .then(() => undefined)
+      .catch(() => {
+        preloadAllPromise = null;
+      });
+  }
+  return preloadAllPromise;
+}
+
+const MINION_CULL_DIST_SQ = 56 * 56;
+const STRUCTURE_PROJECTILE_DURATION = 0.20;
+const MINION_DEATH_CLIP_SEC = 0.55;
+const MINION_DEATH_FADE_SEC = 0.42;
+
+interface StructureVisual {
+  readonly id: number;
+  readonly teamId: TeamId;
+  readonly kind: StructureState['structureKind'];
+  readonly heightM: number;
+  readonly radiusM: number;
+  readonly root: THREE.Group;
+  readonly modelHolder: THREE.Group;
+  modelMesh: THREE.Mesh;
+  readonly accentCrystal: THREE.Mesh;
+  readonly teamRing: THREE.Mesh;
+  readonly shieldDome: THREE.Mesh;
+  readonly rubbleGroup: THREE.Group;
+  readonly hpGroup: THREE.Group;
+  readonly hpFill: THREE.Mesh;
+  usesFallbackMesh: boolean;
+  destroyed: boolean;
+  sinkProgress: number;
+}
+
+interface MinionVisual {
+  id: number;
+  kind: MinionKind;
+  teamId: TeamId;
+  readonly root: THREE.Group;
+  readonly bodyHolder: THREE.Group;
+  readonly ringMesh: THREE.Mesh;
+  readonly shadowDisc: THREE.Mesh;
+  readonly hpGroup: THREE.Group;
+  readonly hpFill: THREE.Mesh;
+  charModel: CharacterModelHandle | null;
+  anim: CharacterAnimController | null;
+  staticMesh: THREE.Mesh | null;
+  loadingModel: boolean;
+  fadingMat: THREE.Material | null;
+  fadingMeshes: THREE.Mesh[];
+  dying: boolean;
+  deathTimer: number;
+  prevX: number;
+  prevZ: number;
+  walkPhase: number;
+  attackRecoil: number;
+}
+
+interface TowerProjectile {
+  readonly mesh: THREE.Mesh;
+  readonly mat: THREE.MeshBasicMaterial;
+  readonly startX: number;
+  readonly startY: number;
+  readonly startZ: number;
+  readonly targetId: number;
+  lastTargetX: number;
+  lastTargetY: number;
+  lastTargetZ: number;
+  age: number;
+  readonly duration: number;
+}
+
+interface DustPuff {
+  readonly mesh: THREE.Mesh;
+  readonly mat: THREE.MeshBasicMaterial;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  duration: number;
+}
+
+/**
+ * Quản lý & render công trình (14 Tháp/Tổng đàn), đạn & tia ngắm tháp, và 70+ lính Tam Lộ Tranh Hùng.
+ */
+export function createTamLoEntities(
+  scene: THREE.Scene,
+  world: World,
+  options: TamLoEntitiesOptions = {}
+): TamLoEntitiesHandle {
+  const group = new THREE.Group();
+  group.name = 'tam-lo-entities';
+  scene.add(group);
+
+  const localPlayerId = options.localPlayerId ?? 0;
+  const skipAssetFetch = options.skipAssetFetch === true;
+  const ownedDisposables: Array<{ dispose(): void }> = [];
+
+  // Shared geometry / materials for lightweight UI & culling overhead
+  const hpBgGeo = new THREE.PlaneGeometry(1.0, 1.0);
+  const hpFillGeo = new THREE.PlaneGeometry(1.0, 1.0);
+  hpFillGeo.translate(0.5, 0, 0); // Neo trái để scale.x co giãn thanh máu từ trái sang phải
+  const hpBgMat = new THREE.MeshBasicMaterial({
+    color: 0x0b0f17,
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const allyHpMat = new THREE.MeshBasicMaterial({
+    color: 0x4ade80,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const enemyHpMat = new THREE.MeshBasicMaterial({
+    color: 0xf87171,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const blueStructHpMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const redStructHpMat = new THREE.MeshBasicMaterial({
+    color: 0xf87171,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+
+  const blueRingMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.84,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const redRingMat = new THREE.MeshBasicMaterial({
+    color: 0xf87171,
+    transparent: true,
+    opacity: 0.84,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const blueCrystalMat = new THREE.MeshBasicMaterial({
+    color: 0x60a5fa,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const redCrystalMat = new THREE.MeshBasicMaterial({
+    color: 0xf87171,
+    transparent: true,
+    opacity: 0.92,
+  });
+  const blueShieldMat = new THREE.MeshBasicMaterial({
+    color: 0x60a5fa,
+    transparent: true,
+    opacity: 0.14,
+    wireframe: false,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const redShieldMat = new THREE.MeshBasicMaterial({
+    color: 0xf87171,
+    transparent: true,
+    opacity: 0.14,
+    wireframe: false,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+
+  const minionRingGeo = new THREE.RingGeometry(0.42, 0.53, 16);
+  minionRingGeo.rotateX(-Math.PI / 2);
+  const shadowDiscGeo = new THREE.CircleGeometry(0.45, 12);
+  shadowDiscGeo.rotateX(-Math.PI / 2);
+  const shadowDiscMat = new THREE.MeshBasicMaterial({
+    color: 0x050806,
+    transparent: true,
+    opacity: 0.36,
+    depthWrite: false,
+  });
+
+  // Fallback geometries when GLB assets aren't cached (e.g. headless unit tests)
+  const fallbackTowerGeo = new THREE.CylinderGeometry(0.75, 1.35, 7.0, 10);
+  fallbackTowerGeo.translate(0, 3.5, 0);
+  const fallbackNexusGeo = new THREE.CylinderGeometry(1.15, 2.25, 10.0, 12);
+  fallbackNexusGeo.translate(0, 5.0, 0);
+  const fallbackSiegeGeo = new THREE.BoxGeometry(0.95, 1.4, 1.5);
+  fallbackSiegeGeo.translate(0, 0.7, 0);
+  const fallbackMinionGeo = new THREE.CapsuleGeometry(0.28, 0.9, 4, 8);
+  fallbackMinionGeo.translate(0, 0.73, 0);
+  const fallbackStructMat = new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.7 });
+  const fallbackMinionBlueMat = new THREE.MeshStandardMaterial({ color: 0x3b82f6, roughness: 0.65 });
+  const fallbackMinionRedMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.65 });
+  const fallbackSiegeMat = new THREE.MeshStandardMaterial({ color: 0x854d0e, roughness: 0.7 });
+
+  const structCrystalGeo = new THREE.OctahedronGeometry(0.42, 0);
+  const towerRingGeo = new THREE.RingGeometry(1.85, 2.2, 28);
+  towerRingGeo.rotateX(-Math.PI / 2);
+  const nexusRingGeo = new THREE.RingGeometry(2.65, 3.1, 36);
+  nexusRingGeo.rotateX(-Math.PI / 2);
+  const shieldSphereGeo = new THREE.SphereGeometry(1, 14, 10);
+  const rubbleRockGeo = new THREE.DodecahedronGeometry(0.55, 0);
+  const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.9 });
+  const projSphereGeo = new THREE.SphereGeometry(0.30, 10, 8);
+  const dustGeo = new THREE.DodecahedronGeometry(0.35, 0);
+
+  // Red target laser beam (từ tháp địch đang nhắm tới người chơi)
+  const beamGeo = new THREE.CylinderGeometry(0.036, 0.036, 1, 6);
+  const beamMat = new THREE.MeshBasicMaterial({
+    color: 0xff2244,
+    transparent: true,
+    opacity: 0.88,
+    depthWrite: false,
+  });
+  const towerTargetBeam = new THREE.Mesh(beamGeo, beamMat);
+  towerTargetBeam.name = 'tam-lo-tower-beam';
+  towerTargetBeam.visible = false;
+  towerTargetBeam.frustumCulled = false;
+  group.add(towerTargetBeam);
+
+  ownedDisposables.push(
+    hpBgGeo,
+    hpFillGeo,
+    hpBgMat,
+    allyHpMat,
+    enemyHpMat,
+    blueStructHpMat,
+    redStructHpMat,
+    blueRingMat,
+    redRingMat,
+    blueCrystalMat,
+    redCrystalMat,
+    blueShieldMat,
+    redShieldMat,
+    minionRingGeo,
+    shadowDiscGeo,
+    shadowDiscMat,
+    fallbackTowerGeo,
+    fallbackNexusGeo,
+    fallbackSiegeGeo,
+    fallbackMinionGeo,
+    fallbackStructMat,
+    fallbackMinionBlueMat,
+    fallbackMinionRedMat,
+    fallbackSiegeMat,
+    structCrystalGeo,
+    towerRingGeo,
+    nexusRingGeo,
+    shieldSphereGeo,
+    rubbleRockGeo,
+    rubbleMat,
+    projSphereGeo,
+    dustGeo,
+    beamGeo,
+    beamMat
+  );
+
+  // Build 14 StructureVisuals
+  const structureVisuals = new Map<number, StructureVisual>();
+
+  const buildHpBar = (
+    width: number,
+    height: number,
+    y: number,
+    fillMat: THREE.Material
+  ): { hpGroup: THREE.Group; hpFill: THREE.Mesh } => {
+    const hpGroup = new THREE.Group();
+    hpGroup.position.y = y;
+    const bg = new THREE.Mesh(hpBgGeo, hpBgMat);
+    bg.scale.set(width + 0.08, height + 0.06, 1);
+    const hpFill = new THREE.Mesh(hpFillGeo, fillMat);
+    hpFill.scale.set(width, height, 1);
+    hpFill.position.set(-width * 0.5, 0, 0.004);
+    hpGroup.add(bg, hpFill);
+    return { hpGroup, hpFill };
+  };
+
+  const applyStaticMeshAsset = (mesh: THREE.Mesh, key: StaticModelKey): boolean => {
+    const asset = staticAssetCache.get(key);
+    if (!asset) return false;
+    mesh.geometry = asset.geometry;
+    mesh.material = asset.material;
+    return true;
+  };
+
+  for (const s of world.structures) {
+    const isNexus = s.structureKind === 'nexus';
+    const heightM = isNexus ? 10.0 : 7.0;
+    const radiusM = s.radius;
+    const root = new THREE.Group();
+    root.name = `tam-lo-struct-${s.id}`;
+    root.position.set(s.x, 0, s.z);
+
+    const modelHolder = new THREE.Group();
+    modelHolder.rotation.y = s.facing;
+    const key: StaticModelKey = isNexus ? 'nexus' : 'tower';
+    const cached = staticAssetCache.get(key);
+    const modelMesh = new THREE.Mesh(
+      cached ? cached.geometry : isNexus ? fallbackNexusGeo : fallbackTowerGeo,
+      cached ? cached.material : fallbackStructMat
+    );
+    modelMesh.castShadow = !isNexus;
+    modelMesh.receiveShadow = true;
+    modelHolder.add(modelMesh);
+
+    // Đèn/tinh thể đội nhỏ nổi trên đỉnh công trình để nhận diện phe mà không tô lại texture
+    const accentCrystal = new THREE.Mesh(
+      structCrystalGeo,
+      s.teamId === 0 ? blueCrystalMat : redCrystalMat
+    );
+    accentCrystal.position.set(0, heightM + 0.55, 0);
+    modelHolder.add(accentCrystal);
+
+    const teamRing = new THREE.Mesh(
+      isNexus ? nexusRingGeo : towerRingGeo,
+      s.teamId === 0 ? blueRingMat : redRingMat
+    );
+    teamRing.position.y = 0.04;
+
+    const shieldDome = new THREE.Mesh(
+      shieldSphereGeo,
+      s.teamId === 0 ? blueShieldMat : redShieldMat
+    );
+    const shieldScale = isNexus ? 3.2 : 2.2;
+    shieldDome.scale.set(shieldScale, heightM * 0.62, shieldScale);
+    shieldDome.position.y = heightM * 0.45;
+    shieldDome.visible = isStructureInvulnerable(world, s);
+
+    // Đống đổ nát đơn giản khi công trình bị phá
+    const rubbleGroup = new THREE.Group();
+    rubbleGroup.visible = s.hp <= 0;
+    for (let k = 0; k < 5; k += 1) {
+      const ang = (k / 5) * Math.PI * 2;
+      const dist = k === 0 ? 0 : radiusM * 0.52;
+      const chunk = new THREE.Mesh(rubbleRockGeo, rubbleMat);
+      chunk.position.set(Math.cos(ang) * dist, 0.25, Math.sin(ang) * dist);
+      chunk.scale.set(1.1 - k * 0.08, 0.65 + (k % 2) * 0.25, 1.0);
+      chunk.rotation.set(k * 0.4, ang, k * 0.2);
+      rubbleGroup.add(chunk);
+    }
+
+    const { hpGroup, hpFill } = buildHpBar(
+      isNexus ? 3.6 : 2.6,
+      isNexus ? 0.34 : 0.26,
+      heightM + 1.45,
+      s.teamId === 0 ? blueStructHpMat : redStructHpMat
+    );
+
+    root.add(modelHolder, teamRing, shieldDome, rubbleGroup, hpGroup);
+    group.add(root);
+
+    structureVisuals.set(s.id, {
+      id: s.id,
+      teamId: s.teamId,
+      kind: s.structureKind,
+      heightM,
+      radiusM,
+      root,
+      modelHolder,
+      modelMesh,
+      accentCrystal,
+      teamRing,
+      shieldDome,
+      rubbleGroup,
+      hpGroup,
+      hpFill,
+      usesFallbackMesh: !cached,
+      destroyed: s.hp <= 0,
+      sinkProgress: s.hp <= 0 ? 1 : 0,
+    });
+  }
+
+  // Minion pools & tracking
+  const activeMinions = new Map<number, MinionVisual>();
+  const dyingMinions: MinionVisual[] = [];
+  const freePools: Record<MinionKind, MinionVisual[]> = {
+    melee: [],
+    ranged: [],
+    siege: [],
+  };
+
+  let siegeStaticUpgradeDone = staticAssetCache.has('siege');
+  let staticLoadStarted = false;
+  const triggerStaticLoadIfNeeded = () => {
+    if (skipAssetFetch || staticLoadStarted) return;
+    staticLoadStarted = true;
+    void preloadTamLoModels().then(() => {
+      if (disposed) return;
+      for (const sv of structureVisuals.values()) {
+        if (sv.usesFallbackMesh) {
+          const ok = applyStaticMeshAsset(sv.modelMesh, sv.kind === 'nexus' ? 'nexus' : 'tower');
+          if (ok) sv.usesFallbackMesh = false;
+        }
+      }
+      const siegeAsset = staticAssetCache.get('siege');
+      if (siegeAsset && !siegeStaticUpgradeDone) {
+        siegeStaticUpgradeDone = true;
+        const upgradeSiege = (mv: MinionVisual) => {
+          if (mv.kind === 'siege' && mv.staticMesh) {
+            mv.staticMesh.geometry = siegeAsset.geometry;
+            mv.staticMesh.material = siegeAsset.material;
+          }
+        };
+        activeMinions.forEach(upgradeSiege);
+        dyingMinions.forEach(upgradeSiege);
+        freePools.siege.forEach(upgradeSiege);
+      }
+    });
+  };
+  triggerStaticLoadIfNeeded();
+
+  const createMinionSlot = (m: MinionState, localTeamId: TeamId): MinionVisual => {
+    const root = new THREE.Group();
+    root.name = `tam-lo-minion-${m.minionKind}`;
+    const bodyHolder = new THREE.Group();
+    const ringMesh = new THREE.Mesh(
+      minionRingGeo,
+      m.teamId === 0 ? blueRingMat : redRingMat
+    );
+    ringMesh.position.y = 0.025;
+    const shadowDisc = new THREE.Mesh(shadowDiscGeo, shadowDiscMat);
+    shadowDisc.position.y = 0.014;
+    const isAlly = m.teamId === localTeamId;
+    const hpW = m.minionKind === 'siege' ? 1.1 : 0.78;
+    const hpY = m.minionKind === 'siege' ? 2.1 : 1.72;
+    const { hpGroup, hpFill } = buildHpBar(
+      hpW,
+      0.10,
+      hpY,
+      isAlly ? allyHpMat : enemyHpMat
+    );
+    root.add(bodyHolder, ringMesh, shadowDisc, hpGroup);
+
+    const slot: MinionVisual = {
+      id: m.id,
+      kind: m.minionKind,
+      teamId: m.teamId,
+      root,
+      bodyHolder,
+      ringMesh,
+      shadowDisc,
+      hpGroup,
+      hpFill,
+      charModel: null,
+      anim: null,
+      staticMesh: null,
+      loadingModel: false,
+      fadingMat: null,
+      fadingMeshes: [],
+      dying: false,
+      deathTimer: 0,
+      prevX: m.x,
+      prevZ: m.z,
+      walkPhase: (m.id % 17) * 0.4,
+      attackRecoil: 0,
+    };
+
+    if (m.minionKind === 'siege') {
+      const siegeAsset = staticAssetCache.get('siege');
+      const siegeMesh = new THREE.Mesh(
+        siegeAsset ? siegeAsset.geometry : fallbackSiegeGeo,
+        siegeAsset ? siegeAsset.material : fallbackSiegeMat
+      );
+      siegeMesh.castShadow = false;
+      siegeMesh.receiveShadow = false;
+      bodyHolder.add(siegeMesh);
+      slot.staticMesh = siegeMesh;
+      if (!siegeAsset) triggerStaticLoadIfNeeded();
+    } else {
+      const fallbackMesh = new THREE.Mesh(
+        fallbackMinionGeo,
+        m.teamId === 0 ? fallbackMinionBlueMat : fallbackMinionRedMat
+      );
+      fallbackMesh.castShadow = false;
+      fallbackMesh.receiveShadow = false;
+      bodyHolder.add(fallbackMesh);
+      slot.staticMesh = fallbackMesh;
+
+      if (!skipAssetFetch && typeof fetch === 'function') {
+        slot.loadingModel = true;
+        const charId = m.minionKind === 'melee' ? 'minionMelee' : 'minionRanged';
+        const variant = m.teamId === 0 ? 'azure' : 'crimson';
+        void createCharacterModel({ characterId: charId, variant })
+          .then((charModel) => {
+            if (disposed) {
+              charModel.dispose();
+              return;
+            }
+            const anim = createCharacterAnimController(charModel);
+            slot.charModel = charModel;
+            slot.anim = anim;
+            if (slot.staticMesh) {
+              bodyHolder.remove(slot.staticMesh);
+              slot.staticMesh = null;
+            }
+            bodyHolder.add(charModel.group);
+            anim.play(slot.dying ? 'death' : 'idle', 0);
+            slot.loadingModel = false;
+          })
+          .catch(() => {
+            slot.loadingModel = false;
+          });
+      }
+    }
+
+    group.add(root);
+    return slot;
+  };
+
+  const acquireMinionSlot = (m: MinionState, localTeamId: TeamId): MinionVisual => {
+    const pool = freePools[m.minionKind];
+    let slot = pool.pop();
+    if (!slot) {
+      slot = createMinionSlot(m, localTeamId);
+    }
+    slot.id = m.id;
+    slot.teamId = m.teamId;
+    slot.dying = false;
+    slot.deathTimer = 0;
+    slot.prevX = m.x;
+    slot.prevZ = m.z;
+    slot.attackRecoil = 0;
+    slot.bodyHolder.position.set(0, 0, 0);
+    slot.bodyHolder.rotation.set(0, 0, 0);
+    slot.bodyHolder.scale.setScalar(1);
+    slot.ringMesh.material = m.teamId === 0 ? blueRingMat : redRingMat;
+    slot.ringMesh.visible = true;
+    slot.shadowDisc.visible = true;
+    slot.hpGroup.visible = true;
+    slot.hpFill.material = m.teamId === localTeamId ? allyHpMat : enemyHpMat;
+    slot.root.position.set(m.x, 0, m.z);
+    slot.root.rotation.y = m.facing;
+    slot.root.visible = true;
+    restoreSlotSharedMaterial(slot);
+    if (slot.anim) {
+      slot.anim.play('idle', 0);
+    }
+    return slot;
+  };
+
+  const restoreSlotSharedMaterial = (slot: MinionVisual): void => {
+    if (slot.fadingMat) {
+      if (slot.staticMesh && slot.fadingMeshes.includes(slot.staticMesh)) {
+        const asset = staticAssetCache.get('siege');
+        slot.staticMesh.material =
+          slot.kind === 'siege'
+            ? (asset?.material ?? fallbackSiegeMat)
+            : slot.teamId === 0
+              ? fallbackMinionBlueMat
+              : fallbackMinionRedMat;
+      } else if (slot.charModel) {
+        const sharedBase = slot.charModel.group.userData._sharedMat as THREE.Material | undefined;
+        if (sharedBase) {
+          for (const m of slot.fadingMeshes) m.material = sharedBase;
+        }
+      }
+      slot.fadingMat.dispose();
+      slot.fadingMat = null;
+      slot.fadingMeshes.length = 0;
+    }
+  };
+
+  const enterMinionDeath = (slot: MinionVisual): void => {
+    if (slot.dying) return;
+    slot.dying = true;
+    slot.deathTimer = 0;
+    slot.hpGroup.visible = false;
+    slot.ringMesh.visible = false;
+    slot.shadowDisc.visible = false;
+    if (slot.anim) {
+      slot.anim.play('death', 0);
+    }
+    // Sao chép vật liệu tạm chỉ cho cá thể đang chết để làm mờ dần mà không làm mờ 70+ lính đang sống
+    const meshesToFade: THREE.Mesh[] = [];
+    slot.bodyHolder.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) meshesToFade.push(obj);
+    });
+    if (meshesToFade.length > 0) {
+      const srcMat = meshesToFade[0]!.material;
+      const singleSrc = Array.isArray(srcMat) ? srcMat[0] : srcMat;
+      if (singleSrc) {
+        if (slot.charModel && !slot.charModel.group.userData._sharedMat) {
+          slot.charModel.group.userData._sharedMat = singleSrc;
+        }
+        const clone = singleSrc.clone();
+        clone.transparent = true;
+        clone.opacity = 1;
+        for (const m of meshesToFade) m.material = clone;
+        slot.fadingMat = clone;
+        slot.fadingMeshes = meshesToFade;
+      }
+    }
+    activeMinions.delete(slot.id);
+    dyingMinions.push(slot);
+  };
+
+  // Tower projectiles & destruction dust
+  const projectiles: TowerProjectile[] = [];
+  const dustPuffs: DustPuff[] = [];
+
+  const spawnTowerProjectile = (tower: StructureVisual, world: World, targetId: number): void => {
+    const tgt = findAnyCombatTarget(world, targetId);
+    const tx = tgt?.x ?? tower.root.position.x;
+    const tz = tgt?.z ?? tower.root.position.z;
+    const mat = new THREE.MeshBasicMaterial({
+      color: tower.teamId === 0 ? 0x60a5fa : 0xff5a36,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const mesh = new THREE.Mesh(projSphereGeo, mat);
+    const startY = tower.heightM - 0.5;
+    mesh.position.set(tower.root.position.x, startY, tower.root.position.z);
+    group.add(mesh);
+    projectiles.push({
+      mesh,
+      mat,
+      startX: tower.root.position.x,
+      startY,
+      startZ: tower.root.position.z,
+      targetId,
+      lastTargetX: tx,
+      lastTargetY: 1.0,
+      lastTargetZ: tz,
+      age: 0,
+      duration: STRUCTURE_PROJECTILE_DURATION,
+    });
+  };
+
+  const spawnStructureDust = (x: number, z: number, radius: number): void => {
+    for (let i = 0; i < 8; i += 1) {
+      const ang = (i / 8) * Math.PI * 2;
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xd6d3d1,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(dustGeo, mat);
+      mesh.position.set(x + Math.cos(ang) * radius * 0.6, 0.45, z + Math.sin(ang) * radius * 0.6);
+      mesh.scale.setScalar(1.2 + (i % 3) * 0.4);
+      group.add(mesh);
+      dustPuffs.push({
+        mesh,
+        mat,
+        vx: Math.cos(ang) * 2.2,
+        vy: 1.6 + (i % 2) * 0.7,
+        vz: Math.sin(ang) * 2.2,
+        age: 0,
+        duration: 0.75,
+      });
+    }
+  };
+
+  const _frustum = new THREE.Frustum();
+  const _projScreen = new THREE.Matrix4();
+  const _cullPt = new THREE.Vector3();
+  const _beamStart = new THREE.Vector3();
+  const _beamEnd = new THREE.Vector3();
+  const _beamDir = new THREE.Vector3();
+  const _beamUp = new THREE.Vector3(0, 1, 0);
+  const _invRootQuat = new THREE.Quaternion();
+  const seenAliveIds = new Set<number>();
+  let disposed = false;
+
+  return {
+    sync(
+      w: World,
+      deltaSeconds: number,
+      elapsedSeconds: number,
+      camera: THREE.Camera,
+      focus: THREE.Vector3
+    ): void {
+      if (disposed) return;
+      const dt = Math.min(Math.max(deltaSeconds, 0), 0.1);
+      const localFighter = w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0];
+      const localTeamId: TeamId = localFighter?.teamId ?? 0;
+
+      camera.updateMatrixWorld();
+      _projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      _frustum.setFromProjectionMatrix(_projScreen);
+
+      // 1. Sync 14 công trình (khiên bất tử, thanh máu, lún khi bị phá) + tia đỏ nhắm người chơi
+      let activeBeamTower: StructureState | null = null;
+      for (const s of w.structures) {
+        const sv = structureVisuals.get(s.id);
+        if (!sv) continue;
+        sv.modelHolder.rotation.y = s.facing;
+        const alive = isStructureActive(s);
+        if (alive) {
+          sv.destroyed = false;
+          sv.sinkProgress = 0;
+          sv.modelHolder.visible = true;
+          sv.modelHolder.position.y = 0;
+          sv.rubbleGroup.visible = false;
+          sv.teamRing.visible = true;
+          sv.shieldDome.visible = isStructureInvulnerable(w, s);
+          sv.shieldDome.rotation.y = elapsedSeconds * 0.35;
+          sv.accentCrystal.position.y = sv.heightM + 0.55 + Math.sin(elapsedSeconds * 3.0 + s.id) * 0.14;
+          sv.hpGroup.visible = true;
+          sv.hpGroup.quaternion.copy(camera.quaternion);
+          const ratio = Math.max(0.001, Math.min(1, s.hp / Math.max(1, s.maxHp)));
+          sv.hpFill.scale.x = (sv.kind === 'nexus' ? 3.6 : 2.6) * ratio;
+
+          if (s.teamId !== localTeamId && s.targetId === localPlayerId && localFighter && localFighter.hp > 0) {
+            activeBeamTower = s;
+          }
+        } else {
+          sv.destroyed = true;
+          sv.shieldDome.visible = false;
+          sv.hpGroup.visible = false;
+          sv.teamRing.visible = false;
+          sv.rubbleGroup.visible = true;
+          if (sv.sinkProgress < 1) {
+            sv.sinkProgress = Math.min(1, sv.sinkProgress + dt * 1.6);
+            sv.modelHolder.position.y = -sv.sinkProgress * sv.heightM * 1.05;
+            sv.modelHolder.visible = sv.sinkProgress < 1;
+          } else {
+            sv.modelHolder.visible = false;
+          }
+        }
+      }
+
+      if (activeBeamTower && localFighter) {
+        _beamStart.set(activeBeamTower.x, 5.8, activeBeamTower.z);
+        _beamEnd.set(localFighter.x, 1.05, localFighter.z);
+        _beamDir.subVectors(_beamEnd, _beamStart);
+        const len = _beamDir.length();
+        if (len > 0.05) {
+          towerTargetBeam.visible = true;
+          towerTargetBeam.position.copy(_beamStart).addScaledVector(_beamDir, 0.5);
+          towerTargetBeam.scale.set(1, len, 1);
+          towerTargetBeam.quaternion.setFromUnitVectors(_beamUp, _beamDir.normalize());
+          beamMat.opacity = 0.72 + Math.sin(elapsedSeconds * 16) * 0.22;
+        } else {
+          towerTargetBeam.visible = false;
+        }
+      } else {
+        towerTargetBeam.visible = false;
+      }
+
+      // 2. Sync đạn tháp bay
+      for (let i = projectiles.length - 1; i >= 0; i -= 1) {
+        const p = projectiles[i]!;
+        p.age += dt;
+        const tgt = findAnyCombatTarget(w, p.targetId);
+        if (tgt) {
+          p.lastTargetX = tgt.x;
+          p.lastTargetZ = tgt.z;
+        }
+        const t = Math.min(1, p.age / p.duration);
+        const arcY = Math.sin(t * Math.PI) * 0.65;
+        p.mesh.position.set(
+          p.startX + (p.lastTargetX - p.startX) * t,
+          p.startY + (p.lastTargetY - p.startY) * t + arcY,
+          p.startZ + (p.lastTargetZ - p.startZ) * t
+        );
+        if (t >= 1) {
+          group.remove(p.mesh);
+          p.mat.dispose();
+          projectiles.splice(i, 1);
+        }
+      }
+
+      // 3. Sync khói bụi phá huỷ
+      for (let i = dustPuffs.length - 1; i >= 0; i -= 1) {
+        const d = dustPuffs[i]!;
+        d.age += dt;
+        const u = Math.min(1, d.age / d.duration);
+        d.mesh.position.x += d.vx * dt;
+        d.mesh.position.y += d.vy * dt;
+        d.mesh.position.z += d.vz * dt;
+        d.vy = Math.max(-1.0, d.vy - 2.6 * dt);
+        d.mat.opacity = 0.72 * (1 - u);
+        if (u >= 1) {
+          group.remove(d.mesh);
+          d.mat.dispose();
+          dustPuffs.splice(i, 1);
+        }
+      }
+
+      // 4. Sync 70+ lính đang sống với culling ngoài camera/khoảng cách
+      seenAliveIds.clear();
+      for (const m of w.minions) {
+        if (!isMinionActive(m)) continue;
+        seenAliveIds.add(m.id);
+        let mv = activeMinions.get(m.id);
+        if (!mv) {
+          mv = acquireMinionSlot(m, localTeamId);
+          activeMinions.set(m.id, mv);
+        }
+
+        const dxF = m.x - focus.x;
+        const dzF = m.z - focus.z;
+        const inDist = dxF * dxF + dzF * dzF <= MINION_CULL_DIST_SQ;
+        _cullPt.set(m.x, 0.9, m.z);
+        const visible = inDist && _frustum.containsPoint(_cullPt);
+
+        mv.root.position.set(m.x, 0, m.z);
+        mv.root.rotation.y = m.facing;
+
+        if (!visible) {
+          mv.root.visible = false;
+          mv.prevX = m.x;
+          mv.prevZ = m.z;
+          continue;
+        }
+
+        mv.root.visible = true;
+        const moved = Math.hypot(m.x - mv.prevX, m.z - mv.prevZ) > 0.002;
+        mv.prevX = m.x;
+        mv.prevZ = m.z;
+
+        const ratio = Math.max(0.01, Math.min(1, m.hp / Math.max(1, m.maxHp)));
+        const barW = m.minionKind === 'siege' ? 1.1 : 0.78;
+        mv.hpFill.scale.x = barW * ratio;
+        _invRootQuat.setFromAxisAngle(_beamUp, -m.facing);
+        mv.hpGroup.quaternion.copy(_invRootQuat).multiply(camera.quaternion);
+
+        const isAttacking = m.attackCooldown > TAM_LO_MINION_ATTACK_INTERVAL_TICKS - 18;
+        if (mv.kind === 'siege') {
+          if (moved) {
+            mv.walkPhase += dt * 11;
+            mv.bodyHolder.position.y = Math.abs(Math.sin(mv.walkPhase)) * 0.06;
+            mv.bodyHolder.rotation.z = Math.sin(mv.walkPhase) * 0.045;
+          } else {
+            mv.bodyHolder.position.y = 0;
+            mv.bodyHolder.rotation.z = 0;
+          }
+          if (isAttacking) {
+            const p = (TAM_LO_MINION_ATTACK_INTERVAL_TICKS - m.attackCooldown) / 18;
+            mv.bodyHolder.position.z = Math.sin(p * Math.PI) * 0.34;
+          } else {
+            mv.bodyHolder.position.z = 0;
+          }
+        } else if (mv.anim) {
+          const desired = isAttacking ? 'normal' : moved ? 'run' : 'idle';
+          if (mv.anim.currentAnim !== desired) {
+            mv.anim.play(desired, 0.06);
+          }
+          mv.anim.update(dt);
+        }
+      }
+
+      for (const [id, mv] of activeMinions.entries()) {
+        if (!seenAliveIds.has(id)) {
+          enterMinionDeath(mv);
+        }
+      }
+
+      // 5. Cập nhật lính đang chạy clip chết rồi mờ dần
+      for (let i = dyingMinions.length - 1; i >= 0; i -= 1) {
+        const dv = dyingMinions[i]!;
+        dv.deathTimer += dt;
+        if (dv.anim) {
+          dv.anim.update(dt);
+        } else if (dv.kind === 'siege') {
+          const tilt = Math.min(1, dv.deathTimer / 0.35);
+          dv.bodyHolder.rotation.x = tilt * 0.28;
+        }
+        if (dv.deathTimer >= MINION_DEATH_CLIP_SEC) {
+          const fadeU = Math.min(1, (dv.deathTimer - MINION_DEATH_CLIP_SEC) / MINION_DEATH_FADE_SEC);
+          if (dv.fadingMat) {
+            dv.fadingMat.opacity = Math.max(0, 1 - fadeU);
+          }
+          if (fadeU >= 1) {
+            dv.root.visible = false;
+            restoreSlotSharedMaterial(dv);
+            dyingMinions.splice(i, 1);
+            if (freePools[dv.kind].length < 48) {
+              freePools[dv.kind].push(dv);
+            } else {
+              group.remove(dv.root);
+              if (dv.anim) dv.anim.dispose();
+              if (dv.charModel) dv.charModel.dispose();
+            }
+          }
+        }
+      }
+    },
+
+    onTickEvents(events: readonly SimEvent[], w: World): void {
+      if (disposed) return;
+      for (const ev of events) {
+        if (ev.type === 'hit' && ev.skillId === 'towerShot') {
+          const sv = structureVisuals.get(ev.actor);
+          if (sv && !sv.destroyed) {
+            spawnTowerProjectile(sv, w, ev.targetId);
+          }
+        } else if (ev.type === 'death') {
+          const sv = structureVisuals.get(ev.actor);
+          if (sv && !sv.destroyed) {
+            sv.destroyed = true;
+            spawnStructureDust(sv.root.position.x, sv.root.position.z, sv.radiusM);
+          }
+          const mv = activeMinions.get(ev.actor);
+          if (mv) {
+            enterMinionDeath(mv);
+          }
+        }
+      }
+    },
+
+    getActorPos(actorId: number): { readonly x: number; readonly z: number; readonly topY: number } | null {
+      const sv = structureVisuals.get(actorId);
+      if (sv) {
+        return { x: sv.root.position.x, z: sv.root.position.z, topY: sv.heightM + 0.5 };
+      }
+      const mv = activeMinions.get(actorId);
+      if (mv) {
+        return {
+          x: mv.root.position.x,
+          z: mv.root.position.z,
+          topY: mv.kind === 'siege' ? 2.0 : 1.65,
+        };
+      }
+      return null;
+    },
+
+    getActorPickBounds(actorId: number): TamLoPickBounds | null {
+      const sv = structureVisuals.get(actorId);
+      if (sv && !sv.destroyed) {
+        const x = sv.root.position.x;
+        const z = sv.root.position.z;
+        const r = sv.radiusM;
+        return {
+          x,
+          z,
+          yOffset: 0,
+          minX: x - r,
+          maxX: x + r,
+          minY: 0,
+          maxY: sv.heightM,
+          minZ: z - r,
+          maxZ: z + r,
+        };
+      }
+      const mv = activeMinions.get(actorId);
+      if (mv && !mv.dying) {
+        const x = mv.root.position.x;
+        const z = mv.root.position.z;
+        const r = mv.kind === 'siege' ? 0.72 : 0.45;
+        const h = mv.kind === 'siege' ? 1.85 : 1.55;
+        return {
+          x,
+          z,
+          yOffset: 0,
+          minX: x - r,
+          maxX: x + r,
+          minY: 0,
+          maxY: h,
+          minZ: z - r,
+          maxZ: z + r,
+        };
+      }
+      return null;
+    },
+
+    getStats(): TamLoEntitiesStats {
+      let visibleMinions = 0;
+      activeMinions.forEach((mv) => {
+        if (mv.root.visible) visibleMinions += 1;
+      });
+      return {
+        structureCount: structureVisuals.size,
+        visibleMinions,
+        totalTrackedMinions: activeMinions.size + dyingMinions.length,
+        activeProjectiles: projectiles.length,
+      };
+    },
+
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      for (const p of projectiles) p.mat.dispose();
+      projectiles.length = 0;
+      for (const d of dustPuffs) d.mat.dispose();
+      dustPuffs.length = 0;
+      const disposeSlot = (mv: MinionVisual) => {
+        restoreSlotSharedMaterial(mv);
+        if (mv.anim) mv.anim.dispose();
+        if (mv.charModel) mv.charModel.dispose();
+      };
+      activeMinions.forEach(disposeSlot);
+      activeMinions.clear();
+      dyingMinions.forEach(disposeSlot);
+      dyingMinions.length = 0;
+      for (const list of Object.values(freePools)) {
+        list.forEach(disposeSlot);
+        list.length = 0;
+      }
+      for (const d of ownedDisposables) d.dispose();
+      scene.remove(group);
+    },
+  };
+}
+
+export { SIM_TICK_RATE };

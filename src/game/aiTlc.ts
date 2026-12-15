@@ -29,7 +29,7 @@ import type {
 } from '../sim/types';
 import { getOpponentProfile } from './aiKnowledge';
 import { createAiRng } from './aiRng';
-import { clampSafeTlcPoint } from './aiTeam';
+import { clampSafeArenaPoint, clampSafeTlcPoint } from './aiTeam';
 import type { AiAllyView, AiObservation, AiOpponentView, AiSelfView } from './ai';
 import type { AiDifficulty } from './flow';
 
@@ -252,6 +252,73 @@ export function findFighterFast(
 
 function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+function clampModeSafePoint(world: World, x: number, z: number): { x: number; z: number } {
+  return world.config.mode === 'tamLo'
+    ? clampSafeArenaPoint(x, z, world.config.arenaHalfSize, world.config.obstacles)
+    : clampSafeTlcPoint(x, z, world.config.obstacles);
+}
+
+function steerAroundTamLoObstacle(
+  world: World,
+  selfX: number,
+  selfZ: number,
+  destX: number,
+  destZ: number
+): { x: number; z: number } | null {
+  const dx = destX - selfX;
+  const dz = destZ - selfZ;
+  const segLenSq = dx * dx + dz * dz;
+  if (segLenSq < 1e-4) return null;
+
+  let bestT = Infinity;
+  let bestCx = 0;
+  let bestCz = 0;
+  let bestClearR = 0;
+  const checkCircle = (cx: number, cz: number, r: number) => {
+    const clearR = r + 0.85;
+    const t = clamp(((cx - selfX) * dx + (cz - selfZ) * dz) / segLenSq, 0, 1);
+    if (t <= 0.02 || t >= 0.98) return;
+    const px = selfX + dx * t;
+    const pz = selfZ + dz * t;
+    const dSq = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
+    if (dSq < clearR * clearR && t < bestT) {
+      bestT = t;
+      bestCx = cx;
+      bestCz = cz;
+      bestClearR = r + 1.45;
+    }
+  };
+  for (const obs of world.config.obstacles) checkCircle(obs.x, obs.z, obs.r);
+  for (const s of world.structures) {
+    if (s.hp > 0) checkCircle(s.x, s.z, s.radius);
+  }
+  if (!Number.isFinite(bestT)) return null;
+
+  const segLen = Math.sqrt(segLenSq);
+  const perpX = -dz / segLen;
+  const perpZ = dx / segLen;
+  const sign = (selfX - bestCx) * perpX + (selfZ - bestCz) * perpZ >= 0 ? 1 : -1;
+  return clampSafeArenaPoint(
+    bestCx + perpX * sign * bestClearR,
+    bestCz + perpZ * sign * bestClearR,
+    world.config.arenaHalfSize,
+    world.config.obstacles
+  );
+}
+
+function steerTravelDestForMode(
+  world: World,
+  selfX: number,
+  selfZ: number,
+  destX: number,
+  destZ: number
+): { x: number; z: number } | null {
+  if (world.config.mode === 'tamLo') {
+    return steerAroundTamLoObstacle(world, selfX, selfZ, destX, destZ);
+  }
+  return steerThroughTlcGate(selfX, selfZ, destX, destZ);
 }
 
 /**
@@ -853,13 +920,14 @@ function pickTlcHardTravelDest(
     const dx = e.x - self.x;
     const dz = e.z - self.z;
     const d = Math.sqrt(dx * dx + dz * dz);
-    const inMain = e.x >= TLC_MAIN_RECT.minX && e.x <= TLC_MAIN_RECT.maxX;
+    const isTamLo = world.config.mode === 'tamLo';
+    const inMain = isTamLo || (e.x >= TLC_MAIN_RECT.minX && e.x <= TLC_MAIN_RECT.maxX);
     if (!inMain && d > 40.0 && world.tick < 900) {
       continue;
     }
 
     const enemyTeam: TeamId = self.teamId === 0 ? 1 : 0;
-    if (world.tick < world.config.tlcWaitTicks + 10800 && isPointInWaitZone(enemyTeam, e.x, e.z)) {
+    if (!isTamLo && world.tick < world.config.tlcWaitTicks + 10800 && isPointInWaitZone(enemyTeam, e.x, e.z)) {
       continue;
     }
 
@@ -890,7 +958,7 @@ function pickTlcHardTravelDest(
   }
 
   if (bestEnemy !== null) {
-    return clampSafeTlcPoint(bestEnemy.x, bestEnemy.z, obstacles);
+    return clampModeSafePoint(world, bestEnemy.x, bestEnemy.z);
   }
   return arenaCenterSpread(self.id);
 }
@@ -901,6 +969,7 @@ const TLC_SMALL_BOSS_ENGAGE_RADIUS = 18.0;
 const TLC_LARGE_BOSS_AVOID_STREAK_TICKS = 360;
 
 function isEnemyWaitZonePushBlocked(world: World): boolean {
+  if (world.config.mode === 'tamLo') return false;
   return world.tick < world.config.tlcWaitTicks + TLC_BOT_PUSH_WAIT_ZONE_TICKS;
 }
 
@@ -936,7 +1005,7 @@ function applyEnemyWaitGuard(
   selfTeamId: TeamId,
   allowEnemyWaitZone: boolean
 ): Command[] {
-  if (allowEnemyWaitZone || rawCmds.length === 0) return rawCmds;
+  if (world.config.mode === 'tamLo' || allowEnemyWaitZone || rawCmds.length === 0) return rawCmds;
   for (let i = 0; i < rawCmds.length; i += 1) {
     const c = rawCmds[i]!;
     if (c.type === 'move') {
@@ -956,7 +1025,7 @@ function clampWaitDestIfNeeded(
   z: number,
   allowEnemyWaitZone: boolean
 ): { x: number; z: number } | null {
-  if (allowEnemyWaitZone) return null;
+  if (world.config.mode === 'tamLo' || allowEnemyWaitZone) return null;
   const enemyTeam: TeamId = selfTeamId === 0 ? 1 : 0;
   if (enemyTeam === 1 ? x < TLC_MAIN_RECT.maxX : x > TLC_MAIN_RECT.minX) return null;
   if (!isPointInWaitZone(enemyTeam, x, z)) return null;
@@ -1658,7 +1727,8 @@ export function evaluateTlcEasyFlee(
   obstacles: readonly ArenaObstacle[],
   prevContinuousFleeTicks = 0,
   prevFleeCooldownTicks = 0,
-  personality?: TlcBotPersonality
+  personality?: TlcBotPersonality,
+  arenaHalfSize?: number
 ): TlcEasyFleeState {
   if (prevFleeCooldownTicks > 0) {
     return {
@@ -1822,6 +1892,11 @@ export function evaluateTlcEasyFlee(
     }
   }
 
+  const clampEscape = (px: number, pz: number) =>
+    arenaHalfSize !== undefined
+      ? clampSafeArenaPoint(px, pz, arenaHalfSize, obstacles)
+      : clampSafeTlcPoint(px, pz, obstacles);
+
   if (bestAllyCluster !== null) {
     const fanAngle = personality ? personality.fleeSpreadAngleRad * 4.5 : 0;
     const fanRadius = personality ? 1.5 : 0;
@@ -1830,15 +1905,15 @@ export function evaluateTlcEasyFlee(
     return {
       shouldFlee: true,
       fleeHoldTicks,
-      fleeDest: clampSafeTlcPoint(tx, tz, obstacles),
+      fleeDest: clampEscape(tx, tz),
       continuousFleeTicks: nextContinuousFleeTicks,
       fleeCooldownTicks: 0,
     };
   }
 
   // Otherwise flee toward own waiting-room rally point if path is not directly blocked by the threat
-  const rallyX = self.teamId === 0 ? -TLC_RALLY_X : TLC_RALLY_X;
-  const rallyZ = personality ? Math.sin(personality.fleeSpreadAngleRad) * 6.5 : 0;
+  const rallyX = arenaHalfSize !== undefined ? (self.teamId === 0 ? -66 : 66) : self.teamId === 0 ? -TLC_RALLY_X : TLC_RALLY_X;
+  const rallyZ = arenaHalfSize !== undefined ? (self.teamId === 0 ? -66 : 66) : personality ? Math.sin(personality.fleeSpreadAngleRad) * 6.5 : 0;
   const rdx = rallyX - self.x;
   const rdz = rallyZ - self.z;
   const dRally = Math.sqrt(rdx * rdx + rdz * rdz);
@@ -1848,7 +1923,7 @@ export function evaluateTlcEasyFlee(
     return {
       shouldFlee: true,
       fleeHoldTicks,
-      fleeDest: clampSafeTlcPoint(rallyX, rallyZ, obstacles),
+      fleeDest: clampEscape(rallyX, rallyZ),
       continuousFleeTicks: nextContinuousFleeTicks,
       fleeCooldownTicks: 0,
     };
@@ -1857,10 +1932,11 @@ export function evaluateTlcEasyFlee(
   // Keep interior escape destination away from sharp arena corners by biasing back toward center if near outer wall
   let rawX = self.x + awayX * 10.0;
   let rawZ = self.z + awayZ * 10.0;
-  if (Math.abs(rawZ) > TLC_MAIN_WALK_RECT.maxZ - 3.5) {
-    rawZ = Math.sign(rawZ) * (TLC_MAIN_WALK_RECT.maxZ - 4.0);
+  const maxZEdge = arenaHalfSize !== undefined ? arenaHalfSize - 4.0 : TLC_MAIN_WALK_RECT.maxZ - 3.5;
+  if (Math.abs(rawZ) > maxZEdge) {
+    rawZ = Math.sign(rawZ) * Math.max(4, maxZEdge - 0.5);
   }
-  const escapePt = clampSafeTlcPoint(rawX, rawZ, obstacles);
+  const escapePt = clampEscape(rawX, rawZ);
   return {
     shouldFlee: true,
     fleeHoldTicks,
@@ -2188,16 +2264,16 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       const step = 3.2;
       const baseX = self.x + (dx / dist) * step;
       const baseZ = self.z + (dz / dist) * step;
-      return clampSafeTlcPoint(
+      return clampModeSafePoint(
+        world,
         baseX + sepScratch.x * strength * 1.4,
-        baseZ + sepScratch.z * strength * 1.4,
-        world.config.obstacles
+        baseZ + sepScratch.z * strength * 1.4
       );
     }
-    return clampSafeTlcPoint(
+    return clampModeSafePoint(
+      world,
       pt.x + sepScratch.x * strength,
-      pt.z + sepScratch.z * strength,
-      world.config.obstacles
+      pt.z + sepScratch.z * strength
     );
   };
 
@@ -2229,7 +2305,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     return applyTlcSepToPoint(
       self,
       world,
-      clampSafeTlcPoint(self.x + fanned.x * 8.5, self.z + fanned.z * 8.5, world.config.obstacles)
+      clampModeSafePoint(world, self.x + fanned.x * 8.5, self.z + fanned.z * 8.5)
     );
   };
 
@@ -2239,7 +2315,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     dest: { x: number; z: number },
     cmds: Command[]
   ): void => {
-    const wpRaw = steerThroughTlcGate(self.x, self.z, dest.x, dest.z) ?? dest;
+    const wpRaw = steerTravelDestForMode(world, self.x, self.z, dest.x, dest.z) ?? dest;
     const wp = applyTlcSepToPoint(self, world, wpRaw, 0.9);
     const hasSep = sepScratch.x !== 0 || sepScratch.z !== 0;
     if (Math.hypot(wp.x - self.x, wp.z - self.z) <= 0.45 && !(hasSep && self.state !== 'move')) {
@@ -2347,6 +2423,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     const allowEnemyWaitZone = !waitZoneBlocked && !easyDanger;
 
     if (
+      world.config.mode !== 'tamLo' &&
       (enemyTeam === 1 ? self.x >= TLC_MAIN_RECT.maxX : self.x <= TLC_MAIN_RECT.minX) &&
       (waitZoneBlocked || easyDanger) &&
       isPointInWaitZone(enemyTeam, self.x, self.z)
@@ -2393,7 +2470,8 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         world.config.obstacles,
         continuousFleeTicks,
         fleeCooldownTicks,
-        personality
+        personality,
+        world.config.mode === 'tamLo' ? world.config.arenaHalfSize : undefined
       );
 
       let nextShouldFlee = flee.shouldFlee;
@@ -2436,7 +2514,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         }
 
         const wpRaw =
-          steerThroughTlcGate(self.x, self.z, flee.fleeDest.x, flee.fleeDest.z) ?? flee.fleeDest;
+          steerTravelDestForMode(world, self.x, self.z, flee.fleeDest.x, flee.fleeDest.z) ?? flee.fleeDest;
         const wp = applyTlcSepToPoint(self, world, wpRaw, 0.85);
         const needMove =
           self.state !== 'move' ||
@@ -2474,7 +2552,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
             tacticalFleeDest = computeTacticalRetreatDest(self, world);
           }
           const wp =
-            steerThroughTlcGate(self.x, self.z, tacticalFleeDest.x, tacticalFleeDest.z) ??
+            steerTravelDestForMode(world, self.x, self.z, tacticalFleeDest.x, tacticalFleeDest.z) ??
             tacticalFleeDest;
           const needMove =
             self.state !== 'move' ||
@@ -2760,8 +2838,8 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       return cmds;
     }
 
-    // If path to target is blocked by the waiting-room gate jamb wall, steer cleanly through the gate first
-    const gateWp = steerThroughTlcGate(self.x, self.z, resolvedTarget.x, resolvedTarget.z);
+    // If path to target is blocked by the waiting-room gate jamb wall or circular Tam Lộ obstacle, steer around it first
+    const gateWp = steerTravelDestForMode(world, self.x, self.z, resolvedTarget.x, resolvedTarget.z);
     const tdx = resolvedTarget.x - self.x;
     const tdz = resolvedTarget.z - self.z;
     const distSqToTarget = tdx * tdx + tdz * tdz;
@@ -2838,10 +2916,10 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           const c = cmds[i]!;
           if (c.type === 'move') {
             hadMove = true;
-            const nudged = clampSafeTlcPoint(
+            const nudged = clampModeSafePoint(
+              world,
               c.x + sepScratch.x * 0.75,
-              c.z + sepScratch.z * 0.75,
-              world.config.obstacles
+              c.z + sepScratch.z * 0.75
             );
             cmds[i] = { actor: c.actor, type: 'move', x: nudged.x, z: nudged.z };
           } else if (c.type === 'skill') {
@@ -2856,10 +2934,10 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           world.tick - lastSepMoveTick >= 10
         ) {
           lastSepMoveTick = world.tick;
-          const sepPt = clampSafeTlcPoint(
+          const sepPt = clampModeSafePoint(
+            world,
             self.x + sepScratch.x,
-            self.z + sepScratch.z,
-            world.config.obstacles
+            self.z + sepScratch.z
           );
           cmds.push({ actor: self.id, type: 'move', x: sepPt.x, z: sepPt.z });
         }

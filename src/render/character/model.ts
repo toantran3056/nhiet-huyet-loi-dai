@@ -194,6 +194,19 @@ function loadDefaultMixamoClips(): Promise<LoadedMixamoClipsResult> {
 }
 
 const charClipsCache = new Map<string, Promise<Partial<Record<CharacterAnimName, THREE.AnimationClip>>>>();
+const sharedBodyMaterialCache = new Map<string, THREE.MeshStandardMaterial>();
+
+function scaleClipHipsPositionTracks(clip: THREE.AnimationClip, scale: number): void {
+  if (Math.abs(scale - 1) < 1e-5) return;
+  for (const track of clip.tracks) {
+    if (track.name === 'hips.position' || track.name.endsWith('.hips.position')) {
+      const vals = track.values;
+      for (let i = 0; i < vals.length; i += 1) {
+        vals[i] = vals[i]! * scale;
+      }
+    }
+  }
+}
 
 /** Character-specific clips (own arms kept); missing files are skipped so shared clips apply. */
 function loadCharacterClips(cfg: CharacterModelConfig): Promise<Partial<Record<CharacterAnimName, THREE.AnimationClip>>> {
@@ -211,7 +224,11 @@ function loadCharacterClips(cfg: CharacterModelConfig): Promise<Partial<Record<C
             const parsed = parseRetargetedClipJson(json, false);
             // 16n: one JSON file may back two anim names (Bách Phong F1/F2). The mixer caches actions by clip uuid,
             // so both names would share one action and playing one stops the other; rebuild so each clip has its own uuid.
-            const clip = new THREE.AnimationClip(parsed.name, parsed.duration, parsed.tracks, parsed.blendMode);
+            const clonedTracks = parsed.tracks.map((tr) => tr.clone());
+            const clip = new THREE.AnimationClip(parsed.name, parsed.duration, clonedTracks, parsed.blendMode);
+            if (cfg.clipPosScale && cfg.clipPosScale !== 1) {
+              scaleClipHipsPositionTracks(clip, cfg.clipPosScale);
+            }
             setClipUserData(clip, getClipUserData(parsed));
             if (animName === 'daoPhap') {
               rescaleClipDuration(clip, DAO_PHAP_SKILL.duration / SIM_TICK_RATE);
@@ -573,16 +590,22 @@ export async function createCharacterModel(
   const skinnedBody = bodyMesh as THREE.SkinnedMesh;
   const hipsBone = rootBone as THREE.Bone;
 
-  const bodyMat = configureStandardPbrMaterial(
-    Array.isArray(skinnedBody.material) ? skinnedBody.material[0]! : skinnedBody.material,
-    textures,
-    0.92
-  );
-  applyTeamColor(bodyMat, cfg.id, variant);
+  const srcMat = Array.isArray(skinnedBody.material) ? skinnedBody.material[0]! : skinnedBody.material;
+  const matCacheKey = cfg.sharedMaterial ? `${cfg.id}:${variant}` : '';
+  let bodyMat = matCacheKey ? sharedBodyMaterialCache.get(matCacheKey) : undefined;
+  const ownsBodyMat = !bodyMat;
+  if (!bodyMat) {
+    bodyMat = configureStandardPbrMaterial(srcMat, textures, 0.92);
+    applyTeamColor(bodyMat, cfg.id, variant);
+    if (matCacheKey) {
+      sharedBodyMaterialCache.set(matCacheKey, bodyMat);
+    }
+  }
   skinnedBody.material = bodyMat;
   skinnedBody.name = 'char-body';
-  skinnedBody.castShadow = true;
-  skinnedBody.receiveShadow = true;
+  const allowShadows = cfg.castShadow !== false;
+  skinnedBody.castShadow = allowShadows;
+  skinnedBody.receiveShadow = allowShadows;
   skinnedBody.frustumCulled = false;
 
   group.add(clonedRoot);
@@ -696,7 +719,7 @@ export async function createCharacterModel(
     },
     dispose(): void {
       for (const p of propLods) p.mesh.geometry = p.original;
-      bodyMat.dispose();
+      if (ownsBodyMat && !cfg.sharedMaterial) bodyMat.dispose();
       disposeWeapons();
       textures.dispose();
     },

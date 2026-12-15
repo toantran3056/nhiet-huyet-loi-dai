@@ -2338,6 +2338,86 @@
   font-size: 0.95rem;
 }
 
+/* ==================== TAM LỘ TRANH HÙNG (16ag) ==================== */
+.tamLoMinimapWrap {
+  position: fixed;
+  top: 0.72rem;
+  right: 0.78rem;
+  width: 180px;
+  height: 180px;
+  padding: 2px;
+  border-radius: 10px;
+  background: rgba(16, 12, 8, 0.92);
+  border: 2px solid var(--gold-mid);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.65);
+  z-index: 32;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.tamLoMinimapCanvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 7px;
+}
+
+.tamLoKillFeedOffset {
+  top: 12.6rem;
+}
+
+.tamLoAlertBanner {
+  position: fixed;
+  top: 8.1rem;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 0.44rem 1.35rem;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(38, 18, 12, 0.94) 0%, rgba(20, 9, 6, 0.96) 100%);
+  border: 1.5px solid #fbbf24;
+  color: #fef08a;
+  font-family: var(--font-display);
+  font-size: 1.02rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+  z-index: 31;
+}
+
+.tamLoRecallBar {
+  align-self: center;
+  min-width: 210px;
+  margin-bottom: 6px;
+  padding: 5px 14px 7px;
+  border-radius: 10px;
+  background: rgba(10, 22, 36, 0.88);
+  border: 1.5px solid #38bdf8;
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.45);
+  text-align: center;
+  font-weight: 800;
+  color: #bae6fd;
+  text-shadow: 0 1px 3px #000;
+}
+
+.tamLoRecallText {
+  font-size: 0.92rem;
+  letter-spacing: 0.02em;
+}
+
+.tamLoRecallTrack {
+  height: 6px;
+  margin-top: 4px;
+  border-radius: 99px;
+  background: rgba(0, 0, 0, 0.65);
+  overflow: hidden;
+}
+
+.tamLoRecallFill {
+  height: 100%;
+  background: linear-gradient(90deg, #0ea5e9, #7dd3fc);
+}
+
 .tlcSummaryCard .resultDifficulty {
   padding: 0.14rem 0.7rem;
   font-size: 0.75rem;

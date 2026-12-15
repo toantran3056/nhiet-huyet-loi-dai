@@ -13,6 +13,9 @@ import {
   swapSlots,
 } from '../game/hotbar';
 import type { FighterState, SimEvent, World } from '../sim/types';
+import { TAM_LO_RECALL_TICKS, TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
+import { isStructureActive } from '../sim/tamLo/tamLo';
+import { createTamLoMinimap, type TamLoMinimapHandle } from './TamLoMinimap';
 import {
   compareTlcLeaderboardStats,
   createTlcFactionPanelDom,
@@ -73,6 +76,7 @@ export interface MatchHudOptions {
   readonly mode?: MatchMode;
   readonly teamSize?: TeamSizeOption;
   readonly showControlsHint?: boolean;
+  readonly onMinimapMove?: (x: number, z: number) => void;
 }
 
 export interface MatchHudHandle {
@@ -292,6 +296,13 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let tlcWaitEl: HTMLDivElement | null = null;
   let tlcRespawnEl: HTMLDivElement | null = null;
   let tlcKillFeedEl: HTMLDivElement | null = null;
+  let tamLoMinimap: TamLoMinimapHandle | null = null;
+  let tamLoAlertEl: HTMLDivElement | null = null;
+  let tamLoAlertTimer = 0;
+  const nexusAlertLastSec: [number, number] = [-99, -99];
+  let tamLoRecallEl: HTMLDivElement | null = null;
+  let tamLoRecallTextEl: HTMLDivElement | null = null;
+  let tamLoRecallFillEl: HTMLDivElement | null = null;
   let tlcTabBackdrop: HTMLDivElement | null = null;
   let tlcTabTimerEl: HTMLSpanElement | null = null;
   let tlcTabScoreEls: [HTMLSpanElement | null, HTMLSpanElement | null] = [null, null];
@@ -434,6 +445,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const showTeamRosters =
       world.config.mode !== 'theLucChien' &&
       opts.mode !== 'theLucChien' &&
+      world.config.mode !== 'tamLo' &&
+      opts.mode !== 'tamLo' &&
       (opts.mode === 'team' || world.fighters.length > 2);
     if (!showTeamRosters) {
       setStyle(blueRosterBox, 'display', 'none');
@@ -918,8 +931,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tlcCenterEl = document.createElement('div');
       setClass(tlcCenterEl, styles.tlcScorePill ?? '');
       setData(tlcCenterEl, 'testid', 'hud-tlc-pill');
-      setStyle(tlcCenterEl, 'display', opts.mode === 'theLucChien' ? 'flex' : 'none');
-      if (opts.mode === 'theLucChien') {
+      const startFactionCenter = opts.mode === 'theLucChien' || opts.mode === 'tamLo';
+      setStyle(tlcCenterEl, 'display', startFactionCenter ? 'flex' : 'none');
+      if (startFactionCenter) {
         setStyle(roundCenter, 'display', 'none');
       }
       tlcBlueScoreEl = document.createElement('div');
@@ -931,7 +945,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tlcTimerEl = document.createElement('div');
       setClass(tlcTimerEl, styles.tlcTimerText ?? '');
       setData(tlcTimerEl, 'testid', 'hud-tlc-timer');
-      setText(tlcTimerEl, '09:00');
+      setText(tlcTimerEl, opts.mode === 'tamLo' ? '00:00' : '09:00');
       tlcWaitEl = document.createElement('div');
       setClass(tlcWaitEl, styles.tlcWaitText ?? '');
       setData(tlcWaitEl, 'testid', 'hud-tlc-wait');
@@ -954,11 +968,13 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         setClass(controlsHintEl, styles.controlsHintPill ?? '');
         setData(controlsHintEl, 'testid', 'hud-controls-hint');
         const hintKey =
-          opts.mode === 'theLucChien'
-            ? 'hud.controlsShortTlc'
-            : opts.mode === 'team'
-              ? 'hud.controlsShortTeam'
-              : 'hud.controlsShort';
+          opts.mode === 'tamLo'
+            ? 'hud.controlsShortTamLo'
+            : opts.mode === 'theLucChien'
+              ? 'hud.controlsShortTlc'
+              : opts.mode === 'team'
+                ? 'hud.controlsShortTeam'
+                : 'hud.controlsShort';
         controlsHintEl.textContent = t(hintKey);
         bottomArea.appendChild(controlsHintEl);
       }
@@ -1034,7 +1050,11 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
       hotbarKeyHandler = (e: KeyboardEvent): void => {
         if (e.key === 'Escape' && pickedSlot !== null) pickedSlot = null;
-        const isTlcMode = opts.mode === 'theLucChien' || lastWorldRef?.config.mode === 'theLucChien';
+        const isTlcMode =
+          opts.mode === 'theLucChien' ||
+          opts.mode === 'tamLo' ||
+          lastWorldRef?.config.mode === 'theLucChien' ||
+          lastWorldRef?.config.mode === 'tamLo';
         if (isTlcMode && (e.key === 'Tab' || e.code === 'Tab')) {
           e.preventDefault();
           if (e.repeat || tlcTabPaused || lastWorldRef?.phase === 'matchEnd') return;
@@ -1079,9 +1099,36 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       setStyle(tlcRespawnEl, 'display', 'none');
 
       tlcKillFeedEl = document.createElement('div');
-      setClass(tlcKillFeedEl, styles.tlcKillFeed ?? '');
+      setClass(
+        tlcKillFeedEl,
+        `${styles.tlcKillFeed ?? ''} ${opts.mode === 'tamLo' ? (styles.tamLoKillFeedOffset ?? '') : ''}`
+      );
       setData(tlcKillFeedEl, 'testid', 'hud-tlc-kill-feed');
       setStyle(tlcKillFeedEl, 'display', 'none');
+
+      if (opts.mode === 'tamLo') {
+        tamLoMinimap = createTamLoMinimap({
+          localPlayerId: opts.localPlayerId,
+          onMoveTo: opts.onMinimapMove,
+        });
+        tamLoAlertEl = document.createElement('div');
+        setClass(tamLoAlertEl, styles.tamLoAlertBanner ?? '');
+        setData(tamLoAlertEl, 'testid', 'hud-tamlo-alert');
+        setStyle(tamLoAlertEl, 'display', 'none');
+
+        tamLoRecallEl = document.createElement('div');
+        setClass(tamLoRecallEl, styles.tamLoRecallBar ?? '');
+        setData(tamLoRecallEl, 'testid', 'tamlo-recall-bar');
+        setStyle(tamLoRecallEl, 'display', 'none');
+        tamLoRecallTextEl = document.createElement('div');
+        setClass(tamLoRecallTextEl, styles.tamLoRecallText ?? '');
+        const recallTrack = document.createElement('div');
+        setClass(recallTrack, styles.tamLoRecallTrack ?? '');
+        tamLoRecallFillEl = document.createElement('div');
+        setClass(tamLoRecallFillEl, styles.tamLoRecallFill ?? '');
+        recallTrack.appendChild(tamLoRecallFillEl);
+        tamLoRecallEl.append(tamLoRecallTextEl, recallTrack);
+      }
 
       // Quyền sư combo indicator (stack count + expiry timer), shown right above the skill bar.
       comboEl = document.createElement('div');
@@ -1110,9 +1157,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       nhietDanTrack.appendChild(nhietDanFillEl);
       nhietDanEl.append(nhietDanTextEl, nhietDanTrack);
       bottomArea.appendChild(nhietDanEl);
+      if (tamLoRecallEl) bottomArea.appendChild(tamLoRecallEl);
       bottomArea.appendChild(skillBarWrap);
       root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, freeCamHintEl, tlcRespawnEl, tlcKillFeedEl, bottomArea);
-      if (opts.mode === 'theLucChien') {
+      if (tamLoMinimap) root.appendChild(tamLoMinimap.element);
+      if (tamLoAlertEl) root.appendChild(tamLoAlertEl);
+      if (opts.mode === 'theLucChien' || opts.mode === 'tamLo') {
         ensureTlcTabDom();
       }
       container.appendChild(root);
@@ -1124,6 +1174,51 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       }
     },
     onTickEvents(events: readonly SimEvent[], world: World): void {
+      if (world.config.mode === 'tamLo') {
+        const pushFeed = (text: string, killerTeamId: 0 | 1): void => {
+          killFeedEntries.unshift({ text, killerTeamId, age: 0 });
+          if (killFeedEntries.length > 5) killFeedEntries.length = 5;
+          killFeedDirty = true;
+        };
+        const showBanner = (text: string, dur = 3.0): void => {
+          if (tamLoAlertEl) {
+            setText(tamLoAlertEl, text);
+            setStyle(tamLoAlertEl, 'display', 'block');
+            tamLoAlertTimer = dur;
+          }
+        };
+        const elapsedSec = (world.tamLo?.elapsedTicks ?? 0) / TAM_LO_TICKS_PER_REAL_SEC;
+        for (const ev of events) {
+          if (ev.type === 'death') {
+            const st = world.structures.find((s) => s.id === ev.actor);
+            if (st) {
+              const teamLabel = t(st.teamId === 0 ? 'tlc.teamBlue' : 'tlc.teamRed');
+              const laneLabel = t(`tamLo.lane.${st.lane}`);
+              const msg = t('tamLo.alert.towerDestroyed', { team: teamLabel, lane: laneLabel });
+              showBanner(msg, 3.2);
+              pushFeed(msg, st.teamId === 0 ? 1 : 0);
+              continue;
+            }
+            if (ev.killerId !== null) {
+              const killer = world.fighters.find((f) => f.id === ev.killerId);
+              const victim = world.fighters.find((f) => f.id === ev.actor);
+              if (killer && victim) {
+                pushFeed(`${killer.name} → ${victim.name}`, killer.teamId);
+              }
+            }
+          } else if (ev.type === 'hit') {
+            const st = world.structures.find((s) => s.id === ev.targetId && s.structureKind === 'nexus');
+            if (st && elapsedSec - nexusAlertLastSec[st.teamId] >= 6.0) {
+              nexusAlertLastSec[st.teamId] = elapsedSec;
+              const teamLabel = t(st.teamId === 0 ? 'tlc.teamBlue' : 'tlc.teamRed');
+              const msg = t('tamLo.alert.nexusUnderAttack', { team: teamLabel });
+              showBanner(msg, 2.5);
+              pushFeed(msg, st.teamId === 0 ? 1 : 0);
+            }
+          }
+        }
+        return;
+      }
       if (world.config.mode !== 'theLucChien') return;
       for (const ev of events) {
         if (ev.type === 'death' && ev.killerId !== null) {
@@ -1182,9 +1277,40 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       const p0 = world.fighters.find((f) => f.id === localId) ?? world.fighters[0];
       const isTeam = opts.mode === 'team' || world.fighters.length > 2;
       const isTlc = world.config.mode === 'theLucChien' || opts.mode === 'theLucChien';
-      if (isTlc) {
+      const isTamLo = world.config.mode === 'tamLo' || opts.mode === 'tamLo';
+      const isFactionHud = isTlc || isTamLo;
+      if (isTamLo && !tamLoMinimap && root) {
+        tamLoMinimap = createTamLoMinimap({
+          localPlayerId: opts.localPlayerId,
+          onMoveTo: opts.onMinimapMove,
+        });
+        root.appendChild(tamLoMinimap.element);
+      }
+      if (isTamLo) {
+        tamLoMinimap?.update(world);
+        if (tamLoAlertEl && tamLoAlertTimer > 0) {
+          tamLoAlertTimer = Math.max(0, tamLoAlertTimer - dt);
+          if (tamLoAlertTimer === 0) {
+            setStyle(tamLoAlertEl, 'display', 'none');
+          }
+        }
+        if (tamLoRecallEl && tamLoRecallTextEl && tamLoRecallFillEl) {
+          if (p0.recallTicks > 0 && p0.state !== 'dead' && world.phase === 'fighting') {
+            const sec = (p0.recallTicks / TAM_LO_TICKS_PER_REAL_SEC).toFixed(1);
+            const pct = Math.max(0, Math.min(100, ((TAM_LO_RECALL_TICKS - p0.recallTicks) / TAM_LO_RECALL_TICKS) * 100));
+            setStyle(tamLoRecallEl, 'display', 'block');
+            setText(tamLoRecallTextEl, t('tamLo.recallBar', { sec }));
+            setStyle(tamLoRecallFillEl, 'width', `${pct.toFixed(1)}%`);
+          } else {
+            setStyle(tamLoRecallEl, 'display', 'none');
+          }
+        }
+      }
+      if (isFactionHud) {
         ensureTlcTabRows(world);
-        if (controlsHintEl && opts.mode !== 'theLucChien') {
+        if (controlsHintEl && isTamLo) {
+          setText(controlsHintEl, t('hud.controlsShortTamLo'));
+        } else if (controlsHintEl && isTlc && opts.mode !== 'theLucChien') {
           setText(controlsHintEl, t('hud.controlsShortTlc'));
         }
         if (world.phase === 'matchEnd' && tlcTabOpen) {
@@ -1210,7 +1336,15 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         p0.targetId !== null ? world.fighters.find((f) => f.id === p0.targetId) : undefined;
       const selectedBoss =
         !selectedTarget && p0.targetId !== null ? world.bosses.find((b) => b.id === p0.targetId) : undefined;
-      // Target card: only while an alive enemy fighter or boss is selected; shows name / role / team / HP.
+      const selectedMinion =
+        isTamLo && !selectedTarget && !selectedBoss && p0.targetId !== null
+          ? world.minions.find((m) => m.id === p0.targetId)
+          : undefined;
+      const selectedStructure =
+        isTamLo && !selectedTarget && !selectedBoss && !selectedMinion && p0.targetId !== null
+          ? world.structures.find((s) => s.id === p0.targetId)
+          : undefined;
+      // Target card: only while an alive enemy fighter, boss, minion, or structure is selected.
       const targetCardFighter =
         selectedTarget &&
         selectedTarget.teamId !== p0.teamId &&
@@ -1226,6 +1360,36 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         selectedBoss.hp > 0
           ? selectedBoss
           : undefined;
+      const targetCardNonHero:
+        | { readonly id: number; readonly name: string; readonly sub: string; readonly teamId: 0 | 1; readonly hp: number; readonly maxHp: number }
+        | undefined = targetCardBoss
+        ? {
+            id: targetCardBoss.id,
+            name: targetCardBoss.name,
+            sub: `${t(targetCardBoss.kind === 'large' ? 'char.bossTo' : 'char.bossNho')} · ${t(targetCardBoss.teamId === 1 ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}`,
+            teamId: targetCardBoss.teamId,
+            hp: targetCardBoss.hp,
+            maxHp: targetCardBoss.maxHp,
+          }
+        : selectedMinion && selectedMinion.teamId !== p0.teamId && selectedMinion.hp > 0
+          ? {
+              id: selectedMinion.id,
+              name: t(`tamLo.minion.${selectedMinion.minionKind}`),
+              sub: `${t(`tamLo.lane.${selectedMinion.lane}`)} · ${t(selectedMinion.teamId === 1 ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}`,
+              teamId: selectedMinion.teamId,
+              hp: selectedMinion.hp,
+              maxHp: selectedMinion.maxHp,
+            }
+          : selectedStructure && selectedStructure.teamId !== p0.teamId && selectedStructure.hp > 0
+            ? {
+                id: selectedStructure.id,
+                name: t(`tamLo.struct.${selectedStructure.structureKind}`),
+                sub: `${t(`tamLo.lane.${selectedStructure.lane}`)} · ${t(selectedStructure.teamId === 1 ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}`,
+                teamId: selectedStructure.teamId,
+                hp: selectedStructure.hp,
+                maxHp: selectedStructure.maxHp,
+              }
+            : undefined;
 
       updateFighterCard(p1Hud, p0, world, dt);
       if (targetCardFighter) {
@@ -1246,19 +1410,18 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         }
         setStyle(p2Hud.mpWrap, 'display', '');
         updateFighterCard(p2Hud, targetCardFighter, world, dt);
-      } else if (targetCardBoss) {
+      } else if (targetCardNonHero) {
         setStyle(p2Hud.root, 'visibility', 'visible');
-        setData(p2Hud.root, 'targetId', String(targetCardBoss.id));
-        const red = targetCardBoss.teamId === 1;
-        setText(p2Hud.nameEl, targetCardBoss.name);
+        setData(p2Hud.root, 'targetId', String(targetCardNonHero.id));
+        const red = targetCardNonHero.teamId === 1;
+        setText(p2Hud.nameEl, targetCardNonHero.name);
         if (p2Hud.subEl) {
-          const bossLabel = targetCardBoss.kind === 'large' ? t('char.bossTo') : t('char.bossNho');
-          setText(p2Hud.subEl, `${bossLabel} · ${t(red ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}`);
+          setText(p2Hud.subEl, targetCardNonHero.sub);
           setStyle(p2Hud.subEl, 'color', red ? '#ff9a8c' : '#8fd3ff');
         }
-        if (shownTargetPortraitId !== targetCardBoss.id) {
-          shownTargetPortraitId = targetCardBoss.id;
-          const url = fighterPortraits.get(targetCardBoss.id) ?? cachedPortraitUrls[1];
+        if (shownTargetPortraitId !== targetCardNonHero.id) {
+          shownTargetPortraitId = targetCardNonHero.id;
+          const url = fighterPortraits.get(targetCardNonHero.id) ?? cachedPortraitUrls[1];
           setClass(p2Hud.portraitBox, `${styles.portraitBox ?? ''} ${red ? (styles.portraitCrimson ?? '') : ''}`);
           applyPortraitToBox(p2Hud.portraitBox, url);
         }
@@ -1266,11 +1429,11 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         updateFighterCard(
           p2Hud,
           {
-            id: targetCardBoss.id,
-            name: targetCardBoss.name,
-            teamId: targetCardBoss.teamId,
-            hp: targetCardBoss.hp,
-            maxHp: targetCardBoss.maxHp,
+            id: targetCardNonHero.id,
+            name: targetCardNonHero.name,
+            teamId: targetCardNonHero.teamId,
+            hp: targetCardNonHero.hp,
+            maxHp: targetCardNonHero.maxHp,
             mp: 0,
             maxMp: 1,
             rageHits: 0,
@@ -1305,12 +1468,13 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
       if (tlcRespawnEl) {
         const showTlcRespawn =
-          isTlc &&
+          isFactionHud &&
           (p0.state === 'dead' || p0.state === 'respawnHidden') &&
           p0.respawnTicks > 0 &&
           world.phase !== 'matchEnd';
         if (showTlcRespawn) {
-          const sec = Math.max(1, Math.ceil(p0.respawnTicks / Math.max(1, world.config.tickRate)));
+          const secRate = isTamLo ? TAM_LO_TICKS_PER_REAL_SEC : Math.max(1, world.config.tickRate);
+          const sec = Math.max(1, Math.ceil(p0.respawnTicks / secRate));
           setText(tlcRespawnEl, t('tlc.respawnCountdown', { sec }));
           setStyle(tlcRespawnEl, 'display', 'block');
         } else {
@@ -1346,7 +1510,32 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       }
 
       if (roundCenterEl && tlcCenterEl && tlcBlueScoreEl && tlcRedScoreEl && tlcTimerEl && tlcWaitEl) {
-        if (isTlc) {
+        if (isTamLo) {
+          setStyle(roundCenterEl, 'display', 'none');
+          setStyle(tlcCenterEl, 'display', 'flex');
+          let blueKills = 0;
+          let redKills = 0;
+          for (const f of world.fighters) {
+            if (f.teamId === 0) blueKills += f.stats.kills;
+            else redKills += f.stats.kills;
+          }
+          setText(tlcBlueScoreEl, String(blueKills));
+          setText(tlcRedScoreEl, String(redKills));
+          const elapsedSec = Math.floor((world.tamLo?.elapsedTicks ?? 0) / TAM_LO_TICKS_PER_REAL_SEC);
+          const mm = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
+          const ss = String(elapsedSec % 60).padStart(2, '0');
+          setText(tlcTimerEl, `${mm}:${ss}`);
+          let blueTowers = 0;
+          let redTowers = 0;
+          for (const s of world.structures) {
+            if (s.structureKind === 'tower' && isStructureActive(s)) {
+              if (s.teamId === 0) blueTowers += 1;
+              else redTowers += 1;
+            }
+          }
+          setText(tlcWaitEl, t('tamLo.towersRemaining', { blue: blueTowers, red: redTowers }));
+          setStyle(tlcWaitEl, 'display', 'block');
+        } else if (isTlc) {
           setStyle(roundCenterEl, 'display', 'none');
           setStyle(tlcCenterEl, 'display', 'flex');
           setText(tlcBlueScoreEl, String(world.scores[0]));
@@ -1470,6 +1659,13 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tlcWaitEl = null;
       tlcRespawnEl = null;
       tlcKillFeedEl = null;
+      tamLoMinimap?.dispose();
+      tamLoMinimap = null;
+      tamLoAlertEl = null;
+      tamLoAlertTimer = 0;
+      tamLoRecallEl = null;
+      tamLoRecallTextEl = null;
+      tamLoRecallFillEl = null;
       tlcTabBackdrop = null;
       tlcTabTimerEl = null;
       tlcTabScoreEls = [null, null];

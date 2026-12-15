@@ -221,7 +221,7 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
   const allies: AiAllyView[] = [];
   const enemies: AiOpponentView[] = [];
 
-  const isTlc = world.config.mode === 'theLucChien';
+  const isTlc = world.config.mode === 'theLucChien' || world.config.mode === 'tamLo';
   for (const f of world.fighters) {
     if (f.id === self.id) continue;
     if (f.teamId === self.teamId) {
@@ -2746,7 +2746,7 @@ export function createAiController(
   });
 
   const baseNextCommands = (world: World): Command[] => {
-    if (world.config.mode === 'theLucChien') {
+    if (world.config.mode === 'theLucChien' || world.config.mode === 'tamLo') {
       return tlcBrain.nextCommands(world);
     }
     if (difficulty !== 'hard') {

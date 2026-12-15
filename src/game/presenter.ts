@@ -8,8 +8,10 @@ import { getSecondaryFxEnabled } from './fxSettings';
 import { pAdd, pNow } from './perfProbe';
 import { getBodyLodThresholds, pickLodLevel } from '../render/character/lod';
 import { isBossActive, isBossActor } from '../sim/boss';
-import { findCombatTarget, isActorActive } from '../sim/entity';
+import { findAnyCombatTarget, isActorActive } from '../sim/entity';
+import { isFighterActor, isMinionActor, isStructureActor } from '../sim/tamLo/tamLo';
 import type { BossState, FighterState, SimEvent, World } from '../sim/types';
+import { createTamLoEntities, type TamLoEntitiesHandle } from '../render/arena/tamLoEntities';
 import {
   ANIM_TICK_LENGTHS,
   isKiemPhapDashing,
@@ -49,6 +51,8 @@ export interface MatchPresenterOptions {
   readonly bossModels?: readonly CharacterModelHandle[];
   readonly bossControllers?: readonly CharacterAnimController[];
   readonly initialBosses?: readonly BossState[];
+  readonly tamLoEntities?: TamLoEntitiesHandle;
+  readonly skipTamLoAssetFetch?: boolean;
 }
 
 interface MaterialEmissiveSnapshot {
@@ -395,6 +399,11 @@ export function createMatchPresenter(
   const vfx = options.vfx ?? createVfxSystem({ maxActors: Math.max(10, models.length) });
   const audio = options.audio ?? getSharedAudioEngine();
   const skillFx = createSkillFx();
+  let tamLoEntities: TamLoEntitiesHandle | null = options.tamLoEntities ?? null;
+  let ownsTamLoEntities = false;
+  let tamLoElapsedSec = 0;
+  let fallbackTamLoCamera: THREE.PerspectiveCamera | null = null;
+  const _tamLoFocus = new THREE.Vector3();
   skillFx.setImpactHandler((at, sc) => {
     vfx.triggerSwordSparks(at, Math.round(14 * sc), true);
     vfx.triggerGlint(at, 0.9 * sc, true);
@@ -603,8 +612,8 @@ export function createMatchPresenter(
     preserveWhiteFlash: boolean
   ): { dirX: number; dirZ: number } => {
     const targetVis = findVisual(targetId);
-    const targetActor = findCombatTarget(world, targetId);
-    const atkActor = findCombatTarget(world, actorId);
+    const targetActor = findAnyCombatTarget(world, targetId);
+    const atkActor = findAnyCombatTarget(world, actorId);
     if (!targetVis || !targetActor) return { dirX: 0, dirZ: 1 };
 
     if (
@@ -628,7 +637,7 @@ export function createMatchPresenter(
         dirX = dx / d;
         dirZ = dz / d;
       }
-      if (!isBossActor(targetActor)) {
+      if (!isBossActor(targetActor) && isFighterActor(targetActor)) {
         targetVis.knockbackDirX = dirX;
         targetVis.knockbackDirZ = dirZ;
         targetVis.knockbackTimer = HIT_KNOCKBACK_SECONDS;
@@ -636,6 +645,7 @@ export function createMatchPresenter(
     }
     if (
       !isBossActor(targetActor) &&
+      isFighterActor(targetActor) &&
       targetActor.state !== 'dead' &&
       targetActor.cast === null &&
       targetActor.state === 'idle' &&
@@ -659,6 +669,14 @@ export function createMatchPresenter(
   return {
     onTickEvents(events: readonly SimEvent[], world: World): void {
       ensureSceneAttachment();
+      if (!tamLoEntities && world.config.mode === 'tamLo' && options.scene instanceof THREE.Scene) {
+        tamLoEntities = createTamLoEntities(options.scene, world, {
+          localPlayerId,
+          skipAssetFetch: options.skipTamLoAssetFetch ?? typeof fetch !== 'function',
+        });
+        ownsTamLoEntities = true;
+      }
+      tamLoEntities?.onTickEvents(events, world);
 
       const localFighter = world.fighters.find((f) => f.id === localPlayerId);
       const localTeam = localFighter?.teamId ?? 0;
@@ -708,7 +726,7 @@ export function createMatchPresenter(
               const pend = world.pendingHits.find((h) => h.attackerId === ev.actor && h.skillId === 'phongLoi');
               if (pend) {
                 const pTv = findVisual(ev.targetId);
-                const pTa = findCombatTarget(world, ev.targetId);
+                const pTa = findAnyCombatTarget(world, ev.targetId);
                 const spanTicks = Math.max(1, pend.triggerTick - ev.tick);
                 vfx.triggerPhongLoiRain(
                   ev.actor,
@@ -756,7 +774,7 @@ export function createMatchPresenter(
                 if (ev.skillId === 'thienMaQuangHuyet' && v.idx < thienMaCastStacks.length) {
                   thienMaCastStacks[v.idx] = caster.nhietDan;
                 }
-                const target = findCombatTarget(world, ev.targetId);
+                const target = findAnyCombatTarget(world, ev.targetId);
                 if (target) {
                   v.controller.setSkillTarget(
                     Math.hypot(target.x - caster.x, target.z - caster.z)
@@ -852,7 +870,7 @@ export function createMatchPresenter(
               false
             );
             const targetVis = findVisual(ev.targetId);
-            const targetActor = findCombatTarget(world, ev.targetId);
+            const targetActor = findAnyCombatTarget(world, ev.targetId);
             const tx = targetVis ? targetVis.renderX : targetActor?.x ?? 0;
             const tz = targetVis ? targetVis.renderZ : targetActor?.z ?? 0;
             vfx.triggerKepRelease(tx, tz);
@@ -864,6 +882,23 @@ export function createMatchPresenter(
           case 'hit': {
             if (ev.evaded) {
               if (ev.skillId === 'phongLoi') vfx.cancelPhongLoiFx(ev.actor);
+              break;
+            }
+            const actorIsNonHero =
+              world.config.mode === 'tamLo' &&
+              !world.fighters.some((f) => f.id === ev.actor) &&
+              !world.bosses.some((b) => b.id === ev.actor);
+            const targetIsNonHero =
+              world.config.mode === 'tamLo' &&
+              !world.fighters.some((f) => f.id === ev.targetId) &&
+              !world.bosses.some((b) => b.id === ev.targetId);
+            if (
+              world.config.mode === 'tamLo' &&
+              actorIsNonHero &&
+              targetIsNonHero &&
+              ev.actor !== localPlayerId &&
+              ev.targetId !== localPlayerId
+            ) {
               break;
             }
             const skill = getSkill(ev.skillId);
@@ -891,10 +926,17 @@ export function createMatchPresenter(
                   true
                 );
             const targetVis = findVisual(ev.targetId);
-            const targetActor = findCombatTarget(world, ev.targetId);
-            const tx = targetVis ? targetVis.renderX : targetActor?.x ?? 0;
-            const tz = targetVis ? targetVis.renderZ : targetActor?.z ?? 0;
-            const ty = targetVis ? 1.16 * targetVis.model.group.scale.y : 1.16;
+            const targetActor = findAnyCombatTarget(world, ev.targetId);
+            const tamLoPos = !targetVis ? tamLoEntities?.getActorPos(ev.targetId) : null;
+            const tx = targetVis ? targetVis.renderX : (tamLoPos?.x ?? targetActor?.x ?? 0);
+            const tz = targetVis ? targetVis.renderZ : (tamLoPos?.z ?? targetActor?.z ?? 0);
+            const ty = targetVis
+              ? 1.16 * targetVis.model.group.scale.y
+              : targetActor && isStructureActor(targetActor)
+                ? 2.4
+                : targetActor && isMinionActor(targetActor)
+                  ? 0.95
+                  : 1.16;
             vfx.triggerHit(tx, ty, tz, dirX, dirZ, isReleaseLastHit);
             if (ev.skillId === 'phongLoi') {
               vfx.triggerHitFire(tx, 1.16, tz, dirX, dirZ);
@@ -1046,8 +1088,11 @@ export function createMatchPresenter(
               const casterFighter = world.fighters.find((f) => f.id === ev.actor);
               const posOf = (id: number): { x: number; z: number } | null => {
                 const v = findVisual(id);
-                const f = world.fighters.find((it) => it.id === id);
-                return v ? { x: v.renderX, z: v.renderZ } : f ? { x: f.x, z: f.z } : null;
+                if (v) return { x: v.renderX, z: v.renderZ };
+                const tPos = tamLoEntities?.getActorPos(id);
+                if (tPos) return { x: tPos.x, z: tPos.z };
+                const actor = findAnyCombatTarget(world, id);
+                return actor ? { x: actor.x, z: actor.z } : null;
               };
               const mainPos = posOf(ev.targetId);
               const targets =
@@ -1180,13 +1225,13 @@ export function createMatchPresenter(
               vfx.triggerDeathDissolve(f ? f.x : v.renderX, f ? f.z : v.renderZ);
               v.controller.play('death', 0);
             }
-            if (world.config.mode !== 'theLucChien') {
+            if (world.config.mode !== 'theLucChien' && world.config.mode !== 'tamLo') {
               audio.playSfx('death_voice');
               if (lastKoSfxTick !== ev.tick) {
                 lastKoSfxTick = ev.tick;
                 audio.playSfx('ko');
               }
-            } else if (ev.actor === localPlayerId || ev.killerId === localPlayerId) {
+            } else if (f && (ev.actor === localPlayerId || ev.killerId === localPlayerId)) {
               audio.playSfx('death_voice');
             }
             break;
@@ -1285,6 +1330,7 @@ export function createMatchPresenter(
       frameSerial += 1;
       const lodOn = animLodActive();
       const isTlcMode = world.config.mode === 'theLucChien';
+      const isTamLoMode = world.config.mode === 'tamLo';
       const localFighter = world.fighters.find((item) => item.id === localPlayerId);
       const localTeamId = localFighter?.teamId ?? 0;
 
@@ -1340,7 +1386,7 @@ export function createMatchPresenter(
         // Smooth facing: face target when casting, else follow sim movement facing
         let desiredFacing = curr.facing;
         if (f.cast !== null) {
-          const target = findCombatTarget(world, f.cast!.targetId);
+          const target = findAnyCombatTarget(world, f.cast!.targetId);
           if (target) {
             const dx = target.x - f.x;
             const dz = target.z - f.z;
@@ -1482,7 +1528,7 @@ export function createMatchPresenter(
           const clipLen = v.controller.getTickLength(skillAnim);
           const animTick = castDur !== clipLen ? (skillTick * clipLen) / castDur : skillTick;
           if (v.controller.currentAnim !== skillAnim) {
-            const target = findCombatTarget(world, f.cast!.targetId);
+            const target = findAnyCombatTarget(world, f.cast!.targetId);
             if (target) {
               v.controller.setSkillTarget(Math.hypot(target.x - f.x, target.z - f.z));
             }
@@ -1526,7 +1572,7 @@ export function createMatchPresenter(
             f.cast !== null &&
             f.state !== 'dead';
           if (!exactOff && tgtZ > 0 && f.cast !== null) {
-            const tf = findCombatTarget(world, f.cast!.targetId);
+            const tf = findAnyCombatTarget(world, f.cast!.targetId);
             if (tf) tgtZ = Math.min(tgtZ, Math.max(0, Math.hypot(tf.x - f.x, tf.z - f.z) - VISUAL_LUNGE_MIN_GAP));
           }
           const maxStep = 10 * Math.max(dt, 1 / 60);
@@ -1834,7 +1880,7 @@ export function createMatchPresenter(
             v.renderFacing,
             f.characterId === 'ninja' && f.tocKichActive && aliveVis && f.hp > 0
           );
-          if (isTlcMode) {
+          if (isTlcMode || isTamLoMode) {
             const isRespawnHidden = f.state === 'respawnHidden';
             const hiddenToViewer = isRespawnHidden && f.teamId !== localTeamId;
             const auraVisible = !hiddenToViewer && f.state !== 'dead' && (f.hp > 0 || isRespawnHidden);
@@ -1934,10 +1980,42 @@ export function createMatchPresenter(
         );
       }
 
+      if (isTamLoMode) {
+        if (!tamLoEntities && options.scene instanceof THREE.Scene) {
+          tamLoEntities = createTamLoEntities(options.scene, world, {
+            localPlayerId,
+            skipAssetFetch: options.skipTamLoAssetFetch ?? typeof fetch !== 'function',
+          });
+          ownsTamLoEntities = true;
+        }
+        if (tamLoEntities) {
+          tamLoElapsedSec += dt;
+          const localVis = findVisual(localPlayerId) ?? visuals[0];
+          if (localVis) {
+            _tamLoFocus.set(localVis.renderX, 0.85, localVis.renderZ);
+          } else if (localFighter) {
+            _tamLoFocus.set(localFighter.x, 0.85, localFighter.z);
+          }
+          let syncCam = camera;
+          if (!syncCam) {
+            if (!fallbackTamLoCamera) {
+              fallbackTamLoCamera = new THREE.PerspectiveCamera(56, 1, 0.2, 380);
+            }
+            fallbackTamLoCamera.position.set(_tamLoFocus.x, 18, _tamLoFocus.z + 18);
+            fallbackTamLoCamera.lookAt(_tamLoFocus);
+            fallbackTamLoCamera.updateMatrixWorld();
+            syncCam = fallbackTamLoCamera;
+          }
+          tamLoEntities.sync(world, dt, tamLoElapsedSec, syncCam, _tamLoFocus);
+        }
+      }
+
       const _ps = pNow();
       skillFx.update(dt, (id) => {
         const v = findVisual(id);
-        return v ? _fxChest.set(v.renderX, 1.2 * v.model.group.scale.y, v.renderZ) : null;
+        if (v) return _fxChest.set(v.renderX, 1.2 * v.model.group.scale.y, v.renderZ);
+        const tPos = tamLoEntities?.getActorPos(id);
+        return tPos ? _fxChest.set(tPos.x, Math.min(2.2, tPos.topY * 0.5), tPos.z) : null;
       });
       pAdd('skillFx.update', _ps);
       const _pv = pNow();
@@ -1947,14 +2025,18 @@ export function createMatchPresenter(
 
     getVisualPos(fighterId: number): { readonly x: number; readonly z: number } {
       const v = findVisual(fighterId);
-      return v
-        ? { x: v.renderX + Math.sin(v.renderFacing) * v.visOffsetZ, z: v.renderZ + Math.cos(v.renderFacing) * v.visOffsetZ }
-        : { x: 0, z: 0 };
+      if (v) {
+        return { x: v.renderX + Math.sin(v.renderFacing) * v.visOffsetZ, z: v.renderZ + Math.cos(v.renderFacing) * v.visOffsetZ };
+      }
+      const tPos = tamLoEntities?.getActorPos(fighterId);
+      return tPos ? { x: tPos.x, z: tPos.z } : { x: 0, z: 0 };
     },
 
     getRenderPos(fighterId: number): { readonly x: number; readonly z: number } {
       const v = findVisual(fighterId);
-      return v ? { x: v.renderX, z: v.renderZ } : { x: 0, z: 0 };
+      if (v) return { x: v.renderX, z: v.renderZ };
+      const tPos = tamLoEntities?.getActorPos(fighterId);
+      return tPos ? { x: tPos.x, z: tPos.z } : { x: 0, z: 0 };
     },
 
     getFighterPickBounds(fighterId: number): FighterPickBounds {
@@ -1962,6 +2044,11 @@ export function createMatchPresenter(
       if (cached && cached.frame === frameSerial) return cached.bounds;
       const v = findVisual(fighterId);
       if (!v) {
+        const tBounds = tamLoEntities?.getActorPickBounds(fighterId);
+        if (tBounds) {
+          pickCache.set(fighterId, { frame: frameSerial, bounds: tBounds });
+          return tBounds;
+        }
         return {
           x: 0,
           z: 0,
@@ -2031,7 +2118,10 @@ export function createMatchPresenter(
 
     getHeadTopY(fighterId: number): number {
       const v = findVisual(fighterId);
-      if (!v) return 1.80;
+      if (!v) {
+        const tPos = tamLoEntities?.getActorPos(fighterId);
+        return tPos ? tPos.topY : 1.80;
+      }
       v.model.rig.boneMap.head.getWorldPosition(_headPos);
       return Math.max(1.80, _headPos.y + 0.41 * v.model.group.scale.y);
     },
@@ -2066,6 +2156,10 @@ export function createMatchPresenter(
     },
 
     dispose(): void {
+      if (ownsTamLoEntities && tamLoEntities) {
+        tamLoEntities.dispose();
+        tamLoEntities = null;
+      }
       skillFx.dispose();
       if (ownsVfx) {
         vfx.dispose();

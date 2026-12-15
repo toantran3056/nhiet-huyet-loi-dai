@@ -30,6 +30,8 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
       if (root) return;
       const { summary } = opts;
       const isTlcMode = summary.mode === 'theLucChien';
+      const isTamLoMode = summary.mode === 'tamLo';
+      const isFactionMode = isTlcMode || isTamLoMode;
 
       root = document.createElement('div');
       root.className = `${styles.modalBackdrop ?? ''} ${styles.overlayInteractive ?? ''}`;
@@ -39,10 +41,10 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
       card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''} ${isTlcMode ? (styles.tlcSummaryCard ?? '') : ''}`;
       attachCloudCorners(card);
 
-      const isWin = isTlcMode ? summary.winnerTeam === 0 : summary.winner === 0;
-      const isLose = isTlcMode ? summary.winnerTeam === 1 : summary.winner === 1;
+      const isWin = isFactionMode ? summary.winnerTeam === 0 : summary.winner === 0;
+      const isLose = isFactionMode ? summary.winnerTeam === 1 : summary.winner === 1;
       const outcomeEl = document.createElement('h1');
-      if (isTlcMode) {
+      if (isFactionMode) {
         const wt = summary.winnerTeam ?? null;
         outcomeEl.className = `${styles.resultOutcome ?? ''} ${wt === 0 ? (styles.scoreBannerBlue ?? '') : wt === 1 ? (styles.scoreBannerRed ?? '') : (styles.roundSummaryDraw ?? '')}`;
         outcomeEl.dataset.testid = 'result-outcome';
@@ -56,7 +58,7 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
       const scoreEl = document.createElement('div');
       scoreEl.className = styles.resultScore ?? '';
       scoreEl.dataset.testid = 'result-score';
-      scoreEl.textContent = isTlcMode
+      scoreEl.textContent = isFactionMode
         ? `${t('tlc.teamBlue')} ${summary.scores[0]} – ${summary.scores[1]} ${t('tlc.teamRed')}`
         : t('result.score', {
             p1: summary.scores[0],
@@ -67,7 +69,13 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
       modeEl.className = styles.resultDifficulty ?? '';
       modeEl.dataset.testid = 'result-difficulty';
       const isTeamMode = summary.mode === 'team';
-      if (isTlcMode) {
+      if (isTamLoMode) {
+        const reasonText = summary.winReason === 'nexus' ? ` · ${t('tamLo.winReasonNexus')}` : '';
+        modeEl.textContent = `${t('select.modeTamLo')} · 5v5${reasonText}`;
+        if (summary.winReason) {
+          modeEl.dataset.winReason = summary.winReason;
+        }
+      } else if (isTlcMode) {
         const tlcN =
           Math.max(
             summary.participants?.filter((p) => p.teamId === 0).length ?? 0,
@@ -181,7 +189,7 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
         card.append(outcomeEl, scoreEl, modeEl, buildTheLucChienLeaderboard(summary), actions);
       } else {
         actions.append(rematchBtn, exitBtn);
-        const useScoreboard = isTeamMode && (summary.participants?.length ?? 0) > 0;
+        const useScoreboard = (isTeamMode || isTamLoMode) && (summary.participants?.length ?? 0) > 0;
         card.append(outcomeEl, scoreEl, modeEl, useScoreboard ? buildScoreboardTable(summary) : table, actions);
       }
       root.appendChild(card);
