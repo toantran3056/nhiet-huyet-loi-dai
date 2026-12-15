@@ -49,18 +49,21 @@ export function tamLoLevelForXp(xp: number): number {
 export const TAM_LO_XP_MELEE = 60;
 export const TAM_LO_XP_RANGED = 35;
 export const TAM_LO_XP_SIEGE = 100;
-/** Enemy minion death: split equally among living enemy heroes within this radius of the minion. */
-export const TAM_LO_XP_MINION_RADIUS = 14;
+/**
+ * 16al last-hit rule (user decision 2026-12-15): only a HERO's killing blow pays out. The killer takes 80%;
+ * the other 20% is split equally among the killer's living team heroes within 10m of the victim, the killer
+ * included (alone = 100%). A kill by a minion/tower/fountain pays nobody. Gold (phase 2) goes 100% to the killer.
+ */
+export const TAM_LO_XP_KILLER_SHARE = 0.8;
+export const TAM_LO_XP_SHARE_RADIUS = 10;
 export const TAM_LO_XP_KILL_BASE = 120;
 export const TAM_LO_XP_KILL_PER_LEVEL = 25;
-/** Killer + assisters within this radius of the victim share the kill XP; the killer's share is x1.3. */
+/** Assists are still tracked for the kill feed (no XP): a fighter alive within this radius of the victim. */
 export const TAM_LO_XP_KILL_RADIUS = 20;
-export const TAM_LO_XP_KILL_BONUS = 1.3;
 /** A fighter that damaged the victim within this many ticks (10s real) is an assister. */
 export const TAM_LO_ASSIST_WINDOW_TICKS = 10 * TAM_LO_TICKS_PER_REAL_SEC;
-/** Each living hero of the team that destroyed a tower within this radius gets the full amount. */
-export const TAM_LO_XP_TOWER = 150;
-export const TAM_LO_XP_TOWER_RADIUS = 25;
+/** Tower destroyed by a hero's last hit: pool split by the last-hit rule above. */
+export const TAM_LO_XP_TOWER = 200;
 
 // --- Per-level stats (level 1 = base) ---------------------------------------------------------------------------------
 /** Max HP +6% of base per level above 1 (level 18 = +102%). */
@@ -117,30 +120,47 @@ export function tamLoMinionXp(kind: MinionKind): number {
   return TAM_LO_XP_SIEGE;
 }
 
-/** A Tam Lộ minion died: split its XP among living enemy heroes within 14m (no hit needed). */
+/**
+ * Pay `total` XP by the last-hit rule: killer (an enemy-team hero) 80%, the remaining 20% split equally among
+ * the killer's living team heroes within 10m of the victim (killer included). Non-hero killer: nobody.
+ */
+export function awardTamLoLastHitXp(
+  world: World,
+  killerId: number,
+  victim: { readonly x: number; readonly z: number; readonly teamId: TeamId },
+  total: number,
+  events: SimEvent[],
+): void {
+  if (world.config.mode !== 'tamLo' || total <= 0) return;
+  const killer = world.fighters.find((f) => f.id === killerId);
+  if (!killer || killer.teamId === victim.teamId) return;
+  const sharers: FighterState[] = [];
+  for (const f of world.fighters) {
+    if (f.teamId !== killer.teamId) continue;
+    if (f.id === killer.id || (isAliveFighter(f) && distanceBetween(f, victim) <= TAM_LO_XP_SHARE_RADIUS)) sharers.push(f);
+  }
+  const pool = total - total * TAM_LO_XP_KILLER_SHARE;
+  const each = pool / sharers.length;
+  for (const f of sharers) {
+    const amount = f.id === killer.id ? total * TAM_LO_XP_KILLER_SHARE + each : each;
+    grantTamLoXp(world, f, Math.round(amount), events);
+  }
+}
+
+/** A Tam Lộ minion died: last-hit rule (a minion/tower killing it pays nobody). */
 export function awardTamLoMinionXp(
   world: World,
   minion: { readonly x: number; readonly z: number; readonly teamId: TeamId; readonly minionKind: MinionKind },
+  killerId: number,
   events: SimEvent[],
 ): void {
-  if (world.config.mode !== 'tamLo') return;
-  const recipients: FighterState[] = [];
-  for (const f of world.fighters) {
-    if (f.teamId === minion.teamId || !isAliveFighter(f)) continue;
-    if (distanceBetween(f, minion) <= TAM_LO_XP_MINION_RADIUS) recipients.push(f);
-  }
-  if (recipients.length === 0) return;
-  const share = Math.round(tamLoMinionXp(minion.minionKind) / recipients.length);
-  for (const f of recipients) grantTamLoXp(world, f, share, events);
+  awardTamLoLastHitXp(world, killerId, minion, tamLoMinionXp(minion.minionKind), events);
 }
 
-/** A non-Nexus structure was destroyed: every living hero of the destroying team within 25m gets the full amount. */
-export function awardTamLoStructureXp(world: World, structure: StructureState, events: SimEvent[]): void {
+/** A non-Nexus structure was destroyed: last-hit rule on a 200 XP pool (minion last hit pays nobody). */
+export function awardTamLoStructureXp(world: World, structure: StructureState, killerId: number, events: SimEvent[]): void {
   if (world.config.mode !== 'tamLo' || structure.structureKind === 'nexus') return;
-  for (const f of world.fighters) {
-    if (f.teamId === structure.teamId || !isAliveFighter(f)) continue;
-    if (distanceBetween(f, structure) <= TAM_LO_XP_TOWER_RADIUS) grantTamLoXp(world, f, TAM_LO_XP_TOWER, events);
-  }
+  awardTamLoLastHitXp(world, killerId, structure, TAM_LO_XP_TOWER, events);
 }
 
 /** Record fighter -> fighter damage for assists (called with the direct damage hook). */
@@ -196,29 +216,15 @@ export function clearTamLoAssistsOfVictim(world: World, victimId: number): void 
   }
 }
 
-/**
- * Hero kill XP = 120 + 25 * victim level, split equally between killer (if a hero) and assisters; the killer's share is x1.3.
- * Killed by a minion/tower: only assisters share it (no bonus).
- */
+/** Hero kill XP = 120 + 25 * victim level by the last-hit rule; assisters get no XP (kill feed only). */
 export function awardTamLoKillXp(
   world: World,
   victim: FighterState,
   killerId: number,
-  assists: readonly number[],
+  _assists: readonly number[],
   events: SimEvent[],
 ): void {
   if (world.config.mode !== 'tamLo') return;
-  const killer = world.fighters.find((f) => f.id === killerId);
-  const killerOk = killer !== undefined && killer.teamId !== victim.teamId;
-  const n = assists.length + (killerOk ? 1 : 0);
-  if (n > 0) {
-    const total = TAM_LO_XP_KILL_BASE + TAM_LO_XP_KILL_PER_LEVEL * victim.level;
-    const share = total / n;
-    if (killerOk && killer) grantTamLoXp(world, killer, Math.round(share * TAM_LO_XP_KILL_BONUS), events);
-    for (const id of assists) {
-      const a = world.fighters.find((f) => f.id === id);
-      if (a) grantTamLoXp(world, a, Math.round(share), events);
-    }
-  }
+  awardTamLoLastHitXp(world, killerId, victim, TAM_LO_XP_KILL_BASE + TAM_LO_XP_KILL_PER_LEVEL * victim.level, events);
   clearTamLoAssistsOfVictim(world, victim.id);
 }

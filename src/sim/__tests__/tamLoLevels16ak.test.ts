@@ -85,7 +85,7 @@ describe('16ak Tam Lộ levels', () => {
     expect(tamLoLevelForXp(laneIncomeAt(180, 1))).toBe(6); // ~3:00
     expect(tamLoLevelForXp(laneIncomeAt(420, 1))).toBe(11); // ~7:00
     expect(tamLoLevelForXp(laneIncomeAt(600, 1))).toBe(14); // ~10:00
-    // Sharing the lane (half XP): ~2+ levels slower.
+    // Sharing the lane (each last-hits about half the wave): slower.
     const pair3 = tamLoLevelForXp(laneIncomeAt(180, 0.5));
     const pair7 = tamLoLevelForXp(laneIncomeAt(420, 0.5));
     const pair10 = tamLoLevelForXp(laneIncomeAt(600, 0.5));
@@ -137,35 +137,46 @@ describe('16ak Tam Lộ levels', () => {
     expect(f.level).toBe(18);
   });
 
-  it('minion XP is split equally among enemy heroes within 14m (no hit needed)', () => {
+  it('minion XP: last hitter 80%, 20% split among his team heroes within 10m (killer included)', () => {
     const world = makeWorld();
     const [a0, a1, a2] = ids(world, 0) as [number, number, number];
     const [b0] = ids(world, 1) as [number];
     const m = createTamLoMinion(9100, 'melee', 'mid', 1, 0, 0, 0, 0);
     world.minions.push(m);
     place(world, a0, 5, 0);
-    place(world, a1, 0, 13);
-    place(world, a2, 20, 0); // out of range
+    place(world, a1, 0, 8);
+    place(world, a2, 20, 0); // out of the 10m share radius
     place(world, b0, 1, 1); // same team as the minion: no XP
     const events: SimEvent[] = [];
     applyDamageToMinion(world, m, a0, m.hp, events);
-    expect(findFighter(world, a0)!.xp).toBe(30);
-    expect(findFighter(world, a1)!.xp).toBe(30);
+    expect(findFighter(world, a0)!.xp).toBe(48 + 6); // 80% + half of 20%
+    expect(findFighter(world, a1)!.xp).toBe(6);
     expect(findFighter(world, a2)!.xp).toBe(0);
     expect(findFighter(world, b0)!.xp).toBe(0);
 
     const ranged = createTamLoMinion(9101, 'ranged', 'mid', 1, 0, 0, 0, 0);
     world.minions.push(ranged);
     place(world, a1, 40, 40);
-    applyDamageToMinion(world, ranged, a0, ranged.hp, events);
-    expect(findFighter(world, a0)!.xp).toBe(30 + 35);
+    applyDamageToMinion(world, ranged, a0, ranged.hp, events); // alone: 100%
+    expect(findFighter(world, a0)!.xp).toBe(54 + 35);
     const siege = createTamLoMinion(9102, 'siege', 'mid', 1, 0, 0, 0, 0);
     world.minions.push(siege);
     applyDamageToMinion(world, siege, a0, siege.hp, events);
-    expect(findFighter(world, a0)!.xp).toBe(30 + 35 + 100);
+    expect(findFighter(world, a0)!.xp).toBe(54 + 35 + 100);
   });
 
-  it('hero kill XP: 120 + 25*victim level split killer/assisters, killer x1.3; far assisters excluded', () => {
+  it('a minion killed by a minion pays nobody', () => {
+    const world = makeWorld();
+    const [a0] = ids(world, 0) as [number];
+    const m = createTamLoMinion(9200, 'melee', 'mid', 1, 0, 0, 0, 0);
+    const killer = createTamLoMinion(9201, 'melee', 'mid', 0, 0, 1, 0, 0);
+    world.minions.push(m, killer);
+    place(world, a0, 2, 0);
+    applyDamageToMinion(world, m, killer.id, m.hp, []);
+    expect(findFighter(world, a0)!.xp).toBe(0);
+  });
+
+  it('hero kill XP: 120 + 25*victim level, killer 80% + share of 20% within 10m; assisters only in the feed', () => {
     const world = makeWorld();
     const [a0, a1, a2] = ids(world, 0) as [number, number, number];
     const [b0] = ids(world, 1) as [number];
@@ -173,7 +184,7 @@ describe('16ak Tam Lộ levels', () => {
     victim.level = 3;
     place(world, b0, 0, 0);
     place(world, a0, 4, 0);
-    place(world, a1, 10, 0);
+    place(world, a1, 9, 0);
     place(world, a2, 30, 0); // damaged but too far
     for (const id of [a0, a1, a2]) recordTamLoAssist(world, findFighter(world, id)!, victim);
     victim.hp = 0;
@@ -181,11 +192,25 @@ describe('16ak Tam Lộ levels', () => {
     finalizeFighterDeath(world, victim, a0, events);
     const death = events.find((e) => e.type === 'death' && e.actor === b0);
     expect(death && death.type === 'death' ? death.assists : null).toEqual([a1]);
-    const total = 120 + 25 * 3; // 195 split in two
-    expect(findFighter(world, a0)!.xp).toBe(Math.round((total / 2) * 1.3));
-    expect(findFighter(world, a1)!.xp).toBe(Math.round(total / 2));
+    const total = 120 + 25 * 3; // 195
+    expect(findFighter(world, a0)!.xp).toBe(Math.round(total * 0.8 + (total * 0.2) / 2));
+    expect(findFighter(world, a1)!.xp).toBe(Math.round((total * 0.2) / 2));
     expect(findFighter(world, a2)!.xp).toBe(0);
     expect(world.tamLo!.assistLog.filter((r) => r.victimId === b0)).toHaveLength(0);
+  });
+
+  it('a hero killed by a tower pays nobody', () => {
+    const world = makeWorld();
+    const [a0] = ids(world, 0) as [number];
+    const [b0] = ids(world, 1) as [number];
+    const victim = findFighter(world, b0)!;
+    place(world, b0, 0, 0);
+    place(world, a0, 3, 0);
+    recordTamLoAssist(world, findFighter(world, a0)!, victim);
+    const tower = world.structures.find((s) => s.structureKind === 'tower' && s.teamId === 0)!;
+    victim.hp = 0;
+    finalizeFighterDeath(world, victim, tower.id, []);
+    expect(findFighter(world, a0)!.xp).toBe(0);
   });
 
   it('assist window is 10s', () => {
@@ -206,23 +231,29 @@ describe('16ak Tam Lộ levels', () => {
     finalizeFighterDeath(world, victim, a0, events);
     const death = events.find((e) => e.type === 'death' && e.actor === b0);
     expect(death && death.type === 'death' ? death.assists : 'x').toBeUndefined();
-    expect(findFighter(world, a0)!.xp).toBe(Math.round((120 + 25) * 1.3));
-    expect(findFighter(world, a1)!.xp).toBe(0);
+    // a1 is within 10m, so it still shares the 20% even without an assist.
+    expect(findFighter(world, a0)!.xp).toBe(Math.round(145 * 0.8 + 14.5));
+    expect(findFighter(world, a1)!.xp).toBe(Math.round(14.5));
   });
 
-  it('tower XP: 150 to every living hero of the destroying team within 25m, none for the Nexus', () => {
+  it('tower XP: 200 pool by the last-hit rule, nothing for a minion last hit or the Nexus', () => {
     const world = makeWorld();
-    const [a0, a1] = ids(world, 0) as [number, number];
+    const [a0, a1, a2] = ids(world, 0) as [number, number, number];
     const tower = world.structures.find((s) => s.structureKind === 'tower' && s.teamId === 1)!;
-    place(world, a0, tower.x - 10, tower.z);
-    place(world, a1, tower.x - 40, tower.z);
+    place(world, a0, tower.x - 5, tower.z);
+    place(world, a1, tower.x - 8, tower.z);
+    place(world, a2, tower.x - 40, tower.z);
     const events: SimEvent[] = [];
-    awardTamLoStructureXp(world, tower, events);
-    expect(findFighter(world, a0)!.xp).toBe(150);
-    expect(findFighter(world, a1)!.xp).toBe(0);
+    awardTamLoStructureXp(world, tower, a0, events);
+    expect(findFighter(world, a0)!.xp).toBe(160 + 20);
+    expect(findFighter(world, a1)!.xp).toBe(20);
+    expect(findFighter(world, a2)!.xp).toBe(0);
+    const other = world.structures.find((s) => s.structureKind === 'tower' && s.teamId === 1 && s.id !== tower.id)!;
+    awardTamLoStructureXp(world, other, 9999, events);
+    expect(findFighter(world, a0)!.xp).toBe(180);
     const nexus = world.structures.find((s) => s.structureKind === 'nexus' && s.teamId === 1)!;
-    awardTamLoStructureXp(world, nexus, events);
-    expect(findFighter(world, a0)!.xp).toBe(150);
+    awardTamLoStructureXp(world, nexus, a0, events);
+    expect(findFighter(world, a0)!.xp).toBe(180);
   });
 
   it('damage +5%/level on the attacker and -1.5%/level armour on the victim (not vs tower shots)', () => {

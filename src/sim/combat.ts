@@ -2103,7 +2103,7 @@ export function applyDamageToMinion(
       actor: minion.id,
       killerId: attackerId,
     });
-    awardTamLoMinionXp(world, minion, events);
+    awardTamLoMinionXp(world, minion, attackerId, events);
   }
 }
 

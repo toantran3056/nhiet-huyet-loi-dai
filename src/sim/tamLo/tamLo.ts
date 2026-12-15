@@ -427,7 +427,7 @@ export function applyDamageToStructure(
       actor: structure.id,
       killerId: attackerId,
     });
-    awardTamLoStructureXp(world, structure, events);
+    awardTamLoStructureXp(world, structure, attackerId, events);
     if (structure.structureKind === 'nexus') {
       const killerTeam: TeamId = structure.teamId === 0 ? 1 : 0;
       world.winner = killerTeam;
