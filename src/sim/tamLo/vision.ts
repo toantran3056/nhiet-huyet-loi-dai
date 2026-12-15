@@ -140,6 +140,17 @@ function isPointInTeamOpenVision(world: World, x: number, z: number, viewerTeam:
 }
 
 /**
+ * 16ap display visibility of a bare world POINT for `viewerTeam` (render-only, never feeds the sim): used to gate travelling
+ * projectiles and ground-target effects. Same rules as units: a point in a bush is visible only if the team has a unit in that
+ * same bush, otherwise it must lie inside the team's open vision (fountain / hero / minion / structure radii). Non-tamLo: always true.
+ */
+export function isTamLoPointVisibleToTeam(world: World, x: number, z: number, viewerTeam: TeamId): boolean {
+  if (world.config.mode !== 'tamLo') return true;
+  const bushIdx = getTamLoBushIndex(x, z);
+  return bushIdx >= 0 ? teamHasUnitInBush(world, viewerTeam, bushIdx) : isPointInTeamOpenVision(world, x, z, viewerTeam);
+}
+
+/**
  * 16ak display visibility of a FIGHTER body for `viewerTeam` (render-only, never feeds the sim).
  * Alive fighters use the deterministic `visibleMask`. A dead (lying) enemy keeps no mask (the sim clears it), so its corpse is
  * shown while its position is inside the viewer team's vision (open vision, or a bush one of its units stands in).

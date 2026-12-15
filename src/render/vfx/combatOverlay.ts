@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { t } from '../../i18n';
 import { maxShieldOf } from '../../sim/characters';
 import { isActorVisibleToTeam } from '../../sim/tamLo/vision';
+import { isTamLoActorShownToTeam, shouldShowTamLoGroundFx, shouldShowTamLoImpact } from '../tamLoFogGate';
 import type { SimEvent, World } from '../../sim/types';
 import styles from '../../ui/styles/ui.module.css';
 
@@ -197,6 +198,8 @@ export interface CombatOverlayState {
   readonly nametags: readonly NametagSlotState[];
   readonly banner: CombatBannerState;
   readonly targetStackSeq: Record<number, number>;
+  /** 16ap Tam Lộ: ids of enemy fighters/minions currently hidden in the fog; popups targeting them are not drawn (refreshed every frame). */
+  readonly fogHiddenIds: Set<number>;
   kepCombo: number;
   lastKepTick: number;
   lastKepText: string;
@@ -213,7 +216,7 @@ export interface CombatOverlayHandle {
     getFighterPos: FighterPosResolver
   ): void;
   syncNametags(
-    world: Pick<World, 'fighters'> & { readonly bosses?: World['bosses'] },
+    world: Pick<World, 'fighters'> & { readonly bosses?: World['bosses'] } & Partial<Pick<World, 'minions' | 'structures' | 'config'>>,
     getFighterPos: FighterPosResolver,
     playerId?: number,
     hoveredFighterId?: number | null
@@ -309,6 +312,7 @@ export function createCombatOverlayState(
       accentColor: '#fde047',
     },
     targetStackSeq: {},
+    fogHiddenIds: new Set<number>(),
     kepCombo: 0,
     lastKepTick: -9999,
     lastKepText: '',
@@ -580,18 +584,42 @@ function setRoundBanner(
  * Synchronizes the pooled nametag state from all fighters (5v5-ready).
  * Dead fighters are hidden; only alive opponents targeted by an alive `playerId` are marked selected.
  */
+/** 16ap: rebuild the set of enemy fighter/minion ids hidden in the Tam Lộ fog (empty in other modes). */
+export function refreshFogHiddenIds(
+  state: CombatOverlayState,
+  world: Pick<World, 'fighters'> & { readonly config?: Pick<World['config'], 'mode'> } & Partial<Pick<World, 'minions' | 'structures' | 'bosses'>>,
+  localTeamId: number
+): void {
+  const hidden = state.fogHiddenIds;
+  hidden.clear();
+  if (world.config?.mode !== 'tamLo') return;
+  const team = localTeamId === 1 ? 1 : 0;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId !== team && !isTamLoActorShownToTeam(world, f, team)) hidden.add(f.id);
+  }
+  const minions = world.minions;
+  if (minions) {
+    for (let i = 0; i < minions.length; i += 1) {
+      const m = minions[i]!;
+      if (m.teamId !== team && !isTamLoActorShownToTeam(world, m, team)) hidden.add(m.id);
+    }
+  }
+}
+
 export function syncNametagPoolState(
   state: CombatOverlayState,
   world: Pick<World, 'fighters'> & {
     readonly bosses?: World['bosses'];
     readonly config?: Pick<World['config'], 'balance' | 'mode'>;
-  },
+  } & Partial<Pick<World, 'minions' | 'structures'>>,
   getFighterPos: FighterPosResolver,
   playerId: number = 0,
   hoveredFighterId: number | null = null
 ): void {
   const localPlayer = world.fighters.find((f) => f.id === playerId);
   const localTeamId = localPlayer?.teamId ?? 0;
+  refreshFogHiddenIds(state, world, localTeamId);
   const isLocalAlive =
     localPlayer !== undefined && localPlayer.state !== 'dead' && localPlayer.state !== 'respawnHidden' && localPlayer.hp > 0;
   const selectedTargetId = isLocalAlive ? (localPlayer.targetId ?? null) : null;
@@ -703,7 +731,7 @@ export function syncNametagPoolState(
 export function feedCombatOverlayEvents(
   state: CombatOverlayState,
   events: readonly SimEvent[],
-  world: Pick<World, 'fighters'> & { readonly config?: Pick<World['config'], 'mode'>; readonly bosses?: World['bosses'] },
+  world: Pick<World, 'fighters'> & { readonly config?: Pick<World['config'], 'mode'>; readonly bosses?: World['bosses'] } & Partial<Pick<World, 'minions' | 'structures'>>,
   getFighterPos: FighterPosResolver
 ): void {
   const localId = state.localPlayerId;
@@ -736,15 +764,9 @@ export function feedCombatOverlayEvents(
         if (isTamLo && ev.actor !== localId && ev.targetId !== localId && (!isFighterPosId(ev.actor) || !isFighterPosId(ev.targetId))) {
           break;
         }
-        if (isTamLo) {
-          const tgtFighter = world.fighters.find((f) => f.id === ev.targetId);
-          if (
-            tgtFighter &&
-            tgtFighter.teamId !== localTeamId &&
-            !isActorVisibleToTeam(world, tgtFighter, localTeamId)
-          ) {
-            break;
-          }
+        // 16ap: damage numbers only on shown targets (allies always; hidden enemy heroes/minions never).
+        if (isTamLo && !shouldShowTamLoImpact(world, ev.targetId, localTeamId)) {
+          break;
         }
         const pos = getFighterPos(ev.targetId);
         const baseY = Math.max(
@@ -811,6 +833,7 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'bossSkill': {
+        if (isTamLo && !shouldShowTamLoGroundFx(world, ev.bossId, ev.x, ev.z, localTeamId)) break;
         let pos: { x: number; z: number; topY?: number } | null | undefined = null;
         try {
           pos = getFighterPos(ev.bossId);
@@ -897,12 +920,7 @@ export function feedCombatOverlayEvents(
         // 16an: shop buy/sell procs are silent (no floating text).
         if (ev.type === 'proc' && (ev.procId === 'itemBuy' || ev.procId === 'itemSell')) break;
         if (isTamLo) {
-          const actorFighter = world.fighters.find((f) => f.id === ev.actor);
-          if (
-            actorFighter &&
-            actorFighter.teamId !== localTeamId &&
-            !isActorVisibleToTeam(world, actorFighter, localTeamId)
-          ) {
+          if (!shouldShowTamLoImpact(world, ev.actor, localTeamId)) {
             break;
           }
         }
@@ -1628,7 +1646,7 @@ export function createCombatOverlay(
       feedCombatOverlayEvents(state, events, world, getFighterPos);
     },
     syncNametags(
-      world: Pick<World, 'fighters'>,
+      world: Pick<World, 'fighters'> & Partial<Pick<World, 'minions' | 'structures' | 'config' | 'bosses'>>,
       getFighterPos: FighterPosResolver,
       playerId: number = 0,
       hoveredFighterId: number | null = null
@@ -1931,6 +1949,11 @@ export function createCombatOverlay(
           continue;
         }
 
+        if (slot.targetId !== null && state.fogHiddenIds.has(slot.targetId)) {
+          // 16ap: the unit this number floats over slipped into the fog (or was never visible): do not draw it.
+          if (dom.root.style.display !== 'none') dom.root.style.display = 'none';
+          continue;
+        }
         activeCount += 1;
         if (slot.kind === 'kep') kepVisible += 1;
         if (slot.kind === 'release') releaseVisible += 1;

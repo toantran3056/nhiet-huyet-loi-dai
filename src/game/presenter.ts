@@ -10,7 +10,8 @@ import { getBodyLodThresholds, pickLodLevel } from '../render/character/lod';
 import { isBossActive, isBossActor } from '../sim/boss';
 import { findAnyCombatTarget, isActorActive } from '../sim/entity';
 import { isFighterActor, isMinionActor, isStructureActor } from '../sim/tamLo/tamLo';
-import { getTamLoBushIndex, isActorVisibleToTeam, isTamLoFighterBodyVisibleToTeam } from '../sim/tamLo/vision';
+import { getTamLoBushIndex, isActorVisibleToTeam, isTamLoFighterBodyVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
+import { shouldShowTamLoCasterFx, shouldShowTamLoGroundFx, shouldShowTamLoImpact } from '../render/tamLoFogGate';
 import type { BossState, FighterState, SimEvent, World } from '../sim/types';
 import { createTamLoEntities, type TamLoEntitiesHandle } from '../render/arena/tamLoEntities';
 import {
@@ -668,6 +669,7 @@ export function createMatchPresenter(
     v.model.group.rotation.y = v.renderFacing;
   }
 
+  const fogHiddenPrev: boolean[] = [];
   let lastKoSfxTick = -1;
   let lastFireSfxTick = -10;
   let hoveredTargetId: number | null = null;
@@ -686,6 +688,9 @@ export function createMatchPresenter(
 
       const localFighter = world.fighters.find((f) => f.id === localPlayerId);
       const localTeam = localFighter?.teamId ?? 0;
+      // 16ap: fog gates. Caster-bound cues need the caster shown; impacts need the target shown (allies are always shown).
+      const casterShown = (id: number): boolean => shouldShowTamLoCasterFx(world, id, localTeam);
+      const impactShown = (id: number): boolean => shouldShowTamLoImpact(world, id, localTeam);
       let daoSplashKeys: Set<string> | null = null;
       let daoMainHitKeys: Set<string> | null = null;
 
@@ -730,7 +735,7 @@ export function createMatchPresenter(
             if (ev.skillId === 'phongLoi') {
               // 16y: fire-spear rain at the target from commit until the slam hit (span from the scheduled hit).
               const pend = world.pendingHits.find((h) => h.attackerId === ev.actor && h.skillId === 'phongLoi');
-              if (pend) {
+              if (pend && (casterShown(ev.actor) || impactShown(ev.targetId))) {
                 const pTv = findVisual(ev.targetId);
                 const pTa = findAnyCombatTarget(world, ev.targetId);
                 const spanTicks = Math.max(1, pend.triggerTick - ev.tick);
@@ -755,16 +760,16 @@ export function createMatchPresenter(
                   skillFx.spawnBeam(_fxFrom, _fxChest, 0.35, ev.skillId === 'thanChuong' ? 0x2dd4bf : 0xffb35c);
                 }
               }
-            } else if (cv && ev.skillId === 'suyNhuoc') {
+            } else if (cv && ev.skillId === 'suyNhuoc' && casterShown(ev.actor)) {
               skillFx.spawnAoERing(cv.renderX, cv.renderZ, SUY_NHUOC_RADIUS, 0xa855f7, 0.55);
-            } else if (cv && ev.skillId === 'giaiDoc') {
+            } else if (cv && ev.skillId === 'giaiDoc' && casterShown(ev.actor)) {
               skillFx.spawnAoERing(cv.renderX, cv.renderZ, GIAI_DOC_RADIUS, 0x22c55e, 0.6);
             }
             break;
           }
           case 'dash': {
             const cv = findVisual(ev.actor);
-            if (cv) skillFx.spawnDashStreak(ev.fromX, ev.fromZ, cv.renderX, cv.renderZ);
+            if (cv && casterShown(ev.actor)) skillFx.spawnDashStreak(ev.fromX, ev.fromZ, cv.renderX, cv.renderZ);
             break;
           }
           case 'castStart': {
@@ -809,7 +814,7 @@ export function createMatchPresenter(
                       ? 'bangPhien'
                       : 'normal';
                 v.controller.play(animName, 0);
-                audio.playSfx(animName === 'normal' ? 'whoosh_light' : 'attack_voice');
+                if (casterShown(ev.actor)) audio.playSfx(animName === 'normal' ? 'whoosh_light' : 'attack_voice');
               }
             }
             break;
@@ -822,8 +827,8 @@ export function createMatchPresenter(
               v.wasInKepWindow = false;
               v.isCut = true;
               vfx.clearActorAttackVfx(v.idx);
-              vfx.triggerKepSparkles(f ? f.x : v.renderX, f ? f.z : v.renderZ);
-              if (f?.characterId === 'kiemKhach' && v.idx < swordMid.length) {
+              if (casterShown(ev.actor)) vfx.triggerKepSparkles(f ? f.x : v.renderX, f ? f.z : v.renderZ);
+              if (f?.characterId === 'kiemKhach' && v.idx < swordMid.length && casterShown(ev.actor)) {
                 vfx.triggerSwordSparks(swordMid[v.idx]!, 16, false);
               }
               const nextAnim: 'idle' | 'run' =
@@ -954,6 +959,7 @@ export function createMatchPresenter(
             if (!tamLoTargetVisible) {
               break;
             }
+            const hitCasterShown = casterShown(ev.actor);
             const tamLoPos = !targetVis ? tamLoEntities?.getActorPos(ev.targetId) : null;
             const tx = targetVis ? targetVis.renderX : (tamLoPos?.x ?? targetActor?.x ?? 0);
             const tz = targetVis ? targetVis.renderZ : (tamLoPos?.z ?? targetActor?.z ?? 0);
@@ -987,7 +993,7 @@ export function createMatchPresenter(
             if (isReleaseLastHit) {
               vfx.triggerReleaseLastHitFlash(tx, tz);
             }
-            if (ev.skillId === 'nhatKich' && getSecondaryFxEnabled()) {
+            if (ev.skillId === 'nhatKich' && getSecondaryFxEnabled() && hitCasterShown) {
               // Glint on both fists (will sit on the short swords once they exist) + a few sparks.
               const nv = findVisual(ev.actor);
               if (nv) {
@@ -1046,7 +1052,7 @@ export function createMatchPresenter(
                   const casterFighter = world.fighters.find((f) => f.id === ev.actor);
                   const cx = cv ? cv.renderX : casterFighter?.x ?? 0;
                   const cz = cv ? cv.renderZ : casterFighter?.z ?? 0;
-                  vfx.triggerDaoSplashRing(cx, cz, DAO_PHAP_SPLASH_RADIUS, isProc);
+                  if (hitCasterShown) vfx.triggerDaoSplashRing(cx, cz, DAO_PHAP_SPLASH_RADIUS, isProc);
                 }
               } else {
                 if (!daoMainHitKeys) daoMainHitKeys = new Set();
@@ -1059,7 +1065,7 @@ export function createMatchPresenter(
               const cx = cv ? cv.renderX : casterFighter?.x ?? tx;
               const cz = cv ? cv.renderZ : casterFighter?.z ?? tz;
               const stacks = cv && cv.idx < thienMaCastStacks.length ? thienMaCastStacks[cv.idx]! : 0;
-              vfx.triggerThienMaQuangHuyet(cx, cz, tx, tz, stacks);
+              if (hitCasterShown) vfx.triggerThienMaQuangHuyet(cx, cz, tx, tz, stacks);
               audio.playSfx('slam');
             }
             if (!isDaoSplash || (daoSplashFirst && !daoMainHitKeys?.has(`${ev.tick}:${ev.actor}`))) {
@@ -1102,15 +1108,17 @@ export function createMatchPresenter(
               const hf = world.fighters.find((f) => f.id === ev.actor);
               const hx = hv ? hv.renderX : hf?.x ?? 0;
               const hz = hv ? hv.renderZ : hf?.z ?? 0;
-              vfx.triggerHealAura(hx, hz);
-              audio.playSfx('potion');
+              if (casterShown(ev.actor)) {
+                vfx.triggerHealAura(hx, hz);
+                audio.playSfx('potion');
+              }
               if (ev.dmg && ev.dmg > 0) {
                 applyHitReaction(ev.actor, ev.targetId, world, HIT_FLASH_SECONDS, 0x4ade80, HIT_FLASH_INTENSITY, true);
-                audio.playSfx('hit_crit');
+                if (impactShown(ev.targetId)) audio.playSfx('hit_crit');
               }
             }
             // Spears for Nhất Điểm Ngũ Thành / Ngũ Tinh Thương: launch at commit, touch at SPEAR_FLIGHT_TICKS (shared with sim).
-            if (ev.procId === 'nguTinh' || ev.procId === 'nhatDiem') {
+            if ((ev.procId === 'nguTinh' || ev.procId === 'nhatDiem') && casterShown(ev.actor)) {
               const casterVis = findVisual(ev.actor);
               const casterFighter = world.fighters.find((f) => f.id === ev.actor);
               const posOf = (id: number): { x: number; z: number } | null => {
@@ -1150,11 +1158,12 @@ export function createMatchPresenter(
             const rf = world.fighters.find((f) => f.id === ev.actor);
             const rx = rv ? rv.renderX : rf?.x ?? 0;
             const rz = rv ? rv.renderZ : rf?.z ?? 0;
-            vfx.triggerReflect(rx, rz);
+            const reflectShown = casterShown(ev.actor);
+            if (reflectShown) vfx.triggerReflect(rx, rz);
             if (ev.dmg > 0) {
               applyHitReaction(ev.actor, ev.attackerId, world, HIT_FLASH_SECONDS, 0xfbbf24, HIT_FLASH_INTENSITY, true);
             }
-            audio.playSfx('hit_crit');
+            if (reflectShown) audio.playSfx('hit_crit');
             break;
           }
           case 'potion': {
@@ -1163,8 +1172,10 @@ export function createMatchPresenter(
               const actorFighter = world.fighters.find((f) => f.id === ev.actor);
               const ax = actorVis ? actorVis.renderX : actorFighter?.x ?? 0;
               const az = actorVis ? actorVis.renderZ : actorFighter?.z ?? 0;
-              vfx.triggerHealAura(ax, az);
-              audio.playSfx('potion');
+              if (casterShown(ev.actor)) {
+                vfx.triggerHealAura(ax, az);
+                audio.playSfx('potion');
+              }
             }
             break;
           }
@@ -1173,7 +1184,7 @@ export function createMatchPresenter(
             const rf = world.fighters.find((f) => f.id === ev.actor);
             const rx = rv ? rv.renderX : rf?.x ?? 0;
             const rz = rv ? rv.renderZ : rf?.z ?? 0;
-            vfx.setFighterRage(ev.actor, rx, rz, true);
+            vfx.setFighterRage(ev.actor, rx, rz, casterShown(ev.actor));
             break;
           }
           case 'rageEnd': {
@@ -1187,7 +1198,7 @@ export function createMatchPresenter(
             const tx = tv ? tv.renderX : tf?.x ?? 0;
             const tz = tv ? tv.renderZ : tf?.z ?? 0;
             const tfacing = tv ? tv.renderFacing : tf?.facing ?? 0;
-            vfx.setFighterTocKich(ev.actor, tx, tz, tfacing, true);
+            vfx.setFighterTocKich(ev.actor, tx, tz, tfacing, casterShown(ev.actor));
             break;
           }
           case 'tocKichEnd': {
@@ -1195,6 +1206,7 @@ export function createMatchPresenter(
             break;
           }
           case 'bossSkill': {
+            if (!shouldShowTamLoGroundFx(world, ev.bossId, ev.x, ev.z, localTeam)) break;
             if (ev.skillId === 'longNham') {
               vfx.triggerLongNham(ev.x, ev.z);
               audio.playSfx('slam');
@@ -1209,12 +1221,13 @@ export function createMatchPresenter(
             vfx.setFighterTeamAura(ev.bossId, 0, 0, ev.teamId, 'hard', 0, false);
             const v = findVisual(ev.bossId);
             const b = world.bosses.find((item) => item.id === ev.bossId);
-            vfx.triggerDeathDissolve(b ? b.x : v ? v.renderX : 0, b ? b.z : v ? v.renderZ : 0);
+            const bossShown = shouldShowTamLoGroundFx(world, ev.bossId, b ? b.x : v ? v.renderX : 0, b ? b.z : v ? v.renderZ : 0, localTeam);
+            if (bossShown) vfx.triggerDeathDissolve(b ? b.x : v ? v.renderX : 0, b ? b.z : v ? v.renderZ : 0);
             if (v) {
               v.inVictory = false;
               v.controller.play('death', 0);
             }
-            audio.playSfx('death_voice');
+            if (bossShown) audio.playSfx('death_voice');
             break;
           }
           case 'bossRespawn': {
@@ -1249,7 +1262,7 @@ export function createMatchPresenter(
               v.wasInKepWindow = false;
               v.isCut = true;
               vfx.clearActorAttackVfx(v.idx);
-              vfx.triggerDeathDissolve(f ? f.x : v.renderX, f ? f.z : v.renderZ);
+              if (casterShown(ev.actor)) vfx.triggerDeathDissolve(f ? f.x : v.renderX, f ? f.z : v.renderZ);
               v.controller.play('death', 0);
             }
             if (world.config.mode !== 'theLucChien' && world.config.mode !== 'tamLo') {
@@ -1258,7 +1271,7 @@ export function createMatchPresenter(
                 lastKoSfxTick = ev.tick;
                 audio.playSfx('ko');
               }
-            } else if (f && (ev.actor === localPlayerId || ev.killerId === localPlayerId)) {
+            } else if (f && (ev.actor === localPlayerId || (ev.killerId === localPlayerId && casterShown(ev.actor)))) {
               audio.playSfx('death_voice');
             }
             break;
@@ -1588,7 +1601,7 @@ export function createMatchPresenter(
             v.controller.play('run');
           }
           v.controller.update(animDt);
-          if (f.kinhCongTicks > 0 && !tlcFarSkip) {
+          if (f.kinhCongTicks > 0 && !tlcFarSkip && !fogHidden) {
             vfx.emitKinhCongDust(f.id, v.renderX, v.renderZ, v.renderFacing, animDt);
           }
         } else {
@@ -1664,6 +1677,9 @@ export function createMatchPresenter(
         const skipFarFx = isTlcMode && f.id !== localPlayerId && camDist > 22;
         const isActuallyAttacking =
           f.cast !== null && f.state !== 'dead' && !isRespawnHidden && !fogHidden && !v.isCut && !skipFarFx;
+        // 16ap: an enemy that slips into the fog mid-attack drops its blade trail / dash ribbon at once (they fade out in a blink).
+        if (fogHidden && !(fogHiddenPrev[v.idx] ?? false)) vfx.clearActorAttackVfx(v.idx);
+        fogHiddenPrev[v.idx] = fogHidden;
         if (isActuallyAttacking && activeSkillTick >= 0) {
           v.model.group.updateMatrixWorld(true);
           const weaponBone = v.model.rig.boneMap.weapon;
@@ -1850,7 +1866,7 @@ export function createMatchPresenter(
         if (v.footLCd > 0) v.footLCd = Math.max(0, v.footLCd - dt);
         if (v.footRCd > 0) v.footRCd = Math.max(0, v.footRCd - dt);
 
-        if (v.controller.currentAnim === 'run' && f.state !== 'dead' && !isRespawnHidden && !skipFarFx) {
+        if (v.controller.currentAnim === 'run' && f.state !== 'dead' && !isRespawnHidden && !skipFarFx && !fogHidden) {
           v.model.rig.boneMap.foot_L.getWorldPosition(_footPos);
           if (v.hasPrevFootL) {
             const dyL = _footPos.y - v.prevFootLY;
@@ -2065,7 +2081,7 @@ export function createMatchPresenter(
         if (v) return _fxChest.set(v.renderX, 1.2 * v.model.group.scale.y, v.renderZ);
         const tPos = tamLoEntities?.getActorPos(id);
         return tPos ? _fxChest.set(tPos.x, Math.min(2.2, tPos.topY * 0.5), tPos.z) : null;
-      });
+      }, isTamLoMode ? (x, z) => isTamLoPointVisibleToTeam(world, x, z, localTeamId) : null);
       pAdd('skillFx.update', _ps);
       const _pv = pNow();
       vfx.update(dt, camera);

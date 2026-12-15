@@ -12,7 +12,7 @@ import {
   isMinionActive,
   isStructureActive,
 } from '../../sim/tamLo/tamLo';
-import { getTamLoBushIndex, isActorVisibleToTeam } from '../../sim/tamLo/vision';
+import { getTamLoBushIndex, isActorVisibleToTeam, isTamLoPointVisibleToTeam } from '../../sim/tamLo/vision';
 import type { MinionKind, MinionState, SimEvent, StructureState, TeamId, World } from '../../sim/types';
 import type { TamLoSceneEnv } from './tamLoArena';
 import { attachTamLoFogToMaterial } from './tamLoFog';
@@ -973,6 +973,8 @@ export function createTamLoEntities(
     /** 16ak: level-up flash follows its hero and lasts longer than the recall flash. */
     readonly followId?: number;
     readonly durSec?: number;
+    /** 16ap: owner team, so an enemy flash is hidden whenever its spot is outside the local team's vision. */
+    readonly teamId: TeamId;
   }
   const recallFlashes: RecallFlash[] = [];
   const RECALL_FLASH_SEC = 0.55;
@@ -1054,6 +1056,7 @@ export function createTamLoEntities(
       discMat,
       colMat,
       age: 0,
+      teamId,
       ...(levelUpOf !== undefined ? { followId: levelUpOf, durSec: 1.0 } : {}),
     });
   };
@@ -1107,6 +1110,7 @@ export function createTamLoEntities(
         const hero = w.fighters.find((f) => f.id === fl.followId);
         if (hero) fl.group.position.set(hero.x, 0, hero.z);
       }
+      fl.group.visible = fl.teamId === localTeamId || isTamLoPointVisibleToTeam(w, fl.group.position.x, fl.group.position.z, localTeamId);
       const t = fl.age / (fl.durSec ?? RECALL_FLASH_SEC);
       if (t >= 1) {
         group.remove(fl.group);
@@ -1233,6 +1237,8 @@ export function createTamLoEntities(
           p.startY + (p.lastTargetY - p.startY) * t + arcY,
           p.startZ + (p.lastTargetZ - p.startZ) * t
         );
+        // 16ap: a tower shot is drawn only while its current position is visible (own-team shots are always inside own vision).
+        p.mesh.visible = isTamLoPointVisibleToTeam(w, p.mesh.position.x, p.mesh.position.z, localTeamId);
         if (t >= 1) {
           group.remove(p.mesh);
           p.mat.dispose();
@@ -1350,17 +1356,9 @@ export function createTamLoEntities(
       for (let i = dyingMinions.length - 1; i >= 0; i -= 1) {
         const dv = dyingMinions[i]!;
         if (dv.teamId !== localTeamId) {
-          // Hide dying enemy corpses in fog if local team lacks vision at that spot
-          const hasHeroInBush =
-            getTamLoBushIndex(dv.prevX, dv.prevZ) >= 0 &&
-            w.fighters.some(
-              (f) =>
-                f.teamId === localTeamId &&
-                f.hp > 0 &&
-                f.state !== 'dead' &&
-                getTamLoBushIndex(f.x, f.z) === getTamLoBushIndex(dv.prevX, dv.prevZ)
-            );
-          if (getTamLoBushIndex(dv.prevX, dv.prevZ) >= 0 && !hasHeroInBush) {
+          // 16ap: hide dying enemy minions (corpse + death clip) the moment their spot leaves the local team's vision
+          // (open ground as well as bushes; the old check only covered bushes).
+          if (!isTamLoPointVisibleToTeam(w, dv.prevX, dv.prevZ, localTeamId)) {
             dv.root.visible = false;
           }
         }
@@ -1422,7 +1420,10 @@ export function createTamLoEntities(
           const sv = structureVisuals.get(ev.actor);
           if (sv && !sv.destroyed) {
             sv.destroyed = true;
-            spawnStructureDust(sv.root.position.x, sv.root.position.z, sv.radiusM);
+            const dustTeam: TeamId = (w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0])?.teamId ?? 0;
+            if (sv.teamId === dustTeam || isTamLoPointVisibleToTeam(w, sv.root.position.x, sv.root.position.z, dustTeam)) {
+              spawnStructureDust(sv.root.position.x, sv.root.position.z, sv.radiusM);
+            }
           }
           const mv = activeMinions.get(ev.actor);
           if (mv) {

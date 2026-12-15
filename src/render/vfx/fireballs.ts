@@ -109,7 +109,7 @@ interface Burst {
 export interface FireballFx {
   readonly group: THREE.Group;
   spawn(from: THREE.Vector3, targetId: number, delaySec: number, flightSec: number, scale: number): void;
-  update(dt: number, camera: THREE.Camera | undefined, getTargetChest: (id: number) => THREE.Vector3 | null, onImpact: (at: THREE.Vector3, scale: number) => void): void;
+  update(dt: number, camera: THREE.Camera | undefined, getTargetChest: (id: number) => THREE.Vector3 | null, onImpact: (at: THREE.Vector3, scale: number) => void, isPointVisible?: ((x: number, z: number) => boolean) | null): void;
   clear(): void;
   dispose(): void;
 }
@@ -224,7 +224,7 @@ export function createFireballFx(): FireballFx {
       b.root.visible = false;
       b.trail.visible = false;
     },
-    update(dt, camera, getTargetChest, onImpact): void {
+    update(dt, camera, getTargetChest, onImpact, isPointVisible): void {
       time += dt;
       void camera;
       for (const b of balls) {
@@ -241,7 +241,8 @@ export function createFireballFx(): FireballFx {
           const tgt = getTargetChest(b.targetId);
           const k = tgt ? Math.min(1, b.t / b.flight) : 1;
           if (!tgt || k >= 1) {
-            if (tgt) {
+            // 16ap: impact burst only where the viewer can see it (fog of war); travelling part is hidden per frame below.
+            if (tgt && (!isPointVisible || isPointVisible(tgt.x, tgt.z))) {
               onImpact(tgt, b.scale);
               const bu = bursts[burstCursor++ % BURST_POOL]!;
               bu.active = true;
@@ -270,14 +271,15 @@ export function createFireballFx(): FireballFx {
             b.shell.scale.setScalar(r * (1.0 + 0.12 * Math.sin(time * 40 + b.phase)));
             b.coreMat.uniforms.uTime!.value = time;
             b.shellMat.uniforms.uTime!.value = time;
-            b.root.visible = true;
+            const seen = !isPointVisible || isPointVisible(_p.x, _p.z);
+            b.root.visible = seen;
             // push history (newest first)
             if (b.histCount < TRAIL_POINTS) b.histCount += 1;
             b.hist.copyWithin(3, 0, (TRAIL_POINTS - 1) * 3);
             b.hist[0] = _p.x;
             b.hist[1] = _p.y;
             b.hist[2] = _p.z;
-            b.trail.visible = true;
+            b.trail.visible = seen;
             writeTrail(b, 1);
           }
         }
@@ -287,6 +289,7 @@ export function createFireballFx(): FireballFx {
             b.active = false;
             b.trail.visible = false;
           } else {
+            if (isPointVisible && !isPointVisible(b.last.x, b.last.z)) b.trail.visible = false;
             writeTrail(b, 1 - b.linger / TRAIL_LINGER);
           }
         }

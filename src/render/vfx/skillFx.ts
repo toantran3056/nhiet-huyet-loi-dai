@@ -41,7 +41,11 @@ export interface SkillFxHandle {
    * Green for F1, red for F2. Inactive calls hide the effect.
    */
   setBachPhongCast(fighterId: number, active: boolean, progress: number, targetId: number, red: boolean, x: number, z: number): void;
-  update(dt: number, getTargetChest: (id: number) => THREE.Vector3 | null): void;
+  /**
+   * `isPointVisible` (optional, Tam Lộ fog of war): projectiles are drawn only while their current position is visible and
+   * impact sparks only where the impact is visible. Omitted/null = always visible (other modes).
+   */
+  update(dt: number, getTargetChest: (id: number) => THREE.Vector3 | null, isPointVisible?: ((x: number, z: number) => boolean) | null): void;
   dispose(): void;
 }
 
@@ -315,9 +319,9 @@ export function createSkillFx(): SkillFxHandle {
       r.suyNhuoc.rotation.y = -clock * 1.2;
       r.hoiXuanBuff.rotation.y = clock * 0.9;
     },
-    update(dt, getTargetChest): void {
+    update(dt, getTargetChest, isPointVisible): void {
       clock += dt;
-      if (fancy) fireballs.update(dt, undefined, getTargetChest, (at, sc) => impactHandler?.(at, sc));
+      if (fancy) fireballs.update(dt, undefined, getTargetChest, (at, sc) => impactHandler?.(at, sc), isPointVisible);
       for (const b of bpFx.values()) {
         if (!b.active) continue;
         const p = b.progress;
@@ -372,14 +376,14 @@ export function createSkillFx(): SkillFxHandle {
         const tgt = getTargetChest(a.targetId);
         const k = tgt ? Math.min(1, a.t / a.flight) : 1;
         if (!tgt || k >= 1) {
-          if (tgt) impactHandler?.(tgt, a.scale);
+          if (tgt && (!isPointVisible || isPointVisible(tgt.x, tgt.z))) impactHandler?.(tgt, a.scale);
           a.mesh.visible = false;
           arrowPool.push(a.mesh);
           arrows.splice(i, 1);
           continue;
         }
         _arrowTgt.copy(a.from).lerp(tgt, k);
-        a.mesh.visible = true;
+        a.mesh.visible = !isPointVisible || isPointVisible(_arrowTgt.x, _arrowTgt.z);
         a.mesh.position.copy(_arrowTgt);
         a.mesh.lookAt(tgt);
         a.mesh.scale.setScalar(Math.max(1, a.scale * 0.8));
