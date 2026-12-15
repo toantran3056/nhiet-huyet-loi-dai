@@ -209,7 +209,7 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
     }) as Record<string, string>;
 
     const entries = Object.entries(rawModules);
-    expect(entries.length).toBe(16);
+    expect(entries.length).toBe(17);
     expect(entries.map(([k]) => k).sort()).toEqual([
       '../boss.ts',
       '../bossStep.ts',
@@ -225,6 +225,7 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
       '../tamLo/mapConfig.ts',
       '../tamLo/tamLo.ts',
       '../tamLo/tamLoStep.ts',
+      '../tamLo/vision.ts',
       '../types.ts',
       '../world.ts',
     ]);

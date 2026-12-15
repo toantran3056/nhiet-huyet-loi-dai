@@ -24,6 +24,17 @@ export interface TamLoStructureDef {
   readonly radius: number;
 }
 
+export interface TamLoBushCircle {
+  readonly x: number;
+  readonly z: number;
+  readonly r: number;
+}
+
+export interface TamLoBushDef {
+  readonly id: number;
+  readonly circles: readonly TamLoBushCircle[];
+}
+
 export const TAM_LO_ARENA_HALF_SIZE = 80;
 export const TAM_LO_TEAM_SIZE = 5;
 export const TAM_LO_MAX_FIGHTERS = 10;
@@ -80,6 +91,17 @@ export const TAM_LO_RESPAWN_BASE_SEC = 5;
 export const TAM_LO_RESPAWN_MAX_SEC = 15;
 export const TAM_LO_RECALL_REAL_SEC = 6;
 export const TAM_LO_RECALL_TICKS = TAM_LO_RECALL_REAL_SEC * TAM_LO_TICKS_PER_REAL_SEC; // 288
+
+/** 16ah Deterministic Tam Lộ vision & stealth constants. */
+export const TAM_LO_HERO_VISION_RADIUS = 16;
+export const TAM_LO_MINION_VISION_RADIUS = 10;
+export const TAM_LO_TOWER_VISION_RADIUS = 14;
+export const TAM_LO_NEXUS_VISION_RADIUS = 20;
+export const TAM_LO_FOUNTAIN_VISION_RADIUS = 20;
+/** Recompute vision every 15 sim ticks (0.25s at 60Hz nominal). */
+export const TAM_LO_VISION_INTERVAL_TICKS = 15;
+/** Damage onto enemy hero/structure reveals attacker for 1.5s real (72 base ticks at 48 ticks/real sec). */
+export const TAM_LO_REVEAL_TICKS = Math.round(1.5 * TAM_LO_TICKS_PER_REAL_SEC); // 72
 
 export const TAM_LO_LANE_WIDTH = 12;
 export const TAM_LO_LANE_HALF_WIDTH = TAM_LO_LANE_WIDTH / 2;
@@ -241,4 +263,73 @@ const UPPER_LEFT_JUNGLE_CLUSTERS: readonly ArenaObstacle[] = [
 export const TAM_LO_OBSTACLES: readonly ArenaObstacle[] = [
   ...UPPER_LEFT_JUNGLE_CLUSTERS,
   ...UPPER_LEFT_JUNGLE_CLUSTERS.map((c) => ({ x: -c.x, z: -c.z, r: c.r })),
+];
+
+/**
+ * 18 origin-symmetric stealth bushes (9 pairs, each a union of 2–3 circles with r in 2.6..2.8m):
+ * - Mid lane UL/LR shoulders between outer towers
+ * - Top & Bot vertical/horizontal outer-lane gaps (both edges)
+ * - Jungle entrances near Top & Mid inner/outer approaches
+ * - Deep jungle cross-lane junctions
+ * Every circle clears all 34 obstacles by >= 1.5m and overlaps no structures or fountains.
+ */
+const HALF_SIDE_BUSHES: readonly (readonly TamLoBushCircle[])[] = [
+  // 0 / 9: Mid lane UL & LR edges (between mid outer towers)
+  [
+    { x: -8.5, z: 4.5, r: 2.7 },
+    { x: -6.0, z: 7.0, r: 2.8 },
+    { x: -3.5, z: 9.5, r: 2.7 },
+  ],
+  // 1 / 10: Top/Bot vertical outer shoulder
+  [
+    { x: -74.5, z: 32.5, r: 2.7 },
+    { x: -74.5, z: 36.5, r: 2.8 },
+    { x: -74.5, z: 40.5, r: 2.7 },
+  ],
+  // 2 / 11: Top/Bot vertical inner shoulder
+  [
+    { x: -58.5, z: 29.5, r: 2.6 },
+    { x: -58.5, z: 33.0, r: 2.7 },
+    { x: -58.5, z: 36.5, r: 2.6 },
+  ],
+  // 3 / 12: Top/Bot horizontal outer shoulder
+  [
+    { x: -40.5, z: 74.5, r: 2.7 },
+    { x: -36.5, z: 74.5, r: 2.8 },
+    { x: -32.5, z: 74.5, r: 2.7 },
+  ],
+  // 4 / 13: Top/Bot horizontal inner shoulder
+  [
+    { x: -36.5, z: 58.2, r: 2.6 },
+    { x: -33.0, z: 58.2, r: 2.7 },
+    { x: -29.5, z: 58.2, r: 2.6 },
+  ],
+  // 5 / 14: Jungle entrance near Top outer tower (-66, 9) / Bot outer (66, -9)
+  [
+    { x: -58.5, z: -4.0, r: 2.8 },
+    { x: -56.5, z: 0.0, r: 2.7 },
+  ],
+  // 6 / 15: Inner-base jungle entrance visible near Blue/Red home approach (outside inner tower 11.5m range)
+  [
+    { x: -51.5, z: -34.5, r: 2.7 },
+    { x: -48.5, z: -33.0, r: 2.7 },
+  ],
+  // 7 / 16: Deep jungle cross-lane junction (inner)
+  [
+    { x: -22.0, z: 19.5, r: 2.8 },
+    { x: -19.5, z: 23.0, r: 2.8 },
+  ],
+  // 8 / 17: Deep jungle cross-lane junction (upper corner)
+  [
+    { x: -39.0, z: 42.5, r: 2.8 },
+    { x: -35.5, z: 45.5, r: 2.7 },
+  ],
+];
+
+export const TAM_LO_BUSHES: readonly TamLoBushDef[] = [
+  ...HALF_SIDE_BUSHES.map((circles, id) => ({ id, circles })),
+  ...HALF_SIDE_BUSHES.map((circles, idx) => ({
+    id: idx + HALF_SIDE_BUSHES.length,
+    circles: circles.map((c) => ({ x: -c.x, z: -c.z, r: c.r })),
+  })),
 ];

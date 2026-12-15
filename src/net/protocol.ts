@@ -274,6 +274,10 @@ export interface WireFighterSparse {
   readonly sk?: readonly [number, number, number, number] | readonly [number, number, number, number, number];
   /** 16af Tam Lộ recall channel ticks (omitted when 0). */
   readonly rc?: number;
+  /** 16ah Tam Lộ vision bitmask (omitted when 3). */
+  readonly vm?: number;
+  /** 16ah Tam Lộ reveal ticks [team0, team1] (omitted when [0, 0]). */
+  readonly rv?: readonly [number, number];
 }
 
 export type WireFighterEntry =
@@ -336,6 +340,9 @@ export type WireMinionEntry = readonly [
   poisonTicks: number,
   suyNhuocTicks: number,
   suyNhuocHpCut: number,
+  visibleMask?: number,
+  reveal0?: number,
+  reveal1?: number,
 ];
 
 export type WireTamLoState = readonly [
@@ -698,6 +705,8 @@ export function compressSnapshot(
         : [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
     }
     if (f.recallTicks !== 0) sp.rc = f.recallTicks;
+    if (f.visibleMask !== 3) sp.vm = f.visibleMask;
+    if (f.revealTicks[0] !== 0 || f.revealTicks[1] !== 0) sp.rv = [f.revealTicks[0], f.revealTicks[1]];
 
     const hasSparse = Object.keys(sp).length > 0;
     return hasSparse
@@ -795,6 +804,9 @@ export function compressSnapshot(
       m.poisonTicks,
       m.suyNhuocTicks,
       m.suyNhuocHpCut,
+      m.visibleMask ?? 3,
+      m.revealTicks?.[0] ?? 0,
+      m.revealTicks?.[1] ?? 0,
     ]);
   }
   if (snap.tamLo !== null) {
@@ -984,6 +996,8 @@ export function decompressSnapshot(
       anSat: sp.an?.[0] ?? 0,
       anSatTicks: sp.an?.[1] ?? 0,
       recallTicks: sp.rc ?? 0,
+      visibleMask: sp.vm ?? 3,
+      revealTicks: sp.rv ? [sp.rv[0], sp.rv[1]] : [0, 0],
     };
   });
 
@@ -1105,6 +1119,8 @@ export function decompressSnapshot(
       poisonTicks: arr[18],
       suyNhuocTicks: arr[19],
       suyNhuocHpCut: arr[20],
+      visibleMask: arr[21] ?? 3,
+      revealTicks: [arr[22] ?? 0, arr[23] ?? 0],
     };
   });
 

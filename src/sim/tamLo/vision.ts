@@ -1,0 +1,305 @@
+import type { FighterState, MinionState, TeamId, World } from '../types';
+import {
+  TAM_LO_BUSHES,
+  TAM_LO_FOUNTAIN_VISION_RADIUS,
+  TAM_LO_FOUNTAINS,
+  TAM_LO_HERO_VISION_RADIUS,
+  TAM_LO_MINION_VISION_RADIUS,
+  TAM_LO_NEXUS_VISION_RADIUS,
+  TAM_LO_REVEAL_TICKS,
+  TAM_LO_TOWER_VISION_RADIUS,
+} from './mapConfig';
+
+export type TamLoVisionUnit = FighterState | MinionState;
+
+/** Radius-squared tolerance for deterministic center-to-center distance checks. */
+const VISION_EPS = 1e-9;
+
+function isUnitActive(u: TamLoVisionUnit): boolean {
+  if ('minionKind' in u) {
+    return u.hp > 0;
+  }
+  return u.hp > 0 && u.state !== 'dead' && u.state !== 'respawnHidden';
+}
+
+function isStructureAlive(s: World['structures'][number]): boolean {
+  return s.hp > 0;
+}
+
+/**
+ * Return the stealth bush index (0..TAM_LO_BUSHES.length-1) containing `(x, z)`, or `-1` if open ground.
+ * Multi-circle bushes treat the union of their circles as one bush.
+ */
+export function getTamLoBushIndex(x: number, z: number): number {
+  for (let bi = 0; bi < TAM_LO_BUSHES.length; bi += 1) {
+    const circles = TAM_LO_BUSHES[bi]!.circles;
+    for (let ci = 0; ci < circles.length; ci += 1) {
+      const c = circles[ci]!;
+      const dx = x - c.x;
+      const dz = z - c.z;
+      if (dx * dx + dz * dz <= c.r * c.r + VISION_EPS) {
+        return bi;
+      }
+    }
+  }
+  return -1;
+}
+
+/** Returns true if `actor` is visible to `teamId` under current sim state (non-tamLo / structures always visible). */
+export function isActorVisibleToTeam(
+  world: { readonly config?: { readonly mode?: World['config']['mode'] } },
+  actor: { readonly visibleMask?: number } & object,
+  teamId: TeamId,
+): boolean {
+  if (world.config?.mode !== 'tamLo') return true;
+  if ('structureKind' in actor) return true;
+  const mask = (actor as { readonly visibleMask?: number }).visibleMask ?? 3;
+  return (mask & (1 << teamId)) !== 0;
+}
+
+/** Reveal `actor` to `viewerTeam` for `ticks` (default 1.5s real = 72 ticks) and immediately update its visibility bit. */
+export function revealActorToTeam(
+  world: Pick<World, 'config'>,
+  actor: TamLoVisionUnit,
+  viewerTeam: TeamId,
+  ticks: number = TAM_LO_REVEAL_TICKS,
+): void {
+  if (world.config.mode !== 'tamLo') return;
+  const rt = (actor.revealTicks ??= [0, 0]);
+  if (ticks > rt[viewerTeam]) {
+    rt[viewerTeam] = ticks;
+  }
+  if (isUnitActive(actor)) {
+    actor.visibleMask = (actor.visibleMask ?? (1 << actor.teamId)) | (1 << viewerTeam);
+  }
+}
+
+function hasTeamTowerTargetingActor(world: Pick<World, 'structures'>, viewerTeam: TeamId, actorId: number): boolean {
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (s.teamId === viewerTeam && s.hp > 0 && s.targetId === actorId) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function teamHasUnitInBush(
+  world: Pick<World, 'fighters' | 'minions'>,
+  viewerTeam: TeamId,
+  bushIndex: number,
+): boolean {
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId === viewerTeam && isUnitActive(f) && getTamLoBushIndex(f.x, f.z) === bushIndex) {
+      return true;
+    }
+  }
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (m.teamId === viewerTeam && m.hp > 0 && getTamLoBushIndex(m.x, m.z) === bushIndex) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPointInTeamOpenVision(world: World, x: number, z: number, viewerTeam: TeamId): boolean {
+  const fnt = TAM_LO_FOUNTAINS[viewerTeam];
+  {
+    const dx = x - fnt.x;
+    const dz = z - fnt.z;
+    const r = TAM_LO_FOUNTAIN_VISION_RADIUS;
+    if (dx * dx + dz * dz <= r * r + VISION_EPS) return true;
+  }
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId !== viewerTeam || !isUnitActive(f)) continue;
+    const dx = x - f.x;
+    const dz = z - f.z;
+    const r = TAM_LO_HERO_VISION_RADIUS;
+    if (dx * dx + dz * dz <= r * r + VISION_EPS) return true;
+  }
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (m.teamId !== viewerTeam || m.hp <= 0) continue;
+    const dx = x - m.x;
+    const dz = z - m.z;
+    const r = TAM_LO_MINION_VISION_RADIUS;
+    if (dx * dx + dz * dz <= r * r + VISION_EPS) return true;
+  }
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (s.teamId !== viewerTeam || !isStructureAlive(s)) continue;
+    const dx = x - s.x;
+    const dz = z - s.z;
+    const r = s.structureKind === 'nexus' ? TAM_LO_NEXUS_VISION_RADIUS : TAM_LO_TOWER_VISION_RADIUS;
+    if (dx * dx + dz * dz <= r * r + VISION_EPS) return true;
+  }
+  return false;
+}
+
+/**
+ * Refresh visibility of a single unit (`fighter` or `minion`) to `viewerTeam` immediately
+ * (used on spawn/respawn, reveal expiry, or tower target release without waiting up to 14 ticks).
+ */
+export function refreshTamLoActorVisibilityForTeam(
+  world: World,
+  actor: TamLoVisionUnit,
+  viewerTeam: TeamId,
+): void {
+  if (world.config.mode !== 'tamLo') return;
+  const bit = 1 << viewerTeam;
+  const curMask = actor.visibleMask ?? (1 << actor.teamId);
+  if (actor.teamId === viewerTeam) {
+    actor.visibleMask = curMask | bit;
+    return;
+  }
+  if (!isUnitActive(actor)) {
+    actor.visibleMask = curMask & ~bit;
+    return;
+  }
+  const revTicks = actor.revealTicks?.[viewerTeam] ?? 0;
+  if (revTicks > 0 || hasTeamTowerTargetingActor(world, viewerTeam, actor.id)) {
+    actor.visibleMask = curMask | bit;
+    return;
+  }
+  const bushIdx = getTamLoBushIndex(actor.x, actor.z);
+  const seen =
+    bushIdx >= 0
+      ? teamHasUnitInBush(world, viewerTeam, bushIdx)
+      : isPointInTeamOpenVision(world, actor.x, actor.z, viewerTeam);
+  actor.visibleMask = seen ? (curMask | bit) : (curMask & ~bit);
+}
+
+/** Precomputed per-team bush occupancy flags (bitmask across teams: bit 0 = team 0, bit 1 = team 1). */
+function computeBushOccupancy(world: World): Uint8Array {
+  const occupied = new Uint8Array(TAM_LO_BUSHES.length);
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (!isUnitActive(f)) continue;
+    const bi = getTamLoBushIndex(f.x, f.z);
+    if (bi >= 0) occupied[bi] = occupied[bi]! | (1 << f.teamId);
+  }
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (m.hp <= 0) continue;
+    const bi = getTamLoBushIndex(m.x, m.z);
+    if (bi >= 0) occupied[bi] = occupied[bi]! | (1 << m.teamId);
+  }
+  return occupied;
+}
+
+/**
+ * Deterministically recompute `visibleMask` for all Tam Lộ fighters and minions.
+ * Runs at tick 0 and every `TAM_LO_VISION_INTERVAL_TICKS` (15 ticks = 0.25s).
+ */
+export function recomputeTamLoVision(world: World): void {
+  if (world.config.mode !== 'tamLo') return;
+
+  const bushOccupied = computeBushOccupancy(world);
+  const towerTargets0 = new Set<number>();
+  const towerTargets1 = new Set<number>();
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (s.hp > 0 && s.targetId !== null) {
+      if (s.teamId === 0) towerTargets0.add(s.targetId);
+      else towerTargets1.add(s.targetId);
+    }
+  }
+
+  const updateUnit = (u: TamLoVisionUnit): void => {
+    const ownBit = 1 << u.teamId;
+    const enemyTeam: TeamId = u.teamId === 0 ? 1 : 0;
+    const enemyBit = 1 << enemyTeam;
+    if (!isUnitActive(u)) {
+      u.visibleMask = ownBit;
+      return;
+    }
+    const towerTargets = enemyTeam === 0 ? towerTargets0 : towerTargets1;
+    let enemySeen = (u.revealTicks?.[enemyTeam] ?? 0) > 0 || towerTargets.has(u.id);
+    if (!enemySeen) {
+      const bi = getTamLoBushIndex(u.x, u.z);
+      if (bi >= 0) {
+        enemySeen = (bushOccupied[bi]! & enemyBit) !== 0;
+      } else {
+        enemySeen = isPointInTeamOpenVision(world, u.x, u.z, enemyTeam);
+      }
+    }
+    u.visibleMask = ownBit | (enemySeen ? enemyBit : 0);
+  };
+
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    updateUnit(world.fighters[i]!);
+  }
+  for (let i = 0; i < world.minions.length; i += 1) {
+    updateUnit(world.minions[i]!);
+  }
+}
+
+/** Clear fighter & minion targets that are no longer visible to the attacker's team (stops chasing/auto-attacking). */
+export function clearInvisibleTamLoTargets(world: World): void {
+  if (world.config.mode !== 'tamLo') return;
+
+  const findUnitOrStruct = (id: number): { readonly teamId: TeamId; readonly visibleMask?: number } | undefined => {
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      if (world.fighters[i]!.id === id) return world.fighters[i]!;
+    }
+    for (let i = 0; i < world.minions.length; i += 1) {
+      if (world.minions[i]!.id === id) return world.minions[i]!;
+    }
+    for (let i = 0; i < world.structures.length; i += 1) {
+      if (world.structures[i]!.id === id) return world.structures[i]!;
+    }
+    return undefined;
+  };
+
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.targetId === null || !isUnitActive(f)) continue;
+    const t = findUnitOrStruct(f.targetId);
+    if (!t || (t.teamId !== f.teamId && !isActorVisibleToTeam(world, t, f.teamId))) {
+      f.targetId = null;
+      f.autoAttack = false;
+      f.queuedSkillId = null;
+      if (f.state === 'chase') {
+        f.chaseSkillId = null;
+        f.state = 'idle';
+      }
+    }
+  }
+
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (m.targetId === null || m.hp <= 0) continue;
+    const t = findUnitOrStruct(m.targetId);
+    if (!t || (t.teamId !== m.teamId && !isActorVisibleToTeam(world, t, m.teamId))) {
+      m.targetId = null;
+    }
+  }
+}
+
+/** Advance 1.5s damage reveal timers on Tam Lộ fighters and minions, refreshing visibility on exact expiry. */
+export function stepTamLoVisionTimers(world: World): void {
+  if (world.config.mode !== 'tamLo' || world.phase !== 'fighting') return;
+
+  const tickUnit = (u: TamLoVisionUnit): void => {
+    const rt = u.revealTicks;
+    if (!rt) return;
+    for (const teamId of [0, 1] as const) {
+      if (rt[teamId] > 0) {
+        rt[teamId] -= 1;
+        if (rt[teamId] === 0) {
+          refreshTamLoActorVisibilityForTeam(world, u, teamId);
+        }
+      }
+    }
+  };
+
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    tickUnit(world.fighters[i]!);
+  }
+  for (let i = 0; i < world.minions.length; i += 1) {
+    tickUnit(world.minions[i]!);
+  }
+}

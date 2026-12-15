@@ -17,6 +17,7 @@ import {
   TLC_TIER_POINTS,
 } from '../sim/config';
 import { findCombatTarget, isActorActive } from '../sim/entity';
+import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type {
   ArenaObstacle,
   BalanceId,
@@ -1256,7 +1257,7 @@ export function planTlcHardLocalDecision(params: {
     if (!isTlcFighterActive(f)) continue;
     if (f.teamId === self.teamId) {
       allies.push(f);
-    } else {
+    } else if (isActorVisibleToTeam(world, f, self.teamId)) {
       enemies.push(f);
     }
   }
@@ -1272,7 +1273,7 @@ export function planTlcHardLocalDecision(params: {
   // Keep active kẹp bank target when alive & within range
   if (self.kepBank !== null) {
     const bankTarget = findFighterFast(fighters, self.kepBank.targetId);
-    if (bankTarget && bankTarget.teamId !== self.teamId && isTlcFighterActive(bankTarget)) {
+    if (bankTarget && bankTarget.teamId !== self.teamId && isTlcFighterActive(bankTarget) && isActorVisibleToTeam(world, bankTarget, self.teamId)) {
       const dx = bankTarget.x - self.x;
       const dz = bankTarget.z - self.z;
       if (dx * dx + dz * dz <= 11.5 * 11.5) {
@@ -1288,7 +1289,7 @@ export function planTlcHardLocalDecision(params: {
     (self.tocKichActive || self.tocKichElapsedTicks >= 180)
   ) {
     const tkTarget = findFighterFast(fighters, self.tocKichTargetId);
-    if (tkTarget && tkTarget.teamId !== self.teamId && isTlcFighterActive(tkTarget)) {
+    if (tkTarget && tkTarget.teamId !== self.teamId && isTlcFighterActive(tkTarget) && isActorVisibleToTeam(world, tkTarget, self.teamId)) {
       const dx = tkTarget.x - self.x;
       const dz = tkTarget.z - self.z;
       const maxKeep = (self.cooldowns.luotNinja ?? 0) === 0 ? 10.5 : 7.5;
@@ -1557,6 +1558,7 @@ export interface TlcNormalTargetOpts {
   readonly velMap?: ReadonlyMap<number, TlcObservedVel>;
   readonly abandonedUntil?: ReadonlyMap<number, number>;
   readonly personality?: TlcBotPersonality;
+  readonly isVisible?: (f: FighterState) => boolean;
 }
 
 /**
@@ -1574,7 +1576,12 @@ export function chooseTlcNormalTargetId(
 ): number | null {
   if (self.kepBank !== null) {
     const bankTarget = findFighterFast(fighters, self.kepBank.targetId);
-    if (bankTarget && bankTarget.teamId !== self.teamId && isTlcFighterActive(bankTarget)) {
+    if (
+      bankTarget &&
+      bankTarget.teamId !== self.teamId &&
+      isTlcFighterActive(bankTarget) &&
+      (!opts?.isVisible || opts.isVisible(bankTarget))
+    ) {
       const dx = bankTarget.x - self.x;
       const dz = bankTarget.z - self.z;
       if (dx * dx + dz * dz <= 11.5 * 11.5) {
@@ -1604,6 +1611,7 @@ export function chooseTlcNormalTargetId(
   for (let i = 0; i < fighters.length; i += 1) {
     const f = fighters[i]!;
     if (f.teamId === self.teamId || !isTlcFighterActive(f)) continue;
+    if (opts?.isVisible && !opts.isVisible(f)) continue;
     const dx = f.x - self.x;
     const dz = f.z - self.z;
     const d2 = dx * dx + dz * dz;
@@ -1953,7 +1961,8 @@ export function evaluateTlcEasyFlee(
 export function chooseTlcEasyTargetId(
   self: FighterState,
   fighters: readonly FighterState[],
-  personality?: TlcBotPersonality
+  personality?: TlcBotPersonality,
+  isVisible?: (f: FighterState) => boolean
 ): number | null {
   let nearestEasy: FighterState | null = null;
   let nearestEasyD = Infinity;
@@ -1963,6 +1972,7 @@ export function chooseTlcEasyTargetId(
   for (let i = 0; i < fighters.length; i += 1) {
     const f = fighters[i]!;
     if (f.teamId === self.teamId || !isTlcFighterActive(f)) continue;
+    if (isVisible && !isVisible(f)) continue;
     const rawD = Math.hypot(f.x - self.x, f.z - self.z);
     const d = rawD + (personality ? tieBreakNoise(personality.targetTieSeed, f.id) * 0.35 : 0);
 
@@ -2649,7 +2659,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     let resolvedTarget: CombatTarget | null = null;
     if (cachedTargetId !== null) {
       const cand = findCombatTarget(world, cachedTargetId);
-      if (cand && cand.teamId !== self.teamId && isActorActive(cand)) {
+      if (cand && cand.teamId !== self.teamId && isActorActive(cand) && isActorVisibleToTeam(world, cand, self.teamId)) {
         if (isBossActor(cand)) {
           const enemyNear = isStaggeredRecalcTick && !(splitActive && cand.id === splitBossId)
             ? hasEnemyFighterWithin(world.fighters, self, TLC_BOSS_NEARBY_ENEMY_RADIUS)
@@ -2766,7 +2776,12 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           cachedTargetId,
           world.tick,
           targetSwitchedTick,
-          { velMap: observedVelMap, abandonedUntil: abandonedUntilMap, personality }
+          {
+            velMap: observedVelMap,
+            abandonedUntil: abandonedUntilMap,
+            personality,
+            isVisible: world.config.mode === 'tamLo' ? (f) => isActorVisibleToTeam(world, f, self.teamId) : undefined,
+          }
         );
         if (chosenId !== cachedTargetId) {
           if (chosenId !== null) targetSwitchedTick = world.tick;
@@ -2779,7 +2794,12 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         cachedMode = resolvedTarget ? 'combat' : 'travel';
         cachedTravelDest = resolvedTarget ? null : arenaCenterSpread(self.id);
       } else {
-        const chosenId = chooseTlcEasyTargetId(self, world.fighters, personality);
+        const chosenId = chooseTlcEasyTargetId(
+          self,
+          world.fighters,
+          personality,
+          world.config.mode === 'tamLo' ? (f) => isActorVisibleToTeam(world, f, self.teamId) : undefined
+        );
         if (chosenId !== cachedTargetId) {
           if (chosenId !== null) targetSwitchedTick = world.tick;
           cachedTargetId = chosenId;

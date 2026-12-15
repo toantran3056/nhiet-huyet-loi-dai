@@ -19,6 +19,7 @@ import {
   tamLoRespawnTicks,
   tamLoStructureDmgMult,
 } from './tamLo/tamLo';
+import { isActorVisibleToTeam, revealActorToTeam } from './tamLo/vision';
 import {
   AN_SAT_BURST_PER_MARK,
   AN_SAT_MAX,
@@ -737,11 +738,28 @@ export function resolveTarget(world: World, fighter: FighterState): AnyCombatTar
       target.id !== fighter.id &&
       target.teamId !== fighter.teamId &&
       isActorActive(target) &&
-      !(isStructureActor(target) && isStructureInvulnerable(world, target))
+      !(isStructureActor(target) && isStructureInvulnerable(world, target)) &&
+      isActorVisibleToTeam(world, target, fighter.teamId)
     ) {
       return target;
     }
+    const lostDueToVision =
+      world.config.mode === 'tamLo' &&
+      target !== undefined &&
+      target.id !== fighter.id &&
+      target.teamId !== fighter.teamId &&
+      isActorActive(target) &&
+      !isActorVisibleToTeam(world, target, fighter.teamId);
     fighter.targetId = null;
+    if (lostDueToVision) {
+      fighter.autoAttack = false;
+      fighter.queuedSkillId = null;
+      if (fighter.state === 'chase') {
+        fighter.chaseSkillId = null;
+        fighter.state = 'idle';
+      }
+      return null;
+    }
   }
   const opponent = findNearestEnemy(world, fighter);
   if (opponent) {
@@ -1693,6 +1711,7 @@ export function handleTargetCommand(
     !target ||
     !isActorActive(target) ||
     target.teamId === fighter.teamId ||
+    !isActorVisibleToTeam(world, target, fighter.teamId) ||
     (isStructureActor(target) && isStructureInvulnerable(world, target))
   ) {
     return;
@@ -2767,6 +2786,9 @@ export function dealHitOutcome(
       }
     } else if (targetIsStructure) {
       applyDamageToStructure(world, target, hit.attackerId, dmg, events);
+      if (!isReflected && attacker && dmg > 0 && isFighterActive(attacker)) {
+        revealActorToTeam(world, attacker, target.teamId);
+      }
     } else if (targetIsMinion) {
       applyDamageToMinion(world, target, hit.attackerId, dmg, events);
       if (!isReflected && !hit.noDodge && target.hp > 0 && isMinionActive(target) && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
@@ -2776,6 +2798,9 @@ export function dealHitOutcome(
       applyDamageAndCheckDeath(world, target, hit.attackerId, dmg, events, false, fromNonFighter);
       if (!isReflected && attacker && dmg > 0) {
         recordTamLoHeroAggro(world, attacker, target);
+        if (isFighterActive(attacker)) {
+          revealActorToTeam(world, attacker, target.teamId);
+        }
       }
       if (!isReflected && !hit.noDodge && target.hp > 0 && isFighterActive(target) && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
         recordNinjaTocKichStrike(world, attacker, target, events);

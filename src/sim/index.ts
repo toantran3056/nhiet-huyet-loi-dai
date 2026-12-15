@@ -113,6 +113,25 @@ export {
   createInitialTamLoState,
 } from './tamLo/tamLo';
 export {
+  TAM_LO_BUSHES,
+  TAM_LO_FOUNTAIN_VISION_RADIUS,
+  TAM_LO_HERO_VISION_RADIUS,
+  TAM_LO_MINION_VISION_RADIUS,
+  TAM_LO_NEXUS_VISION_RADIUS,
+  TAM_LO_REVEAL_TICKS,
+  TAM_LO_TOWER_VISION_RADIUS,
+  TAM_LO_VISION_INTERVAL_TICKS,
+} from './tamLo/mapConfig';
+export type { TamLoBushCircle, TamLoBushDef } from './tamLo/mapConfig';
+export {
+  clearInvisibleTamLoTargets,
+  getTamLoBushIndex,
+  isActorVisibleToTeam,
+  recomputeTamLoVision,
+  refreshTamLoActorVisibilityForTeam,
+  revealActorToTeam,
+} from './tamLo/vision';
+export {
   findBoss,
   isBossActive,
   isBossActor,

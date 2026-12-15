@@ -439,6 +439,10 @@ export interface MinionState {
   poisonTicks: number;
   suyNhuocTicks: number;
   suyNhuocHpCut: number;
+  /** 16ah Tam Lộ deterministic vision bitmask: bit 0 = Team 0, bit 1 = Team 1. Default 3. */
+  visibleMask?: number;
+  /** 16ah Tam Lộ remaining reveal ticks to [team 0, team 1]. */
+  revealTicks?: [number, number];
 }
 
 export interface TamLoHeroAggroRecord {
@@ -581,6 +585,10 @@ export interface FighterState {
   anSatTicks: number;
   /** 16af Tam Lộ Recall channel remaining ticks (0 = inactive; counts down from 288 = 6s real). */
   recallTicks: number;
+  /** 16ah Tam Lộ deterministic vision bitmask: bit 0 = Team 0, bit 1 = Team 1. Default 3. */
+  visibleMask: number;
+  /** 16ah Tam Lộ remaining reveal ticks to [team 0, team 1] (damaged enemy hero/structure -> 1.5s real). */
+  revealTicks: [number, number];
 }
 
 export interface FighterStats {

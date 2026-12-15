@@ -62,6 +62,12 @@ import {
   nearestPointOnLane,
   tamLoStructureDmgMult,
 } from './tamLo';
+import {
+  clearInvisibleTamLoTargets,
+  isActorVisibleToTeam,
+  refreshTamLoActorVisibilityForTeam,
+  revealActorToTeam,
+} from './vision';
 
 const LANES: readonly TamLoLaneId[] = ['top', 'mid', 'bot'];
 const RANGE_EPSILON = 1e-9;
@@ -138,6 +144,9 @@ export function tickTamLoRespawn(world: World, fighter: FighterState, events: Si
   fighter.x = pt.x;
   fighter.z = pt.z;
   fighter.facing = pt.facing;
+  fighter.revealTicks = [0, 0];
+  fighter.visibleMask = 1 << fighter.teamId;
+  refreshTamLoActorVisibilityForTeam(world, fighter, fighter.teamId === 0 ? 1 : 0);
   events.push({ type: 'respawn', tick: world.tick, actor: fighter.id });
 }
 
@@ -184,6 +193,8 @@ export function tickTamLoRecall(world: World, fighter: FighterState, events: Sim
     fighter.chaseSkillId = null;
     fighter.autoAttack = false;
     fighter.state = 'idle';
+    refreshTamLoActorVisibilityForTeam(world, fighter, fighter.teamId === 0 ? 1 : 0);
+    clearInvisibleTamLoTargets(world);
     events.push({
       type: 'proc',
       tick: world.tick,
@@ -252,22 +263,29 @@ export function stepTamLoWaveSpawn(world: World): void {
     for (const lane of LANES) {
       const route = TAM_LO_LANE_ROUTES[teamId][lane];
       const facing = deterministicAtan2(route.forward.x, route.forward.z);
+      const enemyTeam: TeamId = teamId === 0 ? 1 : 0;
       for (let i = 0; i < TAM_LO_MELEE_PER_WAVE; i += 1) {
         const lat = MELEE_LATERAL_OFFSETS[i] ?? 0;
         const x = route.spawn.x + route.lateral.x * lat;
         const z = route.spawn.z + route.lateral.z * lat;
-        world.minions.push(createTamLoMinion(world.tamLo.nextMinionId++, 'melee', lane, teamId, x, z, facing, elapsed));
+        const minion = createTamLoMinion(world.tamLo.nextMinionId++, 'melee', lane, teamId, x, z, facing, elapsed);
+        world.minions.push(minion);
+        refreshTamLoActorVisibilityForTeam(world, minion, enemyTeam);
       }
       for (let i = 0; i < TAM_LO_RANGED_PER_WAVE; i += 1) {
         const lat = RANGED_LATERAL_OFFSETS[i] ?? 0;
         const x = route.spawn.x - route.forward.x * 2.2 + route.lateral.x * lat;
         const z = route.spawn.z - route.forward.z * 2.2 + route.lateral.z * lat;
-        world.minions.push(createTamLoMinion(world.tamLo.nextMinionId++, 'ranged', lane, teamId, x, z, facing, elapsed));
+        const minion = createTamLoMinion(world.tamLo.nextMinionId++, 'ranged', lane, teamId, x, z, facing, elapsed);
+        world.minions.push(minion);
+        refreshTamLoActorVisibilityForTeam(world, minion, enemyTeam);
       }
       if (hasSiege) {
         const x = route.spawn.x - route.forward.x * 4.0;
         const z = route.spawn.z - route.forward.z * 4.0;
-        world.minions.push(createTamLoMinion(world.tamLo.nextMinionId++, 'siege', lane, teamId, x, z, facing, elapsed));
+        const minion = createTamLoMinion(world.tamLo.nextMinionId++, 'siege', lane, teamId, x, z, facing, elapsed);
+        world.minions.push(minion);
+        refreshTamLoActorVisibilityForTeam(world, minion, enemyTeam);
       }
     }
   }
@@ -377,6 +395,7 @@ function selectMinionTarget(world: World, m: MinionState): number | null {
       const victim = findFighter(world, rec.victimId);
       if (!attacker || !victim || !isFighterActive(attacker) || !isFighterActive(victim)) continue;
       if (victim.teamId !== m.teamId) continue;
+      if (!isActorVisibleToTeam(world, attacker, m.teamId)) continue;
       const d = distanceBetween(m, attacker);
       if (d <= TAM_LO_MINION_CALL_FOR_HELP_RADIUS + RANGE_EPSILON) {
         if (d < bestHeroDist - RANGE_EPSILON || (Math.abs(d - bestHeroDist) <= RANGE_EPSILON && (bestHeroId === null || attacker.id < bestHeroId))) {
@@ -392,7 +411,7 @@ function selectMinionTarget(world: World, m: MinionState): number | null {
   let bestMinionId: number | null = null;
   let bestMinionDist = Infinity;
   for (const em of world.minions) {
-    if (em.teamId === m.teamId || !isMinionActive(em)) continue;
+    if (em.teamId === m.teamId || !isMinionActive(em) || !isActorVisibleToTeam(world, em, m.teamId)) continue;
     const d = distanceBetween(m, em);
     if (d <= TAM_LO_MINION_AGGRO_RADIUS + RANGE_EPSILON) {
       if (d < bestMinionDist - RANGE_EPSILON || (Math.abs(d - bestMinionDist) <= RANGE_EPSILON && (bestMinionId === null || em.id < bestMinionId))) {
@@ -422,7 +441,7 @@ function selectMinionTarget(world: World, m: MinionState): number | null {
   let bestHeroId: number | null = null;
   let bestHeroDist = Infinity;
   for (const f of world.fighters) {
-    if (f.teamId === m.teamId || !isFighterActive(f)) continue;
+    if (f.teamId === m.teamId || !isFighterActive(f) || !isActorVisibleToTeam(world, f, m.teamId)) continue;
     const d = distanceBetween(m, f);
     if (d <= TAM_LO_MINION_AGGRO_RADIUS + RANGE_EPSILON) {
       if (d < bestHeroDist - RANGE_EPSILON || (Math.abs(d - bestHeroDist) <= RANGE_EPSILON && (bestHeroId === null || f.id < bestHeroId))) {
@@ -544,6 +563,7 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
           !cur ||
           !isActorActive(cur) ||
           cur.teamId === m.teamId ||
+          !isActorVisibleToTeam(world, cur, m.teamId) ||
           (isStructureActor(cur) && isStructureInvulnerable(world, cur)) ||
           Math.max(0, distanceBetween(m, cur) - bossExtraRadius(cur)) > Math.max(m.attackRange, TAM_LO_MINION_AGGRO_RADIUS) + 1.5;
         if (invalid) {
@@ -623,6 +643,9 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
         multiplier: 1,
       });
       applyDamageToStructure(world, target, qa.attacker.id, qa.dmg, events);
+      if (qa.dmg > 0 && qa.attacker.hp > 0) {
+        revealActorToTeam(world, qa.attacker, target.teamId);
+      }
     } else if (isMinionActor(target)) {
       events.push({
         type: 'hit',
@@ -638,6 +661,9 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
       applyDamageToMinion(world, target, qa.attacker.id, qa.dmg, events);
     } else if (isFighterActor(target)) {
       dealNonFighterDamageToFighter(world, qa.attacker.id, target, qa.dmg, qa.skillId, events);
+      if (qa.dmg > 0 && qa.attacker.hp > 0) {
+        revealActorToTeam(world, qa.attacker, target.teamId);
+      }
     }
   }
 }
@@ -682,12 +708,16 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
 
     let cur = s.targetId !== null ? findAnyCombatTarget(world, s.targetId) : undefined;
     if (!cur || !isActorActive(cur) || cur.teamId === s.teamId || !isInStructureRange(s, cur)) {
+      const prevCur = cur;
       s.targetId = null;
       s.heatStacks = 0;
       cur = undefined;
+      if (prevCur && (isFighterActor(prevCur) || isMinionActor(prevCur))) {
+        refreshTamLoActorVisibilityForTeam(world, prevCur, s.teamId);
+      }
     }
 
-    // Call-for-help: if current target is NOT already a hero, switch to any enemy hero in range
+    // Call-for-help: if current target is NOT already a hero, switch to any visible enemy hero in range
     // who damaged an ally hero in range on this tick (keep current hero target if already locked onto a hero).
     if ((cur === undefined || !isFighterActor(cur)) && world.tamLo && world.tamLo.heroAggro.length > 0) {
       let aggroHero: FighterState | undefined;
@@ -698,6 +728,7 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
         const victim = findFighter(world, rec.victimId);
         if (!attacker || !victim || !isFighterActive(attacker) || !isFighterActive(victim)) continue;
         if (victim.teamId !== s.teamId) continue;
+        if (!isActorVisibleToTeam(world, attacker, s.teamId)) continue;
         if (!isInStructureRange(s, attacker) || !isInStructureRange(s, victim)) continue;
         const d = distanceBetween(s, attacker);
         if (d < aggroDist - RANGE_EPSILON || (Math.abs(d - aggroDist) <= RANGE_EPSILON && (!aggroHero || attacker.id < aggroHero.id))) {
@@ -706,18 +737,22 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
         }
       }
       if (aggroHero) {
+        const prevCur = cur;
         s.targetId = aggroHero.id;
         s.heatStacks = 0;
         cur = aggroHero;
+        if (prevCur && (isFighterActor(prevCur) || isMinionActor(prevCur))) {
+          refreshTamLoActorVisibilityForTeam(world, prevCur, s.teamId);
+        }
       }
     }
 
-    // Acquire new target if unset: nearest enemy minion in range > nearest enemy hero in range.
+    // Acquire new target if unset: nearest visible enemy minion in range > nearest visible enemy hero in range.
     if (cur === undefined) {
       let bestMinion: MinionState | undefined;
       let bestMinionDist = Infinity;
       for (const m of world.minions) {
-        if (m.teamId === s.teamId || !isMinionActive(m) || !isInStructureRange(s, m)) continue;
+        if (m.teamId === s.teamId || !isMinionActive(m) || !isActorVisibleToTeam(world, m, s.teamId) || !isInStructureRange(s, m)) continue;
         const d = distanceBetween(s, m);
         if (d < bestMinionDist - RANGE_EPSILON || (Math.abs(d - bestMinionDist) <= RANGE_EPSILON && (!bestMinion || m.id < bestMinion.id))) {
           bestMinion = m;
@@ -732,7 +767,7 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
         let bestHero: FighterState | undefined;
         let bestHeroDist = Infinity;
         for (const f of world.fighters) {
-          if (f.teamId === s.teamId || !isFighterActive(f) || !isInStructureRange(s, f)) continue;
+          if (f.teamId === s.teamId || !isFighterActive(f) || !isActorVisibleToTeam(world, f, s.teamId) || !isInStructureRange(s, f)) continue;
           const d = distanceBetween(s, f);
           if (d < bestHeroDist - RANGE_EPSILON || (Math.abs(d - bestHeroDist) <= RANGE_EPSILON && (!bestHero || f.id < bestHero.id))) {
             bestHero = f;
@@ -748,6 +783,10 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
     }
 
     if (!cur) continue;
+    // Prompt 16ah: any unit targeted by a tower is revealed to that tower's team.
+    if (isFighterActor(cur) || isMinionActor(cur)) {
+      cur.visibleMask = (cur.visibleMask ?? (1 << cur.teamId)) | (1 << s.teamId);
+    }
     s.facing = facingToward(s.x, s.z, cur.x, cur.z, s.facing);
     if (s.attackCooldown > 0) continue;
 

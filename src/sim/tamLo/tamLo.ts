@@ -139,11 +139,14 @@ export function cloneStructure(s: StructureState): StructureState {
 }
 
 export function cloneMinion(m: MinionState): MinionState {
+  const rt = m.revealTicks;
   return {
     ...m,
     x: normZero(m.x),
     z: normZero(m.z),
     facing: normZero(m.facing),
+    visibleMask: m.visibleMask ?? 1 << m.teamId,
+    revealTicks: rt ? [rt[0], rt[1]] : [0, 0],
   };
 }
 
@@ -359,6 +362,8 @@ export function createTamLoMinion(
     poisonTicks: 0,
     suyNhuocTicks: 0,
     suyNhuocHpCut: 0,
+    visibleMask: 1 << teamId,
+    revealTicks: [0, 0],
   };
 }
 

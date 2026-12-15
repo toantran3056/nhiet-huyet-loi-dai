@@ -34,7 +34,7 @@ import { initRngState, nextRandom } from './rng';
 
 /** Vietnamese bot tier labels for Thế Lực Chiến bot names (display only). */
 const TLC_TIER_LABEL_VI: Record<string, string> = { superHard: 'Siêu khó', hard: 'Khó', normal: 'Thường', easy: 'Dễ' };
-import { TAM_LO_TEAM_SIZE } from './tamLo/mapConfig';
+import { TAM_LO_TEAM_SIZE, TAM_LO_VISION_INTERVAL_TICKS } from './tamLo/mapConfig';
 import {
   cloneMinion,
   cloneStructure,
@@ -43,6 +43,11 @@ import {
   createInitialTamLoState,
   createTamLoStructures,
 } from './tamLo/tamLo';
+import {
+  clearInvisibleTamLoTargets,
+  recomputeTamLoVision,
+  stepTamLoVisionTimers,
+} from './tamLo/vision';
 import {
   handleRecallCommand,
   pruneDeadTamLoMinions,
@@ -130,7 +135,7 @@ export function createWorld(opts: CreateWorldOptions): World {
     .map((init, idx) => createFighter(init, idx + 2, config, teamIds));
   const fighters: [FighterState, FighterState, ...FighterState[]] = [f0, f1, ...extra];
 
-  return {
+  const world: World = {
     tick: 0,
     round: 1,
     phase: initialPhase(config),
@@ -150,6 +155,10 @@ export function createWorld(opts: CreateWorldOptions): World {
     tamLo: config.mode === 'tamLo' ? createInitialTamLoState() : null,
     pendingHits: [],
   };
+  if (config.mode === 'tamLo') {
+    recomputeTamLoVision(world);
+  }
+  return world;
 }
 
 /**
@@ -490,6 +499,9 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
       world.phaseTicksLeft = 0;
     }
     world.tick += 1;
+    if (world.config.mode === 'tamLo' && world.tick % TAM_LO_VISION_INTERVAL_TICKS === 0) {
+      recomputeTamLoVision(world);
+    }
     return events;
   }
 
@@ -604,11 +616,16 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
       pruneDeadTamLoMinions(world);
       stepTamLoStructures(world, events);
       pruneTamLoHeroAggro(world);
+      stepTamLoVisionTimers(world);
       if (world.phase === 'fighting' && world.tamLo) {
         world.tamLo.elapsedTicks += 1;
       }
     }
     world.tick += 1;
+    if (world.tick % TAM_LO_VISION_INTERVAL_TICKS === 0) {
+      recomputeTamLoVision(world);
+    }
+    clearInvisibleTamLoTargets(world);
     return events;
   }
 
@@ -850,6 +867,8 @@ function cloneFighter(f: FighterState): FighterState {
     anSat: f.anSat,
     anSatTicks: f.anSatTicks,
     recallTicks: f.recallTicks,
+    visibleMask: f.visibleMask,
+    revealTicks: [f.revealTicks[0], f.revealTicks[1]],
   };
 }
 
@@ -1247,6 +1266,9 @@ export function hashWorld(world: World): number {
     }
     if (cfg.mode === 'tamLo') {
       h = fnvMixU32(h, f.recallTicks);
+      h = fnvMixU32(h, f.visibleMask);
+      h = fnvMixU32(h, f.revealTicks[0]);
+      h = fnvMixU32(h, f.revealTicks[1]);
     }
   }
 
@@ -1363,6 +1385,9 @@ export function hashWorld(world: World): number {
       h = fnvMixU32(h, m.poisonTicks);
       h = fnvMixU32(h, m.suyNhuocTicks);
       h = fnvMixF64(h, m.suyNhuocHpCut);
+      h = fnvMixU32(h, m.visibleMask ?? 3);
+      h = fnvMixU32(h, m.revealTicks?.[0] ?? 0);
+      h = fnvMixU32(h, m.revealTicks?.[1] ?? 0);
     }
     if (world.tamLo === null) {
       h = fnvMixByte(h, 0);

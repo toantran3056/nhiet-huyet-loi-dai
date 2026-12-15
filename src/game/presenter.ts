@@ -10,6 +10,7 @@ import { getBodyLodThresholds, pickLodLevel } from '../render/character/lod';
 import { isBossActive, isBossActor } from '../sim/boss';
 import { findAnyCombatTarget, isActorActive } from '../sim/entity';
 import { isFighterActor, isMinionActor, isStructureActor } from '../sim/tamLo/tamLo';
+import { getTamLoBushIndex, isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type { BossState, FighterState, SimEvent, World } from '../sim/types';
 import { createTamLoEntities, type TamLoEntitiesHandle } from '../render/arena/tamLoEntities';
 import {
@@ -738,12 +739,16 @@ export function createMatchPresenter(
               }
             }
             if (caster && cv && (ev.skillId === 'chuong' || ev.skillId === 'thanChuong')) {
-              _fxFrom.set(cv.renderX, 1.3, cv.renderZ);
-              const tv = findVisual(ev.targetId);
-              if (tv) {
-                // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
-                _fxChest.set(tv.renderX, 1.2 * tv.model.group.scale.y, tv.renderZ);
-                skillFx.spawnBeam(_fxFrom, _fxChest, 0.35, ev.skillId === 'thanChuong' ? 0x2dd4bf : 0xffb35c);
+              const casterVisible =
+                !world.config.mode || world.config.mode !== 'tamLo' || isActorVisibleToTeam(world, caster, localTeam);
+              if (casterVisible) {
+                _fxFrom.set(cv.renderX, 1.3, cv.renderZ);
+                const tv = findVisual(ev.targetId);
+                if (tv) {
+                  // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
+                  _fxChest.set(tv.renderX, 1.2 * tv.model.group.scale.y, tv.renderZ);
+                  skillFx.spawnBeam(_fxFrom, _fxChest, 0.35, ev.skillId === 'thanChuong' ? 0x2dd4bf : 0xffb35c);
+                }
               }
             } else if (cv && ev.skillId === 'suyNhuoc') {
               skillFx.spawnAoERing(cv.renderX, cv.renderZ, SUY_NHUOC_RADIUS, 0xa855f7, 0.55);
@@ -780,14 +785,17 @@ export function createMatchPresenter(
                     Math.hypot(target.x - caster.x, target.z - caster.z)
                   );
                 }
+                const casterVis = world.config.mode !== 'tamLo' || isActorVisibleToTeam(world, caster, localTeam);
                 v.controller.play(skillToAnim(caster, ev.skillId, caster?.cast?.variant ?? 0), 0);
-                if (ev.skillId === 'baoDoc') {
+                if (ev.skillId === 'baoDoc' && casterVis) {
                   const skill = getSkillFor(caster, ev.skillId);
                   const radius = skill?.effect?.type === 'poison' ? skill.effect.radius : 2.8;
                   const durationSec = (skill?.duration ?? ANIM_TICK_LENGTHS.baoDoc) / SIM_TICK_RATE;
                   vfx.triggerBaoDocMist(caster.x, caster.z, radius, durationSec);
                 }
-                audio.playSfx(ev.skillId === 'phongLoi' || ev.skillId === 'thienMaQuangHuyet' ? 'attack_voice' : 'whoosh_light');
+                if (casterVis) {
+                  audio.playSfx(ev.skillId === 'phongLoi' || ev.skillId === 'thienMaQuangHuyet' ? 'attack_voice' : 'whoosh_light');
+                }
               } else {
                 const animName: CharacterAnimName =
                   ev.skillId === 'longNham'
@@ -871,6 +879,13 @@ export function createMatchPresenter(
             );
             const targetVis = findVisual(ev.targetId);
             const targetActor = findAnyCombatTarget(world, ev.targetId);
+            const tamLoTargetVisible =
+              world.config.mode !== 'tamLo' ||
+              !targetActor ||
+              isActorVisibleToTeam(world, targetActor, localTeam);
+            if (!tamLoTargetVisible) {
+              break;
+            }
             const tx = targetVis ? targetVis.renderX : targetActor?.x ?? 0;
             const tz = targetVis ? targetVis.renderZ : targetActor?.z ?? 0;
             vfx.triggerKepRelease(tx, tz);
@@ -927,6 +942,13 @@ export function createMatchPresenter(
                 );
             const targetVis = findVisual(ev.targetId);
             const targetActor = findAnyCombatTarget(world, ev.targetId);
+            const tamLoTargetVisible =
+              world.config.mode !== 'tamLo' ||
+              !targetActor ||
+              isActorVisibleToTeam(world, targetActor, localTeam);
+            if (!tamLoTargetVisible) {
+              break;
+            }
             const tamLoPos = !targetVis ? tamLoEntities?.getActorPos(ev.targetId) : null;
             const tx = targetVis ? targetVis.renderX : (tamLoPos?.x ?? targetActor?.x ?? 0);
             const tz = targetVis ? targetVis.renderZ : (tamLoPos?.z ?? targetActor?.z ?? 0);
@@ -1402,16 +1424,24 @@ export function createMatchPresenter(
 
         // Defeated fighters fade out 3s after death (render-only); during TLC respawnHidden,
         // allies see translucent (~0.35) ghost at rally X while opponents see nothing.
+        // 16ah Tam Lộ: hide fogged enemies completely; make visible allies standing in a bush slightly translucent.
         const isRespawnHidden = f.state === 'respawnHidden';
         const isAllyToLocal = f.teamId === localTeamId;
+        const fogHidden = isTamLoMode && !isAllyToLocal && !isActorVisibleToTeam(world, f, localTeamId);
         {
           let a: number;
-          if (isRespawnHidden) {
+          if (fogHidden) {
+            v.deadSeconds = f.state === 'dead' ? v.deadSeconds + dt : 0;
+            a = 0;
+          } else if (isRespawnHidden) {
             v.deadSeconds = 0;
             a = isAllyToLocal ? 0.35 : 0;
           } else {
             v.deadSeconds = f.state === 'dead' ? v.deadSeconds + dt : 0;
             a = deadFadeAlpha(v.deadSeconds);
+            if (isTamLoMode && isAllyToLocal && f.hp > 0 && f.state !== 'dead' && getTamLoBushIndex(f.x, f.z) >= 0) {
+              a = Math.min(a, 0.58);
+            }
           }
           if (a !== v.deadAlpha) {
             v.deadAlpha = a;
@@ -1425,6 +1455,7 @@ export function createMatchPresenter(
           }
           const wantShadow =
             !isRespawnHidden &&
+            !fogHidden &&
             a > 0.5 &&
             (!isTlcMode || f.id === localPlayerId || camDist <= 16);
           if (wantShadow !== v.shadowEnabled) {
@@ -1439,7 +1470,7 @@ export function createMatchPresenter(
 
         // Temporary hit / release flash decay, or subtle hover highlight on aimed opponent
         let flash01 = 0;
-        const isHovered = hoveredTargetId === f.id && f.state !== 'dead' && !isRespawnHidden;
+        const isHovered = hoveredTargetId === f.id && f.state !== 'dead' && !isRespawnHidden && !fogHidden;
         if (v.flashTimer > 0) {
           v.flashTimer = Math.max(0, v.flashTimer - dt);
           flash01 = v.flashDuration > 0 ? v.flashTimer / v.flashDuration : 0;
@@ -1597,15 +1628,19 @@ export function createMatchPresenter(
           }
         }
 
-        // Cung thủ F1: each arrow leaves the hands at its release tick of the choreography.
+        // Cung thủ F1: each arrow leaves the hands at its release tick of the choreography (still fires from fog!).
         if (f.cast !== null && f.cast.skillId === 'lienTien' && activeSkillTick >= 0 && !v.isCut && f.state !== 'dead') {
           while (v.arrowsFired < LIEN_TIEN_RELEASE_TICKS.length && activeSkillTick >= LIEN_TIEN_RELEASE_TICKS[v.arrowsFired]!) {
-            const bm = v.model.rig.boneMap;
-            bm.hand_L.getWorldPosition(_fxFrom);
-            bm.hand_R.getWorldPosition(_fxChest);
-            _fxFrom.lerp(_fxChest, 0.5);
+            if (fogHidden) {
+              _fxFrom.set(v.renderX, 1.25, v.renderZ);
+            } else {
+              const bm = v.model.rig.boneMap;
+              bm.hand_L.getWorldPosition(_fxFrom);
+              bm.hand_R.getWorldPosition(_fxChest);
+              _fxFrom.lerp(_fxChest, 0.5);
+            }
             skillFx.spawnArrow(_fxFrom, f.cast.targetId, 0, 0.1, fireProc[v.idx] === true ? 2.0 : 1.35);
-            audio.playSfx('whoosh_light');
+            if (!fogHidden) audio.playSfx('whoosh_light');
             v.arrowsFired += 1;
           }
         }
@@ -1615,7 +1650,7 @@ export function createMatchPresenter(
         // ===================================================================
         const skipFarFx = isTlcMode && f.id !== localPlayerId && camDist > 22;
         const isActuallyAttacking =
-          f.cast !== null && f.state !== 'dead' && !isRespawnHidden && !v.isCut && !skipFarFx;
+          f.cast !== null && f.state !== 'dead' && !isRespawnHidden && !fogHidden && !v.isCut && !skipFarFx;
         if (isActuallyAttacking && activeSkillTick >= 0) {
           v.model.group.updateMatrixWorld(true);
           const weaponBone = v.model.rig.boneMap.weapon;
@@ -1847,7 +1882,9 @@ export function createMatchPresenter(
       for (const f of world.fighters) {
         const v = findVisual(f.id);
         if (v) {
-          const aliveVis = f.state !== 'dead' && f.state !== 'respawnHidden';
+          const isRespawnHidden = f.state === 'respawnHidden';
+          const fogHidden = isTamLoMode && f.teamId !== localTeamId && !isActorVisibleToTeam(world, f, localTeamId);
+          const aliveVis = f.state !== 'dead' && !isRespawnHidden && !fogHidden;
           if (f.characterId === 'bachPhong') {
             const bpSkill = f.cast !== null && aliveVis ? getSkillFor(f, f.cast.skillId) : undefined;
             const bpOn = bpSkill !== undefined && (f.cast!.skillId === 'bachPhongF1' || f.cast!.skillId === 'bachPhongF2');
@@ -1881,8 +1918,7 @@ export function createMatchPresenter(
             f.characterId === 'ninja' && f.tocKichActive && aliveVis && f.hp > 0
           );
           if (isTlcMode || isTamLoMode) {
-            const isRespawnHidden = f.state === 'respawnHidden';
-            const hiddenToViewer = isRespawnHidden && f.teamId !== localTeamId;
+            const hiddenToViewer = (isRespawnHidden && f.teamId !== localTeamId) || fogHidden;
             const auraVisible = !hiddenToViewer && f.state !== 'dead' && (f.hp > 0 || isRespawnHidden);
             const auraOpacity = isRespawnHidden ? v.deadAlpha : 1;
             vfx.setFighterTeamAura(

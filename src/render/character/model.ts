@@ -595,7 +595,17 @@ export async function createCharacterModel(
   let bodyMat = matCacheKey ? sharedBodyMaterialCache.get(matCacheKey) : undefined;
   const ownsBodyMat = !bodyMat;
   if (!bodyMat) {
-    bodyMat = configureStandardPbrMaterial(srcMat, textures, 0.92);
+    const isMinion = cfg.id === 'minionMelee' || cfg.id === 'minionRanged';
+    bodyMat = configureStandardPbrMaterial(srcMat, textures, isMinion ? 1.65 : 0.92);
+    if (isMinion) {
+      // 16ah: gently lift near-black cloth while keeping rich dark navy blue clearly recognizable.
+      bodyMat.color.setRGB(1.12, 1.18, 1.32);
+      if (bodyMat.map) {
+        bodyMat.emissive.setHex(0x1f3056);
+        bodyMat.emissiveMap = bodyMat.map;
+        bodyMat.emissiveIntensity = 0.28;
+      }
+    }
     applyTeamColor(bodyMat, cfg.id, variant);
     if (matCacheKey) {
       sharedBodyMaterialCache.set(matCacheKey, bodyMat);

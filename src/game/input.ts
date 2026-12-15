@@ -4,6 +4,7 @@ import type { AnyCombatTarget, Command, World } from '../sim/types';
 import { isBossActive, isBossActor } from '../sim/boss';
 import { findAnyCombatTarget, isActorActive, isFighterActive } from '../sim/entity';
 import { isMinionActive, isMinionActor, isStructureActive, isStructureActor, isStructureInvulnerable } from '../sim/tamLo/tamLo';
+import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import { getCharacter } from '../sim/characters';
 import type { FighterPickBounds } from './presenter';
 import { HP_POTION_ACTION, actionForSlot, getHotbarStore, slotForKey } from './hotbar';
@@ -18,6 +19,7 @@ export interface MatchInputOptions {
   readonly getOpponentNametagRects?: () => readonly NametagHitRect[];
   readonly onHoverChange?: (fighterId: number | null) => void;
   readonly onGroundMoveMarker?: (x: number, z: number) => void;
+  readonly onCenterCamera?: () => void;
   readonly disabled?: boolean;
 }
 
@@ -340,7 +342,8 @@ export function selectNextEnemyTarget(world: World, playerId: number): AnyCombat
     (f) =>
       f.id !== playerId &&
       f.teamId !== player.teamId &&
-      isFighterActive(f)
+      isFighterActive(f) &&
+      isActorVisibleToTeam(world, f, player.teamId)
   );
   for (const b of world.bosses) {
     if (b.teamId !== player.teamId && isBossActive(b)) {
@@ -349,7 +352,7 @@ export function selectNextEnemyTarget(world: World, playerId: number): AnyCombat
   }
   if (world.config.mode === 'tamLo') {
     for (const m of world.minions) {
-      if (m.teamId !== player.teamId && isMinionActive(m)) {
+      if (m.teamId !== player.teamId && isMinionActive(m) && isActorVisibleToTeam(world, m, player.teamId)) {
         enemies.push(m);
       }
     }
@@ -598,7 +601,12 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     };
 
     for (const f of world.fighters) {
-      if (f.id === playerId || f.teamId === localTeamId || !isFighterActive(f)) {
+      if (
+        f.id === playerId ||
+        f.teamId === localTeamId ||
+        !isFighterActive(f) ||
+        !isActorVisibleToTeam(world, f, localTeamId)
+      ) {
         continue;
       }
       evaluateCandidate(f);
@@ -611,7 +619,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     }
     if (world.config.mode === 'tamLo') {
       for (const m of world.minions) {
-        if (m.teamId === localTeamId || !isMinionActive(m)) {
+        if (m.teamId === localTeamId || !isMinionActive(m) || !isActorVisibleToTeam(world, m, localTeamId)) {
           continue;
         }
         evaluateCandidate(m);
@@ -797,8 +805,13 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
 
   const onKeyDown = (e: KeyboardEvent): void => {
     const isTabKey = e.key === 'Tab' || e.code === 'Tab';
-    if (/^F([1-9]|10)$/.test(e.key) || isTabKey) {
+    const isSpaceKey = e.code === 'Space' || e.key === ' ';
+    if (/^F([1-9]|10)$/.test(e.key) || isTabKey || isSpaceKey) {
       e.preventDefault();
+    }
+    if (isSpaceKey && !disabled && opts.onCenterCamera) {
+      opts.onCenterCamera();
+      return;
     }
     if (disabled || e.repeat) return;
 

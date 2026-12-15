@@ -12,7 +12,10 @@ import {
   isStructureActive,
   isStructureInvulnerable,
 } from '../../sim/tamLo/tamLo';
+import { getTamLoBushIndex, isActorVisibleToTeam } from '../../sim/tamLo/vision';
 import type { MinionKind, MinionState, SimEvent, StructureState, TeamId, World } from '../../sim/types';
+import type { TamLoSceneEnv } from './tamLoArena';
+import { attachTamLoFogToMaterial } from './tamLoFog';
 import {
   createCharacterAnimController,
   type CharacterAnimController,
@@ -157,6 +160,7 @@ interface StructureVisual {
   readonly accentCrystal: THREE.Mesh;
   readonly teamRing: THREE.Mesh;
   readonly shieldDome: THREE.Mesh;
+  readonly shieldFootRing: THREE.Mesh;
   readonly rubbleGroup: THREE.Group;
   readonly hpGroup: THREE.Group;
   readonly hpFill: THREE.Mesh;
@@ -285,20 +289,57 @@ export function createTamLoEntities(
     transparent: true,
     opacity: 0.92,
   });
-  const blueShieldMat = new THREE.MeshBasicMaterial({
-    color: 0x60a5fa,
+  const createShieldRimMaterial = (hex: number): THREE.ShaderMaterial =>
+    new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      side: THREE.FrontSide,
+      uniforms: {
+        uColor: { value: new THREE.Color(hex) },
+        uPulse: { value: 1.0 },
+      },
+      vertexShader: /* glsl */ `
+varying vec3 vNormalView;
+varying vec3 vViewDir;
+varying float vLocalY;
+void main() {
+  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  vNormalView = normalize(normalMatrix * normal);
+  vViewDir = normalize(-mvPos.xyz);
+  vLocalY = position.y * 0.5 + 0.5;
+  gl_Position = projectionMatrix * mvPos;
+}`,
+      fragmentShader: /* glsl */ `
+uniform vec3 uColor;
+uniform float uPulse;
+varying vec3 vNormalView;
+varying vec3 vViewDir;
+varying float vLocalY;
+void main() {
+  float ndotv = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
+  // Steep Fresnel power keeps the entire wood facade crystal-clear while tracing a delicate edge rim.
+  float rim = pow(1.0 - ndotv, 5.2);
+  float bandFade = smoothstep(0.02, 0.25, vLocalY) * (1.0 - 0.35 * smoothstep(0.75, 1.0, vLocalY));
+  float alpha = rim * 0.28 * bandFade * uPulse;
+  if (alpha < 0.008) discard;
+  gl_FragColor = vec4(uColor, alpha);
+}`,
+    });
+
+  const blueShieldMat = createShieldRimMaterial(0x7dd3fc);
+  const redShieldMat = createShieldRimMaterial(0xfca5a5);
+  const blueShieldFootMat = new THREE.MeshBasicMaterial({
+    color: 0x7dd3fc,
     transparent: true,
-    opacity: 0.14,
-    wireframe: false,
-    blending: THREE.AdditiveBlending,
+    opacity: 0.58,
+    side: THREE.DoubleSide,
     depthWrite: false,
   });
-  const redShieldMat = new THREE.MeshBasicMaterial({
-    color: 0xf87171,
+  const redShieldFootMat = new THREE.MeshBasicMaterial({
+    color: 0xfca5a5,
     transparent: true,
-    opacity: 0.14,
-    wireframe: false,
-    blending: THREE.AdditiveBlending,
+    opacity: 0.58,
+    side: THREE.DoubleSide,
     depthWrite: false,
   });
 
@@ -332,7 +373,11 @@ export function createTamLoEntities(
   towerRingGeo.rotateX(-Math.PI / 2);
   const nexusRingGeo = new THREE.RingGeometry(2.65, 3.1, 36);
   nexusRingGeo.rotateX(-Math.PI / 2);
-  const shieldSphereGeo = new THREE.SphereGeometry(1, 14, 10);
+  const shieldFootTowerGeo = new THREE.RingGeometry(2.26, 2.52, 40);
+  shieldFootTowerGeo.rotateX(-Math.PI / 2);
+  const shieldFootNexusGeo = new THREE.RingGeometry(3.22, 3.55, 48);
+  shieldFootNexusGeo.rotateX(-Math.PI / 2);
+  const shieldSphereGeo = new THREE.SphereGeometry(1, 20, 14);
   const rubbleRockGeo = new THREE.DodecahedronGeometry(0.55, 0);
   const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.9 });
   const projSphereGeo = new THREE.SphereGeometry(0.30, 10, 8);
@@ -366,6 +411,10 @@ export function createTamLoEntities(
     redCrystalMat,
     blueShieldMat,
     redShieldMat,
+    blueShieldFootMat,
+    redShieldFootMat,
+    shieldFootTowerGeo,
+    shieldFootNexusGeo,
     minionRingGeo,
     shadowDiscGeo,
     shadowDiscMat,
@@ -392,6 +441,42 @@ export function createTamLoEntities(
   // Build 14 StructureVisuals
   const structureVisuals = new Map<number, StructureVisual>();
 
+  // Bind Tam Lộ fog-of-war shader lazily from tam-lo-arena so enemy structures darken smoothly in fog.
+  const structMatCache = new Map<StaticModelKey, THREE.MeshStandardMaterial>();
+  let fogBound = false;
+  const resolveTamLoEnv = (): TamLoSceneEnv | undefined => {
+    const arenaObj = scene.getObjectByName('tam-lo-arena');
+    return arenaObj?.userData?.tamLoEnv as TamLoSceneEnv | undefined;
+  };
+  const ensureFogAttached = (): TamLoSceneEnv | undefined => {
+    const env = resolveTamLoEnv();
+    if (!env) return undefined;
+    if (!fogBound) {
+      fogBound = true;
+      attachTamLoFogToMaterial(fallbackStructMat, env.fogUniforms, 'struct-fallback');
+      attachTamLoFogToMaterial(rubbleMat, env.fogUniforms, 'struct-rubble');
+      attachTamLoFogToMaterial(blueCrystalMat, env.fogUniforms, 'struct-crystal-b');
+      attachTamLoFogToMaterial(redCrystalMat, env.fogUniforms, 'struct-crystal-r');
+      attachTamLoFogToMaterial(blueRingMat, env.fogUniforms, 'struct-ring-b');
+      attachTamLoFogToMaterial(redRingMat, env.fogUniforms, 'struct-ring-r');
+    }
+    return env;
+  };
+  const getFoggedStructMat = (key: StaticModelKey, baseMat: THREE.MeshStandardMaterial): THREE.MeshStandardMaterial => {
+    let m = structMatCache.get(key);
+    if (!m) {
+      m = baseMat.clone();
+      ownedDisposables.push(m);
+      structMatCache.set(key, m);
+    }
+    const env = ensureFogAttached();
+    if (env) {
+      attachTamLoFogToMaterial(m, env.fogUniforms, `struct-${key}`);
+    }
+    return m;
+  };
+  ensureFogAttached();
+
   const buildHpBar = (
     width: number,
     height: number,
@@ -413,7 +498,7 @@ export function createTamLoEntities(
     const asset = staticAssetCache.get(key);
     if (!asset) return false;
     mesh.geometry = asset.geometry;
-    mesh.material = asset.material;
+    mesh.material = key === 'siege' ? asset.material : getFoggedStructMat(key, asset.material);
     return true;
   };
 
@@ -431,7 +516,7 @@ export function createTamLoEntities(
     const cached = staticAssetCache.get(key);
     const modelMesh = new THREE.Mesh(
       cached ? cached.geometry : isNexus ? fallbackNexusGeo : fallbackTowerGeo,
-      cached ? cached.material : fallbackStructMat
+      cached ? getFoggedStructMat(key, cached.material) : fallbackStructMat
     );
     modelMesh.castShadow = !isNexus;
     modelMesh.receiveShadow = true;
@@ -455,10 +540,19 @@ export function createTamLoEntities(
       shieldSphereGeo,
       s.teamId === 0 ? blueShieldMat : redShieldMat
     );
-    const shieldScale = isNexus ? 3.2 : 2.2;
-    shieldDome.scale.set(shieldScale, heightM * 0.62, shieldScale);
+    const shieldScale = isNexus ? 3.12 : 2.15;
+    shieldDome.scale.set(shieldScale, heightM * 0.56, shieldScale);
     shieldDome.position.y = heightM * 0.45;
-    shieldDome.visible = isStructureInvulnerable(world, s);
+    const invulnInit = isStructureInvulnerable(world, s);
+    shieldDome.visible = invulnInit;
+    shieldDome.renderOrder = 3;
+
+    const shieldFootRing = new THREE.Mesh(
+      isNexus ? shieldFootNexusGeo : shieldFootTowerGeo,
+      s.teamId === 0 ? blueShieldFootMat : redShieldFootMat
+    );
+    shieldFootRing.position.y = 0.06;
+    shieldFootRing.visible = invulnInit;
 
     // Đống đổ nát đơn giản khi công trình bị phá
     const rubbleGroup = new THREE.Group();
@@ -480,7 +574,7 @@ export function createTamLoEntities(
       s.teamId === 0 ? blueStructHpMat : redStructHpMat
     );
 
-    root.add(modelHolder, teamRing, shieldDome, rubbleGroup, hpGroup);
+    root.add(modelHolder, teamRing, shieldDome, shieldFootRing, rubbleGroup, hpGroup);
     group.add(root);
 
     structureVisuals.set(s.id, {
@@ -495,6 +589,7 @@ export function createTamLoEntities(
       accentCrystal,
       teamRing,
       shieldDome,
+      shieldFootRing,
       rubbleGroup,
       hpGroup,
       hpFill,
@@ -648,6 +743,7 @@ export function createTamLoEntities(
       slot = createMinionSlot(m, localTeamId);
     }
     slot.id = m.id;
+    slot.root.name = `tam-lo-minion-${m.id}`;
     slot.teamId = m.teamId;
     slot.dying = false;
     slot.deathTimer = 0;
@@ -809,6 +905,23 @@ export function createTamLoEntities(
       const localFighter = w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0];
       const localTeamId: TeamId = localFighter?.teamId ?? 0;
 
+      // Sync Tam Lộ 2D fog-of-war texture & active stealth bush translucency
+      const tamLoEnv = ensureFogAttached();
+      if (tamLoEnv) {
+        for (const [k, m] of structMatCache.entries()) {
+          attachTamLoFogToMaterial(m, tamLoEnv.fogUniforms, `struct-${k}`);
+        }
+        const localBushIdx =
+          localFighter && localFighter.hp > 0 && localFighter.state !== 'dead' && localFighter.state !== 'respawnHidden'
+            ? getTamLoBushIndex(localFighter.x, localFighter.z)
+            : -1;
+        tamLoEnv.syncVision(w, localTeamId, localBushIdx, dt);
+      }
+
+      const shieldPulse = 0.84 + 0.16 * Math.sin(elapsedSeconds * 3.2);
+      blueShieldMat.uniforms.uPulse!.value = shieldPulse;
+      redShieldMat.uniforms.uPulse!.value = shieldPulse;
+
       camera.updateMatrixWorld();
       _projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       _frustum.setFromProjectionMatrix(_projScreen);
@@ -827,7 +940,9 @@ export function createTamLoEntities(
           sv.modelHolder.position.y = 0;
           sv.rubbleGroup.visible = false;
           sv.teamRing.visible = true;
-          sv.shieldDome.visible = isStructureInvulnerable(w, s);
+          const invuln = isStructureInvulnerable(w, s);
+          sv.shieldDome.visible = invuln;
+          sv.shieldFootRing.visible = invuln;
           sv.shieldDome.rotation.y = elapsedSeconds * 0.35;
           sv.accentCrystal.position.y = sv.heightM + 0.55 + Math.sin(elapsedSeconds * 3.0 + s.id) * 0.14;
           sv.hpGroup.visible = true;
@@ -841,6 +956,7 @@ export function createTamLoEntities(
         } else {
           sv.destroyed = true;
           sv.shieldDome.visible = false;
+          sv.shieldFootRing.visible = false;
           sv.hpGroup.visible = false;
           sv.teamRing.visible = false;
           sv.rubbleGroup.visible = true;
@@ -923,11 +1039,12 @@ export function createTamLoEntities(
           activeMinions.set(m.id, mv);
         }
 
+        const simVisible = m.teamId === localTeamId || isActorVisibleToTeam(w, m, localTeamId);
         const dxF = m.x - focus.x;
         const dzF = m.z - focus.z;
         const inDist = dxF * dxF + dzF * dzF <= MINION_CULL_DIST_SQ;
         _cullPt.set(m.x, 0.9, m.z);
-        const visible = inDist && _frustum.containsPoint(_cullPt);
+        const visible = simVisible && inDist && _frustum.containsPoint(_cullPt);
 
         mv.root.position.set(m.x, 0, m.z);
         mv.root.rotation.y = m.facing;
@@ -984,6 +1101,21 @@ export function createTamLoEntities(
       // 5. Cập nhật lính đang chạy clip chết rồi mờ dần
       for (let i = dyingMinions.length - 1; i >= 0; i -= 1) {
         const dv = dyingMinions[i]!;
+        if (dv.teamId !== localTeamId) {
+          // Hide dying enemy corpses in fog if local team lacks vision at that spot
+          const hasHeroInBush =
+            getTamLoBushIndex(dv.prevX, dv.prevZ) >= 0 &&
+            w.fighters.some(
+              (f) =>
+                f.teamId === localTeamId &&
+                f.hp > 0 &&
+                f.state !== 'dead' &&
+                getTamLoBushIndex(f.x, f.z) === getTamLoBushIndex(dv.prevX, dv.prevZ)
+            );
+          if (getTamLoBushIndex(dv.prevX, dv.prevZ) >= 0 && !hasHeroInBush) {
+            dv.root.visible = false;
+          }
+        }
         dv.deathTimer += dt;
         if (dv.anim) {
           dv.anim.update(dt);

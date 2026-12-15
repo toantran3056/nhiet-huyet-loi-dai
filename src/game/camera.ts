@@ -15,6 +15,77 @@ export const CAMERA_LIMITS = {
   freeBounds: 20,
 } as const;
 
+export const TAM_LO_CAMERA_LIMITS = {
+  minPitchDeg: 50,
+  maxPitchDeg: 65,
+  defaultPitchDeg: 56,
+  minDistance: 12,
+  maxDistance: 24,
+  defaultDistance: 20,
+} as const;
+
+export interface CameraGroundFrustumMetrics {
+  readonly width: number;
+  readonly height: number;
+  readonly nearWidthM: number;
+  readonly farWidthM: number;
+  readonly midWidthM: number;
+  readonly depthM: number;
+  readonly maxRadiusFromTargetM: number;
+  readonly minCornerDistM: number;
+  readonly maxCornerDistM: number;
+}
+
+/**
+ * Intersect the 4 viewport corners (at `y = 0` ground plane) from `camera` around look point `(targetX, targetZ)`
+ * so 16ah tests & reports can directly verify screen coverage at 1280x720.
+ */
+export function computeCameraGroundFrustumMetrics(
+  camera: THREE.PerspectiveCamera,
+  targetX: number,
+  targetZ: number,
+  width: number = 1280,
+  height: number = 720,
+): CameraGroundFrustumMetrics {
+  camera.aspect = width / Math.max(1, height);
+  camera.updateProjectionMatrix();
+  camera.updateMatrixWorld();
+
+  const corners: Array<{ x: number; z: number }> = [];
+  const ndc = new THREE.Vector3();
+  const dir = new THREE.Vector3();
+  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
+    ndc.set(sx, sy, 0.5).unproject(camera);
+    dir.subVectors(ndc, camera.position).normalize();
+    const denom = Math.abs(dir.y) > 1e-5 ? dir.y : -1e-5;
+    const t = -camera.position.y / denom;
+    corners.push({
+      x: camera.position.x + dir.x * t,
+      z: camera.position.z + dir.z * t,
+    });
+  }
+  const nearWidthM = Math.hypot(corners[1]!.x - corners[0]!.x, corners[1]!.z - corners[0]!.z);
+  const farWidthM = Math.hypot(corners[2]!.x - corners[3]!.x, corners[2]!.z - corners[3]!.z);
+  const midLeft = { x: (corners[0]!.x + corners[3]!.x) * 0.5, z: (corners[0]!.z + corners[3]!.z) * 0.5 };
+  const midRight = { x: (corners[1]!.x + corners[2]!.x) * 0.5, z: (corners[1]!.z + corners[2]!.z) * 0.5 };
+  const midWidthM = Math.hypot(midRight.x - midLeft.x, midRight.z - midLeft.z);
+  const nearMid = { x: (corners[0]!.x + corners[1]!.x) * 0.5, z: (corners[0]!.z + corners[1]!.z) * 0.5 };
+  const farMid = { x: (corners[2]!.x + corners[3]!.x) * 0.5, z: (corners[2]!.z + corners[3]!.z) * 0.5 };
+  const depthM = Math.hypot(farMid.x - nearMid.x, farMid.z - nearMid.z);
+  const dists = corners.map((c) => Math.hypot(c.x - targetX, c.z - targetZ));
+  return {
+    width,
+    height,
+    nearWidthM,
+    farWidthM,
+    midWidthM,
+    depthM,
+    maxRadiusFromTargetM: Math.max(...dists),
+    minCornerDistM: Math.min(...dists),
+    maxCornerDistM: Math.max(...dists),
+  };
+}
+
 export interface CameraBoxCollider {
   readonly kind: 'box';
   readonly minX: number;
@@ -171,6 +242,8 @@ export interface OrbitCameraOptions {
   freeBounds?: number | FreeBoundsRect;
   /** Optional world XZ clamp for both camera target and eye position (e.g. 160x160m Tam Lộ map). */
   clampCameraPos?: FreeBoundsRect;
+  /** Lock horizontal camera yaw (used in Tam Lộ: only pitch tilts within [minPitchDeg, maxPitchDeg]). */
+  lockYaw?: boolean;
 }
 
 export interface OrbitCameraHandle {
@@ -452,8 +525,10 @@ export function createOrbitCamera(
   const freeMinZ = typeof fb === 'number' ? -fb : fb.minZ;
   const freeMaxZ = typeof fb === 'number' ? fb : fb.maxZ;
   const camPosClamp = options.clampCameraPos ?? null;
+  const lockYaw = options.lockYaw === true;
+  const lockedYaw = options.yaw ?? 0;
 
-  let targetYaw = options.yaw ?? 0;
+  let targetYaw = lockYaw ? lockedYaw : (options.yaw ?? 0);
   let targetPitchDeg = clamp(
     options.pitchDeg ?? CAMERA_LIMITS.defaultPitchDeg,
     minPitchDeg,
@@ -598,7 +673,9 @@ export function createOrbitCamera(
     lastPointerX = e.clientX;
     lastPointerY = e.clientY;
 
-    targetYaw -= dx * rotateSpeed;
+    if (!lockYaw) {
+      targetYaw -= dx * rotateSpeed;
+    }
     targetPitchDeg = clamp(targetPitchDeg + dy * tiltSpeed, minPitchDeg, maxPitchDeg);
   };
 
@@ -697,7 +774,7 @@ export function createOrbitCamera(
       heldFreeKeys.clear();
     },
     setPose(yaw: number, pitchDeg: number, distance: number): void {
-      targetYaw = yaw;
+      targetYaw = lockYaw ? lockedYaw : yaw;
       targetPitchDeg = clamp(pitchDeg, minPitchDeg, maxPitchDeg);
       targetDistance = clamp(distance, minDistance, maxDistance);
       currentYaw = targetYaw;
@@ -716,7 +793,7 @@ export function createOrbitCamera(
       applyCameraTransform();
     },
     setDesiredPose(yaw: number, pitchDeg: number, distance: number): void {
-      targetYaw = yaw;
+      targetYaw = lockYaw ? lockedYaw : yaw;
       targetPitchDeg = clamp(pitchDeg, minPitchDeg, maxPitchDeg);
       targetDistance = clamp(distance, minDistance, maxDistance);
     },

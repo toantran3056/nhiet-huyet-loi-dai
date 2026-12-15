@@ -52,9 +52,11 @@ import {
   hashWorld,
   isActorActive,
   isGateOpen,
+  recomputeTamLoVision,
   snapshot,
   step,
 } from '../sim';
+import { createTamLoMinion } from '../sim/tamLo/tamLo';
 import { setForcedProcs } from '../sim/procs';
 import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable, listAllCharacters } from '../sim/characters';
 import type {
@@ -88,11 +90,14 @@ import {
 import {
   ARENA_CAMERA_COLLIDERS,
   CAMERA_LIMITS,
+  TAM_LO_CAMERA_LIMITS,
   TLC_CAMERA_COLLIDERS,
+  computeCameraGroundFrustumMetrics,
   createOrbitCamera,
   type OrbitCameraHandle,
   type OrbitCameraPose,
 } from './camera';
+import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import { createMatchDebugHud, type MatchDebugHudHandle } from './debugHud';
 import { createStatsOverlay } from './statsOverlay';
 import { createRoundStatsTracker, type RoundStatsSnapshot } from './roundStats';
@@ -952,6 +957,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         seed: config.seed,
         roster: tamLoRoster,
         config: {
+          ...(opts.countdownTicks !== undefined ? { countdownTicks: opts.countdownTicks } : {}),
           ...(getBalanceSetting() === 'v2' ? { balance: 'v2' as const } : {}),
         },
       });
@@ -1069,16 +1075,29 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     opts.initialYaw ??
     (isTamLoMode
       ? localTeamId === 0
-        ? -Math.PI * 0.75
-        : Math.PI * 0.25
+        ? -Math.PI / 2
+        : Math.PI / 2
       : isTlcMode
         ? localTeamId === 0
           ? -Math.PI / 2
           : Math.PI / 2
         : 0);
-  const initialPitchDeg = opts.initialPitchDeg ?? (isLargeFactionMode ? 36 : CAMERA_LIMITS.defaultPitchDeg);
+  const initialPitchDeg =
+    opts.initialPitchDeg ??
+    (isTamLoMode
+      ? TAM_LO_CAMERA_LIMITS.defaultPitchDeg
+      : isLargeFactionMode
+        ? 36
+        : CAMERA_LIMITS.defaultPitchDeg);
   const initialDistance =
-    opts.initialDistance ?? (isLargeFactionMode ? 13.5 : isTeamMode && participants.length >= 6 ? 17.5 : 14.5);
+    opts.initialDistance ??
+    (isTamLoMode
+      ? TAM_LO_CAMERA_LIMITS.defaultDistance
+      : isLargeFactionMode
+        ? 13.5
+        : isTeamMode && participants.length >= 6
+          ? 17.5
+          : 14.5);
 
   // Warm-up: camera starts behind the local fighter, looking toward the enemy side.
   const WARMUP_PITCH_DEG = 32;
@@ -1086,10 +1105,30 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   const warmupYaw = localTeamId === 0 ? -Math.PI / 2 : Math.PI / 2;
   const orbitCamera = createOrbitCamera(sceneHandle.camera, sceneHandle.domElement, {
     yaw: initWorld.config.warmupTicks > 0 ? warmupYaw : initialYaw,
-    pitchDeg: initWorld.config.warmupTicks > 0 ? WARMUP_PITCH_DEG : initWorld.config.countdownTicks > 0 ? 46 : initialPitchDeg,
-    distance: initWorld.config.warmupTicks > 0 ? WARMUP_DISTANCE : initWorld.config.countdownTicks > 0 ? 20.5 : initialDistance,
+    pitchDeg: isTamLoMode
+      ? initialPitchDeg
+      : initWorld.config.warmupTicks > 0
+        ? WARMUP_PITCH_DEG
+        : initWorld.config.countdownTicks > 0
+          ? 46
+          : initialPitchDeg,
+    distance: isTamLoMode
+      ? initialDistance
+      : initWorld.config.warmupTicks > 0
+        ? WARMUP_DISTANCE
+        : initWorld.config.countdownTicks > 0
+          ? 20.5
+          : initialDistance,
     target: { x: initLocalFighter.x, y: CAMERA_LIMITS.lowTargetY, z: initLocalFighter.z },
-    maxDistance: isLargeFactionMode ? 56 : CAMERA_LIMITS.maxDistance,
+    minPitchDeg: isTamLoMode ? TAM_LO_CAMERA_LIMITS.minPitchDeg : CAMERA_LIMITS.minPitchDeg,
+    maxPitchDeg: isTamLoMode ? TAM_LO_CAMERA_LIMITS.maxPitchDeg : CAMERA_LIMITS.maxPitchDeg,
+    minDistance: isTamLoMode ? TAM_LO_CAMERA_LIMITS.minDistance : CAMERA_LIMITS.minDistance,
+    maxDistance: isTamLoMode
+      ? TAM_LO_CAMERA_LIMITS.maxDistance
+      : isLargeFactionMode
+        ? 56
+        : CAMERA_LIMITS.maxDistance,
+    lockYaw: isTamLoMode,
     dragThresholdPx: RIGHT_CLICK_MAX_MOVE_PX,
     colliders: isTamLoMode ? [] : isTlcMode ? TLC_CAMERA_COLLIDERS : ARENA_CAMERA_COLLIDERS,
     freeBounds: isTamLoMode
@@ -1149,7 +1188,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     if (w.config.warmupTicks > 0) {
       return { yaw: warmupYaw, pitchDeg: WARMUP_PITCH_DEG, distance: WARMUP_DISTANCE };
     }
-    if (w.config.countdownTicks > 0) {
+    if (w.config.countdownTicks > 0 && !isTamLoMode) {
       return { yaw: initialYaw, pitchDeg: 46, distance: 20.5 };
     }
     return { yaw: initialYaw, pitchDeg: initialPitchDeg, distance: initialDistance };
@@ -1199,6 +1238,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     },
     onGroundMoveMarker: (x, z) => {
       markers.triggerClickMarker(x, z);
+    },
+    onCenterCamera: () => {
+      const w = getWorld();
+      const localF = w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0];
+      const p = getFighterPos(localF.id);
+      orbitCamera.setTarget(p.x, CAMERA_LIMITS.lowTargetY, p.z, true);
     },
     disabled: scriptRunner !== null || (initWorld.phase !== 'fighting' && initWorld.phase !== 'tlcWait'),
   });
@@ -1335,7 +1380,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     if (hudMounted || disposed) return;
     hudMounted = true;
     const w = getWorld();
-    if (isDebug) {
+    if (isDebug && searchParams.get('hud') !== 'match') {
       const p1DebugLabel = online
         ? w.fighters[0].name
         : t(playerVariant === 'azure' ? 'hud.fighterAzure' : 'hud.fighterCrimson');
@@ -1453,7 +1498,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         orbitCamera.setTarget(localF.x, CAMERA_LIMITS.lowTargetY, localF.z, true);
         orbitCamera.setPose(warmupYaw, WARMUP_PITCH_DEG, WARMUP_DISTANCE);
         lastCountdownKey = '';
-      } else if (w.config.countdownTicks > 0) {
+      } else if (w.config.countdownTicks > 0 && !isTamLoMode) {
         orbitCamera.setTarget(localF.x, CAMERA_LIMITS.lowTargetY, localF.z, true);
         orbitCamera.setPose(initialYaw, 46, 20.5);
         lastCountdownKey = '';
@@ -1710,6 +1755,87 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         setTimeout(resolve, 16);
       }
     });
+
+  if (isDebug && isTamLoMode && typeof window !== 'undefined') {
+    (window as unknown as Record<string, unknown>).__tamLoDebug = {
+      setHeroPos(x: number, z: number, snapCam = true): void {
+        const w = getWorld();
+        const me = w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0];
+        me.x = x;
+        me.z = z;
+        me.moveTarget = null;
+        me.rememberedMove = null;
+        me.chaseSkillId = null;
+        me.targetId = null;
+        me.autoAttack = false;
+        me.state = 'idle';
+        const pv = prevPoses[0];
+        const cr = currPoses[0];
+        if (pv) { pv.x = x; pv.z = z; }
+        if (cr) { cr.x = x; cr.z = z; }
+        recomputeTamLoVision(w);
+        if (snapCam) {
+          orbitCamera.setTarget(x, CAMERA_LIMITS.lowTargetY, z, true);
+        }
+      },
+      spawnTestMinions(totalCount: number, aroundX: number, aroundZ: number, spreadAcrossLanes = false): number {
+        const w = getWorld();
+        if (!w.tamLo) return 0;
+        const n = Math.max(1, Math.floor(totalCount));
+        for (let i = 0; i < n; i += 1) {
+          const teamId = (i % 2) as TeamId;
+          const kind = i % 5 === 0 ? 'ranged' : 'melee';
+          let mx: number;
+          let mz: number;
+          let lane: 'top' | 'mid' | 'bot' = 'mid';
+          if (spreadAcrossLanes && i >= 24) {
+            const laneIdx = i % 3;
+            lane = laneIdx === 0 ? 'top' : laneIdx === 1 ? 'mid' : 'bot';
+            const slot = Math.floor(i / 3);
+            mx = lane === 'top' ? -66 + (slot % 4) : lane === 'bot' ? 66 - (slot % 4) : -14 + (slot % 10) * 3;
+            mz = lane === 'top' ? 30 + (slot % 10) * 3 : lane === 'bot' ? -30 - (slot % 10) * 3 : -14 + (slot % 10) * 3;
+          } else {
+            const ring = Math.floor(i / 8);
+            const ang = (i % 8) * (Math.PI / 4) + ring * 0.35;
+            const rad = 2.4 + (ring % 4) * 1.45;
+            mx = aroundX + Math.cos(ang) * rad;
+            mz = aroundZ + Math.sin(ang) * rad;
+          }
+          const m = createTamLoMinion(
+            w.tamLo.nextMinionId++,
+            kind,
+            lane,
+            teamId,
+            mx,
+            mz,
+            teamId === 0 ? Math.PI / 4 : -Math.PI * 0.75,
+            w.tamLo.elapsedTicks
+          );
+          w.minions.push(m);
+        }
+        recomputeTamLoVision(w);
+        return w.minions.length;
+      },
+      setPose(pitchDeg: number, distance: number): OrbitCameraPose {
+        orbitCamera.setPose(initialYaw, pitchDeg, distance);
+        orbitCamera.update(0);
+        return orbitCamera.getPose();
+      },
+      getFrustumMetrics(width = 1280, height = 720) {
+        const p = orbitCamera.getTarget();
+        return computeCameraGroundFrustumMetrics(
+          sceneHandle.camera as THREE.PerspectiveCamera,
+          p.x,
+          p.z,
+          width,
+          height
+        );
+      },
+      getMinionCount(): number {
+        return getWorld().minions.length;
+      },
+    };
+  }
 
   return {
     get ready() {
@@ -1988,7 +2114,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           pAdd('sim.step', _p0);
         }
 
-        if (world.phase === 'countdown' && world.config.countdownTicks > 0) {
+        if (world.phase === 'countdown' && world.config.countdownTicks > 0 && !isTamLoMode) {
           const progress = 1 - world.phaseTicksLeft / Math.max(1, world.config.countdownTicks);
           orbitCamera.setDesiredPose(initialYaw, 46 - 6 * progress, 20.5 - 6.0 * progress);
         }
@@ -2073,7 +2199,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         !isFreeCam && localPlayer.targetId !== null ? localPlayer.targetId : null;
       const targetActor =
         activeTargetId !== null ? findAnyCombatTarget(world, activeTargetId) : undefined;
-      if (targetActor && isActorActive(targetActor)) {
+      if (targetActor && isActorActive(targetActor) && isActorVisibleToTeam(world, targetActor, localTeamId)) {
         const tPos = presenter
           ? presenter.getRenderPos(targetActor.id)
           : { x: targetActor.x, z: targetActor.z };
@@ -2087,7 +2213,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       const hoveredId = input.getHoveredTargetId();
       const hoveredActor =
         hoveredId !== null ? findAnyCombatTarget(world, hoveredId) : undefined;
-      if (hoveredActor && isActorActive(hoveredActor)) {
+      if (hoveredActor && isActorActive(hoveredActor) && isActorVisibleToTeam(world, hoveredActor, localTeamId)) {
         const hBounds = getFighterPickBounds(hoveredActor.id);
         const extra = bossExtraRadius(hoveredActor);
         markers.setHoverIndicator(true, hBounds.x, hBounds.z, extra > 0 ? 1 + extra * 0.9 : 1);
@@ -2189,6 +2315,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       }
       bossModels = [];
       orbitCamera.dispose();
+      if (isDebug && isTamLoMode && typeof window !== 'undefined') {
+        delete (window as unknown as Record<string, unknown>).__tamLoDebug;
+      }
       sceneHandle.renderer.renderLists.dispose();
     },
   };
@@ -2261,9 +2390,9 @@ function mountArenaMatchLocal(searchParams: URLSearchParams, online?: OnlineMatc
     online,
     settingsStore,
     uiAudio,
-    initialYaw: parseNumberParam(searchParams, 'yaw', 0),
-    initialPitchDeg: parseNumberParam(searchParams, 'pitch', 40),
-    initialDistance: parseNumberParam(searchParams, 'dist', 14.5),
+    ...(searchParams.has('yaw') ? { initialYaw: parseNumberParam(searchParams, 'yaw', 0) } : {}),
+    ...(searchParams.has('pitch') ? { initialPitchDeg: parseNumberParam(searchParams, 'pitch', 40) } : {}),
+    ...(searchParams.has('dist') ? { initialDistance: parseNumberParam(searchParams, 'dist', 14.5) } : {}),
   });
 
   let currentFps = 0;

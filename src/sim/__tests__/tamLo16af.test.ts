@@ -19,6 +19,7 @@ import {
   isStructureInvulnerable,
   listAllCharacters,
   nearestPointOnLane,
+  recomputeTamLoVision,
   restoreWorld,
   snapshotWorld,
   step,
@@ -386,6 +387,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     mEnemy.z = 0;
     p0.x = -1.5;
     p0.z = -1.5;
+    recomputeTamLoVision(killerWorld);
     step(killerWorld, [{ actor: 0, type: 'target', targetId: mEnemy.id }]);
     for (let i = 0; i < 400 && mEnemy.hp > 0; i += 1) {
       step(killerWorld);
@@ -418,6 +420,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     ally.z = 2.0;
     enemyHero.x = 3.2;
     enemyHero.z = 2.0;
+    recomputeTamLoVision(aggroWorld);
     // Force enemy hero to strike ally
     step(aggroWorld, [{ actor: enemyHero.id, type: 'target', targetId: ally.id }]);
     for (let t = 0; t < 150 && ally.hp === ally.maxHp; t += 1) {
@@ -488,6 +491,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     ninja.z = 27;
     defenderHero.x = 23.5;
     defenderHero.z = 27;
+    recomputeTamLoVision(world);
 
     // 1. Tower acquires minion over heroes and fires at it while heroes do not attack each other.
     step(world);
@@ -724,6 +728,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     e5.x = 1.5;
     e5.z = 0;
     e5.cooldowns = {};
+    recomputeTamLoVision(world);
     step(world, [{ actor: e5.id, type: 'target', targetId: f0.id }]);
     step(world, [{ actor: f0.id, type: 'recall' }]);
     const dmgEv = runTicks(world, 120);

@@ -20,6 +20,7 @@ import {
   isStructureActor,
   isStructureInvulnerable,
 } from './tamLo/tamLo';
+import { isActorVisibleToTeam } from './tamLo/vision';
 import type {
   AnyCombatTarget,
   ArenaBounds,
@@ -722,6 +723,8 @@ export function createFighter(
     anSat: 0,
     anSatTicks: 0,
     recallTicks: 0,
+    visibleMask: config.mode === 'tamLo' ? 1 << teamId : 3,
+    revealTicks: [0, 0],
   };
 }
 
@@ -807,6 +810,8 @@ export function resetFighterForRound(
   fighter.autoPotionCd = 0;
   fighter.hitReactTicks = 0;
   fighter.recallTicks = 0;
+  fighter.visibleMask = config.mode === 'tamLo' ? 1 << fighter.teamId : 3;
+  fighter.revealTicks = [0, 0];
 }
 
 /** Find a fighter by numeric id (O(1) fast path when indexed sequentially). */
@@ -857,6 +862,9 @@ export function findNearestEnemy(world: World, actor: FighterState): AnyCombatTa
     if (f.id === actor.id || f.teamId === actor.teamId || !isFighterActive(f)) {
       continue;
     }
+    if (!isActorVisibleToTeam(world, f, actor.teamId)) {
+      continue;
+    }
     const d = dist2d(f.x - actor.x, f.z - actor.z);
     if (d < bestDist - 1e-9 || (Math.abs(d - bestDist) <= 1e-9 && (!best || f.id < best.id))) {
       best = f;
@@ -877,6 +885,9 @@ export function findNearestEnemy(world: World, actor: FighterState): AnyCombatTa
   for (let i = 0; i < world.minions.length; i += 1) {
     const m = world.minions[i]!;
     if (m.teamId === actor.teamId || !isMinionActive(m)) {
+      continue;
+    }
+    if (!isActorVisibleToTeam(world, m, actor.teamId)) {
       continue;
     }
     const d = dist2d(m.x - actor.x, m.z - actor.z);

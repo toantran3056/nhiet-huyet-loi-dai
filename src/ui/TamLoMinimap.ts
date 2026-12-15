@@ -5,7 +5,10 @@ import {
   TAM_LO_OBSTACLES,
 } from '../sim/tamLo/mapConfig';
 import { isMinionActive, isStructureActive } from '../sim/tamLo/tamLo';
-import type { World } from '../sim/types';
+import { TAM_LO_VISION_INTERVAL_TICKS } from '../sim/tamLo/mapConfig';
+import { isActorVisibleToTeam } from '../sim/tamLo/vision';
+import { TAM_LO_FOG_GRID_SIZE, fillTamLoFogField } from '../render/arena/tamLoFog';
+import type { TeamId, World } from '../sim/types';
 import { t } from '../i18n';
 import styles from './styles/ui.module.css';
 
@@ -109,15 +112,79 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
     ctx = null;
   }
 
+  const FOG_GRID = TAM_LO_FOG_GRID_SIZE;
+  const fogField = new Uint8Array(FOG_GRID * FOG_GRID);
+  let fogImgData: ImageData | null = null;
+  let fogCanvas: HTMLCanvasElement | null = null;
+  let fogCtx: CanvasRenderingContext2D | null = null;
+  if (typeof document !== 'undefined') {
+    try {
+      fogCanvas = document.createElement('canvas');
+      fogCanvas.width = FOG_GRID;
+      fogCanvas.height = FOG_GRID;
+      fogCtx = fogCanvas.getContext?.('2d') ?? null;
+      fogImgData = fogCtx?.createImageData(FOG_GRID, FOG_GRID) ?? null;
+    } catch {
+      fogCanvas = null;
+      fogCtx = null;
+      fogImgData = null;
+    }
+  }
+  let lastFogBucket = -1;
+  let lastFogTeam: TeamId | -1 = -1;
+
   return {
     element: wrap,
     canvas,
     update(world: World): void {
       const half = world.config.arenaHalfSize > 0 ? world.config.arenaHalfSize : TAM_LO_ARENA_HALF_SIZE;
       lastHalfSize = half;
+      const localFighter = world.fighters.find((f) => f.id === localId) ?? world.fighters[0];
+      const localTeamId: TeamId = localFighter?.teamId ?? 0;
+
+      const visibleMinions = world.minions.filter(
+        (m) => isMinionActive(m) && isActorVisibleToTeam(world, m, localTeamId)
+      );
+      const visibleEnemyFighters = world.fighters.filter(
+        (f) =>
+          f.teamId !== localTeamId &&
+          f.state !== 'dead' &&
+          f.state !== 'respawnHidden' &&
+          f.hp > 0 &&
+          isActorVisibleToTeam(world, f, localTeamId)
+      );
+
       canvas.dataset.structures = String(world.structures.length);
-      canvas.dataset.minions = String(world.minions.filter((m) => isMinionActive(m)).length);
+      canvas.dataset.minions = String(visibleMinions.length);
+      canvas.dataset.visibleMinions = String(visibleMinions.length);
+      canvas.dataset.visibleEnemies = String(visibleEnemyFighters.length);
       if (!ctx) return;
+
+      const fogBucket = Math.floor(world.tick / TAM_LO_VISION_INTERVAL_TICKS);
+      if (fogBucket !== lastFogBucket || localTeamId !== lastFogTeam) {
+        fillTamLoFogField(world, localTeamId, fogField, FOG_GRID);
+        if (fogImgData && fogCtx) {
+          const px = fogImgData.data;
+          for (let py = 0; py < FOG_GRID; py += 1) {
+            // World +Z maps to canvas top (py=0), while fogField gz=0 is -Z.
+            const gz = FOG_GRID - 1 - py;
+            const srcRow = gz * FOG_GRID;
+            const dstRow = py * FOG_GRID;
+            for (let gx = 0; gx < FOG_GRID; gx += 1) {
+              const vis = fogField[srcRow + gx]!;
+              const off = (dstRow + gx) * 4;
+              px[off] = 6;
+              px[off + 1] = 10;
+              px[off + 2] = 18;
+              px[off + 3] = Math.round((1 - vis / 255) * 155);
+            }
+          }
+          fogCtx.putImageData(fogImgData, 0, 0);
+        }
+        lastFogBucket = fogBucket;
+        lastFogTeam = localTeamId;
+      }
+      canvas.dataset.fogReady = '1';
 
       const scale = sizePx / (half * 2);
 
@@ -169,7 +236,12 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         ctx.fill();
       }
 
-      // 4. 14 công trình (màu đội, mờ khi bị phá)
+      // 4. Lớp sương tối trên bản đồ thu nhỏ (công trình vẫn hiện mờ, chỉ vẽ đơn vị thấy được)
+      if (fogCanvas) {
+        ctx.drawImage(fogCanvas, 0, 0, sizePx, sizePx);
+      }
+
+      // 5. 14 công trình (màu đội, mờ khi bị phá)
       for (const s of world.structures) {
         const p = worldToMinimapPx(s.x, s.z, sizePx, half);
         const alive = isStructureActive(s);
@@ -189,9 +261,8 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         }
       }
 
-      // 5. Lính (chấm nhỏ)
-      for (const m of world.minions) {
-        if (!isMinionActive(m)) continue;
+      // 6. Lính thấy được bởi đội người chơi (chấm nhỏ)
+      for (const m of visibleMinions) {
         const p = worldToMinimapPx(m.x, m.z, sizePx, half);
         ctx.fillStyle = m.teamId === 0 ? '#93c5fd' : '#fca5a5';
         ctx.beginPath();
@@ -199,10 +270,11 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         ctx.fill();
       }
 
-      // 6. Nhân vật (mình nổi bật với viền vàng sáng)
+      // 7. Nhân vật thấy được bởi đội người chơi (mình nổi bật với viền vàng sáng)
       let localPt: { px: number; py: number; teamId: 0 | 1 } | null = null;
       for (const f of world.fighters) {
         if (f.state === 'dead' || f.state === 'respawnHidden' || f.hp <= 0) continue;
+        if (f.teamId !== localTeamId && !isActorVisibleToTeam(world, f, localTeamId)) continue;
         const p = worldToMinimapPx(f.x, f.z, sizePx, half);
         if (f.id === localId) {
           localPt = { px: p.px, py: p.py, teamId: f.teamId };

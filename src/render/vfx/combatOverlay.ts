@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { t } from '../../i18n';
 import { maxShieldOf } from '../../sim/characters';
+import { isActorVisibleToTeam } from '../../sim/tamLo/vision';
 import type { SimEvent, World } from '../../sim/types';
 import styles from '../../ui/styles/ui.module.css';
 
@@ -599,7 +600,11 @@ export function syncNametagPoolState(
     const slot = state.nametags[i]!;
     if (i < world.fighters.length) {
       const f = world.fighters[i]!;
-      const hiddenToViewer = f.state === 'respawnHidden' && f.teamId !== localTeamId;
+      const hiddenInFog =
+        world.config?.mode === 'tamLo' &&
+        f.teamId !== localTeamId &&
+        !isActorVisibleToTeam(world, f, localTeamId);
+      const hiddenToViewer = (f.state === 'respawnHidden' && f.teamId !== localTeamId) || hiddenInFog;
       if (f.state === 'dead' || (f.hp <= 0 && f.state !== 'respawnHidden') || hiddenToViewer) {
         slot.active = false;
         slot.isBoss = false;
@@ -727,6 +732,16 @@ export function feedCombatOverlayEvents(
         if (isTamLo && ev.actor !== localId && ev.targetId !== localId && (!isFighterPosId(ev.actor) || !isFighterPosId(ev.targetId))) {
           break;
         }
+        if (isTamLo) {
+          const tgtFighter = world.fighters.find((f) => f.id === ev.targetId);
+          if (
+            tgtFighter &&
+            tgtFighter.teamId !== localTeamId &&
+            !isActorVisibleToTeam(world, tgtFighter, localTeamId)
+          ) {
+            break;
+          }
+        }
         const pos = getFighterPos(ev.targetId);
         const baseY = Math.max(
           DAMAGE_START_WORLD_Y,
@@ -825,6 +840,16 @@ export function feedCombatOverlayEvents(
       case 'nhietDan':
       case 'kepDodge':
       case 'proc': {
+        if (isTamLo) {
+          const actorFighter = world.fighters.find((f) => f.id === ev.actor);
+          if (
+            actorFighter &&
+            actorFighter.teamId !== localTeamId &&
+            !isActorVisibleToTeam(world, actorFighter, localTeamId)
+          ) {
+            break;
+          }
+        }
         // Generic character-proc / stack text floating above the CASTER's head.
         const pos = getFighterPos(ev.actor);
         const baseY = Math.max(
