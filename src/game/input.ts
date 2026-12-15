@@ -26,6 +26,8 @@ export interface MatchInputOptions {
 export interface MatchInputHandle {
   pollTickCommands(currentTick: number): Command[];
   issueMoveCommand(x: number, z: number): void;
+  /** 16am: queue a shop / item command from the HUD (works while dead so heroes can shop). */
+  pushCommand(cmd: Command): void;
   refreshHover(): void;
   getHoveredTargetId(): number | null;
   setDisabled(disabled: boolean): void;
@@ -874,14 +876,25 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       if (isLocalDead()) {
         repeat = null;
         isLeftDragging = false;
+        // 16am: a dead hero can still buy / sell (the sim allows it); everything else is dropped.
+        const shopOnly = pendingCommands.filter((c) => c.type === 'buy' || c.type === 'sell');
         pendingCommands.length = 0;
-        return [];
+        return shopOnly;
       }
       const out = pendingCommands.splice(0, pendingCommands.length);
       // Auto-repeat: any move / target / other skill stops the loop. Potions (manual or auto) do not.
       if (repeat) {
         const rp = repeat;
-        if (disabled || out.some((c) => !(c.type === 'potion' || (c.type === 'skill' && c.skillId === rp.skillId)))) {
+        if (disabled || out.some(
+            (c) =>
+              !(
+                c.type === 'potion' ||
+                c.type === 'buy' ||
+                c.type === 'sell' ||
+                (c.type === 'useItem' && c.kind === 'potion') ||
+                (c.type === 'skill' && c.skillId === rp.skillId)
+              ),
+          )) {
           repeat = null;
         } else {
           const w = getWorld();
@@ -937,6 +950,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       lastSentMoveZ = z;
       lastMoveTick = latestTickSeen;
       onGroundMoveMarker?.(x, z);
+    },
+    pushCommand(cmd: Command): void {
+      if (disabled) return;
+      pendingCommands.push(cmd);
     },
     refreshHover(): void {
       refreshHoverInternal();

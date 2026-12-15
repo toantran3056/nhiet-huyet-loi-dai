@@ -99,6 +99,8 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.actor + 1} RESPAWN`;
     case 'levelUp':
       return `[t:${ev.tick}] P${ev.actor + 1} LEVEL ${ev.level}`;
+    case 'gold':
+      return `[t:${ev.tick}] P${ev.actor + 1} GOLD +${ev.amount} (${ev.reason})`;
     case 'bossKill':
       return `[t:${ev.tick}] BOSS KILL ${ev.bossKind} team=${ev.teamId} +${ev.points}`;
     case 'bossRespawn':

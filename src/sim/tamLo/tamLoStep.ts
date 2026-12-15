@@ -48,6 +48,7 @@ import {
   TAM_LO_TOWER_HEAT_STEP,
   TAM_LO_WAVE_INTERVAL_TICKS,
 } from './mapConfig';
+import { healTamLoFighter } from './items';
 import { pruneTamLoAssistLog, tamLoTowerDamageVsFighter } from './levels';
 import {
   applyDamageToStructure,
@@ -219,7 +220,7 @@ export function stepTamLoFountains(world: World, events: SimEvent[]): void {
           Math.floor((perSec * (n + 1)) / TAM_LO_TICKS_PER_REAL_SEC) -
           Math.floor((perSec * n) / TAM_LO_TICKS_PER_REAL_SEC);
         if (heal > 0) {
-          f.hp = Math.min(f.maxHp, f.hp + heal);
+          healTamLoFighter(f, heal);
         }
       }
       continue;

@@ -9,6 +9,7 @@ import {
   TLC_WALLS,
   WARMUP_ZONES,
 } from './config';
+import { createFighterItems } from './tamLo/items';
 import { TAM_LO_STRUCTURES } from './tamLo/mapConfig';
 import {
   computeTamLoSpawn,
@@ -727,6 +728,7 @@ export function createFighter(
     revealTicks: [0, 0],
     level: 1,
     xp: 0,
+    inv: createFighterItems(config.mode === 'tamLo'),
   };
 }
 

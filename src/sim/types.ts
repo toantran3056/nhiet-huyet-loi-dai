@@ -150,7 +150,13 @@ export type Command =
     }
   | { readonly actor: number; readonly type: 'skill'; readonly skillId: string }
   | { readonly actor: number; readonly type: 'potion'; readonly kind: 'hp' | 'mp' }
-  | { readonly actor: number; readonly type: 'recall' };
+  | { readonly actor: number; readonly type: 'recall' }
+  /** 16am Tam Lộ shop: buy an item (or the potion) while at the home fountain / dead. */
+  | { readonly actor: number; readonly type: 'buy'; readonly itemId: string }
+  /** 16am Tam Lộ shop: sell the item in inventory slot `slot` (0..5) for 60%. */
+  | { readonly actor: number; readonly type: 'sell'; readonly slot: number }
+  /** 16am Tam Lộ: use the active item (T) or the Bình Kim Sang potion (H). */
+  | { readonly actor: number; readonly type: 'useItem'; readonly kind: 'active' | 'potion' };
 
 export type KepLostReason = 'switch' | 'wrongTarget' | 'expire' | 'death' | 'whiff';
 
@@ -303,6 +309,16 @@ export type SimEvent =
   | { readonly type: 'tocKichEnd'; readonly tick: number; readonly actor: number }
   | { readonly type: 'death'; readonly tick: number; readonly actor: number; readonly killerId: number | null; /** 16ak Tam Lộ: fighter assists on a fighter kill. */ readonly assists?: readonly number[] }
   | { readonly type: 'levelUp'; readonly tick: number; readonly actor: number; readonly level: number }
+  /** 16am Tam Lộ gold from a last hit: floats "+N" above (x, z). reason: melee/ranged/siege/hero/tower. */
+  | {
+      readonly type: 'gold';
+      readonly tick: number;
+      readonly actor: number;
+      readonly amount: number;
+      readonly reason: string;
+      readonly x: number;
+      readonly z: number;
+    }
   | { readonly type: 'gateOpen'; readonly tick: number }
   | {
       readonly type: 'tlcEnd';
@@ -460,6 +476,8 @@ export interface TamLoWorldState {
   heroAggro: TamLoHeroAggroRecord[];
   /** 16ak: fighter -> fighter damage log (10s) for assists. */
   assistLog: TamLoHeroAggroRecord[];
+  /** 16am: 1 once the first hero kill ("Khai Huyết", +100 gold) has been paid. */
+  firstBlood: number;
 }
 
 export type CombatTarget = FighterState | BossState;
@@ -596,6 +614,49 @@ export interface FighterState {
   level: number;
   /** 16ak Tam Lộ cumulative experience points. */
   xp: number;
+  /** 16am Tam Lộ gold / inventory / item timers (inert outside tamLo). */
+  inv: FighterItemState;
+}
+
+/** 16am per-fighter economy + item state (see src/sim/tamLo/items.ts). Timers are sim ticks. */
+export interface FighterItemState {
+  gold: number;
+  /** Total gold earned (kills + passive + start), for the scoreboard. */
+  goldEarned: number;
+  /** Up to 6 item ids, in buy order. */
+  slots: string[];
+  /** Bình Kim Sang count (0..3). */
+  potions: number;
+  potionHealTicks: number;
+  potionHealTotal: number;
+  /** Kim Chung Tráo cooldown. */
+  activeCd: number;
+  /** Kim Chung Tráo invulnerability left. */
+  invulnTicks: number;
+  /** Hộ Mệnh Phù cooldown / shield / shield time. */
+  phuCd: number;
+  phuShield: number;
+  phuShieldTicks: number;
+  /** Ticks since last damaged by a hero or tower (Long Tâm Giáp). Capped. */
+  calmTicks: number;
+  /** Ticks since last combat (Phong Hành Hài). Capped. */
+  idleTicks: number;
+  /** Item max-HP bonus currently applied to maxHp. */
+  hpBonus: number;
+  /** Phá Giáp Chùy debuff on this fighter. */
+  abStacks: number;
+  abTicks: number;
+  /** Độc Xà Châm poison on this fighter: ticks left, total damage, source id, re-apply cooldown. */
+  venomTicks: number;
+  venomTotal: number;
+  venomSrc: number;
+  venomIcd: number;
+  /** Tán Huyết Phấn debuff (-40% healing) ticks left. */
+  healCutTicks: number;
+  /** Fractional HP carried by cut over-time heals (deterministic rounding). */
+  healCarry: number;
+  /** Consecutive hero kills since the last death. */
+  streak: number;
 }
 
 export interface FighterStats {

@@ -1402,6 +1402,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         onMinimapMove: (x, z) => {
           input.issueMoveCommand(x, z);
         },
+        onCommand: (cmd) => {
+          input.pushCommand(cmd);
+        },
       });
       matchHud.mount(container);
       matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
@@ -2177,7 +2180,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
                 characterId: f.characterId,
                 tier: f.tier,
                 contribution: f.stats.contribution,
-                ...(isTamLoMode ? { level: f.level } : {}),
+                ...(isTamLoMode ? { level: f.level, items: [...f.inv.slots], goldEarned: f.inv.goldEarned } : {}),
               })),
               localFighterId: localPlayerId,
               winnerTeam: isTamLoMode

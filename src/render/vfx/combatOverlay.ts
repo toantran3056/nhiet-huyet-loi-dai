@@ -868,6 +868,28 @@ export function feedCombatOverlayEvents(
         stackPopupOnTarget(state, ev.actor, slot, isTlc);
         break;
       }
+      case 'gold': {
+        // 16am Tam Lộ: "+N" in gold floats above the victim, only for the hero that got paid (the local player).
+        if (!isTamLo || ev.actor !== localId) break;
+        const slot = allocateSlot(state, POPUP_PRIORITY_PROC);
+        slot.active = true;
+        slot.age = 0;
+        slot.duration = PROC_POPUP_DURATION * 1.2;
+        slot.kind = 'proc';
+        slot.priority = POPUP_PRIORITY_PROC;
+        slot.targetId = -1;
+        slot.multiplier = 1;
+        slot.worldX = ev.x;
+        slot.worldY = DAMAGE_START_WORLD_Y + 1.3;
+        slot.worldZ = ev.z;
+        slot.riseMeters = 0.9;
+        slot.color = '#facc15';
+        slot.critPrefix = '';
+        slot.badgeText = '';
+        slot.text = `+${ev.amount}`;
+        applyPopupTypography(slot, 26, true, isTlc, 'proc');
+        break;
+      }
       case 'combo':
       case 'nhietDan':
       case 'kepDodge':

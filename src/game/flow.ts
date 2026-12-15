@@ -58,6 +58,9 @@ export interface ParticipantStat {
   readonly contribution?: number;
   /** 16ak Tam Lộ final level. */
   readonly level?: number;
+  /** 16am Tam Lộ: final item ids and total gold earned. */
+  readonly items?: readonly string[];
+  readonly goldEarned?: number;
 }
 
 export interface MatchResultSummary {

@@ -155,6 +155,15 @@ function sameCommand(a: Command, b: Command): boolean {
   if (a.type === 'potion' && b.type === 'potion') {
     return a.kind === b.kind;
   }
+  if (a.type === 'buy' && b.type === 'buy') {
+    return a.itemId === b.itemId;
+  }
+  if (a.type === 'sell' && b.type === 'sell') {
+    return a.slot === b.slot;
+  }
+  if (a.type === 'useItem' && b.type === 'useItem') {
+    return a.kind === b.kind;
+  }
   return false;
 }
 

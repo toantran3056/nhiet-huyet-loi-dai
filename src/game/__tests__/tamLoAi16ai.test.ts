@@ -211,6 +211,7 @@ describe('16ai Tam Lộ AI defence, retreat and visibility', () => {
     const world2 = makeWorld();
     const bot2 = findFighter(world2, 1)!;
     place(bot2, -20, -20, 0.9);
+    bot2.inv.gold = 0; // 16am: unspent gold would make the bot recall to shop
     const cmds2 = run(world2, mk('normal', 1), 120).filter((c) => c.actor === 1);
     expect(cmds2.some((c) => c.type === 'recall')).toBe(false);
   });

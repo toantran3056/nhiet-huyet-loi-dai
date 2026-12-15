@@ -24,6 +24,7 @@ import {
   TAM_LO_SIEGE_HP,
   TAM_LO_SIEGE_STRUCT_DMG_MULT,
 } from './balance';
+import { awardTamLoStructureGold } from './economy';
 import { awardTamLoStructureXp, recordTamLoAssist } from './levels';
 import {
   TAM_LO_FOUNTAINS,
@@ -128,6 +129,7 @@ export function createInitialTamLoState(): TamLoWorldState {
     nextMinionId: TAM_LO_MINION_ID_BASE,
     heroAggro: [],
     assistLog: [],
+    firstBlood: 0,
   };
 }
 
@@ -160,6 +162,7 @@ export function cloneTamLoState(tl: TamLoWorldState | null): TamLoWorldState | n
     nextMinionId: tl.nextMinionId,
     heroAggro: tl.heroAggro.map((r) => ({ ...r })),
     assistLog: tl.assistLog.map((r) => ({ ...r })),
+    firstBlood: tl.firstBlood,
   };
 }
 
@@ -428,6 +431,7 @@ export function applyDamageToStructure(
       killerId: attackerId,
     });
     awardTamLoStructureXp(world, structure, attackerId, events);
+    awardTamLoStructureGold(world, structure, attackerId, events);
     if (structure.structureKind === 'nexus') {
       const killerTeam: TeamId = structure.teamId === 0 ? 1 : 0;
       world.winner = killerTeam;

@@ -4,6 +4,7 @@ import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
 import type { FighterTier } from '../sim/types';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
+import { createTamLoItemIcon } from './tamLoItemIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
 
 export const TLC_LEADERBOARD_COL_KEYS = [
@@ -29,6 +30,9 @@ export interface TlcLeaderboardRowData {
   readonly contribution: number;
   /** 16ak Tam Lộ level (when set the tier column shows "Cấp N"). */
   readonly level?: number;
+  /** 16am Tam Lộ: item ids (small icons) and total gold earned. */
+  readonly items?: readonly string[];
+  readonly goldEarned?: number;
 }
 
 export interface TlcLeaderboardRowDom {
@@ -171,7 +175,7 @@ export function syncTlcLeaderboardRowDom(
   const isTarget = !me && selectedTargetId !== null && row.id === selectedTargetId;
   const charId = row.characterId ?? DEFAULT_CHARACTER_ID;
   const tier = row.tier ?? 'human';
-  const key = `${rank}|${row.teamId}|${row.name}|${charId}|${tier}|${row.kills}|${row.deaths}|${row.damage}|${row.contribution}|${row.level ?? 0}|${me ? 1 : 0}|${isTarget ? 1 : 0}`;
+  const key = `${rank}|${row.teamId}|${row.name}|${charId}|${tier}|${row.kills}|${row.deaths}|${row.damage}|${row.contribution}|${row.level ?? 0}|${row.goldEarned ?? 0}|${row.items?.join(',') ?? ''}|${me ? 1 : 0}|${isTarget ? 1 : 0}`;
   if (dom.lastKey === key) return;
   dom.lastKey = key;
 
@@ -201,6 +205,18 @@ export function syncTlcLeaderboardRowDom(
   dom.nameTd.style.color = row.teamId === 0 ? '#1d4ed8' : '#b91c1c';
   dom.charTd.textContent = t(ch.nameKey);
   dom.tierTd.textContent = row.level !== undefined ? t('tamLo.levelShort', { level: row.level }) : t(tierKey);
+  if (row.level !== undefined && row.goldEarned !== undefined) {
+    // 16am: gold earned + small item icons under the level.
+    const info = document.createElement('div');
+    info.style.cssText = 'display:flex;align-items:center;gap:2px;flex-wrap:wrap;font-size:11px;margin-top:2px';
+    const goldLabel = document.createElement('span');
+    goldLabel.textContent = String(row.goldEarned);
+    goldLabel.style.cssText = 'color:#a16207;font-weight:800;margin-right:3px';
+    goldLabel.title = t('tamLo.gold');
+    info.append(createTamLoItemIcon('gold', 14), goldLabel);
+    for (const id of row.items ?? []) info.appendChild(createTamLoItemIcon(id, 16));
+    dom.tierTd.appendChild(info);
+  }
   dom.killsTd.textContent = String(row.kills);
   dom.deathsTd.textContent = String(row.deaths);
   dom.damageTd.textContent = String(row.damage);
@@ -269,6 +285,7 @@ export function buildTheLucChienLeaderboard(summary: MatchResultSummary): HTMLDi
           damage: p.damage,
           contribution: p.contribution ?? 0,
           ...(summary.mode === 'tamLo' && p.level !== undefined ? { level: p.level } : {}),
+          ...(summary.mode === 'tamLo' && p.goldEarned !== undefined ? { goldEarned: p.goldEarned, items: p.items ?? [] } : {}),
         },
         localId,
         i + 1

@@ -12,10 +12,11 @@ import {
   slotLabel,
   swapSlots,
 } from '../game/hotbar';
-import type { FighterState, SimEvent, World } from '../sim/types';
+import type { Command, FighterState, SimEvent, World } from '../sim/types';
 import { TAM_LO_RECALL_TICKS, TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
 import { isStructureActive } from '../sim/tamLo/tamLo';
 import { createTamLoMinimap, type TamLoMinimapHandle } from './TamLoMinimap';
+import { createTamLoShop, type TamLoShopHandle } from './TamLoShop';
 import { createTamLoFeedTracker, type TamLoFeedRow } from './tamLoKillFeed';
 import { buildTamLoFeedRowEl } from './tamLoKillFeedDom';
 import { TAM_LO_MAX_LEVEL, TAM_LO_XP_THRESHOLDS } from '../sim/tamLo/levels';
@@ -80,6 +81,8 @@ export interface MatchHudOptions {
   readonly teamSize?: TeamSizeOption;
   readonly showControlsHint?: boolean;
   readonly onMinimapMove?: (x: number, z: number) => void;
+  /** 16am Tam Lộ: shop / item commands (buy, sell, useItem) produced by the item bar and shop panel. */
+  readonly onCommand?: (cmd: Command) => void;
 }
 
 export interface MatchHudHandle {
@@ -324,6 +327,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let tlcRespawnEl: HTMLDivElement | null = null;
   let tlcKillFeedEl: HTMLDivElement | null = null;
   let tamLoMinimap: TamLoMinimapHandle | null = null;
+  let tamLoShop: TamLoShopHandle | null = null;
   let tamLoAlertEl: HTMLDivElement | null = null;
   let tamLoAlertTimer = 0;
   const nexusAlertLastSec: [number, number] = [-99, -99];
@@ -869,7 +873,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         deaths: f.stats.deaths,
         damage: f.stats.damage,
         contribution: f.stats.contribution,
-        ...(world.config.mode === 'tamLo' ? { level: f.level } : {}),
+        ...(world.config.mode === 'tamLo' ? { level: f.level, goldEarned: f.inv.goldEarned, items: f.inv.slots } : {}),
       };
       tlcTabScratch[f.teamId].push({ row, dom });
     }
@@ -1201,11 +1205,23 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       nhietDanEl.append(nhietDanTextEl, nhietDanTrack);
       bottomArea.appendChild(nhietDanEl);
       if (tamLoRecallEl) bottomArea.appendChild(tamLoRecallEl);
-      bottomArea.appendChild(skillBarWrap);
+      if (opts.mode === 'tamLo' && opts.localPlayerId !== undefined) {
+        tamLoShop = createTamLoShop({
+          localPlayerId: opts.localPlayerId,
+          onCommand: (cmd) => opts.onCommand?.(cmd),
+        });
+        const barRow = document.createElement('div');
+        barRow.style.cssText = 'display:flex;align-items:flex-end;gap:8px;';
+        barRow.append(skillBarWrap, tamLoShop.barElement);
+        bottomArea.appendChild(barRow);
+      } else {
+        bottomArea.appendChild(skillBarWrap);
+      }
       root.append(topRow, blueRosterBox, redRosterBox, spectatingEl, freeCamHintEl, tlcRespawnEl, tlcKillFeedEl, bottomArea);
       if (tamLoMinimap) root.appendChild(tamLoMinimap.element);
       if (tamLoAlertEl) root.appendChild(tamLoAlertEl);
       if (tamLoAnnounceEl) root.appendChild(tamLoAnnounceEl);
+      if (tamLoShop) root.appendChild(tamLoShop.panelElement);
       if (opts.mode === 'theLucChien' || opts.mode === 'tamLo') {
         ensureTlcTabDom();
       }
@@ -1213,6 +1229,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     },
     setPaused(paused: boolean): void {
       tlcTabPaused = paused;
+      tamLoShop?.setPaused(paused);
       if (paused && tlcTabOpen) {
         setTlcTabOpen(false);
       }
@@ -1328,6 +1345,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       }
       if (isTamLo) {
         tamLoMinimap?.update(world);
+        tamLoShop?.update(world);
         if (tamLoAnnounceEl) {
           if (announceTimer > 0) announceTimer = Math.max(0, announceTimer - dt);
           if (announceTimer === 0) {
@@ -1760,6 +1778,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tamLoRecallEl = null;
       tamLoRecallTextEl = null;
       tamLoRecallFillEl = null;
+      tamLoShop?.dispose();
+      tamLoShop = null;
       tlcTabBackdrop = null;
       tlcTabTimerEl = null;
       tlcTabScoreEls = [null, null];

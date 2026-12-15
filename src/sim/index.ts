@@ -95,6 +95,9 @@ export {
 export * from './tamLo/mapConfig';
 export * from './tamLo/balance';
 export * from './tamLo/levels';
+export * from './tamLo/items';
+export * from './tamLo/economy';
+export { handleUseItemCommand, tickTamLoItems } from './tamLo/itemsStep';
 export {
   findStructure,
   findMinion,

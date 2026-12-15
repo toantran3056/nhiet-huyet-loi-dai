@@ -45,6 +45,16 @@ import {
   isStructureInvulnerable,
   nearestPointOnLane,
 } from '../sim/tamLo/tamLo';
+import {
+  TAM_LO_ACTIVE_ITEM_ID,
+  TAM_LO_ITEM_SLOTS,
+  TAM_LO_POTION_ID,
+  TAM_LO_POTION_MAX,
+  hasTamLoItem,
+  isFighterShopping,
+  quoteTamLoBuy,
+} from '../sim/tamLo/items';
+import { tamLoBuildFor } from '../sim/tamLo/itemBuilds';
 import { getTamLoBushIndex, isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type {
   CombatTarget,
@@ -1134,6 +1144,110 @@ export function evaluateDuKichOpportunity(params: {
 // Tam Lộ Brain Factory
 // ---------------------------------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------------------------------
+// 16am: item shopping for Tam Lộ bots
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** HP fraction under which a bot drinks a Bình Kim Sang (away from the fountain). */
+const TAM_LO_AI_POTION_HP_FRAC = 0.45;
+/** HP fraction under which a bot pops Kim Chung Tráo when a hero is attacking it. */
+const TAM_LO_AI_ACTIVE_HP_FRAC = 0.25;
+/** Bots recall to shop at most once per this many ticks (60 real seconds). */
+const TAM_LO_AI_SHOP_RECALL_COOLDOWN_TICKS = 60 * TAM_LO_TICKS_PER_REAL_SEC;
+/** Bots never recall to shop while under this HP/MP fraction handling (the retreat logic owns low HP). */
+const TAM_LO_AI_SHOP_RECALL_MIN_HP_FRAC = 0.4;
+
+export interface TamLoShopper {
+  /** Buy / drink / panic commands for this tick (works while dead). */
+  commands(world: World, self: FighterState): Command[];
+  /** True when the bot should recall to spend its gold (call only when a recall is safe). */
+  wantsShopRecall(world: World, self: FighterState): boolean;
+  noteRecall(tick: number): void;
+}
+
+export function createTamLoShopper(): TamLoShopper {
+  let buildIdx = 0;
+  let lastRecallTick = -1e9;
+
+  const nextBuildItem = (self: FighterState): string | null => {
+    const build = tamLoBuildFor(self.characterId);
+    while (buildIdx < build.length) {
+      const id = build[buildIdx]!;
+      const q = quoteTamLoBuy(self, id);
+      if (!q.ok && (q.reason === 'owned' || q.reason === 'boots')) {
+        buildIdx += 1;
+        continue;
+      }
+      if (self.inv.slots.includes(id)) {
+        buildIdx += 1;
+        continue;
+      }
+      return id;
+    }
+    return null;
+  };
+
+  return {
+    commands(world, self) {
+      const cmds: Command[] = [];
+      // The sim ignores shop commands outside the fighting phase, so do not advance the build list then.
+      if (world.phase !== 'fighting') return cmds;
+      const inv = self.inv;
+      const dead = !isFighterActive(self);
+      const fountain = TAM_LO_FOUNTAINS[self.teamId];
+      const atHome = isFighterShopping(self, fountain);
+      if (atHome) {
+        const next = nextBuildItem(self);
+        let gold = inv.gold;
+        if (next) {
+          const q = quoteTamLoBuy(self, next);
+          if (q.ok) {
+            cmds.push({ actor: self.id, type: 'buy', itemId: next });
+            buildIdx += 1;
+            gold -= q.cost;
+          }
+        }
+        // Potion: needs 2+ free bag slots (so a combine / next item still fits) and spare gold.
+        const freeSlots = TAM_LO_ITEM_SLOTS - inv.slots.length;
+        const nextCost = next ? quoteTamLoBuy(self, next).cost : 0;
+        const spare = inv.potions === 0 ? gold >= 60 : gold >= nextCost + 60;
+        if (cmds.length === 0 && freeSlots >= 2 && inv.potions < TAM_LO_POTION_MAX && spare) {
+          cmds.push({ actor: self.id, type: 'buy', itemId: TAM_LO_POTION_ID });
+        }
+      }
+      if (dead || world.phase !== 'fighting') return cmds;
+      const hpFrac = self.hp / Math.max(1, self.maxHp);
+      if (!atHome && hpFrac < TAM_LO_AI_POTION_HP_FRAC && inv.potions > 0 && inv.potionHealTicks <= 0) {
+        cmds.push({ actor: self.id, type: 'useItem', kind: 'potion' });
+      }
+      if (hpFrac < TAM_LO_AI_ACTIVE_HP_FRAC && hasTamLoItem(self, TAM_LO_ACTIVE_ITEM_ID) && inv.activeCd <= 0) {
+        // Under attack by an enemy hero in range.
+        for (const f of world.fighters) {
+          if (f.teamId === self.teamId || !isFighterActive(f)) continue;
+          if (f.targetId === self.id && Math.hypot(f.x - self.x, f.z - self.z) <= 14) {
+            cmds.push({ actor: self.id, type: 'useItem', kind: 'active' });
+            break;
+          }
+        }
+      }
+      return cmds;
+    },
+    wantsShopRecall(world, self) {
+      if (world.tick - lastRecallTick < TAM_LO_AI_SHOP_RECALL_COOLDOWN_TICKS) return false;
+      if (self.hp / Math.max(1, self.maxHp) < TAM_LO_AI_SHOP_RECALL_MIN_HP_FRAC) return false;
+      if (self.mp / Math.max(1, self.maxMp) < 0.2) return false;
+      if (isFighterShopping(self, TAM_LO_FOUNTAINS[self.teamId])) return false;
+      const next = nextBuildItem(self);
+      if (!next) return false;
+      const q = quoteTamLoBuy(self, next);
+      return q.ok;
+    },
+    noteRecall(tick) {
+      lastRecallTick = tick;
+    },
+  };
+}
+
 export interface TamLoBrainParams {
   readonly difficulty: AiDifficulty;
   readonly actorId: number;
@@ -1860,7 +1974,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return 16.0;
   };
 
-  const nextCommands = (world: World): Command[] => {
+  const shopper = createTamLoShopper();
+
+  const nextCommandsCore = (world: World): Command[] => {
     if (world.phase !== 'fighting') {
       if (wasFighting || world.round !== lastRound) {
         resetEphemeralState(world.round !== lastRound || world.tick === 0);
@@ -2006,6 +2122,18 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       });
       maybeAddKinhCong(self, world, cmds, nearestVisEnemyDist <= TAM_LO_RECALL_SAFE_ENEMY_RADIUS, 0);
       return cmds;
+    }
+
+    // 4b. 16am: enough gold for the next build item -> recall to the fountain shop (rarely, only when safe).
+    if (
+      world.tamLo !== undefined &&
+      self.cast === null &&
+      nearestVisEnemyDist > TAM_LO_RECALL_SAFE_ENEMY_RADIUS &&
+      findNearestVisibleEnemyMinionDist(self) > TAM_LO_RECALL_SAFE_MINION_RADIUS &&
+      shopper.wantsShopRecall(world, self)
+    ) {
+      shopper.noteRecall(world.tick);
+      return [{ actor: self.id, type: 'recall' }];
     }
 
     // 5. Evaluate whether a full macro re-decision should run on this tick (every 10-15 ticks + urgent triggers)
@@ -2438,6 +2566,15 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       issueSafeMove(self, world, self.x + sepScratch.x, self.z + sepScratch.z, cmds, clampOpts, false);
     }
     return cmds;
+  };
+
+  const nextCommands = (world: World): Command[] => {
+    const core = nextCommandsCore(world);
+    if (world.config.mode !== 'tamLo') return core;
+    const me = findFighterFast(world.fighters, actorId);
+    if (!me) return core;
+    const shop = shopper.commands(world, me);
+    return shop.length === 0 ? core : [...shop, ...core];
   };
 
   return {

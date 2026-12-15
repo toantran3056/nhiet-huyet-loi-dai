@@ -26,6 +26,38 @@ import {
   tamLoLevelDamageMult,
   tamLoLevelDefenseMult,
 } from './tamLo/levels';
+import { awardTamLoKillGold, awardTamLoMinionGold } from './tamLo/economy';
+import {
+  ITEM_AURA_SKILL_HEAL,
+  ITEM_CRIT_CHANCE,
+  ITEM_CRIT_MULT,
+  ITEM_HEAL_CUT_TICKS,
+  ITEM_KEP_BONUS,
+  ITEM_LEECH_HERO,
+  ITEM_LEECH_MINION,
+  ITEM_MELEE_RANGE,
+  ITEM_ARMOR_BREAK_MAX,
+  ITEM_ARMOR_BREAK_TICKS,
+  ITEM_ARMOR_BREAK_PCT,
+  ITEM_PHU_CD_TICKS,
+  ITEM_PHU_HP_FRAC,
+  ITEM_PHU_SHIELD_PCT,
+  ITEM_PHU_SHIELD_TICKS,
+  ITEM_SIEGE_BONUS,
+  ITEM_THORNS_PCT,
+  ITEM_VENOM_ICD_TICKS,
+  ITEM_VENOM_PCT,
+  ITEM_VENOM_TICKS,
+  clearTamLoItemTimers,
+  hasTamLoItem,
+  tamLoCcTicks,
+  tamLoHealAmount,
+  tamLoItemCooldown,
+  tamLoItemDamageMult,
+  tamLoItemDefenseMult,
+  tamLoItemEvade,
+  tamLoItemSpeedMult,
+} from './tamLo/items';
 import { isActorVisibleToTeam, revealActorToTeam } from './tamLo/vision';
 import {
   AN_SAT_BURST_PER_MARK,
@@ -210,6 +242,11 @@ export function cancelRecall(world: World, fighter: FighterState, events: SimEve
     fighter.recallTicks = 0;
     events.push({ type: 'cancel', tick: world.tick, actor: fighter.id, skillId: 'recall' });
   }
+}
+
+/** 16am Bất Động Ngoa: crowd-control duration of a fighter victim -30% (bosses/minions/others unchanged). */
+function ccTicksFor(victim: AnyCombatTarget, ticks: number): number {
+  return 'inv' in victim ? tamLoCcTicks(victim, ticks) : ticks;
 }
 
 /** 13h: auto-drink is limited only by the shared potion cooldown (8 per second). Kept for compatibility. */
@@ -408,7 +445,7 @@ export function tickV2Effects(world: World, events: SimEvent[]): void {
     if (f.hoiXuanTicks > 0 && f.hp < f.maxHp) {
       const n = world.tick;
       const heal = Math.floor((HOI_XUAN_REGEN_PER_SEC_V2 * (n + 1)) / 60) - Math.floor((HOI_XUAN_REGEN_PER_SEC_V2 * n) / 60);
-      if (heal > 0) f.hp = Math.min(f.maxHp, f.hp + heal);
+      if (heal > 0) f.hp = Math.min(f.maxHp, f.hp + tamLoHealAmount(f, heal));
     }
     if (f.bleedTicks > 0) {
       f.bleedTicks -= 1;
@@ -551,7 +588,8 @@ function rollDodge(world: World, target: FighterState, chanceMult?: number): boo
   const d = getCharacter(target.characterId, world.config.balance).dodge;
   if (!d || target.phaKhiTicks > 0) return false; // 16s Phá Khí: no dodge of any kind
   // 16k: chanceMult scales the target's usual (rage/tier-adjusted) dodge chance, e.g. Quyền sư F3 at combo 3..5.
-  const chance = scaledProcChance(d.chance, target, 'avoid') * (chanceMult ?? 1);
+  // 16am: Bùa Hộ Thân / Hộ Mệnh Phù evade is added to a character's own dodge chance.
+  const chance = scaledProcChance(d.chance, target, 'avoid') * (chanceMult ?? 1) + tamLoItemEvade(world, target);
   const roll = nextRandom(world.rngState);
   world.rngState = roll.nextState;
   return roll.value < chance;
@@ -575,7 +613,7 @@ function applyPoisonEffect(
     victim.maxHp = Math.max(1, victim.maxHp - effect.maxHpCut);
     victim.hp = Math.min(victim.hp, victim.maxHp);
   }
-  victim.poisonTicks = effect.durationTicks;
+  victim.poisonTicks = ccTicksFor(victim, effect.durationTicks);
 }
 
 /** Bạo Độc AoE: poisons every alive enemy within `effect.radius` of `caster` at cast start, rolling Phản đòn per victim. */
@@ -592,6 +630,7 @@ function resolveBaoDoc(
         f.id !== caster.id &&
         f.teamId !== caster.teamId &&
         isFighterActive(f) &&
+        f.inv.invulnTicks === 0 &&
         distanceBetween(caster, f) <= effect.radius + RANGE_EPSILON,
     );
   for (const b of world.bosses) {
@@ -798,7 +837,7 @@ function resolveSuyNhuoc(
       victim.maxHp = Math.max(1, victim.maxHp - cut);
       victim.hp = Math.min(victim.hp, victim.maxHp);
     }
-    victim.suyNhuocTicks = effect.durationTicks;
+    victim.suyNhuocTicks = ccTicksFor(victim, effect.durationTicks);
     events.push({
       type: 'status',
       tick: world.tick,
@@ -808,7 +847,7 @@ function resolveSuyNhuoc(
     });
   };
   for (const victim of world.fighters) {
-    if (victim.teamId === caster.teamId || !isFighterActive(victim)) continue;
+    if (victim.teamId === caster.teamId || !isFighterActive(victim) || victim.inv.invulnTicks > 0) continue;
     if (distanceBetween(caster, victim) > effect.radius + RANGE_EPSILON) continue;
     applyVictim(victim);
   }
@@ -888,7 +927,9 @@ function resolveGiaiDoc(
         ally.bleedSrc = 0;
         events.push({ type: 'cleanse', tick: world.tick, actor: caster.id, targetId: ally.id, status: 'chayMau' });
       }
-      const healed = Math.max(0, Math.min(ally.maxHp - ally.hp, GIAI_DOC_HEAL_V2));
+      // 16am Hồi Xuân Ngọc: +15% for heals cast by the item's owner; Tán Huyết Phấn cuts what the ally receives.
+      const skillHeal = hasTamLoItem(caster, 'hoiXuanNgoc') ? Math.round(GIAI_DOC_HEAL_V2 * (1 + ITEM_AURA_SKILL_HEAL)) : GIAI_DOC_HEAL_V2;
+      const healed = Math.max(0, Math.min(ally.maxHp - ally.hp, tamLoHealAmount(ally, skillHeal)));
       if (healed > 0) {
         ally.hp += healed;
         events.push({ type: 'proc', tick: world.tick, actor: caster.id, procId: 'giaiDoc', targetId: ally.id, heal: healed });
@@ -1205,7 +1246,7 @@ export function triggerCommit(
     }
     if (procDefs.some((p) => p.status === 'root' && procs.includes(p.id))) {
       if (targetFighter !== null && rollReflect(world, targetFighter)) {
-        fighter.rootTicks = ROOT_TICKS;
+        fighter.rootTicks = ccTicksFor(fighter, ROOT_TICKS);
         events.push({ type: 'status', tick: world.tick, actor: targetFighter.id, targetId: fighter.id, status: 'root' });
         events.push({
           type: 'reflect',
@@ -1216,7 +1257,7 @@ export function triggerCommit(
           reflectedStatus: 'root',
         });
       } else {
-        target.rootTicks = ROOT_TICKS;
+        target.rootTicks = ccTicksFor(target, ROOT_TICKS);
         events.push({ type: 'status', tick: world.tick, actor: fighter.id, targetId, status: 'root' });
       }
     }
@@ -1409,7 +1450,7 @@ export function startCast(
     fighter.mp -= skill.mpCost;
   }
   if (skill.cooldown > 0) {
-    fighter.cooldowns[skill.id] = skill.cooldown;
+    fighter.cooldowns[skill.id] = tamLoItemCooldown(world, fighter, skill.cooldown);
   }
   if (!skill.selfAoE) {
     fighter.facing = facingToward(fighter.x, fighter.z, target.x, target.z, fighter.facing);
@@ -1777,7 +1818,7 @@ export function handleSkillCommand(
       fighter.kinhCongTicks = skill.effect.durationTicks;
     }
     fighter.mp -= skill.mpCost;
-    fighter.cooldowns[skillId] = skill.cooldown;
+    fighter.cooldowns[skillId] = tamLoItemCooldown(world, fighter, skill.cooldown);
     return;
   }
 
@@ -1878,14 +1919,15 @@ export function updateFighterAction(
   fighter: FighterState,
   events: SimEvent[],
 ): void {
-  if (!isFighterActive(fighter) || fighter.cast !== null || fighter.recallTicks > 0) {
+  if (!isFighterActive(fighter) || fighter.cast !== null || fighter.recallTicks > 0 || fighter.inv.invulnTicks > 0) {
     return;
   }
 
   const stepDist =
     fighter.rootTicks > 0
       ? 0
-      : (fighter.kinhCongTicks > 0 ? fighter.moveSpeed * KINH_CONG_SPEED_MULT : fighter.moveSpeed) /
+      : ((fighter.kinhCongTicks > 0 ? fighter.moveSpeed * KINH_CONG_SPEED_MULT : fighter.moveSpeed) *
+          tamLoItemSpeedMult(world, fighter)) /
         world.config.tickRate;
 
   if (fighter.queuedSkillId !== null) {
@@ -2054,6 +2096,7 @@ export function finalizeFighterDeath(
   victim.kinhCongTicks = 0;
   victim.recallTicks = 0;
   clearV2Effects(victim);
+  if (world.config.mode === 'tamLo') clearTamLoItemTimers(victim);
   const assists = world.config.mode === 'tamLo' ? collectTamLoAssists(world, victim, attackerId) : [];
   events.push({
     type: 'death',
@@ -2062,7 +2105,10 @@ export function finalizeFighterDeath(
     killerId: attackerId,
     ...(assists.length > 0 ? { assists } : {}),
   });
-  if (world.config.mode === 'tamLo') awardTamLoKillXp(world, victim, attackerId, assists, events);
+  if (world.config.mode === 'tamLo') {
+    awardTamLoKillXp(world, victim, attackerId, assists, events);
+    awardTamLoKillGold(world, victim, attackerId, events);
+  }
   if (world.config.mode !== 'theLucChien') {
     if (victim.rageTicks > 0) {
       victim.rageTicks = 0;
@@ -2104,6 +2150,7 @@ export function applyDamageToMinion(
       killerId: attackerId,
     });
     awardTamLoMinionXp(world, minion, attackerId, events);
+    awardTamLoMinionGold(world, minion, attackerId, events);
   }
 }
 
@@ -2117,6 +2164,7 @@ export function dealNonFighterDamageToFighter(
   events: SimEvent[],
 ): void {
   if (!isFighterActive(victim) || dmg <= 0) return;
+  if (victim.inv.invulnTicks > 0) return; // 16am Kim Chung Tráo
   if (skillId === 'fountain') {
     cancelRecall(world, victim, events);
     victim.hp = Math.max(0, victim.hp - dmg);
@@ -2150,7 +2198,7 @@ export function dealNonFighterDamageToFighter(
  * 2. lethal -> Bất Tử / Tái Sinh roll;
  * 3. survivors: Hồi Khiên, Hồi Huyết / Hồi Khí heals, Uất Khí points, then the Nộ counter (hit weight) and Tỉnh Nộ.
  */
-function applyDamageAndCheckDeath(
+export function applyDamageAndCheckDeath(
   world: World,
   victim: FighterState,
   attackerId: number,
@@ -2162,7 +2210,19 @@ function applyDamageAndCheckDeath(
   fromNonFighter = false,
 ): void {
   if (dmg > 0) {
+    if (victim.inv.invulnTicks > 0) return; // 16am Kim Chung Tráo
     cancelRecall(world, victim, events);
+    if (world.config.mode === 'tamLo') {
+      victim.inv.idleTicks = 0;
+      if (findFighter(world, attackerId) !== undefined || findStructure(world, attackerId) !== undefined) victim.inv.calmTicks = 0;
+      // 16am Hộ Mệnh Phù temporary shield soaks first.
+      if (victim.inv.phuShield > 0) {
+        const soak = Math.min(victim.inv.phuShield, dmg);
+        victim.inv.phuShield -= soak;
+        dmg -= soak;
+        if (dmg <= 0) return;
+      }
+    }
   }
   const victimDef = getCharacter(victim.characterId, world.config.balance);
   const preHp = victim.hp;
@@ -2214,7 +2274,21 @@ function applyDamageAndCheckDeath(
 
   if (victim.hp <= 0) {
     finalizeFighterDeath(world, victim, attackerId, events);
-  } else if (dmg > 0 && !dot && !fromNonFighter) {
+    return;
+  }
+  // 16am Hộ Mệnh Phù: below 30% max HP -> 25% max HP shield for 4s (60s cooldown).
+  if (
+    world.config.mode === 'tamLo' &&
+    victim.inv.phuCd === 0 &&
+    victim.hp < victim.maxHp * ITEM_PHU_HP_FRAC &&
+    hasTamLoItem(victim, 'hoMenhPhu')
+  ) {
+    victim.inv.phuCd = ITEM_PHU_CD_TICKS;
+    victim.inv.phuShield = Math.round(victim.maxHp * ITEM_PHU_SHIELD_PCT);
+    victim.inv.phuShieldTicks = ITEM_PHU_SHIELD_TICKS;
+    events.push({ type: 'proc', tick: world.tick, actor: victim.id, procId: 'hoMenhPhu', targetId: victim.id, dmg: victim.inv.phuShield });
+  }
+  if (dmg > 0 && !dot && !fromNonFighter) {
     // 16r: v2 reactions to being hit (all no-ops for v1 characters, which define none of them).
     // 16s Phá Khí: Hồi Khiên, hồi máu khi bị đánh, Uất Khí and Tỉnh Nộ are off (the Nộ counter still counts).
     const noPassives = victim.phaKhiTicks > 0;
@@ -2231,7 +2305,7 @@ function applyDamageAndCheckDeath(
         if (h.belowHpFrac !== undefined && !(preHp < victim.maxHp * h.belowHpFrac)) continue;
         if (!rollChance(world, scaledProcChance(h.chance, victim, 'avoid'))) continue;
         const heal = Math.min(h.maxHeal ?? Infinity, Math.round(dmg * h.ratio));
-        const healed = Math.max(0, Math.min(victim.maxHp - victim.hp, heal));
+        const healed = Math.max(0, Math.min(victim.maxHp - victim.hp, tamLoHealAmount(victim, heal)));
         victim.hp += healed;
         events.push({ type: 'proc', tick: world.tick, actor: victim.id, procId: h.id, targetId: victim.id, heal: healed });
       }
@@ -2255,7 +2329,7 @@ function onAttackDodged(world: World, attacker: FighterState, target: FighterSta
   const punish = getCharacter(attacker.characterId, world.config.balance).dodgePunish;
   if (!punish || !isFighterActive(attacker) || !isFighterActive(target) || attacker.phaKhiTicks > 0) return;
   if (!rollChance(world, scaledProcChance(punish.chance, attacker, 'damage'))) return;
-  target.rootTicks = Math.max(target.rootTicks, punish.rootTicks);
+  target.rootTicks = Math.max(target.rootTicks, ccTicksFor(target, punish.rootTicks));
   events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: punish.id, targetId: target.id });
   events.push({ type: 'status', tick: world.tick, actor: attacker.id, targetId: target.id, status: 'root' });
 }
@@ -2344,14 +2418,14 @@ function onCastLanded(
     switch (d.id) {
       case 'camDuoc':
         if (victim && victim.camDuocTicks === 0) {
-          victim.camDuocTicks = CAM_DUOC_TICKS;
+          victim.camDuocTicks = ccTicksFor(victim, CAM_DUOC_TICKS);
           events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: 'camDuoc', targetId: tid });
           events.push({ type: 'status', tick: world.tick, actor: attacker.id, targetId: tid, status: 'camDuoc' });
         }
         break;
       case 'phaKhi':
         if (victim && victim.phaKhiTicks === 0) {
-          victim.phaKhiTicks = PHA_KHI_TICKS;
+          victim.phaKhiTicks = ccTicksFor(victim, PHA_KHI_TICKS);
           events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: 'phaKhi', targetId: tid });
           events.push({ type: 'status', tick: world.tick, actor: attacker.id, targetId: tid, status: 'phaKhi' });
         }
@@ -2398,7 +2472,7 @@ function onHitLanded(world: World, attacker: FighterState, targetId: number, dmg
   if (!isFighterActive(attacker) || attacker.phaKhiTicks > 0) return;
   const def = getCharacter(attacker.characterId, world.config.balance);
   if (def.leech && rollChance(world, scaledProcChance(def.leech.chance, attacker, 'damage'))) {
-    const healed = Math.max(0, Math.min(attacker.maxHp - attacker.hp, Math.round(dmg * def.leech.ratio)));
+    const healed = Math.max(0, Math.min(attacker.maxHp - attacker.hp, tamLoHealAmount(attacker, Math.round(dmg * def.leech.ratio))));
     attacker.hp += healed;
     events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: 'hutMau', targetId, heal: healed });
   }
@@ -2406,6 +2480,57 @@ function onHitLanded(world: World, attacker: FighterState, targetId: number, dmg
     events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: def.rageGain.id, targetId });
     addRageHits(world, attacker, def.rageGain.hits, events);
   }
+}
+
+/**
+ * 16am on-hit item effects of the ATTACKER (after the damage landed) and of the target (Thiết Bố Sam thorns).
+ * Heroes only: lifesteal, Phá Giáp stacks, Độc Xà, Tán Huyết, thorns; marks both sides as "in combat" for Phong Hành Hài.
+ */
+function applyTamLoItemHitEffects(
+  world: World,
+  attacker: FighterState,
+  target: AnyCombatTarget,
+  hit: PendingHit,
+  dmg: number,
+  events: SimEvent[],
+): void {
+  attacker.inv.idleTicks = 0;
+  const isHeroTarget = !isBossActor(target) && !isStructureActor(target) && !isMinionActor(target);
+  const isMinionTarget = isMinionActor(target);
+  if (attacker.inv.slots.length === 0 && !(isHeroTarget && target.inv.slots.length > 0)) return;
+  if (isFighterActive(attacker)) {
+    if (hasTamLoItem(attacker, 'huyetAmKiem') && (isHeroTarget || isMinionTarget)) {
+      healTamLoFighterBy(attacker, Math.round(dmg * (isHeroTarget ? ITEM_LEECH_HERO : ITEM_LEECH_MINION)));
+    }
+    if (isHeroTarget && isFighterActive(target)) {
+      if (hasTamLoItem(attacker, 'phaGiapChuy')) {
+        target.inv.abStacks = Math.min(ITEM_ARMOR_BREAK_MAX, target.inv.abStacks + 1);
+        target.inv.abTicks = ITEM_ARMOR_BREAK_TICKS;
+      }
+      if (hasTamLoItem(attacker, 'docXaCham') && target.inv.venomIcd === 0) {
+        target.inv.venomTicks = ITEM_VENOM_TICKS;
+        target.inv.venomTotal = Math.max(1, Math.round(target.maxHp * ITEM_VENOM_PCT));
+        target.inv.venomSrc = attacker.id;
+        target.inv.venomIcd = ITEM_VENOM_ICD_TICKS;
+      }
+      if (hasTamLoItem(attacker, 'tanHuyetPhan')) target.inv.healCutTicks = ITEM_HEAL_CUT_TICKS;
+    }
+  }
+  // Thiết Bố Sam: 20% of the melee damage received from a hero is reflected, never lethal-chaining via passives.
+  if (isHeroTarget && isFighterActive(target) && isFighterActive(attacker) && hasTamLoItem(target, 'thietBoSam')) {
+    const sk = getSkillFor(attacker, hit.skillId);
+    const range = sk ? effectiveRange(attacker, sk, world.config.balance) : Infinity;
+    if (range <= ITEM_MELEE_RANGE) {
+      const thorn = Math.max(1, Math.round(dmg * ITEM_THORNS_PCT));
+      events.push({ type: 'proc', tick: world.tick, actor: target.id, procId: 'thietBoSam', targetId: attacker.id, dmg: thorn });
+      applyDamageAndCheckDeath(world, attacker, target.id, thorn, events, true);
+    }
+  }
+}
+
+function healTamLoFighterBy(f: FighterState, amount: number): void {
+  const gained = Math.max(0, Math.min(f.maxHp - f.hp, tamLoHealAmount(f, amount)));
+  f.hp += gained;
 }
 
 function applyDamageToBoss(
@@ -2528,7 +2653,8 @@ function computeIncomingDamage(
   isReflected: boolean,
 ): number {
   if (isStructureActor(target)) {
-    return Math.round(hit.baseDamage);
+    // 16am Công Thành Chùy: +40% against structures (structures otherwise take base damage only).
+    return Math.round(hit.baseDamage * (attacker && hasTamLoItem(attacker, 'congThanhChuy') ? 1 + ITEM_SIEGE_BONUS : 1));
   }
   const targetIsFighter = !isBossActor(target) && !isMinionActor(target);
   let baseDamage = hit.baseDamage;
@@ -2538,6 +2664,13 @@ function computeIncomingDamage(
     }
     if (attacker && world.config.mode === 'tamLo') {
       baseDamage *= tamLoLevelDamageMult(attacker.level);
+      // 16am item % damage stacks multiplicatively with the level multiplier.
+      baseDamage *= tamLoItemDamageMult(attacker);
+      if (isMinionActor(target) && hasTamLoItem(attacker, 'congThanhChuy')) baseDamage *= 1 + ITEM_SIEGE_BONUS;
+      if (hit.multiplier > 1 && hasTamLoItem(attacker, 'lienHoanDai')) baseDamage *= 1 + ITEM_KEP_BONUS;
+    }
+    if (world.config.mode === 'tamLo' && targetIsFighter && target.inv.abStacks > 0) {
+      baseDamage *= 1 + ITEM_ARMOR_BREAK_PCT * target.inv.abStacks; // 16am Phá Giáp Chùy
     }
     if (attacker && attacker.rageTicks > 0) {
       baseDamage *= RAGE_DAMAGE_DEALT_MULT;
@@ -2629,10 +2762,18 @@ export function dealHitOutcome(
   if (targetIsStructure && isStructureInvulnerable(world, target)) {
     return { landed: false, evaded: false, targetActive: false };
   }
+  // 16am Kim Chung Tráo: nothing lands on an invulnerable hero.
+  if (targetIsFighter && target.inv.invulnTicks > 0) {
+    return { landed: false, evaded: false, targetActive: true };
+  }
 
   let evaded = false;
   if (targetIsFighter && !isReflected && !hit.noDodge) {
-    const evadeChance = target.evadeChance ?? world.config.evadeChance;
+    let evadeChance = target.evadeChance ?? world.config.evadeChance;
+    // 16am: item evade is its own per-hit roll for heroes without a dodge passive (else it joins rollDodge).
+    if (world.config.mode === 'tamLo' && getCharacter(target.characterId, world.config.balance).dodge === undefined) {
+      evadeChance += tamLoItemEvade(world, target);
+    }
     if (evadeChance > 0) {
       const roll = nextRandom(world.rngState);
       world.rngState = roll.nextState;
@@ -2702,6 +2843,20 @@ export function dealHitOutcome(
   const attacker = findFighter(world, hit.attackerId);
   const attackerBoss = attacker ? undefined : findBoss(world, hit.attackerId);
   let incomingDmg = computeIncomingDamage(world, hit, attacker, attackerBoss, target, isReflected);
+  // 16am Đoạt Mệnh Đao: 12% per hit on a hero becomes a x1.6 critical hit ("Bạo kích").
+  let itemCrit = false;
+  if (
+    attacker &&
+    targetIsFighter &&
+    !isReflected &&
+    !fromNonFighter &&
+    incomingDmg > 0 &&
+    hasTamLoItem(attacker, 'doatMenhDao') &&
+    rollChance(world, ITEM_CRIT_CHANCE)
+  ) {
+    itemCrit = true;
+    incomingDmg = Math.round(incomingDmg * ITEM_CRIT_MULT);
+  }
 
   // Grant +1 Nhiệt đan once per landed non-kẹp daoPhap cast before reflect check (never on structures).
   if (!evaded && !isReflected && !targetIsStructure && hit.grantGroupId !== undefined) {
@@ -2776,6 +2931,11 @@ export function dealHitOutcome(
     rawDmg = Math.max(1, Math.round(rawDmg * tamLoLevelDefenseMult(target.level)));
   }
 
+  // 16am item defence (after the level armour; towers and minions included).
+  if (targetIsFighter && world.config.mode === 'tamLo' && rawDmg > 0 && target.inv.slots.length > 0) {
+    rawDmg = Math.max(1, Math.round(rawDmg * tamLoItemDefenseMult(target)));
+  }
+
   const dmg = targetIsStructure
     ? Math.round(rawDmg * tamLoStructureDmgMult(world.tamLo?.elapsedTicks ?? 0))
     : rawDmg;
@@ -2792,7 +2952,7 @@ export function dealHitOutcome(
       hitIndex: hit.hitIndex,
       multiplier: hit.multiplier,
       ...(proc && proc !== 'crit' ? { proc } : {}),
-      ...(proc === 'crit' ? { crit: true } : {}),
+      ...(proc === 'crit' || itemCrit ? { crit: true } : {}),
     });
   }
 
@@ -2828,6 +2988,10 @@ export function dealHitOutcome(
 
   if (!evaded && !isReflected && !targetIsStructure && attacker && dmg > 0) {
     onHitLanded(world, attacker, hit.targetId, dmg, events);
+  }
+
+  if (!evaded && !isReflected && attacker && dmg > 0 && world.config.mode === 'tamLo') {
+    applyTamLoItemHitEffects(world, attacker, target, hit, dmg, events);
   }
 
   if (!evaded && !isReflected && !targetIsStructure && hit.fxGroupId !== undefined) {

@@ -2,6 +2,13 @@ import { createInitialBoss } from '../sim/boss';
 import { DEFAULT_CHARACTER_ID, getCharacter, maxShieldOf } from '../sim/characters';
 import { DEFAULT_CONFIG, TLC_BOSS_IDS, TLC_TEAM_SIZE, TLC_TIER_HP_MULT, resolveConfig } from '../sim/config';
 import { getSkill } from '../sim/skills';
+import {
+  TAM_LO_ITEM_SLOTS,
+  decodeFighterItems,
+  encodeFighterItems,
+  getTamLoItem,
+  type TamLoInvWire,
+} from '../sim/tamLo/items';
 import { TAM_LO_ARENA_HALF_SIZE, TAM_LO_OBSTACLES } from '../sim/tamLo/mapConfig';
 import { createInitialTamLoState, createTamLoStructures, minionStatsForKind } from '../sim/tamLo/tamLo';
 import type {
@@ -172,7 +179,10 @@ export type WireCmd =
   | readonly [1, number, number, 0 | 1]
   | readonly [2, number, number | string]
   | readonly [3, number, 0 | 1]
-  | readonly [4, number];
+  | readonly [4, number]
+  | readonly [5, number, string]
+  | readonly [6, number, number]
+  | readonly [7, number, 0 | 1];
 
 export interface WireFighterInit {
   readonly id: number;
@@ -281,6 +291,8 @@ export interface WireFighterSparse {
   /** 16ak Tam Lộ level (omitted = 1) and cumulative XP (omitted = 0). */
   readonly lv?: number;
   readonly xp?: number;
+  /** 16am Tam Lộ gold / inventory / item timers (always present in tamLo snapshots). */
+  readonly it?: TamLoInvWire;
 }
 
 export type WireFighterEntry =
@@ -354,6 +366,7 @@ export type WireTamLoState = readonly [
   nextMinionId: number,
   heroAggro: readonly (readonly [number, number, TeamId, number])[],
   assistLog?: readonly (readonly [number, number, TeamId, number])[],
+  firstBlood?: number,
 ];
 
 export interface CompactWorldSnapshot {
@@ -474,6 +487,12 @@ export function encodeCommand(cmd: Command): WireCmd {
       return [3, cmd.actor, cmd.kind === 'hp' ? 0 : 1];
     case 'recall':
       return [4, cmd.actor];
+    case 'buy':
+      return [5, cmd.actor, cmd.itemId];
+    case 'sell':
+      return [6, cmd.actor, cmd.slot];
+    case 'useItem':
+      return [7, cmd.actor, cmd.kind === 'active' ? 0 : 1];
   }
 }
 
@@ -488,6 +507,22 @@ export function decodeCommand(raw: unknown): Command | null {
     return { actor, type: 'recall' };
   }
   if (raw.length < 3) return null;
+
+  if (kind === 5) {
+    const itemId = raw[2];
+    if (typeof itemId !== 'string' || !getTamLoItem(itemId)) return null;
+    return { actor, type: 'buy', itemId };
+  }
+  if (kind === 6) {
+    const slot = raw[2];
+    if (typeof slot !== 'number' || !Number.isInteger(slot) || slot < 0 || slot >= TAM_LO_ITEM_SLOTS) return null;
+    return { actor, type: 'sell', slot };
+  }
+  if (kind === 7) {
+    const k = raw[2] === 0 ? 'active' : raw[2] === 1 ? 'potion' : null;
+    if (!k) return null;
+    return { actor, type: 'useItem', kind: k };
+  }
 
   if (kind === 0 && raw.length >= 4) {
     const x = raw[2];
@@ -713,6 +748,7 @@ export function compressSnapshot(
     if (f.revealTicks[0] !== 0 || f.revealTicks[1] !== 0) sp.rv = [f.revealTicks[0], f.revealTicks[1]];
     if (f.level !== 1) sp.lv = f.level;
     if (f.xp !== 0) sp.xp = f.xp;
+    if (cfg.mode === 'tamLo') sp.it = encodeFighterItems(f.inv);
 
     const hasSparse = Object.keys(sp).length > 0;
     return hasSparse
@@ -822,6 +858,7 @@ export function compressSnapshot(
       snap.tamLo.nextMinionId,
       snap.tamLo.heroAggro.map((a) => [a.attackerId, a.victimId, a.attackerTeam, a.tick] as const),
       snap.tamLo.assistLog.map((a) => [a.attackerId, a.victimId, a.attackerTeam, a.tick] as const),
+      snap.tamLo.firstBlood,
     ];
   }
   if (snap.pendingHits.length > 0) {
@@ -1007,6 +1044,7 @@ export function decompressSnapshot(
       revealTicks: sp.rv ? [sp.rv[0], sp.rv[1]] : [0, 0],
       level: sp.lv ?? 1,
       xp: sp.xp ?? 0,
+      inv: decodeFighterItems(sp.it, config.mode === 'tamLo'),
     };
   });
 
@@ -1150,6 +1188,7 @@ export function decompressSnapshot(
           attackerTeam: a[2],
           tick: a[3],
         })),
+        firstBlood: wire.tl[5] ?? 0,
       }
     : config.mode === 'tamLo'
       ? createInitialTamLoState()

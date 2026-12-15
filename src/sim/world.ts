@@ -43,6 +43,9 @@ import {
   createInitialTamLoState,
   createTamLoStructures,
 } from './tamLo/tamLo';
+import { handleBuyCommand, handleSellCommand, stepTamLoPassiveIncome } from './tamLo/economy';
+import { cloneFighterItems, encodeFighterItems } from './tamLo/items';
+import { handleUseItemCommand, tickTamLoItems } from './tamLo/itemsStep';
 import {
   clearInvisibleTamLoTargets,
   recomputeTamLoVision,
@@ -558,6 +561,7 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
     tickFighterTimers(fighter, world.tick, events, world.config);
     if (world.config.mode === 'tamLo') {
       tickTamLoRecall(world, fighter, events);
+      if (world.phase === 'fighting') tickTamLoItems(world, fighter, events);
     }
     trackBachPhongHp(world, fighter);
   }
@@ -573,6 +577,10 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
   for (const cmd of cmds) {
     const actor = findFighter(world, cmd.actor);
     if (!actor) {
+      continue;
+    }
+    // 16am Kim Chung Tráo: no moving / attacking / recalling while invulnerable (shop & item use still work).
+    if (actor.inv.invulnTicks > 0 && (cmd.type === 'move' || cmd.type === 'target' || cmd.type === 'skill' || cmd.type === 'recall')) {
       continue;
     }
     switch (cmd.type) {
@@ -591,6 +599,15 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
       case 'recall':
         handleRecallCommand(world, actor, events);
         break;
+      case 'buy':
+        handleBuyCommand(world, actor, cmd.itemId, events);
+        break;
+      case 'sell':
+        handleSellCommand(world, actor, cmd.slot, events);
+        break;
+      case 'useItem':
+        handleUseItemCommand(world, actor, cmd.kind, events);
+        break;
     }
   }
 
@@ -605,6 +622,7 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
 
   if (world.config.mode === 'tamLo') {
     stepTamLoFountains(world, events);
+    if (world.phase === 'fighting') stepTamLoPassiveIncome(world);
     stepTamLoWaveSpawn(world);
     stepTamLoMinions(world, events);
   }
@@ -871,6 +889,7 @@ function cloneFighter(f: FighterState): FighterState {
     revealTicks: [f.revealTicks[0], f.revealTicks[1]],
     level: f.level,
     xp: f.xp,
+    inv: cloneFighterItems(f.inv),
   };
 }
 
@@ -1273,6 +1292,13 @@ export function hashWorld(world: World): number {
       h = fnvMixU32(h, f.revealTicks[1]);
       h = fnvMixU32(h, f.level);
       h = fnvMixU32(h, f.xp);
+      for (const v of encodeFighterItems(f.inv)) {
+        if (typeof v === 'number') h = fnvMixF64(h, v);
+        else {
+          h = fnvMixU32(h, v.length);
+          for (const id of v) h = fnvMixStr(h, id);
+        }
+      }
     }
   }
 
@@ -1414,6 +1440,7 @@ export function hashWorld(world: World): number {
         h = fnvMixU32(h, a.attackerTeam);
         h = fnvMixU32(h, a.tick);
       }
+      h = fnvMixU32(h, world.tamLo.firstBlood);
     }
   }
 
