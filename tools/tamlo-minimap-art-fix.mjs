@@ -3,7 +3,8 @@
 // In : docs/tam-lo-minimap-art.webp (user's art, any square size)
 // Out: docs/tam-lo-minimap-art-fixed.png (2048x2048, 12.8 px per metre, Blue view: right = +z, up = +x)
 // Steps: Red base = Blue base rotated 180°; painted tower pads moved onto the real tower spots;
-// hall at each Tổng đàn, fountain at each spawn, square foundations at the barracks; watermark removed.
+// hall at each Tổng đàn, fountain at each spawn, square foundations at the barracks; watermark removed;
+// centre bridge replaced by an open shallow ford.
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
@@ -128,6 +129,23 @@ for (const s of M.TAM_LO_STRUCTURES) {
 
 // ---- 4. Watermark in the bottom-right corner.
 disc(Buffer.from(img), 1850, 1952, 1916, 1952, 30, 12);
+
+// ---- 5. No bridge at the centre crossroads (open shallow ford): paste a pebbly river stretch
+// from downstream (shift along the river) over the bridge, ellipse across the river.
+{
+  const from = Buffer.from(img);
+  const [cx, cy, a, b, f, ox, oy] = [1022, 1030, 150, 105, 26, 330, 200];
+  for (let y = cy - 200; y < cy + 200; y += 1) {
+    for (let x = cx - 200; x < cx + 200; x += 1) {
+      const dx = x - cx;
+      const dy = y - cy;
+      const p = (dx * 0.87 - dy * 0.5) / a;
+      const q = (dx * 0.5 + dy * 0.87) / b;
+      const al = clamp01(((1 - Math.hypot(p, q)) * Math.min(a, b)) / f);
+      if (al > 0) put(x, y, px(from, x + ox, y + oy), al);
+    }
+  }
+}
 
 await sharp(img, { raw: { width: N, height: N, channels: 4 } })
   .removeAlpha()
