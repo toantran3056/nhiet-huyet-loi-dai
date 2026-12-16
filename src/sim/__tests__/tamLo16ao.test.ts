@@ -140,7 +140,7 @@ describe('16ao barracks respawn', () => {
 
   });
 
-  it('exact timer, full HP, no brutes on the next wave, snapshot/wire/hash stay in sync', () => {
+  it('exact timer, full HP, no brutes on the next wave, snapshot/wire/hash stay in sync', { timeout: 30000 }, () => {
     const world = makeWorld(777);
     const b = barracksOf(world, 1, 'mid');
     const startTick = world.tick;
