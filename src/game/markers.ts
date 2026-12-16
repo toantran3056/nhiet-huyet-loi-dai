@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { WARMUP_ZONES } from '../sim/config';
+import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 
 export interface ArenaMarkersHandle {
   setTargetIndicator(visible: boolean, x: number, z: number, scale?: number): void;
@@ -20,6 +21,19 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
   const group = new THREE.Group();
   group.name = 'arena-markers';
   scene.add(group);
+
+  const groundYAt = (x: number, z: number): number => {
+    for (let i = 0; i < scene.children.length; i += 1) {
+      const c = scene.children[i]!;
+      if (
+        c.visible &&
+        (c.name === 'tam-lo-arena-root' || c.name === 'tam-lo-arena' || c.name === 'tam-lo-entities')
+      ) {
+        return tamLoGroundHeight(x, z);
+      }
+    }
+    return 0;
+  };
 
   // Target selection ring (double concentric golden-crimson circle at y = 0.035)
   const targetGroup = new THREE.Group();
@@ -200,26 +214,26 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
     setTargetIndicator(visible: boolean, x: number, z: number, scale: number = 1): void {
       targetGroup.visible = visible;
       if (visible) {
-        targetGroup.position.set(x, 0.035, z);
+        targetGroup.position.set(x, groundYAt(x, z) + 0.035, z);
         targetGroup.scale.setScalar(scale);
       }
     },
     setHoverIndicator(visible: boolean, x: number, z: number, scale: number = 1): void {
       hoverGroup.visible = visible;
       if (visible) {
-        hoverGroup.position.set(x, 0.032, z);
+        hoverGroup.position.set(x, groundYAt(x, z) + 0.032, z);
         hoverGroup.scale.setScalar(scale);
       }
     },
     triggerClickMarker(x: number, z: number): void {
       clickGroup.visible = true;
-      clickGroup.position.set(x, 0.04, z);
+      clickGroup.position.set(x, groundYAt(x, z) + 0.04, z);
       clickGroup.scale.setScalar(1.0);
       clickLife = CLICK_DURATION;
     },
     triggerCancelRing(x: number, z: number): void {
       cancelGroup.visible = true;
-      cancelGroup.position.set(x, 0.045, z);
+      cancelGroup.position.set(x, groundYAt(x, z) + 0.045, z);
       cancelGroup.scale.setScalar(0.85);
       cancelRingMat.opacity = 0.95;
       cancelInnerMat.opacity = 0.9;

@@ -16,6 +16,11 @@ import {
   isTamLoWallClass,
   tamLoCellCenter,
 } from '../../sim/tamLo/mapGrid';
+import {
+  TAM_LO_BASE_WALL_HEIGHT,
+  TAM_LO_BASE_WALL_THICKNESS,
+  TAM_LO_BASE_WALLS,
+} from '../../sim/tamLo/baseShape';
 import { TAM_LO_ARENA_HALF_SIZE } from '../../sim/tamLo/mapConfig';
 
 export const TAM_LO_MAX_ARENA_INSTANCES = 8000;
@@ -62,6 +67,7 @@ export interface TamLoWallSegmentPlacement {
   readonly capSizeX: number;
   readonly capSizeZ: number;
   readonly height: number;
+  readonly ry: number;
   readonly tintHex: number;
   readonly capTintHex: number;
 }
@@ -71,6 +77,7 @@ export interface TamLoWallPillarPlacement {
   readonly z: number;
   readonly sizeXZ: number;
   readonly height: number;
+  readonly ry: number;
   readonly tintHex: number;
 }
 
@@ -505,130 +512,77 @@ export function buildTamLoGridProps(): TamLoGridPropsData {
     }
   }
 
-  // 4. Base walls (class 7): greedy 2D rectangle merging -> 1.4m grey brick wall + 12% wider cap + square pillars every ~4m
+  // 4. Base walls & bastion pillars: built directly from traced polylines in TAM_LO_BASE_WALLS (baseShape.ts)
   const baseWalls: TamLoWallSegmentPlacement[] = [];
-  const wallVisited = new Uint8Array(G * G);
-  for (let r = 0; r < G; r += 1) {
-    for (let c = 0; c < G; c += 1) {
-      const idx = r * G + c;
-      if (wallVisited[idx] || TAM_LO_GRID[idx] !== TAM_LO_CELL_BASEWALL) continue;
-
-      let spanC = 1;
-      while (c + spanC < G && !wallVisited[r * G + (c + spanC)] && TAM_LO_GRID[r * G + (c + spanC)] === TAM_LO_CELL_BASEWALL) {
-        spanC += 1;
-      }
-
-      let spanR = 1;
-      while (r + spanR < G) {
-        let rowOk = true;
-        for (let dc = 0; dc < spanC; dc += 1) {
-          const nIdx = (r + spanR) * G + (c + dc);
-          if (wallVisited[nIdx] || TAM_LO_GRID[nIdx] !== TAM_LO_CELL_BASEWALL) {
-            rowOk = false;
-            break;
-          }
-        }
-        if (!rowOk) break;
-        spanR += 1;
-      }
-
-      for (let dr = 0; dr < spanR; dr += 1) {
-        for (let dc = 0; dc < spanC; dc += 1) {
-          wallVisited[(r + dr) * G + (c + dc)] = 1;
-        }
-      }
-
-      const c0 = tamLoCellCenter(r, c);
-      const c1 = tamLoCellCenter(r + spanR - 1, c + spanC - 1);
-      const sizeX = spanR * CELL + 0.06;
-      const sizeZ = spanC * CELL + 0.06;
-      // Top coping cap is >= 10% wider across wall thickness (and wider on all sides for 1x1 corner segments)
-      const capSizeX = spanR <= spanC ? sizeX * 1.14 : sizeX + 0.08;
-      const capSizeZ = spanC <= spanR ? sizeZ * 1.14 : sizeZ + 0.08;
-      baseWalls.push({
-        x: (c0.x + c1.x) * 0.5,
-        z: (c0.z + c1.z) * 0.5,
-        sizeX,
-        sizeZ,
-        capSizeX,
-        capSizeZ,
-        height: 1.40,
-        tintHex: WALL_TINTS[Math.floor(rng() * WALL_TINTS.length)]!,
-        capTintHex: WALL_CAP_TINTS[Math.floor(rng() * WALL_CAP_TINTS.length)]!,
-      });
-    }
-  }
-
-  // Square buttress pillars centered along class 7 wall ridge spaced ~4m apart
   const wallPillars: TamLoWallPillarPlacement[] = [];
-  const pillarSpacingM = 4.0;
-  const pillarSpacingSq = pillarSpacingM * pillarSpacingM;
-  for (let r = 0; r < G; r += 1) {
-    for (let c = 0; c < G; c += 1) {
-      if (TAM_LO_GRID[r * G + c] !== TAM_LO_CELL_BASEWALL) continue;
-      const rawCenter = tamLoCellCenter(r, c);
-      let closeToRaw = false;
-      for (let k = 0; k < wallPillars.length; k += 1) {
-        const p = wallPillars[k]!;
-        const dx = rawCenter.x - p.x;
-        const dz = rawCenter.z - p.z;
-        if (dx * dx + dz * dz < 2.2 * 2.2) {
-          closeToRaw = true;
-          break;
-        }
-      }
-      if (closeToRaw) continue;
+  const WALL_PILLAR_HEIGHT = 1.54;
 
-      // Snap pillar onto local class-7 thickness centroid so buttress protrudes on both wall faces
-      let sumX = 0;
-      let sumZ = 0;
-      let cnt = 0;
-      for (let dr = -3; dr <= 3; dr += 1) {
-        const rr = r + dr;
-        if (rr < 0 || rr >= G) continue;
-        for (let dc = -3; dc <= 3; dc += 1) {
-          const cc = c + dc;
-          if (cc < 0 || cc >= G) continue;
-          if (TAM_LO_GRID[rr * G + cc] !== TAM_LO_CELL_BASEWALL) continue;
-          const pt = tamLoCellCenter(rr, cc);
-          sumX += pt.x;
-          sumZ += pt.z;
-          cnt += 1;
-        }
-      }
-      const px = cnt > 0 ? sumX / cnt : rawCenter.x;
-      const pz = cnt > 0 ? sumZ / cnt : rawCenter.z;
+  for (const line of TAM_LO_BASE_WALLS) {
+    if (line.length < 2) continue;
 
-      let tooClose = false;
-      for (let k = 0; k < wallPillars.length; k += 1) {
-        const p = wallPillars[k]!;
-        const dx = px - p.x;
-        const dz = pz - p.z;
-        if (dx * dx + dz * dz < pillarSpacingSq) {
-          tooClose = true;
-          break;
-        }
-      }
-      if (tooClose) continue;
+    // Segment wall bodies + ~10% wider coping caps + ~5m intermediate bastion pillars on long spans
+    for (let i = 0; i < line.length - 1; i += 1) {
+      const a = line[i]!;
+      const b = line[i + 1]!;
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz);
+      if (len <= 1e-4) continue;
+      const ry = Math.atan2(-dz, dx);
+      const tintHex = WALL_TINTS[Math.floor(rng() * WALL_TINTS.length)]!;
+      const capTintHex = WALL_CAP_TINTS[Math.floor(rng() * WALL_CAP_TINTS.length)]!;
+      baseWalls.push({
+        x: (a.x + b.x) * 0.5,
+        z: (a.z + b.z) * 0.5,
+        sizeX: len,
+        sizeZ: TAM_LO_BASE_WALL_THICKNESS,
+        capSizeX: len + 0.04,
+        capSizeZ: TAM_LO_BASE_WALL_THICKNESS * 1.12,
+        height: TAM_LO_BASE_WALL_HEIGHT,
+        ry,
+        tintHex,
+        capTintHex,
+      });
 
-      // Estimate local wall thickness across overlapping segments so pillar stands proud
-      let wallThick = 1.05;
-      for (let w = 0; w < baseWalls.length; w += 1) {
-        const bw = baseWalls[w]!;
-        if (
-          Math.abs(px - bw.x) <= bw.sizeX * 0.5 + 0.45 &&
-          Math.abs(pz - bw.z) <= bw.sizeZ * 0.5 + 0.45
-        ) {
-          const thick = Math.min(bw.sizeX, bw.sizeZ);
-          if (thick > wallThick) wallThick = thick;
-        }
+      const midCount = Math.floor(len / 5.0) - 1;
+      for (let m = 1; m <= midCount; m += 1) {
+        const frac = m / (midCount + 1);
+        wallPillars.push({
+          x: a.x + dx * frac,
+          z: a.z + dz * frac,
+          sizeXZ: 1.98,
+          height: WALL_PILLAR_HEIGHT,
+          ry,
+          tintHex: WALL_TINTS[Math.floor(rng() * WALL_TINTS.length)]!,
+        });
       }
+    }
 
+    // Bastion pillars at every polyline vertex to bridge segment corners cleanly
+    for (let i = 0; i < line.length; i += 1) {
+      const curr = line[i]!;
+      const prev = i > 0 ? line[i - 1]! : null;
+      const next = i < line.length - 1 ? line[i + 1]! : null;
+      let tx = 0;
+      let tz = 0;
+      if (prev) {
+        const l = Math.hypot(curr.x - prev.x, curr.z - prev.z) || 1;
+        tx += (curr.x - prev.x) / l;
+        tz += (curr.z - prev.z) / l;
+      }
+      if (next) {
+        const l = Math.hypot(next.x - curr.x, next.z - curr.z) || 1;
+        tx += (next.x - curr.x) / l;
+        tz += (next.z - curr.z) / l;
+      }
+      const tl = Math.hypot(tx, tz) || 1;
+      const ry = Math.atan2(-(tz / tl), tx / tl);
       wallPillars.push({
-        x: px,
-        z: pz,
-        sizeXZ: Math.max(1.25, Math.min(2.15, wallThick + 0.36)),
-        height: 1.54,
+        x: curr.x,
+        z: curr.z,
+        sizeXZ: 2.04,
+        height: WALL_PILLAR_HEIGHT,
+        ry,
         tintHex: WALL_TINTS[Math.floor(rng() * WALL_TINTS.length)]!,
       });
     }

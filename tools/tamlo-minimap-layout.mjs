@@ -5,6 +5,7 @@
 //         docs/tam-lo-minimap-layout-chu-thich.png (numbered, for people)
 // Orientation = Blue (team 0) minimap: image right = world +z, image up = world +x.
 // Blue base bottom-left, Red base top-right. The game rotates the image 180° for Red.
+import './ts-resolve-hook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';

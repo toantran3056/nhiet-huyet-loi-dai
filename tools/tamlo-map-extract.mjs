@@ -5,6 +5,7 @@
 //      docs/tam-lo-map-grid.png (preview: grid classes over the art)
 // Only the Blue half (x + z < 0, below the river) is read; the Red half is its 180° mirror,
 // so walls, bushes, camps and bosses are exactly fair for both teams.
+import './ts-resolve-hook.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,6 +13,7 @@ import sharp from 'sharp';
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
 const M = await import(pathToFileURL(path.join(root, 'src/sim/tamLo/mapConfig.ts')).href);
+const BS = await import(pathToFileURL(path.join(root, 'src/sim/tamLo/baseShape.ts')).href);
 
 const HALF = M.TAM_LO_ARENA_HALF_SIZE; // 80
 const CELL = 0.5;
@@ -41,8 +43,6 @@ const CAMPS_BLUE = [
   { x: 5.6, z: -42.3 },
 ];
 const BOSS_BLUE = { x: -33.1, z: 26.9 };
-// Blue base outline in art pixels (outer edge of the base wall); map-edge sides carry no wall.
-const BASE_POLY_PX = [[0, 1235], [280, 1235], [540, 1320], [660, 1540], [790, 1740], [800, 2048], [0, 2048]];
 
 const cellX = (r) => -HALF + (r + 0.5) * CELL;
 const cellZ = (c) => -HALF + (c + 0.5) * CELL;
@@ -90,29 +90,6 @@ function classifyCell(r, c) {
   return best;
 }
 
-function pointInPoly(px, py, poly) {
-  let inside = false;
-  for (let a = 0, b = poly.length - 1; a < poly.length; b = a, a += 1) {
-    const [xa, ya] = poly[a];
-    const [xb, yb] = poly[b];
-    if (ya > py !== yb > py && px < ((xb - xa) * (py - ya)) / (yb - ya) + xa) inside = !inside;
-  }
-  return inside;
-}
-function distToWallEdges(px, py) {
-  // Only the inner edges (not the map-edge sides x=0 / y=2048) carry the base wall.
-  let best = Infinity;
-  for (let a = 0; a + 1 < BASE_POLY_PX.length - 1; a += 1) {
-    const [xa, ya] = BASE_POLY_PX[a];
-    const [xb, yb] = BASE_POLY_PX[a + 1];
-    if (xa === 0 && xb === 0) continue;
-    const dx = xb - xa;
-    const dy = yb - ya;
-    const t = Math.max(0, Math.min(1, ((px - xa) * dx + (py - ya) * dy) / (dx * dx + dy * dy)));
-    best = Math.min(best, Math.hypot(px - (xa + t * dx), py - (ya + t * dy)));
-  }
-  return best / S;
-}
 function segDist(x, z, a, b) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
@@ -127,6 +104,38 @@ function laneDist(x, z) {
   return best;
 }
 
+// Base plaza (inside the traced outline, plus the stair fans) and its walls / gate posts (baseShape.ts).
+function inStairFan(x, z) {
+  for (const e of BS.TAM_LO_BASE_EXITS) {
+    const dx = e.e2.x - e.e1.x;
+    const dz = e.e2.z - e.e1.z;
+    const len2 = dx * dx + dz * dz;
+    const t = ((x - e.e1.x) * dx + (z - e.e1.z) * dz) / len2;
+    if (t < 0 || t > 1) continue;
+    const off = BS.tamLoExitOffset(e, { x, z });
+    if (off >= 0 && off <= BS.tamLoArcBulge(e, e.sagitta, t)) return true;
+  }
+  return false;
+}
+function inBasePlaza(x, z) {
+  return BS.TAM_LO_BASE_OUTLINES.some((o) => BS.pointInTamLoPolygon({ x, z }, o)) || inStairFan(x, z);
+}
+function distToPolyline(x, z, pts) {
+  let best = Infinity;
+  for (let i = 0; i + 1 < pts.length; i += 1) best = Math.min(best, segDist(x, z, pts[i], pts[i + 1]));
+  return best;
+}
+function isBaseWallAt(x, z) {
+  for (const line of BS.TAM_LO_BASE_WALLS) if (distToPolyline(x, z, line) <= BS.TAM_LO_BASE_WALL_THICKNESS / 2) return true;
+  for (const e of BS.TAM_LO_BASE_EXITS) {
+    for (const p of [e.e1, e.e2]) {
+      const q = { x: p.x - e.out.x * e.postLength, z: p.z - e.out.z * e.postLength };
+      if (segDist(x, z, p, q) <= 0.45) return true;
+    }
+  }
+  return false;
+}
+
 // ---- 1. Raw classes for the Blue half (r + c <= G - 1), Red half mirrored afterwards.
 const grid = new Uint8Array(G * G);
 const idx = (r, c) => r * G + c;
@@ -137,8 +146,8 @@ for (let r = 0; r < G; r += 1) {
     const z = cellZ(c);
     const [px, py] = toPx(x, z);
     let k = classifyCell(r, c);
-    if (pointInPoly(px, py, BASE_POLY_PX)) {
-      k = distToWallEdges(px, py) < 1.2 ? C.BASEWALL : C.PLAZA;
+    if (inBasePlaza(x, z)) {
+      k = C.PLAZA;
     } else if (k === C.PLAZA) {
       k = C.ROCK; // bright grey outside the base = boulders
     }
@@ -185,6 +194,14 @@ for (const s of M.TAM_LO_STRUCTURES) if (s.x + s.z < 0) clearDisc(s.x, s.z, s.ra
 clearDisc(M.TAM_LO_FOUNTAINS[0].x, M.TAM_LO_FOUNTAINS[0].z, M.TAM_LO_FOUNTAINS[0].radius + 1, C.PLAZA);
 for (const camp of CAMPS_BLUE) clearDisc(camp.x, camp.z, 3.5, C.DIRT);
 clearDisc(BOSS_BLUE.x, BOSS_BLUE.z, 5, C.DIRT);
+
+// Base walls / gate posts win over lane carving (exits are exactly the gaps between the posts).
+for (let r = 0; r < G; r += 1) {
+  for (let c = 0; c < G; c += 1) {
+    if (r + c > G - 1) continue;
+    if (isBaseWallAt(cellX(r), cellZ(c))) grid[idx(r, c)] = C.BASEWALL;
+  }
+}
 
 // ---- 4. Bushes override everything except plaza.
 for (const circles of BUSHES_BLUE) {

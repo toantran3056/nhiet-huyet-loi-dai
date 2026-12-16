@@ -5,6 +5,7 @@ import {
   TAM_LO_FOUNTAINS,
   TAM_LO_HOMES,
 } from '../../sim/tamLo/mapConfig';
+import { tamLoArcBulge } from '../../sim/tamLo/baseShape';
 import type { TeamId, World } from '../../sim/types';
 import {
   attachTamLoFogToMaterial,
@@ -17,7 +18,17 @@ import {
   createSurfaceMaterial,
   patchSurfaceToonShader,
 } from '../materials';
-import { applyVertexAO, mergeNormalized, transformGeometry } from './geometryUtils';
+import { applyVertexAO, createBeveledBoxGeometry, mergeNormalized, transformGeometry } from './geometryUtils';
+import {
+  getTamLoBaseGeometrySpec,
+  TAM_LO_BASE_ELEVATION,
+  tamLoGroundHeight,
+} from './tamLoHeight';
+import {
+  attachTamLoOcclusionToMaterial,
+  createTamLoOcclusionController,
+  type TamLoOcclusionUniforms,
+} from './tamLoOcclusion';
 import {
   TAM_LO_MASK_TEX_SIZE,
   TAM_LO_MAX_ARENA_INSTANCES,
@@ -36,7 +47,14 @@ export const TAM_LO_BUSH_FADE_OPACITY = 0.35;
 
 export interface TamLoSceneEnv {
   readonly fogUniforms: TamLoFogUniforms;
+  readonly occlusionUniforms: TamLoOcclusionUniforms;
   syncVision(world: World, viewerTeam: TeamId, localBushIdx: number, deltaSeconds: number): void;
+  updateOcclusion(
+    heroPos: { readonly x: number; readonly y: number; readonly z: number } | null,
+    isAlive: boolean,
+    camera: THREE.Camera | null,
+    deltaSeconds: number,
+  ): void;
 }
 
 export interface TamLoArenaHandle {
@@ -266,6 +284,7 @@ export function createTamLoArena(
   group.name = 'tam-lo-arena';
 
   const fog = createTamLoFogController();
+  const occlusion = createTamLoOcclusionController();
   const terrainMasks = createTamLoTerrainMasks();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -438,6 +457,276 @@ uniform float uHasForest;
   geometries.push(groundGeo);
   materials.push(groundMat);
 
+  // 1b. Sân căn cứ nâng cao (0.6m) + vách kè đá quanh mép + bậc tam cấp bo cạnh 3 bậc + gờ chặn 2 bên
+  const baseSpec = getTamLoBaseGeometrySpec();
+  const plazaTopGeos: THREE.BufferGeometry[] = [];
+  for (const poly of [baseSpec.bluePoly, baseSpec.redPoly]) {
+    const shape = new THREE.Shape(poly.map((v) => new THREE.Vector2(v.x, -v.z)));
+    const pGeo = new THREE.ShapeGeometry(shape);
+    pGeo.rotateX(-Math.PI / 2);
+    transformGeometry(pGeo, { y: TAM_LO_BASE_ELEVATION });
+    plazaTopGeos.push(pGeo);
+  }
+  const raisedPlazaGeo = mergeNormalized(plazaTopGeos);
+  for (const pg of plazaTopGeos) pg.dispose();
+  const raisedPlazaMesh = new THREE.Mesh(raisedPlazaGeo, groundMat);
+  raisedPlazaMesh.name = 'tam-lo-raised-plazas';
+  raisedPlazaMesh.receiveShadow = true;
+  group.add(raisedPlazaMesh);
+  geometries.push(raisedPlazaGeo);
+
+  const stoneBaseParts: THREE.BufferGeometry[] = [];
+  const addOrientedQuadGeo = (
+    positions: number[],
+    normals: number[],
+    uvs: number[],
+    colors: number[],
+    p0: [number, number, number],
+    p1: [number, number, number],
+    p2: [number, number, number],
+    p3: [number, number, number],
+    targetNorm: [number, number, number],
+    shade: number,
+  ): void => {
+    const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
+    const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
+    const cx = uy * vz - uz * vy;
+    const cy = uz * vx - ux * vz;
+    const cz = ux * vy - uy * vx;
+    const dot = cx * targetNorm[0] + cy * targetNorm[1] + cz * targetNorm[2];
+    const verts = dot >= 0 ? [p0, p1, p2, p0, p2, p3] : [p0, p2, p1, p0, p3, p2];
+    for (const v of verts) {
+      positions.push(v[0], v[1], v[2]);
+      normals.push(targetNorm[0], targetNorm[1], targetNorm[2]);
+      uvs.push(v[0] * 0.25, v[2] * 0.25);
+      colors.push(shade, shade, shade);
+    }
+  };
+  const addOrientedTriGeo = (
+    positions: number[],
+    normals: number[],
+    uvs: number[],
+    colors: number[],
+    p0: [number, number, number],
+    p1: [number, number, number],
+    p2: [number, number, number],
+    targetNorm: [number, number, number],
+    shade: number,
+  ): void => {
+    const ux = p1[0] - p0[0], uy = p1[1] - p0[1], uz = p1[2] - p0[2];
+    const vx = p2[0] - p0[0], vy = p2[1] - p0[1], vz = p2[2] - p0[2];
+    const cx = uy * vz - uz * vy;
+    const cy = uz * vx - ux * vz;
+    const cz = ux * vy - uy * vx;
+    const dot = cx * targetNorm[0] + cy * targetNorm[1] + cz * targetNorm[2];
+    const verts = dot >= 0 ? [p0, p1, p2] : [p0, p2, p1];
+    for (const v of verts) {
+      positions.push(v[0], v[1], v[2]);
+      normals.push(targetNorm[0], targetNorm[1], targetNorm[2]);
+      uvs.push(v[0] * 0.25, v[2] * 0.25);
+      colors.push(shade, shade, shade);
+    }
+  };
+
+  // Flush 0.6m vertical stone retaining wall along base outline edges (zero outward protrusion beyond outline)
+  {
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const colors: number[] = [];
+    const yBot = -0.02;
+    const yTop = TAM_LO_BASE_ELEVATION + 0.008;
+    for (const wall of baseSpec.retainingWalls) {
+      const aOut = wall.start;
+      const bOut = wall.end;
+      const aIn = wall.startInner;
+      const bIn = wall.endInner;
+      // Top coping shelf (inward from outline)
+      addOrientedQuadGeo(
+        positions, normals, uvs, colors,
+        [aOut.x, yTop, aOut.z], [bOut.x, yTop, bOut.z], [bIn.x, yTop, bIn.z], [aIn.x, yTop, aIn.z],
+        [0, 1, 0], 0.58,
+      );
+      // Sheer vertical 0.6m outer cliff face flush on TAM_LO_BASE_OUTLINES
+      addOrientedQuadGeo(
+        positions, normals, uvs, colors,
+        [aOut.x, yTop, aOut.z], [bOut.x, yTop, bOut.z], [bOut.x, yBot, bOut.z], [aOut.x, yBot, aOut.z],
+        [wall.normal.x, 0, wall.normal.z], 0.48,
+      );
+      // Inner side skirt + end caps so closed from any angle
+      addOrientedQuadGeo(
+        positions, normals, uvs, colors,
+        [aIn.x, yTop, aIn.z], [bIn.x, yTop, bIn.z], [bIn.x, yBot, bIn.z], [aIn.x, yBot, aIn.z],
+        [-wall.normal.x, 0, -wall.normal.z], 0.46,
+      );
+      addOrientedQuadGeo(
+        positions, normals, uvs, colors,
+        [aOut.x, yTop, aOut.z], [aIn.x, yTop, aIn.z], [aIn.x, yBot, aIn.z], [aOut.x, yBot, aOut.z],
+        [-wall.tangent.x, 0, -wall.tangent.z], 0.46,
+      );
+      addOrientedQuadGeo(
+        positions, normals, uvs, colors,
+        [bOut.x, yTop, bOut.z], [bIn.x, yTop, bIn.z], [bIn.x, yBot, bIn.z], [bOut.x, yBot, bOut.z],
+        [wall.tangent.x, 0, wall.tangent.z], 0.46,
+      );
+    }
+    const retGeo = new THREE.BufferGeometry();
+    retGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    retGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    retGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    retGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    stoneBaseParts.push(retGeo);
+  }
+
+  // Curved D-shaped 4-step crescent stair fans (32 arc segments >= 24) matching baseShape.ts exactly
+  {
+    const ARC_SEGS = 32;
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const colors: number[] = [];
+    for (const ex of baseSpec.exits) {
+      const chordDx = ex.e2.x - ex.e1.x;
+      const chordDz = ex.e2.z - ex.e1.z;
+      const hStep1 = (TAM_LO_BASE_ELEVATION * ex.steps) / (ex.steps + 1);
+      // Chord riser dropping from 0.608 plaza down to step 1 (0.48)
+      addOrientedQuadGeo(
+        positions, normals, uvs, colors,
+        [ex.e1.x, TAM_LO_BASE_ELEVATION + 0.008, ex.e1.z],
+        [ex.e2.x, TAM_LO_BASE_ELEVATION + 0.008, ex.e2.z],
+        [ex.e2.x, hStep1 - 0.02, ex.e2.z],
+        [ex.e1.x, hStep1 - 0.02, ex.e1.z],
+        [ex.out.x, 0, ex.out.z], 0.43,
+      );
+
+      for (let k = 1; k <= ex.steps; k += 1) {
+        const sInner = (ex.sagitta * (k - 1)) / ex.steps;
+        const sOuter = (ex.sagitta * k) / ex.steps;
+        const hTop = (TAM_LO_BASE_ELEVATION * (ex.steps - k + 1)) / (ex.steps + 1);
+        const hBot =
+          k < ex.steps
+            ? (TAM_LO_BASE_ELEVATION * (ex.steps - k)) / (ex.steps + 1) - 0.02
+            : -0.02;
+        const treadShade = 0.64 - (k - 1) * 0.035;
+        const riserShade = 0.43 - (k - 1) * 0.015;
+
+        for (let i = 0; i < ARC_SEGS; i += 1) {
+          const t0 = i / ARC_SEGS;
+          const t1 = (i + 1) / ARC_SEGS;
+          const bI0 = tamLoArcBulge(ex, sInner, t0);
+          const bO0 = tamLoArcBulge(ex, sOuter, t0);
+          const bI1 = tamLoArcBulge(ex, sInner, t1);
+          const bO1 = tamLoArcBulge(ex, sOuter, t1);
+
+          const c0x = ex.e1.x + chordDx * t0;
+          const c0z = ex.e1.z + chordDz * t0;
+          const c1x = ex.e1.x + chordDx * t1;
+          const c1z = ex.e1.z + chordDz * t1;
+
+          const i0: [number, number, number] = [c0x + ex.out.x * bI0, hTop, c0z + ex.out.z * bI0];
+          const o0: [number, number, number] = [c0x + ex.out.x * bO0, hTop, c0z + ex.out.z * bO0];
+          const o1: [number, number, number] = [c1x + ex.out.x * bO1, hTop, c1z + ex.out.z * bO1];
+          const i1: [number, number, number] = [c1x + ex.out.x * bI1, hTop, c1z + ex.out.z * bI1];
+
+          // Top crescent strip (pinches into a single triangle at chord endpoints e1, e2)
+          if (i === 0) {
+            addOrientedTriGeo(positions, normals, uvs, colors, i0, o1, i1, [0, 1, 0], treadShade);
+          } else if (i === ARC_SEGS - 1) {
+            addOrientedTriGeo(positions, normals, uvs, colors, i0, o0, o1, [0, 1, 0], treadShade);
+          } else {
+            addOrientedQuadGeo(positions, normals, uvs, colors, i0, o0, o1, i1, [0, 1, 0], treadShade);
+          }
+
+          // Vertical outer arc riser face
+          const segDx = o1[0] - o0[0];
+          const segDz = o1[2] - o0[2];
+          const segL = Math.hypot(segDx, segDz) || 1;
+          let rnx = segDz / segL;
+          let rnz = -segDx / segL;
+          if (rnx * ex.out.x + rnz * ex.out.z < 0) {
+            rnx = -rnx;
+            rnz = -rnz;
+          }
+          addOrientedQuadGeo(
+            positions, normals, uvs, colors,
+            o0, o1, [o1[0], hBot, o1[2]], [o0[0], hBot, o0[2]],
+            [rnx, 0, rnz], riserShade,
+          );
+        }
+      }
+    }
+    const stairGeo = new THREE.BufferGeometry();
+    stairGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    stairGeo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    stairGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    stairGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    stoneBaseParts.push(stairGeo);
+  }
+
+  const stoneBaseGeo = mergeNormalized(stoneBaseParts);
+  for (const part of stoneBaseParts) part.dispose();
+  const stoneMasonryMat = createSurfaceMaterial('generic', {
+    map: textures.stone.map,
+    color: 0xffffff,
+    vertexColors: true,
+    rimStrength: 0.05,
+    specularStrength: 0.05,
+    shininess: 22,
+  });
+  stoneMasonryMat.onBeforeCompile = (shader) => {
+    patchSurfaceToonShader(shader, stoneMasonryMat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vStoneWPos;\nvarying vec3 vStoneWNorm;')
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+#include <begin_vertex>
+vStoneWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+vStoneWNorm = normalize(mat3(modelMatrix) * objectNormal);
+`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vStoneWPos;\nvarying vec3 vStoneWNorm;')
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `
+#ifdef USE_MAP
+  vec3 normW = normalize(vStoneWNorm);
+  vec3 awN = abs(normW);
+  vec2 stTan = vec2(normW.z, -normW.x);
+  float stTanL = length(stTan);
+  float alongStone = stTanL > 0.01 ? dot(vStoneWPos.xz, stTan / stTanL) : vStoneWPos.x + vStoneWPos.z;
+  vec2 sUv = awN.y > 0.6
+    ? vStoneWPos.xz * 0.24
+    : vec2(alongStone, vStoneWPos.y) * vec2(0.22, 0.38);
+  vec3 st = texture2D(map, sUv).rgb;
+  float stL = dot(st, vec3(0.30, 0.59, 0.11));
+  float grainShade = mix(0.78, 1.20, smoothstep(0.24, 0.74, stL));
+  float coordH = alongStone * 1.15;
+  float rowIdx = floor(vStoneWPos.y * 3.10);
+  float rowF = fract(vStoneWPos.y * 3.10);
+  float colU = coordH * 0.68 + mod(rowIdx, 2.0) * 0.5;
+  float colF = fract(colU);
+  float mortarH = smoothstep(0.0, 0.10, rowF) * smoothstep(1.0, 0.90, rowF);
+  float mortarV = smoothstep(0.0, 0.08, colF) * smoothstep(1.0, 0.92, colF);
+  float sideMask = 0.64 + 0.36 * (mortarH * mortarV);
+  float topMask = 0.88 + 0.12 * smoothstep(0.0, 0.06, fract(coordH * 0.78)) * smoothstep(1.0, 0.94, fract(coordH * 0.78));
+  diffuseColor.rgb *= vec3(0.84, 0.88, 0.95) * grainShade * mix(sideMask, topMask, step(0.6, awN.y));
+#endif
+`
+      );
+  };
+  stoneMasonryMat.customProgramCacheKey = () => 'tam-lo-base-stone-v1';
+  attachTamLoFogToMaterial(stoneMasonryMat, fog.uniforms, 'base-stone');
+
+  const stoneBaseMesh = new THREE.Mesh(stoneBaseGeo, stoneMasonryMat);
+  stoneBaseMesh.name = 'tam-lo-base-retaining-and-stairs';
+  stoneBaseMesh.castShadow = true;
+  stoneBaseMesh.receiveShadow = true;
+  group.add(stoneBaseMesh);
+  geometries.push(stoneBaseGeo);
+  materials.push(stoneMasonryMat);
+
   void loadTamLoArenaTexturesAsync({
     isDisposed: () => disposed,
     onMacroLoaded: (tex) => {
@@ -595,17 +884,19 @@ uniform float uTamLoWaterTime;
 
   TAM_LO_FOUNTAINS.forEach((f, idx) => {
     const glowMat = idx === 0 ? blueGlowMat : redGlowMat;
+    const fy = tamLoGroundHeight(f.x, f.z);
     const dais = new THREE.Mesh(fountainDaisGeo, daisMat);
-    dais.position.set(f.x, 0, f.z);
+    dais.position.set(f.x, fy, f.z);
     dais.receiveShadow = true;
     const outerRing = new THREE.Mesh(fountainOuterRingGeo, glowMat);
-    outerRing.position.set(f.x, 0.135, f.z);
+    outerRing.position.set(f.x, fy + 0.135, f.z);
     const innerRing = new THREE.Mesh(fountainInnerRingGeo, glowMat);
-    innerRing.position.set(f.x, 0.14, f.z);
+    innerRing.position.set(f.x, fy + 0.14, f.z);
 
     const h = TAM_LO_HOMES[idx]!;
+    const hy = tamLoGroundHeight(h.x, h.z);
     const homeRing = new THREE.Mesh(homeRingGeo, glowMat);
-    homeRing.position.set(h.x, 0.04, h.z);
+    homeRing.position.set(h.x, hy + 0.04, h.z);
 
     group.add(dais, outerRing, innerRing, homeRing);
   });
@@ -630,6 +921,7 @@ uniform float uTamLoWaterTime;
     specularStrength: 0,
   });
   attachTamLoFogToMaterial(trunkMat, fog.uniforms, 'trunk');
+  attachTamLoOcclusionToMaterial(trunkMat, occlusion.uniforms, 'trunk');
 
   const cone1 = new THREE.ConeGeometry(1.45, 2.3, 8);
   transformGeometry(cone1, { y: 2.65 });
@@ -653,6 +945,7 @@ uniform float uTamLoWaterTime;
     specularStrength: 0,
   });
   attachTamLoFogToMaterial(pineMat, fog.uniforms, 'pine');
+  attachTamLoOcclusionToMaterial(pineMat, occlusion.uniforms, 'pine');
 
   const autumnGeo = buildAutumnCrownGeometry();
   const autumnMat = createSurfaceMaterial('generic', {
@@ -665,6 +958,7 @@ uniform float uTamLoWaterTime;
     specularStrength: 0.02,
   });
   attachTamLoFogToMaterial(autumnMat, fog.uniforms, 'autumn');
+  attachTamLoOcclusionToMaterial(autumnMat, occlusion.uniforms, 'autumn');
 
   const pineTrees = gridProps.trees.filter((t) => !t.isAutumn);
   const autumnTrees = gridProps.trees.filter((t) => t.isAutumn);
@@ -689,7 +983,7 @@ uniform float uTamLoWaterTime;
   for (let i = 0; i < gridProps.trees.length; i += 1) {
     const tr = gridProps.trees[i]!;
     const trunkScale = Math.max(0.72, tr.canopyRadius / 1.4);
-    dummy.position.set(tr.x, 0, tr.z);
+    dummy.position.set(tr.x, tamLoGroundHeight(tr.x, tr.z), tr.z);
     dummy.rotation.set(0, tr.ry, 0);
     dummy.scale.set(trunkScale, tr.heightScale, trunkScale);
     dummy.updateMatrix();
@@ -773,6 +1067,7 @@ uniform float uTamLoWaterTime;
   };
   rockMat.customProgramCacheKey = () => 'tam-lo-rock-v2';
   attachTamLoFogToMaterial(rockMat, fog.uniforms, 'rocks');
+  attachTamLoOcclusionToMaterial(rockMat, occlusion.uniforms, 'rocks');
 
   const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, gridProps.rocks.length));
   rockInst.name = 'tam-lo-rocks';
@@ -780,7 +1075,7 @@ uniform float uTamLoWaterTime;
   rockInst.receiveShadow = true;
   for (let i = 0; i < gridProps.rocks.length; i += 1) {
     const rk = gridProps.rocks[i]!;
-    dummy.position.set(rk.x, -0.04, rk.z);
+    dummy.position.set(rk.x, tamLoGroundHeight(rk.x, rk.z) - 0.04, rk.z);
     dummy.rotation.set(rk.rx, rk.ry, rk.rz);
     dummy.scale.set(rk.radiusXZ, rk.height, rk.radiusXZ);
     dummy.updateMatrix();
@@ -831,17 +1126,21 @@ uniform float uTamLoWaterTime;
         '#include <map_fragment>',
         /* glsl */ `
 #ifdef USE_MAP
-  vec3 awN = abs(normalize(vWallWNorm));
+  vec3 wNorm = normalize(vWallWNorm);
+  vec3 awN = abs(wNorm);
+  vec2 wallTan = vec2(wNorm.z, -wNorm.x);
+  float wallTanL = length(wallTan);
+  float alongWall = wallTanL > 0.01 ? dot(vWallWPos.xz, wallTan / wallTanL) : vWallWPos.x + vWallWPos.z;
   vec2 wUv = awN.y > 0.6
     ? vWallWPos.xz * 0.18
-    : vec2(awN.x > awN.z ? vWallWPos.z : vWallWPos.x, vWallWPos.y) * vec2(0.16, 0.30);
+    : vec2(alongWall, vWallWPos.y) * vec2(0.16, 0.30);
   vec3 st = texture2D(map, wUv).rgb;
   float stL = dot(st, vec3(0.30, 0.59, 0.11));
   float grainShade = mix(0.76, 1.24, smoothstep(0.24, 0.74, stL));
 
   // Bold ashlar stone courses on sides + carved capstone joint seams on top
   float isSide = 1.0 - step(0.6, awN.y);
-  float coordH = (vWallWPos.x + vWallWPos.z) * 1.15;
+  float coordH = alongWall * 1.15;
   float rowIdx = floor(vWallWPos.y * 3.10);
   float rowF = fract(vWallWPos.y * 3.10);
   float colU = coordH * 0.68 + mod(rowIdx, 2.0) * 0.5;
@@ -863,6 +1162,7 @@ uniform float uTamLoWaterTime;
   };
   baseWallMat.customProgramCacheKey = () => 'tam-lo-base-wall-v2';
   attachTamLoFogToMaterial(baseWallMat, fog.uniforms, 'base-walls');
+  attachTamLoOcclusionToMaterial(baseWallMat, occlusion.uniforms, 'base-walls');
 
   const baseWallInst = new THREE.InstancedMesh(baseWallGeo, baseWallMat, Math.max(1, gridProps.baseWalls.length));
   baseWallInst.name = 'tam-lo-base-walls';
@@ -878,15 +1178,16 @@ uniform float uTamLoWaterTime;
     const bw = gridProps.baseWalls[i]!;
     const bodyH = bw.height * 0.84;
     const capH = bw.height * 0.16;
+    const baseY = tamLoGroundHeight(bw.x, bw.z);
 
-    dummy.position.set(bw.x, 0, bw.z);
-    dummy.rotation.set(0, 0, 0);
+    dummy.position.set(bw.x, baseY, bw.z);
+    dummy.rotation.set(0, bw.ry, 0);
     dummy.scale.set(bw.sizeX, bodyH, bw.sizeZ);
     dummy.updateMatrix();
     baseWallInst.setMatrixAt(i, dummy.matrix);
     baseWallInst.setColorAt(i, tempCol.setHex(bw.tintHex));
 
-    dummy.position.set(bw.x, bodyH, bw.z);
+    dummy.position.set(bw.x, baseY + bodyH, bw.z);
     dummy.scale.set(bw.capSizeX, capH, bw.capSizeZ);
     dummy.updateMatrix();
     baseWallCapInst.setMatrixAt(i, dummy.matrix);
@@ -907,8 +1208,8 @@ uniform float uTamLoWaterTime;
   baseWallPillarInst.receiveShadow = true;
   for (let i = 0; i < gridProps.wallPillars.length; i += 1) {
     const p = gridProps.wallPillars[i]!;
-    dummy.position.set(p.x, 0, p.z);
-    dummy.rotation.set(0, 0, 0);
+    dummy.position.set(p.x, tamLoGroundHeight(p.x, p.z), p.z);
+    dummy.rotation.set(0, p.ry, 0);
     dummy.scale.set(p.sizeXZ, p.height, p.sizeXZ);
     dummy.updateMatrix();
     baseWallPillarInst.setMatrixAt(i, dummy.matrix);
@@ -921,6 +1222,83 @@ uniform float uTamLoWaterTime;
   geometries.push(baseWallGeo, wallPillarGeo);
   materials.push(baseWallMat);
   totalInstances += baseWallInst.count + baseWallCapInst.count + baseWallPillarInst.count;
+
+  // 4c-ii. Trụ cổng (~0,9m ở e1, e2 và đầu trong e - out*postLength) + tường nối thấp (~0,9m trên sân)
+  {
+    const gateParts: THREE.BufferGeometry[] = [];
+    const pushGatePart = (g: THREE.BufferGeometry, tintHex: number): void => {
+      const posAttr = g.getAttribute('position');
+      if (posAttr) {
+        tempCol.setHex(tintHex);
+        const cols = new Float32Array(posAttr.count * 3);
+        for (let idx = 0; idx < posAttr.count; idx += 1) {
+          cols[idx * 3] = tempCol.r;
+          cols[idx * 3 + 1] = tempCol.g;
+          cols[idx * 3 + 2] = tempCol.b;
+        }
+        g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+      }
+      gateParts.push(g);
+    };
+
+    const addBoxWithCap = (
+      cx: number,
+      cz: number,
+      ry: number,
+      lenX: number,
+      thickZ: number,
+      botY: number,
+      topY: number,
+      capScale = 1.14,
+    ): void => {
+      const totalH = topY - botY;
+      const capH = 0.18;
+      const bodyH = totalH - capH;
+      const body = createBeveledBoxGeometry(lenX, bodyH, thickZ, 0.03, 1);
+      transformGeometry(body, { x: cx, y: botY + bodyH * 0.5, z: cz, ry });
+      pushGatePart(body, 0x959796);
+      const cap = createBeveledBoxGeometry(
+        lenX > thickZ * 1.3 ? lenX + 0.04 : lenX * capScale,
+        capH,
+        thickZ * capScale,
+        0.025,
+        1,
+      );
+      transformGeometry(cap, { x: cx, y: botY + bodyH + capH * 0.5, z: cz, ry });
+      pushGatePart(cap, 0x7c7f81);
+    };
+
+    for (const ex of baseSpec.exits) {
+      const ry = Math.atan2(-ex.out.z, ex.out.x);
+      for (const p of [ex.e1, ex.e2]) {
+        const qx = p.x - ex.out.x * ex.postLength;
+        const qz = p.z - ex.out.z * ex.postLength;
+        // Outer square ~0.9m gate post right on plaza edge e1/e2 (grounded from y=-0.02 up to 2.14m)
+        addBoxWithCap(p.x, p.z, ry, 0.9, 0.9, -0.02, TAM_LO_BASE_ELEVATION + 1.54);
+        // Inner square ~0.9m gate post at e - out * postLength (on 0.6m plaza up to 2.14m)
+        addBoxWithCap(qx, qz, ry, 0.9, 0.9, TAM_LO_BASE_ELEVATION - 0.02, TAM_LO_BASE_ELEVATION + 1.54);
+        // Connecting ~0.9m low cheek wall (above 0.6m plaza -> top = 1.50m) between the two posts
+        addBoxWithCap(
+          (p.x + qx) * 0.5,
+          (p.z + qz) * 0.5,
+          ry,
+          ex.postLength,
+          0.78,
+          -0.02,
+          TAM_LO_BASE_ELEVATION + 0.90,
+        );
+      }
+    }
+
+    const gateGeo = mergeNormalized(gateParts);
+    for (const gp of gateParts) gp.dispose();
+    const gateMesh = new THREE.Mesh(gateGeo, baseWallMat);
+    gateMesh.name = 'tam-lo-base-gate-posts';
+    gateMesh.castShadow = true;
+    gateMesh.receiveShadow = true;
+    group.add(gateMesh);
+    geometries.push(gateGeo);
+  }
 
   // 4d. Trang trí 10 bãi quái (bếp lửa trại: vòng đá + củi/than hồng + ngọn lửa phát sáng nhẹ)
   const campStoneMats: THREE.Matrix4[] = [];
@@ -1151,6 +1529,9 @@ varying float vFlamePhase;
         );
     };
     attachTamLoFogToMaterial(mat, fog.uniforms, `${tag}-${transparent ? 'fade' : 'solid'}`);
+    if (!transparent) {
+      attachTamLoOcclusionToMaterial(mat, occlusion.uniforms, `${tag}-solid`);
+    }
     return mat;
   };
 
@@ -1191,7 +1572,7 @@ varying float vFlamePhase;
         if (inPrevCircle) continue;
         const scXZ = 0.85 + bushRng() * 0.48;
         const scY = 0.90 + bushRng() * 0.28;
-        dummy.position.set(tx, 0, tz);
+        dummy.position.set(tx, tamLoGroundHeight(tx, tz), tz);
         dummy.rotation.set((bushRng() - 0.5) * 0.14, bushRng() * Math.PI * 2, (bushRng() - 0.5) * 0.14);
         dummy.scale.set(scXZ, scY, scXZ);
         dummy.updateMatrix();
@@ -1214,7 +1595,7 @@ varying float vFlamePhase;
         }
         if (inPrevCircle) continue;
         const bScale = 0.85 + bushRng() * 0.35;
-        dummy.position.set(bx, 0, bz);
+        dummy.position.set(bx, tamLoGroundHeight(bx, bz), bz);
         dummy.rotation.set((bushRng() - 0.5) * 0.08, bushRng() * Math.PI * 2, (bushRng() - 0.5) * 0.08);
         dummy.scale.set(bScale, 0.9 + bushRng() * 0.3, bScale);
         dummy.updateMatrix();
@@ -1331,9 +1712,18 @@ varying float vFlamePhase;
 
   const tamLoEnv: TamLoSceneEnv = {
     fogUniforms: fog.uniforms,
+    occlusionUniforms: occlusion.uniforms,
     syncVision(world: World, viewerTeam: TeamId, localBushIdx: number, deltaSeconds: number): void {
       fog.update(world, viewerTeam, deltaSeconds);
       setLocalPlayerBush(localBushIdx);
+    },
+    updateOcclusion(heroPos, isAlive, camera, deltaSeconds): void {
+      occlusion.update({
+        heroPos,
+        isAlive,
+        camera,
+        dt: deltaSeconds,
+      });
     },
   };
   group.userData.tamLoEnv = tamLoEnv;

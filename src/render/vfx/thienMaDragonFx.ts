@@ -409,6 +409,7 @@ export class ThienMaDragonFxPool {
   private readonly sharedHeadGeo: THREE.BufferGeometry;
   private intensity: number = getVfxIntensity();
   private readonly unsubIntensity: () => void;
+  private groundHeightFn: ((x: number, z: number) => number) | null = null;
 
   private readonly tmpPos = new THREE.Vector3();
   private readonly tmpNext = new THREE.Vector3();
@@ -520,6 +521,14 @@ export class ThienMaDragonFxPool {
     };
   }
 
+  setGroundHeightFn(fn: ((x: number, z: number) => number) | null): void {
+    this.groundHeightFn = fn;
+  }
+
+  private groundY(x: number, z: number): number {
+    return this.groundHeightFn ? this.groundHeightFn(x, z) : 0;
+  }
+
   trigger(
     fromX: number,
     fromZ: number,
@@ -555,7 +564,9 @@ export class ThienMaDragonFxPool {
     if (secondaryFx) {
       for (let i = 0; i < SPARK_COUNT; i++) {
         const frac = i / SPARK_COUNT;
-        slot.sparkPosAttr.setXYZ(i, fromX + dx * frac * 0.2, 1.85, fromZ + dz * frac * 0.2);
+        const sx = fromX + dx * frac * 0.2;
+        const sz = fromZ + dz * frac * 0.2;
+        slot.sparkPosAttr.setXYZ(i, sx, this.groundY(sx, sz) + 1.85, sz);
         const ang = i * 2.39996;
         slot.sparkVel[i * 3] = Math.cos(ang) * 0.9;
         slot.sparkVel[i * 3 + 1] = 0.6 + (i % 4) * 0.35;
@@ -570,14 +581,12 @@ export class ThienMaDragonFxPool {
   /** Point on the weaving flight path at progress s (0..~1.1): 1.85m rising to 2.55m, sine weave up/down + sideways. */
   private evalPath(slot: DragonSlot, s: number, phase: number, out: THREE.Vector3): THREE.Vector3 {
     const along = s * slot.dist;
-    const baseY = 1.85 + 0.7 * Math.pow(Math.max(0, s), 1.35);
-    const waveY = Math.sin(s * Math.PI * 2.5 - phase * 10) * 0.24 * slot.scaleBoost;
     const waveSide = Math.sin(s * Math.PI * 3.0 - phase * 12) * 0.32 * slot.scaleBoost;
-    return out.set(
-      slot.fromX + slot.dirX * along + slot.rightX * waveSide,
-      baseY + waveY,
-      slot.fromZ + slot.dirZ * along + slot.rightZ * waveSide
-    );
+    const px = slot.fromX + slot.dirX * along + slot.rightX * waveSide;
+    const pz = slot.fromZ + slot.dirZ * along + slot.rightZ * waveSide;
+    const baseY = this.groundY(px, pz) + 1.85 + 0.7 * Math.pow(Math.max(0, s), 1.35);
+    const waveY = Math.sin(s * Math.PI * 2.5 - phase * 10) * 0.24 * slot.scaleBoost;
+    return out.set(px, baseY + waveY, pz);
   }
 
   private updateSlotGeometry(slot: DragonSlot, dt: number): void {

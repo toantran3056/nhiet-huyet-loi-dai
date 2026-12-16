@@ -167,6 +167,7 @@ interface GlowSlot {
 
 export interface SwordVfx {
   readonly group: THREE.Group;
+  setGroundHeightFn?(fn: ((x: number, z: number) => number) | null): void;
   /** Call every frame while owner `idx` casts: blade glow follows base->tip, `level` 0..1 (decays itself once calls stop). */
   setGlow(idx: number, level: number, base: THREE.Vector3, tip: THREE.Vector3, gold: boolean): void;
   /**
@@ -212,6 +213,7 @@ export function createSwordVfx(maxOwners: number = MAX_OWNERS): SwordVfx {
   const initialIntensity = syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
   group.name = 'vfx-sword';
+  let groundHeightFn: ((x: number, z: number) => number) | null = null;
   const crescent = createCrescentGeometry();
 
   const arcs: ArcSlot[] = [];
@@ -378,6 +380,9 @@ void main(){
 
   return {
     group,
+    setGroundHeightFn(fn): void {
+      groundHeightFn = fn;
+    },
     setGlow(idx, level, base, tip, gold): void {
       const g = glows[idx];
       if (!g) return;
@@ -414,7 +419,10 @@ void main(){
         const gi = allocSlot(grounds, groundCursor);
         groundCursor = gi + 1;
         const gs = grounds[gi]!;
-        placeArc(gs, true, false, x + _fwdX * 0.9, 0.04, z + _fwdZ * 0.9, 0, scale * 1.15);
+        const gx = x + _fwdX * 0.9;
+        const gz = z + _fwdZ * 0.9;
+        const gy = (groundHeightFn ? groundHeightFn(gx, gz) : 0) + 0.04;
+        placeArc(gs, true, false, gx, gy, gz, 0, scale * 1.15);
         gs.active = true;
         gs.age = 0;
         gs.driftX = 0;

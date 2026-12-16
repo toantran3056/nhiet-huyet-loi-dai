@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ARENA_PROP_POSITIONS } from '../sim/config';
+import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 
 export const CAMERA_LIMITS = {
   minPitchDeg: 5,
@@ -549,9 +550,11 @@ export function createOrbitCamera(
   let currentPitchDeg = targetPitchDeg;
   let currentDistance = targetDistance;
   const currentBaseTarget = desiredBaseTarget.clone();
-  let currentFocusY = liftTarget
-    ? computeAutoElevatedTargetY(currentBaseTarget.y, currentDistance, currentPitchDeg, chestTargetY)
-    : currentBaseTarget.y;
+  let currentGroundY = camPosClamp ? tamLoGroundHeight(currentBaseTarget.x, currentBaseTarget.z) : 0;
+  let currentFocusY =
+    (liftTarget
+      ? computeAutoElevatedTargetY(currentBaseTarget.y, currentDistance, currentPitchDeg, chestTargetY)
+      : currentBaseTarget.y) + currentGroundY;
   let effectiveDistance = currentDistance;
 
   let isDragging = false;
@@ -743,14 +746,16 @@ export function createOrbitCamera(
       desiredBaseTarget.set(tx, y, tz);
       if (snap) {
         currentBaseTarget.copy(desiredBaseTarget);
-        currentFocusY = liftTarget
-          ? computeAutoElevatedTargetY(
-              currentBaseTarget.y,
-              currentDistance,
-              currentPitchDeg,
-              chestTargetY
-            )
-          : currentBaseTarget.y;
+        currentGroundY = camPosClamp ? tamLoGroundHeight(currentBaseTarget.x, currentBaseTarget.z) : 0;
+        currentFocusY =
+          (liftTarget
+            ? computeAutoElevatedTargetY(
+                currentBaseTarget.y,
+                currentDistance,
+                currentPitchDeg,
+                chestTargetY
+              )
+            : currentBaseTarget.y) + currentGroundY;
         effectiveDistance = computeCollisionLimit(currentDistance);
         applyCameraTransform();
       }
@@ -781,14 +786,16 @@ export function createOrbitCamera(
       currentPitchDeg = targetPitchDeg;
       currentDistance = targetDistance;
       currentBaseTarget.copy(desiredBaseTarget);
-      currentFocusY = liftTarget
-        ? computeAutoElevatedTargetY(
-            currentBaseTarget.y,
-            currentDistance,
-            currentPitchDeg,
-            chestTargetY
-          )
-        : currentBaseTarget.y;
+      currentGroundY = camPosClamp ? tamLoGroundHeight(currentBaseTarget.x, currentBaseTarget.z) : 0;
+      currentFocusY =
+        (liftTarget
+          ? computeAutoElevatedTargetY(
+              currentBaseTarget.y,
+              currentDistance,
+              currentPitchDeg,
+              chestTargetY
+            )
+          : currentBaseTarget.y) + currentGroundY;
       effectiveDistance = computeCollisionLimit(currentDistance);
       applyCameraTransform();
     },
@@ -854,14 +861,17 @@ export function createOrbitCamera(
         currentBaseTarget.z = clamp(currentBaseTarget.z, freeMinZ, freeMaxZ);
       }
 
-      const desiredFocusY = liftTarget
-        ? computeAutoElevatedTargetY(
-            currentBaseTarget.y,
-            currentDistance,
-            currentPitchDeg,
-            chestTargetY
-          )
-        : currentBaseTarget.y;
+      const targetGroundY = camPosClamp ? tamLoGroundHeight(currentBaseTarget.x, currentBaseTarget.z) : 0;
+      currentGroundY += (targetGroundY - currentGroundY) * alpha;
+      const desiredFocusY =
+        (liftTarget
+          ? computeAutoElevatedTargetY(
+              currentBaseTarget.y,
+              currentDistance,
+              currentPitchDeg,
+              chestTargetY
+            )
+          : currentBaseTarget.y) + currentGroundY;
       currentFocusY += (desiredFocusY - currentFocusY) * alpha;
 
       const clearDist = computeCollisionLimit(currentDistance);

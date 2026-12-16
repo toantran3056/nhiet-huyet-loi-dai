@@ -78,6 +78,7 @@ export interface PhongLoiParticleSink {
 
 export interface PhongLoiFx {
   readonly group: THREE.Group;
+  setGroundHeightFn?(fn: ((x: number, z: number) => number) | null): void;
   /** Commit: start (or replace oldest) the effect. `spanSeconds` = commit->hit in vfx seconds. */
   start(owner: number, x: number, z: number, spanSeconds: number, multiplier: number, secondary: boolean): void;
   /** Follow a moving target while the cast is in flight (shifts unlanded rain with the target). */
@@ -140,6 +141,8 @@ interface FxSlot {
 export function createPhongLoiFx(sink: PhongLoiParticleSink): PhongLoiFx {
   const group = new THREE.Group();
   group.name = 'vfx-phong-loi';
+  let groundHeightFn: ((x: number, z: number) => number) | null = null;
+  const groundY = (x: number, z: number): number => (groundHeightFn ? groundHeightFn(x, z) : 0);
 
   let rng = 0x5eed1234;
   const rand = (): number => {
@@ -468,7 +471,7 @@ void main() {
     prog: number, opacity: number, seed: number, r: number, g: number, b: number
   ): void => {
     if (opacity <= 0.003 || gOut >= groundCap) return;
-    _p.set(x, y, z);
+    _p.set(x, y + groundY(x, z), z);
     _q.identity();
     _s.set(radius, 1, radius);
     _m.compose(_p, _q, _s);
@@ -480,7 +483,7 @@ void main() {
     x: number, z: number, radius: number, height: number, opacity: number, seed: number, r: number, g: number, b: number
   ): void => {
     if (opacity <= 0.003 || wOut >= wallCap) return;
-    _p.set(x, 0.01, z);
+    _p.set(x, groundY(x, z) + 0.01, z);
     _q.identity();
     _s.set(radius, height, radius);
     _m.compose(_p, _q, _s);
@@ -493,7 +496,7 @@ void main() {
     r: number, g: number, b: number
   ): void => {
     if (opacity <= 0.003 || pOut >= puffCap) return;
-    _p.set(x, y, z);
+    _p.set(x, y + groundY(x, z), z);
     _q.identity();
     _s.set(size, size, size);
     _m.compose(_p, _q, _s);
@@ -522,7 +525,7 @@ void main() {
       const ang = rand() * Math.PI * 2;
       const sp = 1.4 + rand() * 1.8;
       sink.spark(
-        x, 0.08, z, Math.cos(ang) * sp, 1.6 + rand() * 1.4, Math.sin(ang) * sp,
+        x, groundY(x, z) + 0.08, z, Math.cos(ang) * sp, 1.6 + rand() * 1.4, Math.sin(ang) * sp,
         0.25 + rand() * 0.15, 0.13 + rand() * 0.07,
         orb ? 0.6 : 2.6, orb ? 0.55 : 1.5, orb ? 2.6 : 0.3, 0.9
       );
@@ -536,7 +539,7 @@ void main() {
       const ang = (i / puffs) * Math.PI * 2 + rand() * 0.5;
       const sp = 1.8 + rand() * 1.2;
       sink.puff(
-        s.x + Math.cos(ang) * 0.5, 0.2 + rand() * 0.3, s.z + Math.sin(ang) * 0.5,
+        s.x + Math.cos(ang) * 0.5, groundY(s.x, s.z) + 0.2 + rand() * 0.3, s.z + Math.sin(ang) * 0.5,
         Math.cos(ang) * sp, 0.6 + rand() * 0.5, Math.sin(ang) * sp,
         0.6 + rand() * 0.2, 0.5, 1.0, 0.85, 0.78, 0.66, 0.18
       );
@@ -546,7 +549,7 @@ void main() {
       const ang = rand() * Math.PI * 2;
       const sp = 2.5 + rand() * 2.5;
       sink.spark(
-        s.x, 0.15, s.z, Math.cos(ang) * sp, 2.0 + rand() * 2.0, Math.sin(ang) * sp,
+        s.x, groundY(s.x, s.z) + 0.15, s.z, Math.cos(ang) * sp, 2.0 + rand() * 2.0, Math.sin(ang) * sp,
         0.3 + rand() * 0.2, 0.2 + rand() * 0.1, 2.6, 0.7, 0.35, 0.9
       );
     }
@@ -571,22 +574,23 @@ void main() {
         it.landed = true;
         impactSparks(it.x, it.z, it.orb, s.secondary);
       }
+      const itemGy = groundY(it.x, it.z);
       if (!it.orb) {
         // Spear: plunges head-first, sticks in the ground, sinks and vanishes.
         const after = (age - it.land) / SINK_SPEAR;
         if (after > 1) continue;
         const fall = Math.min(1, f);
-        const y = after > 0 ? -0.25 * after * SPEAR_LEN : SPEAR_TOP * (1 - fall * fall);
+        const y = itemGy + (after > 0 ? -0.25 * after * SPEAR_LEN : SPEAR_TOP * (1 - fall * fall));
         const op = after > 0 ? 1 - after : Math.min(1, f * 6);
         putStreak(K_SPEAR, it.x, y, it.z, 1.1, SPEAR_LEN, 0, 0, 0, 0, 1.7 * op, it.seed, 1.0, 0.6, 0.125);
       } else if (f < 1) {
         // Orb: drops from high up with its star flare.
-        const y = 0.05 + (ORB_TOP - 0.05) * (1 - f * f) - 0.45;
+        const y = itemGy + 0.05 + (ORB_TOP - 0.05) * (1 - f * f) - 0.45;
         const tw = 0.85 + 0.15 * Math.sin(age * 40 + it.seed * 3);
         putStreak(K_ORB, it.x, y, it.z, 1.0, 1.5, it.seed, 0, 0, 0, 1.8 * Math.min(1, f * 5) * tw, it.seed, 0.29, 0.25, 1.0);
       } else {
         const t = (age - it.land) / ORB_FLASH;
-        if (t < 1) putStreak(K_FLARE, it.x, 0.0, it.z, 1.3, 0.9, it.seed, 0, 0, t, 1.8 * (1 - t), it.seed, 0.35, 0.3, 1.0);
+        if (t < 1) putStreak(K_FLARE, it.x, itemGy, it.z, 1.3, 0.9, it.seed, 0, 0, t, 1.8 * (1 - t), it.seed, 0.35, 0.3, 1.0);
       }
     }
   };
@@ -647,11 +651,12 @@ void main() {
       const ang = s.craterAng[c]!;
       const cx = hx + Math.cos(ang) * CRATER_DIST * big;
       const cz = hz + Math.sin(ang) * CRATER_DIST * big;
+      const craterGy = groundY(cx, cz);
       if (!s.craterSparked[c] && u > 0.78) {
         s.craterSparked[c] = true;
         for (let i = 0; i < 4; i += 1) {
           sink.spark(
-            cx + (rand() - 0.5) * 0.2, 0.1, cz + (rand() - 0.5) * 0.2,
+            cx + (rand() - 0.5) * 0.2, craterGy + 0.1, cz + (rand() - 0.5) * 0.2,
             (rand() - 0.5) * 0.9, 2.6 + rand() * 1.8, (rand() - 0.5) * 0.9,
             0.3 + rand() * 0.15, 0.15, 2.6, 0.35, 0.5, 0.95
           );
@@ -667,7 +672,7 @@ void main() {
         const len = (0.55 + 0.7 * js) * flick * (0.5 + 0.5 * lvl);
         const jx = cx + Math.cos(yaw) * CRATER_R * 0.6;
         const jz = cz + Math.sin(yaw) * CRATER_R * 0.6;
-        putStreak(K_JET, jx, 0.02, jz, 0.4, len, yaw, 0, 0.25 + 0.3 * js, 0, 1.7 * lvl, js, 1.0, 0.25, 0.38);
+        putStreak(K_JET, jx, groundY(jx, jz) + 0.02, jz, 0.4, len, yaw, 0, 0.25 + 0.3 * js, 0, 1.7 * lvl, js, 1.0, 0.25, 0.38);
       }
     }
   };
@@ -684,6 +689,9 @@ void main() {
 
   return {
     group,
+    setGroundHeightFn(fn): void {
+      groundHeightFn = fn;
+    },
     start(owner, x, z, spanSeconds, multiplier, secondary): void {
       // A repeated commit by the same owner replaces its own previous effect.
       let s: FxSlot | undefined;

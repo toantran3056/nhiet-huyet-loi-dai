@@ -36,7 +36,8 @@ describe('Tam Lo terrain grid (from the map art)', () => {
         for (let t = 0; t <= 1; t += 0.01) {
           const x = a.x + (b.x - a.x) * t;
           const z = a.z + (b.z - a.z) * t;
-          for (const off of [-4, 0, 4]) {
+          for (const off of [-3.5, 0, 3.5]) {
+            // base gate posts (from the art) stand ~4.5m from the lane centre
             // lateral offset perpendicular to the segment
             const len = Math.hypot(b.x - a.x, b.z - a.z);
             const nx = -(b.z - a.z) / len;

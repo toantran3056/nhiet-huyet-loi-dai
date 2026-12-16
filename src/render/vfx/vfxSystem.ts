@@ -173,6 +173,7 @@ export interface VfxPoolCaps {
 export interface VfxSystemHandle {
   readonly group: THREE.Group;
   readonly poolCaps: VfxPoolCaps;
+  setGroundHeightFn?(fn: ((x: number, z: number) => number) | null): void;
   warmup(models: readonly CharacterModelHandle[]): void;
   spawnAfterimage(
     actorIdx: number,
@@ -518,6 +519,8 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   const initialVfxIntensity = syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
   group.name = 'vfx-system';
+  let groundHeightFn: ((x: number, z: number) => number) | null = null;
+  const groundY = (x: number, z: number): number => (groundHeightFn ? groundHeightFn(x, z) : 0);
   const thienMaDragon = new ThienMaDragonFxPool(group);
 
   let rngState = 0xa3c59b1d;
@@ -1216,7 +1219,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
     const out = 0.12 + rand() * 0.22;
     spawnParticle({
       x: x - fwdX * 0.25 + sx * 0.16,
-      y: 0.07 + rand() * 0.06,
+      y: groundY(x, z) + 0.07 + rand() * 0.06,
       z: z - fwdZ * 0.25 + sz * 0.16,
       vx: -fwdX * back + sx * out,
       vy: 0.12 + rand() * 0.16,
@@ -1581,6 +1584,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       bladeTrails: maxActors,
       dashRibbons: maxActors,
     },
+    setGroundHeightFn(fn): void {
+      groundHeightFn = fn;
+      thienMaDragon.setGroundHeightFn(fn);
+      spears.setGroundHeightFn?.(fn);
+      phongLoiFx.setGroundHeightFn?.(fn);
+      sword.setGroundHeightFn?.(fn);
+    },
     warmup(models: readonly CharacterModelHandle[]): void {
       afterimages.warmup(models);
       warmupFrames = 2;
@@ -1904,7 +1914,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const isSnowflake = i % 3 !== 0;
         spawnParticle({
           x: x + Math.cos(ang) * rad,
-          y: 0.08 + rand() * 0.55,
+          y: groundY(x, z) + 0.08 + rand() * 0.55,
           z: z + Math.sin(ang) * rad,
           vx: 0,
           vy: 2.6 + rand() * 2.4,
@@ -1940,13 +1950,14 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const endZ = z + Math.sin(baseAng) * strikeRad;
         const topX = endX + (rand() - 0.5) * 1.45;
         const topZ = endZ + (rand() - 0.5) * 1.45;
-        const topY = 6.2 + rand() * 1.4;
+        const endGy = groundY(endX, endZ);
+        const topY = endGy + 6.2 + rand() * 1.4;
 
         for (let seg = 0; seg <= LIGHTNING_SEGMENTS; seg += 1) {
           const u = seg / LIGHTNING_SEGMENTS;
           const midJitter = seg === 0 || seg === LIGHTNING_SEGMENTS ? 0 : Math.sin(u * Math.PI) * 0.55;
           _lPtsX[seg] = topX + (endX - topX) * u + (rand() - 0.5) * 2.1 * midJitter;
-          _lPtsY[seg] = topY * (1 - u) + 0.05 * u;
+          _lPtsY[seg] = topY * (1 - u) + (endGy + 0.05) * u;
           _lPtsZ[seg] = topZ + (endZ - topZ) * u + (rand() - 0.5) * 2.1 * midJitter;
         }
 
@@ -2024,12 +2035,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         c.intensity = 1.25;
       }
 
+      const longNhamGy = groundY(x, z);
       const shock = allocRing();
       shock.active = true;
       shock.age = 0;
       shock.duration = 0.72;
       shock.x = x;
-      shock.y = 0.08;
+      shock.y = longNhamGy + 0.08;
       shock.z = z;
       shock.scaleStart = 1.2;
       shock.scaleEnd = 12.0;
@@ -2047,7 +2059,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       magmaPillar.age = 0;
       magmaPillar.duration = 0.82;
       magmaPillar.x = x;
-      magmaPillar.y = 0.04;
+      magmaPillar.y = longNhamGy + 0.04;
       magmaPillar.z = z;
       magmaPillar.radiusStart = 0.9;
       magmaPillar.radiusEnd = 3.2;
@@ -2064,10 +2076,12 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const ang = rand() * Math.PI * 2;
         const rad = 1.0 + rand() * 8.5;
         const spd = 2.5 + rand() * 5.0;
+        const px = x + Math.cos(ang) * rad;
+        const pz = z + Math.sin(ang) * rad;
         spawnParticle({
-          x: x + Math.cos(ang) * rad,
-          y: 0.25 + rand() * 0.8,
-          z: z + Math.sin(ang) * rad,
+          x: px,
+          y: groundY(px, pz) + 0.25 + rand() * 0.8,
+          z: pz,
           vx: Math.cos(ang) * spd * 0.55,
           vy: 4.5 + rand() * 6.5,
           vz: Math.sin(ang) * spd * 0.55,
@@ -2087,12 +2101,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       screenFlashActive = true;
     },
     triggerBangPhien(x: number, z: number, radius = 10): void {
+      const bpGy = groundY(x, z);
       const outer = allocRing();
       outer.active = true;
       outer.age = 0;
       outer.duration = 0.65;
       outer.x = x;
-      outer.y = 0.08;
+      outer.y = bpGy + 0.08;
       outer.z = z;
       outer.scaleStart = 1.0;
       outer.scaleEnd = radius;
@@ -2110,7 +2125,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       inner.age = 0;
       inner.duration = 0.50;
       inner.x = x;
-      inner.y = 0.35;
+      inner.y = bpGy + 0.35;
       inner.z = z;
       inner.scaleStart = 0.6;
       inner.scaleEnd = radius * 0.72;
@@ -2128,7 +2143,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       frostPillar.age = 0;
       frostPillar.duration = 0.68;
       frostPillar.x = x;
-      frostPillar.y = 0.04;
+      frostPillar.y = bpGy + 0.04;
       frostPillar.z = z;
       frostPillar.radiusStart = 0.75;
       frostPillar.radiusEnd = 2.4;
@@ -2146,7 +2161,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const spd = 4.0 + rand() * 9.5;
         spawnParticle({
           x: x + Math.cos(ang) * (0.4 + rand() * 1.2),
-          y: 0.3 + rand() * 1.4,
+          y: bpGy + 0.3 + rand() * 1.4,
           z: z + Math.sin(ang) * (0.4 + rand() * 1.2),
           vx: Math.cos(ang) * spd,
           vy: 1.5 + rand() * 4.2,
@@ -2181,12 +2196,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       bagua.seed = rand() * Math.PI * 2;
 
       // 2. Tall layered vertical light pillars (inner white-gold core + outer cyan-gold aura)
+      const kepGy = groundY(x, z);
       const corePillar = allocPillar();
       corePillar.active = true;
       corePillar.age = 0;
       corePillar.duration = 0.55;
       corePillar.x = x;
-      corePillar.y = 0.02;
+      corePillar.y = kepGy + 0.02;
       corePillar.z = z;
       corePillar.radiusStart = 0.32;
       corePillar.radiusEnd = 0.62;
@@ -2204,7 +2220,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       auraPillar.age = 0;
       auraPillar.duration = 0.62;
       auraPillar.x = x;
-      auraPillar.y = 0.02;
+      auraPillar.y = kepGy + 0.02;
       auraPillar.z = z;
       auraPillar.radiusStart = 0.65;
       auraPillar.radiusEnd = 1.25;
@@ -2223,7 +2239,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       shock.age = 0;
       shock.duration = 0.48;
       shock.x = x;
-      shock.y = 0.05;
+      shock.y = kepGy + 0.05;
       shock.z = z;
       shock.scaleStart = 0.5;
       shock.scaleEnd = 3.2;
@@ -2244,7 +2260,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const isGoldMote = i % 5 === 0;
         spawnParticle({
           x: x + Math.cos(ang) * (0.15 + rand() * 0.35),
-          y: 0.35 + rand() * 1.1,
+          y: kepGy + 0.35 + rand() * 1.1,
           z: z + Math.sin(ang) * (0.15 + rand() * 0.35),
           vx: Math.cos(ang) * spd,
           vy: 1.8 + rand() * 3.8,
@@ -2263,12 +2279,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
     },
     triggerReleaseLastHitFlash(x: number, z: number): void {
+      const relGy = groundY(x, z);
       const flashRing = allocRing();
       flashRing.active = true;
       flashRing.age = 0;
       flashRing.duration = 0.32;
       flashRing.x = x;
-      flashRing.y = 1.18;
+      flashRing.y = relGy + 1.18;
       flashRing.z = z;
       flashRing.scaleStart = 0.45;
       flashRing.scaleEnd = 2.15;
@@ -2286,7 +2303,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       groundFlash.age = 0;
       groundFlash.duration = 0.36;
       groundFlash.x = x;
-      groundFlash.y = 0.08;
+      groundFlash.y = relGy + 0.08;
       groundFlash.z = z;
       groundFlash.scaleStart = 0.4;
       groundFlash.scaleEnd = 2.55;
@@ -2304,7 +2321,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const spd = 2.6 + rand() * 3.4;
         spawnParticle({
           x: x + Math.cos(ang) * 0.14,
-          y: 0.9 + rand() * 0.55,
+          y: relGy + 0.9 + rand() * 0.55,
           z: z + Math.sin(ang) * 0.14,
           vx: Math.cos(ang) * spd,
           vy: 1.4 + rand() * 2.4,
@@ -2323,13 +2340,14 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
     },
     triggerSlam66(x: number, z: number): void {
+      const slamGy = groundY(x, z);
       // 1. Short top-down vertical beam
       const pillar = allocPillar();
       pillar.active = true;
       pillar.age = 0;
       pillar.duration = 0.38;
       pillar.x = x;
-      pillar.y = 0.02;
+      pillar.y = slamGy + 0.02;
       pillar.z = z;
       pillar.radiusStart = 0.28;
       pillar.radiusEnd = 0.56;
@@ -2348,7 +2366,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       wave.age = 0;
       wave.duration = 0.44;
       wave.x = x;
-      wave.y = 0.06;
+      wave.y = slamGy + 0.06;
       wave.z = z;
       wave.scaleStart = 0.45;
       wave.scaleEnd = 3.15;
@@ -2362,7 +2380,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       wave.seed = rand() * 6.28;
 
       // 3. Snow dust kicked outward & upward
-      spawnSnowDust(x, 0.04, z, 20, 1.55);
+      spawnSnowDust(x, slamGy + 0.04, z, 20, 1.55);
     },
     triggerPhongLoiRain(owner: number, x: number, z: number, spanSeconds: number, multiplier: number): void {
       phongLoiFx.start(owner, x, z, spanSeconds, multiplier, secondaryFx);
@@ -2380,15 +2398,16 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       return phongLoiFx.activeCount();
     },
     triggerLandingDust(x: number, z: number, count = 8): void {
-      spawnSnowDust(x, 0.02, z, count, 0.95);
+      spawnSnowDust(x, groundY(x, z) + 0.02, z, count, 0.95);
     },
     triggerKepSparkles(x: number, z: number): void {
+      const spGy = groundY(x, z);
       for (let i = 0; i < 12; i += 1) {
         const ang = (i / 12) * Math.PI * 2 + rand() * 0.4;
         const rad = 0.32 + rand() * 0.32;
         spawnParticle({
           x: x + Math.cos(ang) * rad,
-          y: 0.12 + rand() * 0.25,
+          y: spGy + 0.12 + rand() * 0.25,
           z: z + Math.sin(ang) * rad,
           vx: Math.cos(ang) * 0.35,
           vy: 1.5 + rand() * 1.4,
@@ -2426,13 +2445,14 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       ring.seed = rand() * 6.28;
     },
     triggerHealAura(x: number, z: number): void {
+      const healGy = groundY(x, z);
       // Emerald green ground aura ring + ascending spiral cylinder + green particles
       const ring = allocRing();
       ring.active = true;
       ring.age = 0;
       ring.duration = 0.72;
       ring.x = x;
-      ring.y = 0.04;
+      ring.y = healGy + 0.04;
       ring.z = z;
       ring.scaleStart = 0.62;
       ring.scaleEnd = 1.15;
@@ -2450,7 +2470,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       pillar.age = 0;
       pillar.duration = 0.72;
       pillar.x = x;
-      pillar.y = 0.03;
+      pillar.y = healGy + 0.03;
       pillar.z = z;
       pillar.radiusStart = 0.52;
       pillar.radiusEnd = 0.66;
@@ -2468,7 +2488,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const rad = 0.28 + rand() * 0.35;
         spawnParticle({
           x: x + Math.cos(ang) * rad,
-          y: 0.08 + rand() * 0.25,
+          y: healGy + 0.08 + rand() * 0.25,
           z: z + Math.sin(ang) * rad,
           vx: Math.cos(ang) * 0.25,
           vy: 1.35 + rand() * 1.1,
@@ -2488,13 +2508,14 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
     },
     triggerBaoDocMist(x: number, z: number, radius: number, durationSeconds: number): void {
       const dur = Math.max(0.05, durationSeconds);
+      const mistGy = groundY(x, z);
       // Base 3.5m soft ground mist layer (kept even when secondaryFx is off so the AoE stays readable).
       const ground = allocMist();
       ground.active = true;
       ground.age = 0;
       ground.duration = dur;
       ground.x = x;
-      ground.y = 0.04;
+      ground.y = mistGy + 0.04;
       ground.z = z;
       ground.vx = 0;
       ground.vy = 0;
@@ -2521,7 +2542,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         puff.age = 0;
         puff.duration = dur;
         puff.x = x + Math.cos(ang) * dist;
-        puff.y = 0.35 + rand() * 0.45;
+        puff.y = groundY(puff.x, puff.z) + 0.35 + rand() * 0.45;
         puff.z = z + Math.sin(ang) * dist;
         puff.vx = Math.cos(ang) * (0.18 + rand() * 0.25);
         puff.vy = 0.15 + rand() * 0.25;
@@ -2540,10 +2561,12 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       for (let i = 0; i < 14; i += 1) {
         const ang = rand() * Math.PI * 2;
         const dist = radius * Math.sqrt(rand()) * 0.88;
+        const mx = x + Math.cos(ang) * dist;
+        const mz = z + Math.sin(ang) * dist;
         spawnParticle({
-          x: x + Math.cos(ang) * dist,
-          y: 0.12 + rand() * 0.65,
-          z: z + Math.sin(ang) * dist,
+          x: mx,
+          y: groundY(mx, mz) + 0.12 + rand() * 0.65,
+          z: mz,
           vx: Math.cos(ang) * (0.2 + rand() * 0.35),
           vy: 0.25 + rand() * 0.45,
           vz: Math.sin(ang) * (0.2 + rand() * 0.35),
@@ -2594,7 +2617,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
             const rad = 0.28 + rand() * 0.36;
             spawnParticle({
               x: x + Math.cos(ang) * rad,
-              y: 0.18 + rand() * 0.9,
+              y: groundY(x, z) + 0.18 + rand() * 0.9,
               z: z + Math.sin(ang) * rad,
               vx: Math.cos(ang) * (0.5 + rand() * 0.8),
               vy: 1.0 + rand() * 1.4,
@@ -2691,6 +2714,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
     },
     triggerDeathDissolve(x: number, z: number): void {
+      const deadGy = groundY(x, z);
       // Gentle non-blood light motes dispersing into the air
       for (let i = 0; i < 22; i += 1) {
         const ang = rand() * Math.PI * 2;
@@ -2698,7 +2722,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const isGold = i % 2 === 0;
         spawnParticle({
           x: x + Math.cos(ang) * rad,
-          y: 0.25 + rand() * 1.1,
+          y: deadGy + 0.25 + rand() * 1.1,
           z: z + Math.sin(ang) * rad,
           vx: Math.cos(ang) * (0.25 + rand() * 0.45),
           vy: 0.8 + rand() * 1.1,
@@ -2725,7 +2749,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       fp.z = z;
       fp.facingRad = facingRad;
 
-      spawnSnowDust(x, 0.01, z, 3, 0.55);
+      spawnSnowDust(x, groundY(x, z) + 0.01, z, 3, 0.55);
     },
     emitKinhCongDust(fighterId: number, x: number, z: number, facingRad: number, deltaSeconds: number): void {
       if (!secondaryFx || fighterId < 0 || fighterId > 255) return;
@@ -2778,7 +2802,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       r.age = 0;
       r.duration = 0.28;
       r.x = x;
-      r.y = 0.08;
+      r.y = groundY(x, z) + 0.08;
       r.z = z;
       r.scaleStart = Math.max(0.4, radius * 0.35);
       r.scaleEnd = radius / 0.96;
@@ -2804,10 +2828,12 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       thienMaDragon.trigger(fromX, fromZ, fromX + dirX * dist, fromZ + dirZ * dist, scaleBoost, nhietDan, secondaryFx);
 
       // Primary 1: Gold -> blood-red vertical overhead crescent slash
+      const tmSlashX = fromX + dirX * Math.min(1.4, dist * 0.45);
+      const tmSlashZ = fromZ + dirZ * Math.min(1.4, dist * 0.45);
       sword.slash(
-        fromX + dirX * Math.min(1.4, dist * 0.45),
-        1.4,
-        fromZ + dirZ * Math.min(1.4, dist * 0.45),
+        tmSlashX,
+        groundY(tmSlashX, tmSlashZ) + 1.4,
+        tmSlashZ,
         dirX,
         dirZ,
         0,
@@ -2838,13 +2864,16 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       }
 
       // Primary 3: Impact blood-gold shockwave ring at target
+      const endX = fromX + dirX * dist;
+      const endZ = fromZ + dirZ * dist;
+      const endGy = groundY(endX, endZ);
       const ring = allocRing();
       ring.active = true;
       ring.age = 0;
       ring.duration = 0.46;
-      ring.x = fromX + dirX * dist;
-      ring.y = 0.06;
-      ring.z = fromZ + dirZ * dist;
+      ring.x = endX;
+      ring.y = endGy + 0.06;
+      ring.z = endZ;
       ring.scaleStart = 0.45;
       ring.scaleEnd = 2.65 * scaleBoost;
       ring.kind = 2;
@@ -2859,14 +2888,12 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       if (!secondaryFx) return;
 
       // Secondary: crimson-gold burst core pillar at target, chi mist clouds, and glowing embers
-      const endX = fromX + dirX * dist;
-      const endZ = fromZ + dirZ * dist;
       const pil = allocPillar();
       pil.active = true;
       pil.age = 0;
       pil.duration = 0.36;
       pil.x = endX;
-      pil.y = 0.02;
+      pil.y = endGy + 0.02;
       pil.z = endZ;
       pil.radiusStart = 0.45;
       pil.radiusEnd = 0.95 * scaleBoost;
@@ -2883,10 +2910,12 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const u = i / 13;
         const ang = rand() * Math.PI * 2;
         const spd = 0.9 + rand() * 1.8;
+        const cx = fromX + dirX * (dist * u) + (rand() - 0.5) * 0.35;
+        const cz = fromZ + dirZ * (dist * u) + (rand() - 0.5) * 0.35;
         spawnParticle({
-          x: fromX + dirX * (dist * u) + (rand() - 0.5) * 0.35,
-          y: 0.12 + rand() * 0.3,
-          z: fromZ + dirZ * (dist * u) + (rand() - 0.5) * 0.35,
+          x: cx,
+          y: groundY(cx, cz) + 0.12 + rand() * 0.3,
+          z: cz,
           vx: Math.cos(ang) * spd + dirX * 1.4,
           vy: 0.6 + rand() * 1.2,
           vz: Math.sin(ang) * spd + dirZ * 1.4,
@@ -2910,7 +2939,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const isGold = i % 3 === 0;
         spawnParticle({
           x: endX + Math.cos(ang) * (0.1 + rand() * 0.4),
-          y: 0.15 + rand() * 0.85,
+          y: endGy + 0.15 + rand() * 0.85,
           z: endZ + Math.sin(ang) * (0.1 + rand() * 0.4),
           vx: Math.cos(ang) * spd,
           vy: 1.6 + rand() * 3.4,
@@ -2930,12 +2959,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       sword.flash(0.14, true);
     },
     triggerReflect(x, z): void {
+      const refGy = groundY(x, z);
       const r = allocRing();
       r.active = true;
       r.age = 0;
       r.duration = 0.32;
       r.x = x;
-      r.y = 1.05;
+      r.y = refGy + 1.05;
       r.z = z;
       r.scaleStart = 0.25;
       r.scaleEnd = 1.25;
@@ -2952,7 +2982,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const spd = 2.2 + rand() * 2.4;
         spawnParticle({
           x,
-          y: 1.0 + rand() * 0.3,
+          y: refGy + 1.0 + rand() * 0.3,
           z,
           vx: Math.cos(ang) * spd,
           vy: 0.8 + rand() * 1.6,
@@ -3077,7 +3107,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         s.vz *= damp;
         s.vy = s.vy * damp - s.gravity * dt;
         s.x += s.vx * dt;
-        s.y = Math.max(0.01, s.y + s.vy * dt);
+        s.y = Math.max(groundY(s.x, s.z) + 0.01, s.y + s.vy * dt);
         s.z += s.vz * dt;
         if (s.swirlOmega !== 0) {
           const rx = s.x - s.swirlCx;
@@ -3220,7 +3250,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const expand = Math.min(1, prog / 0.22);
         const ease = 1 - Math.pow(1 - expand, 3);
         const sc = s.scaleStart + (s.scaleEnd - s.scaleStart) * ease;
-        _pos.set(s.x, 0.032, s.z);
+        _pos.set(s.x, groundY(s.x, s.z) + 0.032, s.z);
         _scale.set(sc, sc, sc);
         _mat4.compose(_pos, _horizRot, _scale);
         baguaInst.setMatrixAt(bagOut, _mat4);
@@ -3286,7 +3316,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         }
         const prog = s.age / s.duration;
         const alpha = 1 - prog * prog;
-        _pos.set(s.x, 0.015, s.z);
+        _pos.set(s.x, groundY(s.x, s.z) + 0.015, s.z);
         _quat.setFromAxisAngle(_up, s.facingRad).multiply(_horizRot);
         _scale.set(1, 1, 1);
         _mat4.compose(_pos, _quat, _scale);
@@ -3323,7 +3353,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const prog = s.age / s.duration;
         const scXZ = s.scaleStart + (s.scaleEnd - s.scaleStart) * Math.sin(Math.min(1, prog * 1.15) * (Math.PI * 0.5));
         const scY = 0.72 + 0.48 * prog;
-        _pos.set(s.x, 0.02, s.z);
+        _pos.set(s.x, groundY(s.x, s.z) + 0.02, s.z);
         _quat.setFromAxisAngle(_up, s.seed + prog * 11.0);
         _scale.set(scXZ, scY, scXZ);
         _mat4.compose(_pos, _quat, _scale);
@@ -3404,7 +3434,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const prog = s.age / s.duration;
         const expand = Math.min(1, prog / 0.10);
         const sc = s.scale * (0.45 + 0.55 * (1 - Math.pow(1 - expand, 3)));
-        _pos.set(s.x, 0.025, s.z);
+        _pos.set(s.x, groundY(s.x, s.z) + 0.025, s.z);
         _quat.setFromAxisAngle(_up, s.yaw).multiply(_horizRot);
         _scale.set(sc, sc, sc);
         _mat4.compose(_pos, _quat, _scale);
@@ -3448,7 +3478,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const h = s.height * (0.1 + 0.9 * (1 - Math.pow(1 - grow, 3))) * (1 - Math.max(0, (prog - 0.55) / 0.45));
         const r = s.radius * (1 - 0.35 * prog);
         const fade = prog < 0.15 ? prog / 0.15 : 1 - (prog - 0.15) / 0.85;
-        _pos.set(s.x, 0.0, s.z);
+        _pos.set(s.x, groundY(s.x, s.z), s.z);
         _quat.setFromAxisAngle(_up, s.yaw);
         // Pitch tip slightly forward along travel ray without heap allocation
         _spikeTiltQuat.setFromAxisAngle(_xAxis, s.tilt);
@@ -3518,9 +3548,10 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         if (!s.active) continue;
         s.clock += dt;
 
+        const rageGy = groundY(s.x, s.z);
         // 0: soft crimson ground rim at feet
         const rimScale = 0.88 + 0.08 * Math.sin(s.clock * 4.5 + s.seed);
-        _pos.set(s.x, 0.045, s.z);
+        _pos.set(s.x, rageGy + 0.045, s.z);
         _scale.set(rimScale, rimScale, rimScale);
         _mat4.compose(_pos, _horizRot, _scale);
         rageInst.setMatrixAt(rageOut, _mat4);
@@ -3541,7 +3572,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
           const phase = (s.clock / cycleDur + k / fireDustCount) % 1;
           const ang = s.seed + (k / fireDustCount) * Math.PI * 2 + s.clock * (1.8 + (k % 3) * 0.45);
           const rad = 0.42 + 0.16 * Math.sin(k * 2.1 + phase * Math.PI);
-          const py = 0.18 + phase * 1.48;
+          const py = rageGy + 0.18 + phase * 1.48;
           const sc = (0.34 + 0.12 * (k % 2)) * (0.75 + 0.4 * Math.sin(phase * Math.PI));
           _pos.set(s.x + Math.cos(ang) * rad, py, s.z + Math.sin(ang) * rad);
           _scale.set(sc, sc, sc);
@@ -3576,9 +3607,10 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         if (!s.active) continue;
         s.clock += dt;
 
+        const tkGy = groundY(s.x, s.z);
         // 0: bright cyan ground speed halo
         const rimScale = 0.78 + 0.08 * Math.sin(s.clock * 7.2 + s.seed);
-        _pos.set(s.x, 0.055, s.z);
+        _pos.set(s.x, tkGy + 0.055, s.z);
         _scale.set(rimScale, rimScale, rimScale);
         _mat4.compose(_pos, _horizRot, _scale);
         tocKichInst.setMatrixAt(tocKichOut, _mat4);
@@ -3599,7 +3631,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
           const phase = (s.clock / cycleDur + k / streakSpriteCount) % 1;
           const ang = s.facing + Math.PI + (k / streakSpriteCount) * Math.PI * 2 + s.clock * 4.4;
           const rad = 0.36 + 0.14 * Math.sin(k * 1.9 + phase * Math.PI);
-          const py = 0.16 + phase * 1.45;
+          const py = tkGy + 0.16 + phase * 1.45;
           const sc = 0.24 + 0.10 * Math.sin(phase * Math.PI);
           _pos.set(s.x + Math.cos(ang) * rad, py, s.z + Math.sin(ang) * rad);
           _scale.set(sc * 0.72, sc * 1.45, sc);
@@ -3650,9 +3682,10 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         const colBoost = isPulsing ? 0.90 + 0.34 * pulseWave : 1.0;
 
         const auraScale = s.scale;
+        const auraGy = groundY(s.x, s.z);
         // 0: Soft dusty ground disc / ring under feet
         const gScale = spec.groundScale * pulseScale * auraScale;
-        _pos.set(s.x, 0.028, s.z);
+        _pos.set(s.x, auraGy + 0.028, s.z);
         _scale.set(gScale, gScale, gScale);
         _mat4.compose(_pos, _horizRot, _scale);
         teamAuraInst.setMatrixAt(teamAuraOut, _mat4);
@@ -3668,7 +3701,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         // 1: Soft dusty halo shroud around torso
         const bScaleX = spec.bodyScaleX * pulseScale * auraScale;
         const bScaleY = spec.bodyScaleY * pulseScale * auraScale;
-        _pos.set(s.x, 0.92 * auraScale, s.z);
+        _pos.set(s.x, auraGy + 0.92 * auraScale, s.z);
         _scale.set(bScaleX, bScaleY, 1);
         _mat4.compose(_pos, camQuat, _scale);
         teamAuraInst.setMatrixAt(teamAuraOut, _mat4);
@@ -3687,7 +3720,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         // 2: Rising flame sparks (ONLY Hard / SuperHard / Human, gated by secondaryFx and camera LOD distance)
         if (isPulsing && spec.emberCount > 0) {
           const camDist = camera
-            ? Math.hypot(camera.position.x - s.x, camera.position.y - 0.9 * auraScale, camera.position.z - s.z)
+            ? Math.hypot(camera.position.x - s.x, camera.position.y - (auraGy + 0.9 * auraScale), camera.position.z - s.z)
             : 0;
           if (camDist <= TEAM_AURA_PARTICLE_LOD_DIST * auraScale) {
             const emberR = isBlue ? 0.72 : 2.55;
@@ -3698,7 +3731,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
               const phase = (s.clock / cycleDur + k / spec.emberCount) % 1;
               const ang = s.seed + (k / spec.emberCount) * Math.PI * 2 + s.clock * (1.45 + (k % 2) * 0.45);
               const rad = spec.groundScale * auraScale * (0.38 + 0.22 * Math.sin(k * 1.9 + phase * Math.PI));
-              const py = 0.14 + phase * spec.emberRiseHeight * auraScale;
+              const py = auraGy + 0.14 + phase * spec.emberRiseHeight * auraScale;
               const emberScale = (0.20 + 0.08 * (k % 2)) * (0.68 + 0.55 * Math.sin(phase * Math.PI)) * auraScale;
               _pos.set(s.x + Math.cos(ang) * rad, py, s.z + Math.sin(ang) * rad);
               _scale.set(emberScale, emberScale, emberScale);

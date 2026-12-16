@@ -18,7 +18,9 @@ import {
   shouldShowTamLoTargetAtPoint,
 } from '../render/tamLoFogGate';
 import type { BossState, FighterState, SimEvent, World } from '../sim/types';
+import type { TamLoSceneEnv } from '../render/arena/tamLoArena';
 import { createTamLoEntities, type TamLoEntitiesHandle } from '../render/arena/tamLoEntities';
+import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 import {
   ANIM_TICK_LENGTHS,
   isKiemPhapDashing,
@@ -101,6 +103,7 @@ interface FighterVisualState {
   readonly materials: MaterialEmissiveSnapshot[];
   readonly weaponHeadSnap: MaterialEmissiveSnapshot;
   renderX: number;
+  renderY: number;
   renderZ: number;
   renderFacing: number;
   smoothErrX: number;
@@ -439,7 +442,44 @@ export function createMatchPresenter(
   let ownsTamLoEntities = false;
   let tamLoElapsedSec = 0;
   let fallbackTamLoCamera: THREE.PerspectiveCamera | null = null;
+  let lastGroundModeIsTamLo = false;
+  let cachedTamLoEnv: TamLoSceneEnv | null = null;
   const _tamLoFocus = new THREE.Vector3();
+  const _occHeroPos = new THREE.Vector3();
+
+  const resolveTamLoEnv = (): TamLoSceneEnv | null => {
+    if (cachedTamLoEnv) return cachedTamLoEnv;
+    const arenaObj = options.scene?.getObjectByName('tam-lo-arena');
+    const env = arenaObj?.userData?.tamLoEnv as TamLoSceneEnv | undefined;
+    if (env) cachedTamLoEnv = env;
+    return cachedTamLoEnv;
+  };
+
+  const syncGroundHeightMode = (isTamLo: boolean, world?: World): void => {
+    if (isTamLo === lastGroundModeIsTamLo) return;
+    lastGroundModeIsTamLo = isTamLo;
+    const fn = isTamLo ? tamLoGroundHeight : null;
+    vfx.setGroundHeightFn?.(fn);
+    skillFx.setGroundHeightFn?.(fn);
+    for (const v of visuals) {
+      const f = world?.fighters.find((item) => item.id === v.id);
+      if (f) {
+        v.renderX = f.x;
+        v.renderZ = f.z;
+      }
+      v.renderY = isTamLo ? tamLoGroundHeight(v.renderX, v.renderZ) : 0;
+      v.model.group.position.set(v.renderX, v.renderY, v.renderZ);
+    }
+    for (const bv of bossVisuals) {
+      const b = world?.bosses.find((item) => item.id === bv.id);
+      if (b) {
+        bv.renderX = b.x;
+        bv.renderZ = b.z;
+      }
+      bv.renderY = isTamLo ? tamLoGroundHeight(bv.renderX, bv.renderZ) : 0;
+      bv.model.group.position.set(bv.renderX, bv.renderY, bv.renderZ);
+    }
+  };
   skillFx.setImpactHandler((at, sc) => {
     vfx.triggerSwordSparks(at, Math.round(14 * sc), true);
     vfx.triggerGlint(at, 0.9 * sc, true);
@@ -492,6 +532,7 @@ export function createMatchPresenter(
         baseIntensity: headMat.emissiveIntensity,
       },
       renderX: actor.x,
+      renderY: 0,
       renderZ: actor.z,
       renderFacing: actor.facing,
       smoothErrX: 0,
@@ -735,6 +776,8 @@ export function createMatchPresenter(
   return {
     onTickEvents(events: readonly SimEvent[], world: World): void {
       ensureSceneAttachment();
+      const isTamLoMode = world.config.mode === 'tamLo';
+      syncGroundHeightMode(isTamLoMode, world);
       // 16as: capture live positions of actors referenced by events BEFORE tamLoEntities.onTickEvents moves dying minions.
       for (const ev of events) {
         if ('actor' in ev && typeof ev.actor === 'number') {
@@ -795,6 +838,7 @@ export function createMatchPresenter(
               v.visOffsetZ = 0;
               v.visDashActive = false;
               v.renderX = f.x;
+              v.renderY = isTamLoMode ? tamLoGroundHeight(f.x, f.z) : 0;
               v.renderZ = f.z;
               v.renderFacing = f.facing;
               v.smoothErrX = 0;
@@ -831,11 +875,11 @@ export function createMatchPresenter(
               const casterVisible =
                 !world.config.mode || world.config.mode !== 'tamLo' || isActorVisibleToTeam(world, caster, localTeam);
               if (casterVisible) {
-                _fxFrom.set(cv.renderX, 1.3, cv.renderZ);
+                _fxFrom.set(cv.renderX, cv.renderY + 1.3, cv.renderZ);
                 const tv = findVisual(ev.targetId);
                 if (tv) {
                   // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
-                  _fxChest.set(tv.renderX, 1.2 * tv.model.group.scale.y, tv.renderZ);
+                  _fxChest.set(tv.renderX, tv.renderY + 1.2 * tv.model.group.scale.y, tv.renderZ);
                   skillFx.spawnBeam(_fxFrom, _fxChest, 0.35, ev.skillId === 'thanChuong' ? 0x2dd4bf : 0xffb35c);
                 }
               }
@@ -1059,16 +1103,18 @@ export function createMatchPresenter(
             const hitCasterShown = casterShown(ev.actor);
             const tx = targetPos.x;
             const tz = targetPos.z;
+            const tgtGroundY = isTamLoMode ? tamLoGroundHeight(tx, tz) : 0;
             const ty = targetVis
-              ? 1.16 * targetVis.model.group.scale.y
-              : targetActor && isStructureActor(targetActor)
-                ? 2.4
-                : targetActor && isMinionActor(targetActor)
-                  ? 0.95
-                  : 1.16;
+              ? targetVis.renderY + 1.16 * targetVis.model.group.scale.y
+              : tgtGroundY +
+                (targetActor && isStructureActor(targetActor)
+                  ? 2.4
+                  : targetActor && isMinionActor(targetActor)
+                    ? 0.95
+                    : 1.16);
             vfx.triggerHit(tx, ty, tz, dirX, dirZ, isReleaseLastHit);
             if (ev.skillId === 'phongLoi') {
-              vfx.triggerHitFire(tx, 1.16, tz, dirX, dirZ);
+              vfx.triggerHitFire(tx, tgtGroundY + 1.16, tz, dirX, dirZ);
               if (ev.tick - lastFireSfxTick >= 6) {
                 lastFireSfxTick = ev.tick;
                 audio.playSfx('fx_fire');
@@ -1128,7 +1174,18 @@ export function createMatchPresenter(
                 const vr = vel.x * -dirZ + vel.z * dirX;
                 if (Math.hypot(vr, vel.y) > 2.5) swing = Math.atan2(vel.y, vr);
               }
-              vfx.triggerSwordSlash(tx - dirX * 0.15, 1.15, tz - dirZ * 0.15, dirX, dirZ, swing, scale, gold, bright, last);
+              vfx.triggerSwordSlash(
+                tx - dirX * 0.15,
+                (targetVis ? targetVis.renderY : tgtGroundY) + 1.15,
+                tz - dirZ * 0.15,
+                dirX,
+                dirZ,
+                swing,
+                scale,
+                gold,
+                bright,
+                last
+              );
               if (gold) {
                 const involvesLocal = ev.actor === localPlayerId || ev.targetId === localPlayerId;
                 vfx.triggerSwordFlash(involvesLocal ? (last ? 0.2 : 0.13) : 0.05, true);
@@ -1155,7 +1212,15 @@ export function createMatchPresenter(
               } else {
                 if (!daoMainHitKeys) daoMainHitKeys = new Set();
                 daoMainHitKeys.add(daoKey);
-                vfx.triggerDaoSlash(tx - dirX * 0.15, 1.15, tz - dirZ * 0.15, dirX, dirZ, ev.hitIndex, isProc);
+                vfx.triggerDaoSlash(
+                  tx - dirX * 0.15,
+                  (targetVis ? targetVis.renderY : tgtGroundY) + 1.15,
+                  tz - dirZ * 0.15,
+                  dirX,
+                  dirZ,
+                  ev.hitIndex,
+                  isProc
+                );
               }
             } else if (ev.skillId === 'thienMaQuangHuyet') {
               const cv = findVisual(ev.actor);
@@ -1475,10 +1540,11 @@ export function createMatchPresenter(
       currBossPoses?: readonly FighterPoseSample[]
     ): void {
       ensureSceneAttachment();
+      const isTamLoMode = world.config.mode === 'tamLo';
+      syncGroundHeightMode(isTamLoMode, world);
       frameSerial += 1;
       const lodOn = animLodActive();
       const isTlcMode = world.config.mode === 'theLucChien';
-      const isTamLoMode = world.config.mode === 'tamLo';
       const localFighter = world.fighters.find((item) => item.id === localPlayerId);
       const localTeamId = localFighter?.teamId ?? 0;
 
@@ -1528,8 +1594,16 @@ export function createMatchPresenter(
           kbOffsetZ = v.knockbackDirZ * impulse;
         }
 
+        const stepDist = Math.hypot(smoothedX - v.renderX, smoothedZ - v.renderZ);
         v.renderX = smoothedX;
         v.renderZ = smoothedZ;
+        const targetGroundY = isTamLoMode ? tamLoGroundHeight(smoothedX + kbOffsetX, smoothedZ + kbOffsetZ) : 0;
+        if (stepDist > 1.5) {
+          v.renderY = targetGroundY;
+        } else {
+          const yBlend = 1 - Math.exp(-dt * 28);
+          v.renderY += (targetGroundY - v.renderY) * yBlend;
+        }
 
         // Smooth facing: face target when casting, else follow sim movement facing
         let desiredFacing = curr.facing;
@@ -1545,7 +1619,7 @@ export function createMatchPresenter(
         }
         v.renderFacing += shortestAngleDiff(v.renderFacing, desiredFacing) * turnAlpha;
 
-        v.model.group.position.set(smoothedX + kbOffsetX, 0, smoothedZ + kbOffsetZ);
+        v.model.group.position.set(smoothedX + kbOffsetX, v.renderY, smoothedZ + kbOffsetZ);
         v.model.group.rotation.y = v.renderFacing;
 
         // Defeated fighters fade out 3s after death (render-only); during TLC respawnHidden,
@@ -1766,7 +1840,7 @@ export function createMatchPresenter(
         if (f.cast !== null && f.cast.skillId === 'lienTien' && activeSkillTick >= 0 && !v.isCut && f.state !== 'dead') {
           while (v.arrowsFired < LIEN_TIEN_RELEASE_TICKS.length && activeSkillTick >= LIEN_TIEN_RELEASE_TICKS[v.arrowsFired]!) {
             if (fogHidden) {
-              _fxFrom.set(v.renderX, 1.25, v.renderZ);
+              _fxFrom.set(v.renderX, v.renderY + 1.25, v.renderZ);
             } else {
               const bm = v.model.rig.boneMap;
               bm.hand_L.getWorldPosition(_fxFrom);
@@ -1981,7 +2055,7 @@ export function createMatchPresenter(
             if (
               v.prevFootLDy < -0.001 &&
               dyL >= -0.001 &&
-              _footPos.y < FOOT_CONTACT_MAX_Y &&
+              _footPos.y - v.renderY < FOOT_CONTACT_MAX_Y &&
               v.footLCd <= 0
             ) {
               vfx.triggerFootstep(_footPos.x, _footPos.z, v.renderFacing);
@@ -1999,7 +2073,7 @@ export function createMatchPresenter(
             if (
               v.prevFootRDy < -0.001 &&
               dyR >= -0.001 &&
-              _footPos.y < FOOT_CONTACT_MAX_Y &&
+              _footPos.y - v.renderY < FOOT_CONTACT_MAX_Y &&
               v.footRCd <= 0
             ) {
               vfx.triggerFootstep(_footPos.x, _footPos.z, v.renderFacing);
@@ -2097,9 +2171,10 @@ export function createMatchPresenter(
         const bf = pCurr ? pCurr.facing : b.facing;
 
         v.renderX = bx;
+        v.renderY = isTamLoMode ? tamLoGroundHeight(bx, bz) : 0;
         v.renderZ = bz;
         v.renderFacing += shortestAngleDiff(v.renderFacing, bf) * turnAlpha;
-        v.model.group.position.set(bx, 0, bz);
+        v.model.group.position.set(bx, v.renderY, bz);
         v.model.group.rotation.y = v.renderFacing;
 
         const isDead = b.state === 'dead' || !isBossActive(b);
@@ -2166,6 +2241,7 @@ export function createMatchPresenter(
         );
       }
 
+      const tamLoEnv = resolveTamLoEnv();
       if (isTamLoMode) {
         if (!tamLoEntities && options.scene instanceof THREE.Scene) {
           tamLoEntities = createTamLoEntities(options.scene, world, {
@@ -2174,13 +2250,13 @@ export function createMatchPresenter(
           });
           ownsTamLoEntities = true;
         }
+        const localVis = findVisual(localPlayerId) ?? visuals[0];
         if (tamLoEntities) {
           tamLoElapsedSec += dt;
-          const localVis = findVisual(localPlayerId) ?? visuals[0];
           if (localVis) {
-            _tamLoFocus.set(localVis.renderX, 0.85, localVis.renderZ);
+            _tamLoFocus.set(localVis.renderX, localVis.renderY + 0.85, localVis.renderZ);
           } else if (localFighter) {
-            _tamLoFocus.set(localFighter.x, 0.85, localFighter.z);
+            _tamLoFocus.set(localFighter.x, tamLoGroundHeight(localFighter.x, localFighter.z) + 0.85, localFighter.z);
           }
           let syncCam = camera;
           if (!syncCam) {
@@ -2194,13 +2270,24 @@ export function createMatchPresenter(
           }
           tamLoEntities.sync(world, dt, tamLoElapsedSec, syncCam, _tamLoFocus);
         }
+        const occAlive =
+          Boolean(localVis && localFighter) &&
+          localFighter!.hp > 0 &&
+          localFighter!.state !== 'dead' &&
+          localFighter!.state !== 'respawnHidden';
+        const occPos = localVis
+          ? _occHeroPos.set(localVis.renderX, localVis.renderY + 0.95, localVis.renderZ)
+          : null;
+        tamLoEnv?.updateOcclusion?.(occPos, occAlive, camera ?? null, dt);
+      } else {
+        tamLoEnv?.updateOcclusion?.(null, false, null, dt);
       }
 
       const _ps = pNow();
       recordMinionPositions(world);
       skillFx.update(dt, (id) => {
         const v = findVisual(id);
-        if (v) return _fxChest.set(v.renderX, 1.2 * v.model.group.scale.y, v.renderZ);
+        if (v) return _fxChest.set(v.renderX, v.renderY + 1.2 * v.model.group.scale.y, v.renderZ);
         const tPos = tamLoEntities?.getActorPos(id);
         return tPos ? _fxChest.set(tPos.x, Math.min(2.2, tPos.topY * 0.5), tPos.z) : null;
       }, isTamLoMode ? (x, z) => isTamLoPointVisibleToTeam(world, x, z, localTeamId) : null);
@@ -2310,7 +2397,7 @@ export function createMatchPresenter(
         return tPos ? tPos.topY : 1.80;
       }
       v.model.rig.boneMap.head.getWorldPosition(_headPos);
-      return Math.max(1.80, _headPos.y + 0.41 * v.model.group.scale.y);
+      return Math.max(v.renderY + 1.80, _headPos.y + 0.41 * v.model.group.scale.y);
     },
 
     getCurrentAnim(fighterId: number): CharacterAnimName {

@@ -3,6 +3,7 @@ import { t } from '../../i18n';
 import { maxShieldOf } from '../../sim/characters';
 import { isActorVisibleToTeam } from '../../sim/tamLo/vision';
 import { isTamLoActorShownToTeam, shouldShowTamLoGroundFx, shouldShowTamLoImpact } from '../tamLoFogGate';
+import { tamLoGroundHeight } from '../arena/tamLoHeight';
 import type { SimEvent, World } from '../../sim/types';
 import styles from '../../ui/styles/ui.module.css';
 
@@ -903,7 +904,7 @@ export function feedCombatOverlayEvents(
         slot.targetId = -1;
         slot.multiplier = 1;
         slot.worldX = ev.x;
-        slot.worldY = DAMAGE_START_WORLD_Y + 1.3;
+        slot.worldY = (isTamLo ? tamLoGroundHeight(ev.x, ev.z) : 0) + DAMAGE_START_WORLD_Y + 1.3;
         slot.worldZ = ev.z;
         slot.riseMeters = 0.9;
         slot.color = '#facc15';
@@ -1194,7 +1195,7 @@ export function feedCombatOverlayEvents(
           slot.targetId = null;
           slot.multiplier = 1;
           slot.worldX = pos.x;
-          slot.worldY = DAMAGE_START_WORLD_Y + 0.05;
+          slot.worldY = Math.max(DAMAGE_START_WORLD_Y, (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.50) + 0.05;
           slot.worldZ = pos.z;
           slot.riseMeters = 0.45;
           slot.offsetPxX = 0;
@@ -1229,7 +1230,8 @@ export function feedCombatOverlayEvents(
           slot.targetId = null;
           slot.multiplier = 1;
           slot.worldX = pos.x;
-          slot.worldY = ev.reason === 'switch' ? DAMAGE_START_WORLD_Y - 0.06 : DAMAGE_START_WORLD_Y;
+          const baseY = Math.max(DAMAGE_START_WORLD_Y, (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.50);
+          slot.worldY = ev.reason === 'switch' ? baseY - 0.06 : baseY;
           slot.worldZ = pos.z;
           slot.riseMeters = 0.38;
           slot.offsetPxX = 0;
@@ -1254,7 +1256,7 @@ export function feedCombatOverlayEvents(
           slot.targetId = null;
           slot.multiplier = 1;
           slot.worldX = pos.x;
-          slot.worldY = DAMAGE_START_WORLD_Y;
+          slot.worldY = Math.max(DAMAGE_START_WORLD_Y, (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.50);
           slot.worldZ = pos.z;
           slot.riseMeters = 0.42;
           slot.offsetPxX = 0;

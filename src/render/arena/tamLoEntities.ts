@@ -16,6 +16,7 @@ import { getTamLoBushIndex, isActorVisibleToTeam, isTamLoPointVisibleToTeam } fr
 import type { MinionKind, MinionState, SimEvent, StructureState, TeamId, World } from '../../sim/types';
 import type { TamLoSceneEnv } from './tamLoArena';
 import { attachTamLoFogToMaterial } from './tamLoFog';
+import { tamLoGroundHeight } from './tamLoHeight';
 import {
   createCharacterAnimController,
   type CharacterAnimController,
@@ -215,6 +216,7 @@ interface MinionVisual {
   attackRecoil: number;
   /** 16an: smoothed on-screen pose (the sim moves in 1-tick steps; several frames see no new tick). */
   visX: number;
+  visY: number;
   visZ: number;
   visFacing: number;
   /** Seconds the minion still counts as 'moving' after its last sim step (keeps run from flickering to idle). */
@@ -520,7 +522,7 @@ export function createTamLoEntities(
     const radiusM = s.radius;
     const root = new THREE.Group();
     root.name = `tam-lo-struct-${s.id}`;
-    root.position.set(s.x, 0, s.z);
+    root.position.set(s.x, tamLoGroundHeight(s.x, s.z), s.z);
 
     const modelHolder = new THREE.Group();
     modelHolder.rotation.y = s.facing;
@@ -701,6 +703,7 @@ export function createTamLoEntities(
       walkPhase: (m.id % 17) * 0.4,
       attackRecoil: 0,
       visX: m.x,
+      visY: tamLoGroundHeight(m.x, m.z),
       visZ: m.z,
       visFacing: m.facing,
       moveHold: 0,
@@ -773,6 +776,7 @@ export function createTamLoEntities(
     slot.prevZ = m.z;
     slot.attackRecoil = 0;
     slot.visX = m.x;
+    slot.visY = tamLoGroundHeight(m.x, m.z);
     slot.visZ = m.z;
     slot.visFacing = m.facing;
     slot.moveHold = 0;
@@ -784,7 +788,7 @@ export function createTamLoEntities(
     slot.shadowDisc.visible = true;
     slot.hpGroup.visible = true;
     slot.hpFill.material = m.teamId === localTeamId ? allyHpMat : enemyHpMat;
-    slot.root.position.set(m.x, 0, m.z);
+    slot.root.position.set(m.x, slot.visY, m.z);
     slot.root.rotation.y = m.facing;
     slot.root.visible = true;
     restoreSlotSharedMaterial(slot);
@@ -864,7 +868,7 @@ export function createTamLoEntities(
       opacity: 0.95,
     });
     const mesh = new THREE.Mesh(projSphereGeo, mat);
-    const startY = tower.heightM + STRUCTURE_TOP_LIFT; // top crystal
+    const startY = tower.root.position.y + tower.heightM + STRUCTURE_TOP_LIFT; // top crystal
     mesh.position.set(tower.root.position.x, startY, tower.root.position.z);
     group.add(mesh);
     projectiles.push({
@@ -875,7 +879,7 @@ export function createTamLoEntities(
       startZ: tower.root.position.z,
       targetId,
       lastTargetX: tx,
-      lastTargetY: 1.0,
+      lastTargetY: tamLoGroundHeight(tx, tz) + 1.0,
       lastTargetZ: tz,
       age: 0,
       duration: STRUCTURE_PROJECTILE_DURATION,
@@ -883,6 +887,7 @@ export function createTamLoEntities(
   };
 
   const spawnStructureDust = (x: number, z: number, radius: number): void => {
+    const gy = tamLoGroundHeight(x, z);
     for (let i = 0; i < 8; i += 1) {
       const ang = (i / 8) * Math.PI * 2;
       const mat = new THREE.MeshBasicMaterial({
@@ -892,7 +897,7 @@ export function createTamLoEntities(
         depthWrite: false,
       });
       const mesh = new THREE.Mesh(dustGeo, mat);
-      mesh.position.set(x + Math.cos(ang) * radius * 0.6, 0.45, z + Math.sin(ang) * radius * 0.6);
+      mesh.position.set(x + Math.cos(ang) * radius * 0.6, gy + 0.45, z + Math.sin(ang) * radius * 0.6);
       mesh.scale.setScalar(1.2 + (i % 3) * 0.4);
       group.add(mesh);
       dustPuffs.push({
@@ -1044,7 +1049,7 @@ export function createTamLoEntities(
   const spawnRecallFlash = (x: number, z: number, teamId: TeamId, levelUpOf?: number): void => {
     const hex = levelUpOf !== undefined ? 0xfde047 : RECALL_COLORS[teamId];
     const groupFl = new THREE.Group();
-    groupFl.position.set(x, 0, z);
+    groupFl.position.set(x, tamLoGroundHeight(x, z), z);
     const discMat = makeRecallMat(recallDiscTex, hex);
     const colMat = makeRecallMat(recallColTex, hex);
     const disc = new THREE.Mesh(recallDiscGeo, discMat);
@@ -1084,7 +1089,7 @@ export function createTamLoEntities(
       }
       const prog = Math.min(1, Math.max(0, 1 - f.recallTicks / TAM_LO_RECALL_TICKS));
       const fade = 0.28 + 0.72 * prog;
-      fx.group.position.set(f.x, 0, f.z);
+      fx.group.position.set(f.x, tamLoGroundHeight(f.x, f.z), f.z);
       const pulse = 0.88 + 0.12 * Math.sin(elapsedSeconds * 7 + f.id);
       fx.disc.scale.set(1.35 * pulse, 1, 1.35 * pulse);
       fx.disc.rotation.y = elapsedSeconds * 0.9;
@@ -1113,7 +1118,7 @@ export function createTamLoEntities(
       fl.age += dt;
       if (fl.followId !== undefined) {
         const hero = w.fighters.find((f) => f.id === fl.followId);
-        if (hero) fl.group.position.set(hero.x, 0, hero.z);
+        if (hero) fl.group.position.set(hero.x, tamLoGroundHeight(hero.x, hero.z), hero.z);
       }
       fl.group.visible = fl.teamId === localTeamId || isTamLoPointVisibleToTeam(w, fl.group.position.x, fl.group.position.z, localTeamId);
       const t = fl.age / (fl.durSec ?? RECALL_FLASH_SEC);
@@ -1207,8 +1212,13 @@ export function createTamLoEntities(
       }
 
       if (activeBeamTower && localFighter) {
-        _beamStart.set(activeBeamTower.x, ((activeBeamTower.structureKind === 'nexus' ? 10.0 : 7.0) * STRUCTURE_SCALE) + STRUCTURE_TOP_LIFT, activeBeamTower.z);
-        _beamEnd.set(localFighter.x, 1.05, localFighter.z);
+        const towerY = tamLoGroundHeight(activeBeamTower.x, activeBeamTower.z);
+        _beamStart.set(
+          activeBeamTower.x,
+          towerY + ((activeBeamTower.structureKind === 'nexus' ? 10.0 : 7.0) * STRUCTURE_SCALE) + STRUCTURE_TOP_LIFT,
+          activeBeamTower.z
+        );
+        _beamEnd.set(localFighter.x, tamLoGroundHeight(localFighter.x, localFighter.z) + 1.05, localFighter.z);
         _beamDir.subVectors(_beamEnd, _beamStart);
         const len = _beamDir.length();
         if (len > 0.05) {
@@ -1233,6 +1243,7 @@ export function createTamLoEntities(
         const tgt = findAnyCombatTarget(w, p.targetId);
         if (tgt) {
           p.lastTargetX = tgt.x;
+          p.lastTargetY = tamLoGroundHeight(tgt.x, tgt.z) + 1.0;
           p.lastTargetZ = tgt.z;
         }
         const t = Math.min(1, p.age / p.duration);
@@ -1283,7 +1294,7 @@ export function createTamLoEntities(
         const dxF = m.x - focus.x;
         const dzF = m.z - focus.z;
         const inDist = dxF * dxF + dzF * dzF <= MINION_CULL_DIST_SQ;
-        _cullPt.set(m.x, 0.9, m.z);
+        _cullPt.set(m.x, mv.visY + 0.9, m.z);
         const visible = simVisible && inDist && _frustum.containsPoint(_cullPt);
 
         // 16an: ease the drawn pose toward the sim pose (sim steps once per tick; frames between ticks used to look idle/snap).
@@ -1292,17 +1303,21 @@ export function createTamLoEntities(
           if (jump > 3) {
             mv.visX = m.x;
             mv.visZ = m.z;
+            mv.visY = tamLoGroundHeight(m.x, m.z);
             mv.visFacing = m.facing;
           } else {
             const kp = 1 - Math.exp(-dt * 22);
             mv.visX += (m.x - mv.visX) * kp;
             mv.visZ += (m.z - mv.visZ) * kp;
+            const targetY = tamLoGroundHeight(mv.visX, mv.visZ);
+            const ky = 1 - Math.exp(-dt * 28);
+            mv.visY += (targetY - mv.visY) * ky;
             let da = m.facing - mv.visFacing;
             da -= Math.PI * 2 * Math.round(da / (Math.PI * 2));
             mv.visFacing += da * (1 - Math.exp(-dt * 12));
           }
         }
-        mv.root.position.set(mv.visX, 0, mv.visZ);
+        mv.root.position.set(mv.visX, mv.visY, mv.visZ);
         mv.root.rotation.y = mv.visFacing;
 
         if (!visible) {
@@ -1442,14 +1457,18 @@ export function createTamLoEntities(
     getActorPos(actorId: number): { readonly x: number; readonly z: number; readonly topY: number } | null {
       const sv = structureVisuals.get(actorId);
       if (sv) {
-        return { x: sv.root.position.x, z: sv.root.position.z, topY: sv.heightM + 0.5 };
+        return {
+          x: sv.root.position.x,
+          z: sv.root.position.z,
+          topY: sv.root.position.y + sv.heightM + 0.5,
+        };
       }
       const mv = activeMinions.get(actorId) ?? dyingMinions.find((d) => d.id === actorId);
       if (mv) {
         return {
           x: mv.root.position.x,
           z: mv.root.position.z,
-          topY: mv.kind === 'siege' ? 2.0 : mv.kind === 'brute' ? 2.1 : 1.65,
+          topY: mv.root.position.y + (mv.kind === 'siege' ? 2.0 : mv.kind === 'brute' ? 2.1 : 1.65),
         };
       }
       return null;
@@ -1459,16 +1478,17 @@ export function createTamLoEntities(
       const sv = structureVisuals.get(actorId);
       if (sv && !sv.destroyed) {
         const x = sv.root.position.x;
+        const gy = sv.root.position.y;
         const z = sv.root.position.z;
         const r = sv.radiusM;
         return {
           x,
           z,
-          yOffset: 0,
+          yOffset: gy,
           minX: x - r,
           maxX: x + r,
-          minY: 0,
-          maxY: sv.heightM,
+          minY: gy,
+          maxY: gy + sv.heightM,
           minZ: z - r,
           maxZ: z + r,
         };
@@ -1476,17 +1496,18 @@ export function createTamLoEntities(
       const mv = activeMinions.get(actorId);
       if (mv && !mv.dying) {
         const x = mv.root.position.x;
+        const gy = mv.root.position.y;
         const z = mv.root.position.z;
         const r = mv.kind === 'siege' ? 0.72 : mv.kind === 'brute' ? 0.6 : 0.45;
         const h = mv.kind === 'siege' ? 1.85 : mv.kind === 'brute' ? 2.0 : 1.55;
         return {
           x,
           z,
-          yOffset: 0,
+          yOffset: gy,
           minX: x - r,
           maxX: x + r,
-          minY: 0,
-          maxY: h,
+          minY: gy,
+          maxY: gy + h,
           minZ: z - r,
           maxZ: z + r,
         };

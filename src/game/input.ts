@@ -8,6 +8,7 @@ import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import { TAM_LO_AUTO_TARGET_RANGE } from '../sim/tamLo/mapConfig';
 import { TLC_FIGHTER_RADIUS } from '../sim/config';
 import { getCharacter } from '../sim/characters';
+import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 import type { FighterPickBounds } from './presenter';
 import { HP_POTION_ACTION, actionForSlot, getHotbarStore, slotForKey } from './hotbar';
 
@@ -39,6 +40,28 @@ export interface MatchInputHandle {
 
 export const RIGHT_CLICK_MAX_DURATION_MS = 250;
 export const RIGHT_CLICK_MAX_MOVE_PX = 6;
+
+/**
+ * Intersect ray with y = 0 ground plane, then perform 2 refinement passes against
+ * `tamLoGroundHeight` so ground clicks on elevated bases/stairs hit the raised surface.
+ */
+export function raycastTamLoGround(ray: THREE.Ray): { x: number; z: number } | null {
+  const dy = ray.direction.y;
+  if (Math.abs(dy) < 1e-5) return null;
+  let t = -ray.origin.y / dy;
+  if (t <= 0) return null;
+  let hx = ray.origin.x + ray.direction.x * t;
+  let hz = ray.origin.z + ray.direction.z * t;
+  for (let pass = 0; pass < 2; pass += 1) {
+    const gh = tamLoGroundHeight(hx, hz);
+    const tNext = (gh - ray.origin.y) / dy;
+    if (tNext <= 0) break;
+    t = tNext;
+    hx = ray.origin.x + ray.direction.x * t;
+    hz = ray.origin.z + ray.direction.z * t;
+  }
+  return { x: hx, z: hz };
+}
 
 export type PointerGestureKind = 'click' | 'drag';
 
@@ -678,6 +701,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   };
 
   const raycastGround = (ray: THREE.Ray): { x: number; z: number } | null => {
+    if (getWorld().config.mode === 'tamLo') {
+      return raycastTamLoGround(ray);
+    }
     const dy = ray.direction.y;
     if (Math.abs(dy) < 1e-5) return null;
     const t = -ray.origin.y / dy;

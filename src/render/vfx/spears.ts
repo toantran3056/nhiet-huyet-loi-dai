@@ -78,6 +78,7 @@ interface Impact {
 
 export interface SpearVfx {
   readonly group: THREE.Group;
+  setGroundHeightFn?(fn: ((x: number, z: number) => number) | null): void;
   /**
    * Launch the caster's spears. They land `landSeconds` from now. Spear k dives onto targets[k] (or onto
    * targets[0] when `converge`); spears without a target fly up and fade.
@@ -116,6 +117,8 @@ export function createSpearVfx(): SpearVfx {
   let intensity = getVfxIntensity();
   const group = new THREE.Group();
   group.name = 'vfx-spears';
+  let groundHeightFn: ((x: number, z: number) => number) | null = null;
+  const groundY = (x: number, z: number): number => (groundHeightFn ? groundHeightFn(x, z) : 0);
   const geos: THREE.BufferGeometry[] = [];
   const keep = <T extends THREE.BufferGeometry>(g: T): T => {
     geos.push(g);
@@ -354,13 +357,14 @@ export function createSpearVfx(): SpearVfx {
     im.pillarMat.color.copy(col);
     im.flashMat.color.setHex(slot.accent);
     im.sparkMat.color.setHex(slot.accent);
-    im.flash.position.set(x, 0.35, z);
-    im.ring.position.set(x, 0.05, z);
-    im.pillar.position.set(x, 0, z);
+    const gy = groundY(x, z);
+    im.flash.position.set(x, gy + 0.35, z);
+    im.ring.position.set(x, gy + 0.05, z);
+    im.pillar.position.set(x, gy, z);
     im.flash.visible = im.ring.visible = im.pillar.visible = true;
     for (let k = 0; k < SPARKS_PER_IMPACT; k += 1) {
       const m = im.sparks[k]!;
-      m.position.set(x, 0.12, z);
+      m.position.set(x, gy + 0.12, z);
       m.visible = true;
       im.vel[k * 3] = SPARK_DIRS[k * 3]! * scale;
       im.vel[k * 3 + 1] = SPARK_DIRS[k * 3 + 1]! * (0.8 + scale * 0.3);
@@ -398,7 +402,7 @@ export function createSpearVfx(): SpearVfx {
       const vy = im.vel[k * 3 + 1]! - GRAVITY * dt;
       im.vel[k * 3 + 1] = vy;
       m.position.x += im.vel[k * 3]! * dt;
-      m.position.y = Math.max(0.02, m.position.y + vy * dt);
+      m.position.y = Math.max(groundY(m.position.x, m.position.z) + 0.02, m.position.y + vy * dt);
       m.position.z += im.vel[k * 3 + 2]! * dt;
       v1.set(im.vel[k * 3]!, vy, im.vel[k * 3 + 2]!);
       if (v1.lengthSq() > 1e-6) m.quaternion.setFromUnitVectors(v2.set(0, 0, 1), v1.normalize());
@@ -475,6 +479,9 @@ export function createSpearVfx(): SpearVfx {
 
   return {
     group,
+    setGroundHeightFn(fn): void {
+      groundHeightFn = fn;
+    },
     launch(owner, x, z, facingRad, count, colorHex, accentHex, landSeconds, targets, converge): void {
       const fx = Math.sin(facingRad);
       const fz = Math.cos(facingRad);
@@ -499,8 +506,9 @@ export function createSpearVfx(): SpearVfx {
         s.tRise = remain * 0.34;
         s.tTurn = remain * 0.2;
         s.tDive = remain * 0.46;
-        s.from.set(x - fx * 0.42 + sx * t * 0.7, 2.1, z - fz * 0.42 + sz * t * 0.7);
-        const hgt = (3.8 - Math.abs(t) * 0.8 + (k % 2) * 0.3) * SPEAR_APEX_HEIGHT_MULT;
+        const gy = groundY(x, z);
+        s.from.set(x - fx * 0.42 + sx * t * 0.7, gy + 2.1, z - fz * 0.42 + sz * t * 0.7);
+        const hgt = gy + (3.8 - Math.abs(t) * 0.8 + (k % 2) * 0.3) * SPEAR_APEX_HEIGHT_MULT;
         s.apex.set(x - fx * 0.2 + sx * t * 3.2, hgt, z - fz * 0.2 + sz * t * 3.2);
         const target = converge ? targets[0] : targets[k];
         s.hasTarget = target !== undefined;
@@ -509,10 +517,13 @@ export function createSpearVfx(): SpearVfx {
           // Converging spears land in a tight cluster; others land on the target's feet.
           const ang = converge ? (k / count) * Math.PI * 2 : 0;
           const rad = converge ? 0.28 : 0;
-          s.to.set(target.x + Math.cos(ang) * rad, -0.04, target.z + Math.sin(ang) * rad);
+          const tx = target.x + Math.cos(ang) * rad;
+          const tz = target.z + Math.sin(ang) * rad;
+          const tGy = groundY(tx, tz);
+          s.to.set(tx, tGy - 0.04, tz);
           s.ctrl.set(
             s.apex.x + (s.to.x - s.apex.x) * 0.15 + sx * t * 0.8,
-            s.apex.y * 0.62,
+            tGy + (s.apex.y - tGy) * 0.62,
             s.apex.z + (s.to.z - s.apex.z) * 0.15 + sz * t * 0.8
           );
           // Tangent at the start of the dive (apex -> ctrl).
@@ -594,7 +605,7 @@ export function createSpearVfx(): SpearVfx {
         } else {
           const u = Math.min(1, s.age / FADE_SECONDS);
           setAlpha(s, 1 - u);
-          if (!s.hasTarget || s.to.y > 0) s.obj.position.y += dt * 4;
+          if (!s.hasTarget) s.obj.position.y += dt * 4;
           if (u >= 1) {
             release(s);
             continue;

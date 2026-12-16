@@ -15,6 +15,7 @@ import {
  */
 export interface SkillFxHandle {
   readonly group: THREE.Group;
+  setGroundHeightFn?(fn: ((x: number, z: number) => number) | null): void;
   /** A homing arrow leaves `from` after `delaySec` and reaches the target's chest after `flightSec`. */
   /** Cung thủ F1 projectile: now a homing fireball (`scale` > 1 for the Hỏa Tiễn proc). */
   spawnArrow(from: THREE.Vector3, targetId: number, delaySec: number, flightSec: number, scale?: number): void;
@@ -83,6 +84,8 @@ interface Timed {
 }
 
 export function createSkillFx(): SkillFxHandle {
+  let groundHeightFn: ((x: number, z: number) => number) | null = null;
+  const groundY = (x: number, z: number): number => (groundHeightFn ? groundHeightFn(x, z) : 0);
   syncSharedVfxIntensityUniform();
   let intensity = getVfxIntensity();
   const group = new THREE.Group();
@@ -199,6 +202,9 @@ export function createSkillFx(): SkillFxHandle {
 
   return {
     group,
+    setGroundHeightFn(fn): void {
+      groundHeightFn = fn;
+    },
     spawnArrow(from, targetId, delaySec, flightSec, scale = 1): void {
       if (fancy) {
         fireballs.spawn(from, targetId, delaySec, flightSec, scale);
@@ -255,12 +261,12 @@ export function createSkillFx(): SkillFxHandle {
       const baseOpacity = 0.75;
       const rimMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: baseOpacity * intensity, depthWrite: false, side: THREE.DoubleSide });
       const mesh = new THREE.Mesh(rimGeo, rimMat);
-      mesh.position.set(x, 0.08, z);
+      mesh.position.set(x, groundY(x, z) + 0.08, z);
       addTimed(mesh, rimMat, baseOpacity, durationSec);
     },
     spawnDashStreak(fromX, fromZ, toX, toZ): void {
-      const a = new THREE.Vector3(fromX, 1.0, fromZ);
-      const b = new THREE.Vector3(toX, 1.0, toZ);
+      const a = new THREE.Vector3(fromX, groundY(fromX, fromZ) + 1.0, fromZ);
+      const b = new THREE.Vector3(toX, groundY(toX, toZ) + 1.0, toZ);
       const len = Math.max(0.1, a.distanceTo(b));
       const geo = new THREE.BoxGeometry(0.5, 0.05, len);
       const baseOpacity = 0.6;
@@ -315,6 +321,13 @@ export function createSkillFx(): SkillFxHandle {
       r.hoiXuanAuraFill.visible = hoiXuanAura;
       r.root.position.x = r.poison.position.x = r.suyNhuoc.position.x = r.hoiXuanBuff.position.x = r.hoiXuanAuraRim.position.x = r.hoiXuanAuraFill.position.x = x;
       r.root.position.z = r.poison.position.z = r.suyNhuoc.position.z = r.hoiXuanBuff.position.z = r.hoiXuanAuraRim.position.z = r.hoiXuanAuraFill.position.z = z;
+      const gy = groundY(x, z);
+      r.root.position.y = gy + 0.04;
+      r.poison.position.y = gy + 0.05;
+      r.suyNhuoc.position.y = gy + 0.06;
+      r.hoiXuanBuff.position.y = gy + 0.035;
+      r.hoiXuanAuraRim.position.y = gy + 0.025;
+      r.hoiXuanAuraFill.position.y = gy + 0.02;
       r.poison.rotation.y = clock * 1.5;
       r.suyNhuoc.rotation.y = -clock * 1.2;
       r.hoiXuanBuff.rotation.y = clock * 0.9;
@@ -332,7 +345,8 @@ export function createSkillFx(): SkillFxHandle {
         const auraA = p < 0.15 ? p / 0.15 : p <= 1 ? 1 : Math.max(0, 1 - (p - 1) / 0.45);
         b.auraMat.opacity = 0.32 * auraA * intensity;
         b.aura.visible = auraA > 0.01;
-        b.aura.position.set(b.x, 1.05, b.z);
+        const bGy = groundY(b.x, b.z);
+        b.aura.position.set(b.x, bGy + 1.05, b.z);
         b.aura.rotation.y = clock * 2.2;
         b.aura.scale.setScalar(1 + 0.06 * Math.sin(clock * 9));
         const tgt = fancy && p < 1 ? getTargetChest(b.targetId) : null;
@@ -345,13 +359,13 @@ export function createSkillFx(): SkillFxHandle {
         for (let i = 0; i < b.embers.length; i += 1) {
           const e = b.embers[i]!;
           const ang = (i * Math.PI * 2) / BP_EMBERS + p * 2.4;
-          const peakY = 1.5 + 0.14 * (i % 3);
+          const peakY = bGy + 1.5 + 0.14 * (i % 3);
           const ox = Math.cos(ang) * 0.75;
           const oz = Math.sin(ang) * 0.75;
           if (p < BP_RISE_FRAC) {
             const u = p / BP_RISE_FRAC;
             const rise = 1 - (1 - u) * (1 - u);
-            e.position.set(b.x + ox, 0.08 + (peakY - 0.08) * rise, b.z + oz);
+            e.position.set(b.x + ox, bGy + 0.08 + (1.5 + 0.14 * (i % 3) - 0.08) * rise, b.z + oz);
             e.scale.setScalar(0.7 + 0.5 * u);
           } else {
             const v = Math.min(1, (p - BP_RISE_FRAC) / (1 - BP_RISE_FRAC));

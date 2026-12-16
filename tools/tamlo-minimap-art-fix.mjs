@@ -5,6 +5,7 @@
 // Steps: Red base = Blue base rotated 180°; painted tower pads moved onto the real tower spots;
 // hall at each Tổng đàn, fountain at each spawn, square foundations at the barracks; watermark removed;
 // centre bridge replaced by an open shallow ford; Red half = Blue half rotated 180°.
+import './ts-resolve-hook.mjs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
