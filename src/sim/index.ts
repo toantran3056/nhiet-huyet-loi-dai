@@ -142,9 +142,11 @@ export {
   clearTamLoNavCache,
   isTamLoBodyClearAt,
   isTamLoSegmentClear,
+  isTamLoSightClear,
   nearestTamLoWalkablePoint,
   stepTamLoWalk,
   tamLoNextWaypoint,
+  traceTamLoProjectile,
   traceTamLoSegment,
 } from './tamLo/nav';
 export {
@@ -167,7 +169,7 @@ export {
   skillTiming,
   skillBaseTotal,
 } from './skills';
-export { CHARACTERS, CHARACTERS_V2, charactersOf, maxShieldOf, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters, listAllCharacters, isCharacterSelectable, setUnlockAllCharacters } from './characters';
+export { CHARACTERS, CHARACTERS_V2, TAM_LO_CUNG_THU_ATTACK_RANGE, TAM_LO_START_HP_BONUS, charactersOf, defaultMaxHpOf, effectiveRange, maxShieldOf, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters, listAllCharacters, isCharacterSelectable, setUnlockAllCharacters } from './characters';
 export {
   createWorld,
   createTheLucChienWorld,

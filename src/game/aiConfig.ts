@@ -187,6 +187,15 @@ export interface TamLoLevelConfig {
   readonly walkHomeWhenClose: boolean;
   /** Extra margin (real seconds) over the 6s recall channel for choosing to walk home. */
   readonly walkHomeMarginSec: number;
+  // ---- 19c: safe long navigation, 12m awareness + 2s vanish prediction, coordinated team ambush ----
+  /** Use hazard-aware weighted nav for >20m objective routes (avoiding towers, enemies, solo waves; preferring own jungle/bushes <=30%). */
+  readonly safeLongNav: boolean;
+  /** Enable coordinated 2-3 bot AMBUSH team plan (bait + 1-2 stealth ambushers). */
+  readonly teamAmbush: boolean;
+  /** Visible enemy distance (m) always explicitly evaluated for fight / space / retreat and forbidding bush entry. */
+  readonly enemyAwarenessRadiusM: number;
+  /** Ticks (~4.5s real = 216, >= 4s) to remember & predict vanished enemy position (bush or fog). */
+  readonly vanishPredictTicks: number;
 }
 
 /**
@@ -226,6 +235,10 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     teamPlanMinHoldTicks: 0,
     walkHomeWhenClose: false,
     walkHomeMarginSec: 0,
+    safeLongNav: false,
+    teamAmbush: false,
+    enemyAwarenessRadiusM: 0,
+    vanishPredictTicks: 0,
   },
   // 16aq: 'normal' is exactly the pre-16aq 'hard' (same numbers, none of the new smart flags).
   normal: {
@@ -261,6 +274,10 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     teamPlanMinHoldTicks: 0,
     walkHomeWhenClose: false,
     walkHomeMarginSec: 0,
+    safeLongNav: false,
+    teamAmbush: false,
+    enemyAwarenessRadiusM: 0,
+    vanishPredictTicks: 0,
   },
   hard: {
     recalcIntervalTicks: 11,
@@ -289,12 +306,16 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     recallSafeEnemyRadius: 14,
     softRecallHpFrac: 0.45,
     brushMemory: true,
-    brushMemoryTicks: 168,
+    brushMemoryTicks: 216,
     teamMacroPlan: true,
     teamPlanUpdateTicks: 48,
     teamPlanMinHoldTicks: 384,
     walkHomeWhenClose: true,
     walkHomeMarginSec: 1.0,
+    safeLongNav: true,
+    teamAmbush: true,
+    enemyAwarenessRadiusM: 12.0,
+    vanishPredictTicks: 216,
   },
   superHard: {
     recalcIntervalTicks: 10,
@@ -323,11 +344,15 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     recallSafeEnemyRadius: 14,
     softRecallHpFrac: 0.5,
     brushMemory: true,
-    brushMemoryTicks: 192,
+    brushMemoryTicks: 240,
     teamMacroPlan: true,
     teamPlanUpdateTicks: 48,
     teamPlanMinHoldTicks: 384,
     walkHomeWhenClose: true,
     walkHomeMarginSec: 1.0,
+    safeLongNav: true,
+    teamAmbush: true,
+    enemyAwarenessRadiusM: 12.0,
+    vanishPredictTicks: 216,
   },
 };

@@ -145,7 +145,7 @@ describe('18a Tam Lộ: minions aggro offset outer towers & tower protects ally 
     minion.maxHp = 50000;
     world.minions.push(minion);
 
-    // Attacker (Team 0 Cung Thủ, range 11m) stands INSIDE tower range (at tower.x - 6, tower.z).
+    // Attacker (Team 0 Cung Thủ, 8.25m in Tam Lộ) chases to 8.925m (inside tower range 12.175m) -> victim at 14.175m.
     // Ally victim (Team 1) stands 2m OUTSIDE tower firing range (at tower.x - (rangeCenterDist + 2.0) = 14.175m from tower).
     // Distance attacker -> victim = 8.175m <= 11m Cung Thủ range, and victim distance from tower = 14.175m <= 15m.
     const attacker = findFighter(world, 0)!;
@@ -189,7 +189,7 @@ describe('18a Tam Lộ: minions aggro offset outer towers & tower protects ally 
     minionA.maxHp = 50000;
     worldA.minions.push(minionA);
 
-    const attackerA = findFighter(worldA, 0)!; // Cung Thủ 11m range
+    const attackerA = findFighter(worldA, 0)!; // Cung Thủ 8.25m range in Tam Lộ
     const victimA = findFighter(worldA, 5)!;
     attackerA.x = towerA.x - (rangeCenterDist + 2.3); // ~14.475m -> outside tower range
     attackerA.z = towerA.z;
@@ -212,7 +212,7 @@ describe('18a Tam Lộ: minions aggro offset outer towers & tower protects ally 
     }
     expect(sawHitA).toBe(true);
 
-    // Case B: Attacker inside tower range (7m), victim > 15m from tower (16m -> 9m from attacker <= 11m Cung Thủ range).
+    // Case B: Attacker inside tower range (7m), victim > 15m from tower (16m -> chases to ~8.25m, still inside tower range).
     const worldB = makeFightingWorld(1806);
     const towerB = worldB.structures.find((s) => s.id === 209)!;
     const minionB = createTamLoMinion(6201, 'melee', 'mid', 0, towerB.x - 3.0, towerB.z, 0, 0);

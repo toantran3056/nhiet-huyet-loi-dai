@@ -66,8 +66,9 @@ export const TAM_LO_ASSIST_WINDOW_TICKS = 10 * TAM_LO_TICKS_PER_REAL_SEC;
 export const TAM_LO_XP_TOWER = 200;
 
 // --- Per-level stats (level 1 = base) ---------------------------------------------------------------------------------
-/** Max HP +6% of base per level above 1 (level 18 = +102%). */
+/** Max HP per level above 1: +6% of initial character base maxHp + 15 flat. */
 export const TAM_LO_LEVEL_HP_PCT = 0.06;
+export const TAM_LO_LEVEL_HP_FLAT = 15;
 /** Base damage dealt (normal + skills, before clamps/proc) +5% per level (level 18 = +85%). Not applied vs structures. */
 export const TAM_LO_LEVEL_DMG_PCT = 0.05;
 /** Damage taken -1.5% per level (level 18 = -25.5%), applied after all other reductions; not vs tower shots / fountain. */
@@ -77,7 +78,8 @@ export const TAM_LO_TOWER_HP_PCT = 0.12;
 export const TAM_LO_TOWER_LEVEL_SOFTEN = 0.15;
 
 export function tamLoLevelHpBonus(baseMaxHp: number, level: number): number {
-  return Math.round(baseMaxHp * TAM_LO_LEVEL_HP_PCT * (Math.max(1, level) - 1));
+  const above1 = Math.max(1, level) - 1;
+  return Math.round(baseMaxHp * TAM_LO_LEVEL_HP_PCT * above1) + TAM_LO_LEVEL_HP_FLAT * above1;
 }
 
 export function tamLoLevelDamageMult(level: number): number {

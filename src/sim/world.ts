@@ -980,6 +980,8 @@ function clonePendingHit(h: PendingHit): PendingHit {
     ...(h.proc !== undefined ? { proc: h.proc } : {}),
     ...(h.nguTinhOnly ? { nguTinhOnly: true } : {}),
     ...(h.fxGroupId !== undefined ? { fxGroupId: h.fxGroupId } : {}),
+    ...(h.projX !== undefined ? { projX: h.projX } : {}),
+    ...(h.projZ !== undefined ? { projZ: h.projZ } : {}),
   };
 }
 
@@ -1373,6 +1375,10 @@ export function hashWorld(world: World): number {
     h = fnvMixNullableStr(h, hit.proc ?? null);
     h = fnvMixBool(h, hit.nguTinhOnly === true);
     if (v2) h = fnvMixNullableF64(h, hit.fxGroupId ?? null); // 16s (v2 only, v1 hashes stay as before)
+    if (world.config.mode === 'tamLo') {
+      h = fnvMixNullableF64(h, hit.projX ?? null);
+      h = fnvMixNullableF64(h, hit.projZ ?? null);
+    }
   }
 
   if (cfg.mode === 'tamLo') {

@@ -706,6 +706,9 @@ export interface PendingHit {
   nguTinhOnly?: boolean;
   /** 16s v2: shared id of the cast whose once-per-cast on-hit abilities (Cấm Dược, Phá Khí, ...) are still unrolled. */
   fxGroupId?: number;
+  /** 19a (Tam Lộ ranged projectiles): tracked projectile world coords for in-flight wall collision. */
+  projX?: number;
+  projZ?: number;
 }
 
 export type MatchPhase = 'countdown' | 'warmup' | 'tlcWait' | 'fighting' | 'roundEnd' | 'matchEnd';

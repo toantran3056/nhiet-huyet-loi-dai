@@ -103,7 +103,8 @@ describe('16ak Tam Lộ levels', () => {
 
   it('stat formulas', () => {
     expect(tamLoLevelHpBonus(1000, 1)).toBe(0);
-    expect(tamLoLevelHpBonus(1000, 18)).toBe(1020);
+    expect(tamLoLevelHpBonus(1000, 18)).toBe(1275); // 17 * (60 + 15)
+    expect(tamLoLevelHpBonus(900, 18)).toBe(1173); // 17 * (54 + 15), so 900+500+1173 = 2573
     expect(tamLoLevelDamageMult(1)).toBe(1);
     expect(tamLoLevelDamageMult(18)).toBeCloseTo(1.85, 10);
     expect(tamLoLevelDefenseMult(18)).toBeCloseTo(0.745, 10);

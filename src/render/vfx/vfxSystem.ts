@@ -269,9 +269,9 @@ export interface VfxSystemHandle {
   /** Soft translucent green poison mist AoE spawned at Bạo Độc cast start. */
   triggerBaoDocMist(x: number, z: number, radius: number, durationSeconds: number): void;
   /** Persistent red fiery-dust aura following a fighter while Nộ (Rage) is active. */
-  setFighterRage(fighterId: number, x: number, z: number, active: boolean): void;
+  setFighterRage(fighterId: number, x: number, z: number, active: boolean, opacityScale?: number): void;
   /** Persistent cool cyan speed-streak aura on Ninja while Tốc Kích is active. */
-  setFighterTocKich(fighterId: number, x: number, z: number, facingRad: number, active: boolean): void;
+  setFighterTocKich(fighterId: number, x: number, z: number, facingRad: number, active: boolean, opacityScale?: number): void;
   /** Persistent team & tier dusty aura for Thế Lực Chiến (instanced, LOD + vfxIntensity + secondaryFx aware). */
   setFighterTeamAura(
     fighterId: number,
@@ -1368,12 +1368,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
     fighterId: number;
     x: number;
     z: number;
+    opacityScale: number;
     clock: number;
     seed: number;
   }
   const rageSlots: RageActorSlot[] = [];
   for (let i = 0; i < maxActors; i += 1) {
-    rageSlots.push({ active: false, fighterId: -1, x: 0, z: 0, clock: 0, seed: 0 });
+    rageSlots.push({ active: false, fighterId: -1, x: 0, z: 0, opacityScale: 1, clock: 0, seed: 0 });
   }
   const rageGeo = new THREE.PlaneGeometry(2, 2);
   const rageParamsArr = new Float32Array(ragePoolSize * 4);
@@ -1403,12 +1404,13 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
     x: number;
     z: number;
     facing: number;
+    opacityScale: number;
     clock: number;
     seed: number;
   }
   const tocKichSlots: TocKichActorSlot[] = [];
   for (let i = 0; i < maxActors; i += 1) {
-    tocKichSlots.push({ active: false, fighterId: -1, x: 0, z: 0, facing: 0, clock: 0, seed: 0 });
+    tocKichSlots.push({ active: false, fighterId: -1, x: 0, z: 0, facing: 0, opacityScale: 1, clock: 0, seed: 0 });
   }
   const tocKichGeo = new THREE.PlaneGeometry(2, 2);
   const tocKichParamsArr = new Float32Array(tocKichPoolSize * 4);
@@ -2583,7 +2585,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         });
       }
     },
-    setFighterRage(fighterId: number, x: number, z: number, active: boolean): void {
+    setFighterRage(fighterId: number, x: number, z: number, active: boolean, opacityScale = 1): void {
       let match: RageActorSlot | undefined;
       let free: RageActorSlot | undefined;
       for (const s of rageSlots) {
@@ -2608,6 +2610,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       slot.fighterId = fighterId;
       slot.x = x;
       slot.z = z;
+      slot.opacityScale = Math.max(0, Math.min(1, opacityScale));
       if (activating) {
         slot.clock = 0;
         slot.seed = (fighterId + 1) * 1.618;
@@ -2637,7 +2640,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         }
       }
     },
-    setFighterTocKich(fighterId: number, x: number, z: number, facingRad: number, active: boolean): void {
+    setFighterTocKich(fighterId: number, x: number, z: number, facingRad: number, active: boolean, opacityScale = 1): void {
       let match: TocKichActorSlot | undefined;
       let free: TocKichActorSlot | undefined;
       for (const s of tocKichSlots) {
@@ -2663,6 +2666,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
       slot.x = x;
       slot.z = z;
       slot.facing = facingRad;
+      slot.opacityScale = Math.max(0, Math.min(1, opacityScale));
       if (activating) {
         slot.clock = 0;
         slot.seed = (fighterId + 1) * 2.236;
@@ -3557,7 +3561,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         rageInst.setMatrixAt(rageOut, _mat4);
         rageParamsArr[rageOut * 4] = s.clock;
         rageParamsArr[rageOut * 4 + 1] = 0;
-        rageParamsArr[rageOut * 4 + 2] = secondaryFx ? 0.56 : 0.44;
+        rageParamsArr[rageOut * 4 + 2] = (secondaryFx ? 0.56 : 0.44) * s.opacityScale;
         rageParamsArr[rageOut * 4 + 3] = s.seed;
         rageColArr[rageOut * 3] = 1.05;
         rageColArr[rageOut * 3 + 1] = 0.16;
@@ -3580,7 +3584,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
           rageInst.setMatrixAt(rageOut, _mat4);
           rageParamsArr[rageOut * 4] = phase;
           rageParamsArr[rageOut * 4 + 1] = 1;
-          rageParamsArr[rageOut * 4 + 2] = 0.52;
+          rageParamsArr[rageOut * 4 + 2] = 0.52 * s.opacityScale;
           rageParamsArr[rageOut * 4 + 3] = s.seed + k * 0.7;
           rageColArr[rageOut * 3] = 1.15;
           rageColArr[rageOut * 3 + 1] = 0.14 + 0.22 * (1 - phase);
@@ -3616,7 +3620,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         tocKichInst.setMatrixAt(tocKichOut, _mat4);
         tocKichParamsArr[tocKichOut * 4] = s.clock * 1.4;
         tocKichParamsArr[tocKichOut * 4 + 1] = 0;
-        tocKichParamsArr[tocKichOut * 4 + 2] = secondaryFx ? 0.50 : 0.38;
+        tocKichParamsArr[tocKichOut * 4 + 2] = (secondaryFx ? 0.50 : 0.38) * s.opacityScale;
         tocKichParamsArr[tocKichOut * 4 + 3] = s.seed;
         tocKichColArr[tocKichOut * 3] = 0.16;
         tocKichColArr[tocKichOut * 3 + 1] = 0.88;
@@ -3639,7 +3643,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
           tocKichInst.setMatrixAt(tocKichOut, _mat4);
           tocKichParamsArr[tocKichOut * 4] = phase;
           tocKichParamsArr[tocKichOut * 4 + 1] = 1;
-          tocKichParamsArr[tocKichOut * 4 + 2] = 0.56;
+          tocKichParamsArr[tocKichOut * 4 + 2] = 0.56 * s.opacityScale;
           tocKichParamsArr[tocKichOut * 4 + 3] = s.seed + k * 0.85;
           tocKichColArr[tocKichOut * 3] = 0.22;
           tocKichColArr[tocKichOut * 3 + 1] = 0.94 + 0.22 * (1 - phase);

@@ -34,14 +34,15 @@ export interface SkillFxHandle {
     poison: boolean,
     suyNhuoc?: boolean,
     hoiXuanBuff?: boolean,
-    hoiXuanAura?: boolean
+    hoiXuanAura?: boolean,
+    opacityScale?: number
   ): void;
   /**
    * 16l Bách Phong F1/F2 (call every frame per caster; `progress` = cast tick / hit tick, 1 = embers land):
    * aura around the caster + 6 embers rising from the ground around the feet, then shooting into the target's chest.
    * Green for F1, red for F2. Inactive calls hide the effect.
    */
-  setBachPhongCast(fighterId: number, active: boolean, progress: number, targetId: number, red: boolean, x: number, z: number): void;
+  setBachPhongCast(fighterId: number, active: boolean, progress: number, targetId: number, red: boolean, x: number, z: number, opacityScale?: number): void;
   /**
    * `isPointVisible` (optional, Tam Lộ fog of war): projectiles are drawn only while their current position is visible and
    * impact sparks only where the impact is visible. Omitted/null = always visible (other modes).
@@ -64,6 +65,7 @@ interface BachPhongFx {
   red: boolean;
   x: number;
   z: number;
+  opacityScale: number;
 }
 
 interface Arrow {
@@ -117,17 +119,17 @@ export function createSkillFx(): SkillFxHandle {
     }
   });
   const timed: Timed[] = [];
-  const rings = new Map<
-    number,
-    {
-      root: THREE.Mesh;
-      poison: THREE.Mesh;
-      suyNhuoc: THREE.Mesh;
-      hoiXuanBuff: THREE.Mesh;
-      hoiXuanAuraRim: THREE.Mesh;
-      hoiXuanAuraFill: THREE.Mesh;
-    }
-  >();
+  interface FighterRingSet {
+    root: THREE.Mesh;
+    poison: THREE.Mesh;
+    suyNhuoc: THREE.Mesh;
+    hoiXuanBuff: THREE.Mesh;
+    hoiXuanAuraRim: THREE.Mesh;
+    hoiXuanAuraFill: THREE.Mesh;
+    ownMats: THREE.MeshBasicMaterial[] | null;
+    opacityScale: number;
+  }
+  const rings = new Map<number, FighterRingSet>();
   const auraRimGeo = new THREE.RingGeometry(HOI_XUAN_RADIUS - 0.14, HOI_XUAN_RADIUS, 64);
   auraRimGeo.rotateX(-Math.PI / 2);
   const auraFillGeo = new THREE.RingGeometry(0.35, HOI_XUAN_RADIUS - 0.14, 64);
@@ -140,6 +142,13 @@ export function createSkillFx(): SkillFxHandle {
   const hoiXuanBuffMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.28 * intensity, side: THREE.DoubleSide, depthWrite: false });
   const hoiXuanAuraRimMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.45 * intensity, side: THREE.DoubleSide, depthWrite: false });
   const hoiXuanAuraFillMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.1 * intensity, side: THREE.DoubleSide, depthWrite: false });
+  const STATUS_BASE_OPACITY = [0.8, 0.7, 0.72, 0.28, 0.45, 0.1] as const;
+  const syncRingOwnOpacities = (r: FighterRingSet): void => {
+    if (!r.ownMats) return;
+    for (let i = 0; i < r.ownMats.length; i += 1) {
+      r.ownMats[i]!.opacity = STATUS_BASE_OPACITY[i]! * intensity * r.opacityScale;
+    }
+  };
   const unsubIntensity = onVfxIntensityChange((next) => {
     intensity = next;
     arrowMat.opacity = next;
@@ -149,6 +158,7 @@ export function createSkillFx(): SkillFxHandle {
     hoiXuanBuffMat.opacity = 0.28 * next;
     hoiXuanAuraRimMat.opacity = 0.45 * next;
     hoiXuanAuraFillMat.opacity = 0.1 * next;
+    for (const r of rings.values()) syncRingOwnOpacities(r);
     for (const tm of timed) {
       const p = tm.life > 0 ? Math.min(1, tm.age / tm.life) : 1;
       tm.mat.opacity = tm.baseOpacity * (1 - p) * next;
@@ -185,7 +195,7 @@ export function createSkillFx(): SkillFxHandle {
       group.add(m);
       embers.push(m);
     }
-    b = { aura, embers, auraMat, emberMat, active: false, progress: 0, targetId: -1, red: false, x: 0, z: 0 };
+    b = { aura, embers, auraMat, emberMat, active: false, progress: 0, targetId: -1, red: false, x: 0, z: 0, opacityScale: 1 };
     bpFx.set(id, b);
     return b;
   };
@@ -276,7 +286,7 @@ export function createSkillFx(): SkillFxHandle {
       mesh.lookAt(b);
       addTimed(mesh, mat, baseOpacity, 0.25);
     },
-    setBachPhongCast(id, active, progress, targetId, red, x, z): void {
+    setBachPhongCast(id, active, progress, targetId, red, x, z, opacityScale = 1): void {
       let b = bpFx.get(id);
       if (!b) {
         if (!active) return;
@@ -288,9 +298,10 @@ export function createSkillFx(): SkillFxHandle {
       b.red = red;
       b.x = x;
       b.z = z;
+      b.opacityScale = Math.max(0, Math.min(1, opacityScale));
       if (!active) bpHide(b);
     },
-    setStatus(id, x, z, root, poison, suyNhuoc = false, hoiXuanBuff = false, hoiXuanAura = false): void {
+    setStatus(id, x, z, root, poison, suyNhuoc = false, hoiXuanBuff = false, hoiXuanAura = false, opacityScale = 1): void {
       let r = rings.get(id);
       if (!r && !root && !poison && !suyNhuoc && !hoiXuanBuff && !hoiXuanAura) return;
       if (!r) {
@@ -301,6 +312,8 @@ export function createSkillFx(): SkillFxHandle {
           hoiXuanBuff: new THREE.Mesh(hoiXuanBuffGeo, hoiXuanBuffMat),
           hoiXuanAuraRim: new THREE.Mesh(auraRimGeo, hoiXuanAuraRimMat),
           hoiXuanAuraFill: new THREE.Mesh(auraFillGeo, hoiXuanAuraFillMat),
+          ownMats: null,
+          opacityScale: 1,
         };
         r.root.position.y = 0.04;
         r.poison.position.y = 0.05;
@@ -312,6 +325,27 @@ export function createSkillFx(): SkillFxHandle {
         r.hoiXuanAuraFill.position.y = 0.02;
         group.add(r.root, r.poison, r.suyNhuoc, r.hoiXuanBuff, r.hoiXuanAuraRim, r.hoiXuanAuraFill);
         rings.set(id, r);
+      }
+      const nextScale = Math.max(0, Math.min(1, opacityScale));
+      if (nextScale < 0.999 && !r.ownMats) {
+        r.ownMats = [
+          rootMat.clone(),
+          poisonMat.clone(),
+          suyNhuocMat.clone(),
+          hoiXuanBuffMat.clone(),
+          hoiXuanAuraRimMat.clone(),
+          hoiXuanAuraFillMat.clone(),
+        ];
+        r.root.material = r.ownMats[0]!;
+        r.poison.material = r.ownMats[1]!;
+        r.suyNhuoc.material = r.ownMats[2]!;
+        r.hoiXuanBuff.material = r.ownMats[3]!;
+        r.hoiXuanAuraRim.material = r.ownMats[4]!;
+        r.hoiXuanAuraFill.material = r.ownMats[5]!;
+      }
+      if (r.opacityScale !== nextScale) {
+        r.opacityScale = nextScale;
+        syncRingOwnOpacities(r);
       }
       r.root.visible = root;
       r.poison.visible = poison;
@@ -343,7 +377,7 @@ export function createSkillFx(): SkillFxHandle {
         b.emberMat.color.setHex(color);
         // Aura: fades in while charging, holds, then fades out shortly after the hit.
         const auraA = p < 0.15 ? p / 0.15 : p <= 1 ? 1 : Math.max(0, 1 - (p - 1) / 0.45);
-        b.auraMat.opacity = 0.32 * auraA * intensity;
+        b.auraMat.opacity = 0.32 * auraA * intensity * b.opacityScale;
         b.aura.visible = auraA > 0.01;
         const bGy = groundY(b.x, b.z);
         b.aura.position.set(b.x, bGy + 1.05, b.z);
@@ -355,7 +389,7 @@ export function createSkillFx(): SkillFxHandle {
           if (p >= 1.45) b.active = false;
           continue;
         }
-        b.emberMat.opacity = 0.95 * intensity;
+        b.emberMat.opacity = 0.95 * intensity * b.opacityScale;
         for (let i = 0; i < b.embers.length; i += 1) {
           const e = b.embers[i]!;
           const ang = (i * Math.PI * 2) / BP_EMBERS + p * 2.4;
@@ -433,6 +467,12 @@ export function createSkillFx(): SkillFxHandle {
       hoiXuanBuffMat.dispose();
       hoiXuanAuraRimMat.dispose();
       hoiXuanAuraFillMat.dispose();
+      for (const r of rings.values()) {
+        if (r.ownMats) {
+          for (const m of r.ownMats) m.dispose();
+        }
+      }
+      rings.clear();
       for (const b of bpFx.values()) {
         b.auraMat.dispose();
         b.emberMat.dispose();

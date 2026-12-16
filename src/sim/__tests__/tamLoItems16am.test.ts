@@ -15,6 +15,7 @@ import {
   TAM_LO_GOLD_HERO,
   TAM_LO_ITEMS,
   TAM_LO_START_GOLD,
+  TAM_LO_START_HP_BONUS,
   awardTamLoStructureGold,
   canTamLoShop,
   createTamLoWorld,
@@ -279,8 +280,8 @@ describe('16am shop', () => {
     step(world, [{ actor: A0, type: 'sell', slot: 1 }]);
     expect(f.inv.slots).toEqual(['doanDaoSat']);
     expect(f.inv.gold).toBe(g + 1320);
-    // Maximum HP bonus follows the bag.
-    expect(f.maxHp).toBe(getCharacter(f.characterId, world.config.balance).maxHp);
+    // Maximum HP bonus follows the bag (+500 Tam Lộ base HP preserved).
+    expect(f.maxHp).toBe(getCharacter(f.characterId, world.config.balance).maxHp + TAM_LO_START_HP_BONUS);
   });
 
   it('one pair of boots, no duplicate finished items, boots upgrade from Giày Cỏ', () => {
@@ -353,19 +354,20 @@ describe('16am item stats', () => {
     expect(deal(world, 'normal', A0, tower.id, 100).dmg).toBe(100);
   });
 
-  it('+max HP is a % of BASE max HP, heals the gain, and sells back', () => {
+  it('+max HP is a % of BASE max HP (excl. +500), heals the gain, and sells back', () => {
     const world = makeWorld();
     const f = findFighter(world, A0)!;
     const base = getCharacter(f.characterId, world.config.balance).maxHp;
+    const startMax = base + TAM_LO_START_HP_BONUS;
     f.hp = 50;
     f.inv.slots = ['daiDaTrau'];
     recomputeTamLoItemHp(world, f);
-    expect(f.maxHp).toBe(base + Math.round(base * 0.12));
+    expect(f.maxHp).toBe(startMax + Math.round(base * 0.12));
     expect(f.hp).toBe(50 + Math.round(base * 0.12));
     f.inv.slots = [];
     recomputeTamLoItemHp(world, f);
-    expect(f.maxHp).toBe(base);
-    expect(f.hp).toBeLessThanOrEqual(base);
+    expect(f.maxHp).toBe(startMax);
+    expect(f.hp).toBeLessThanOrEqual(startMax);
   });
 
   it('-% damage taken applies to every source incl. minions and towers; level armour first', () => {

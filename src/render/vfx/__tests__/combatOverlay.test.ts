@@ -1,9 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { createCombatOverlay } from '../combatOverlay';
+import { createCombatOverlay, createCombatOverlayState, syncNametagPoolState } from '../combatOverlay';
 import { createMatchInput } from '../../../game/input';
 import { createMatchHud } from '../../../ui';
-import { createWorld, step } from '../../../sim';
+import { createTamLoWorld, createWorld, recomputeTamLoVision, step } from '../../../sim';
 import type { SimEvent } from '../../../sim/types';
 
 class StubTarget {
@@ -482,6 +482,106 @@ describe('13k CombatOverlay overhead nametags, target glow frame & lethal damage
     expect(overlay.getActiveCount()).toBe(0);
     expect(relEl.style.display).toBe('none');
 
+    overlay.dispose();
+  });
+
+  it('19b Tam Lộ: sets alwaysShowHp flag and shows small color-coded HP bar under [level][name] for alive visible heroes only', () => {
+    const host = new StubEl('div');
+    const cam = makeCamera();
+    cam.position.set(0, 18, 22);
+    cam.lookAt(0, 1, 0);
+    cam.updateMatrixWorld(true);
+
+    const world = createTamLoWorld({ seed: 77, config: { balance: 'v2' } });
+    world.phase = 'fighting';
+    const self = world.fighters[0]!;
+    const ally = world.fighters[1]!;
+    const enemyVis = world.fighters[5]!;
+    const enemyDead = world.fighters[6]!;
+    const enemyFog = world.fighters[7]!;
+
+    // Place self (cungThu in v2 has maxShield=350), ally, visible enemy, dead enemy near (0,0), and fogged enemy far away at (65, 65)
+    self.characterId = 'cungThu';
+    self.x = -3; self.z = 0; self.hp = Math.round(self.maxHp * 0.75); self.shield = 175;
+    ally.x = -1; ally.z = 0; ally.hp = Math.round(ally.maxHp * 0.5);
+    enemyVis.x = 2; enemyVis.z = 0; enemyVis.hp = Math.round(enemyVis.maxHp * 0.4);
+    enemyDead.x = 3; enemyDead.z = 0; enemyDead.hp = 0; enemyDead.state = 'dead';
+    enemyFog.x = 65; enemyFog.z = 65; enemyFog.hp = enemyFog.maxHp;
+    recomputeTamLoVision(world);
+
+    const getPos = (id: number) => {
+      const f = world.fighters.find((x) => x.id === id)!;
+      return { x: f.x, z: f.z, topY: 1.8 };
+    };
+
+    // Pure state flag verification
+    const state = createCombatOverlayState(40, world.fighters.length, self.id);
+    syncNametagPoolState(state, world, getPos, self.id, null);
+    expect(state.nametags[0]!.alwaysShowHp).toBe(true);
+    expect(state.nametags[1]!.alwaysShowHp).toBe(true);
+    expect(state.nametags[5]!.alwaysShowHp).toBe(true);
+    expect(state.nametags[6]!.active).toBe(false);
+    expect(state.nametags[6]!.alwaysShowHp).toBe(false);
+    expect(state.nametags[7]!.active).toBe(false);
+    expect(state.nametags[7]!.alwaysShowHp).toBe(false);
+
+    // DOM overlay verification
+    const overlay = createCombatOverlay(host as unknown as HTMLElement, self.id, { nametagPoolSize: 10 });
+    overlay.syncNametags(world, getPos, self.id, null);
+    overlay.update(cam, 0.016, 1600, 900);
+
+    const slots = getNametagSlots(host);
+    // Self (green), Ally (blue), Visible Enemy (red)
+    for (const [idx, expectedRole, expectedColorSub] of [
+      [0, 'self', '#4ade80'],
+      [1, 'ally', '#38bdf8'],
+      [5, 'enemy', '#f87171'],
+    ] as const) {
+      const slot = slots[idx]!;
+      expect(slot.style.display).toBe('flex');
+      const hpBar = slot.querySelector('[data-testid="nametag-hp-bar"]')!;
+      const hpFill = slot.querySelector('[data-testid="nametag-hp-fill"]')!;
+      const shieldEl = slot.querySelector('[data-testid="nametag-shield-fill"]')!;
+      expect(hpBar.style.display).toBe('block');
+      expect(hpBar.style.width).toBe('68px');
+      expect(hpBar.style.height).toBe('5px');
+      expect(hpBar.dataset.role).toBe(expectedRole);
+      expect(hpFill.style.background).toContain(expectedColorSub);
+      if (idx === 0) {
+        expect(shieldEl.style.display).toBe('block');
+      }
+      // Check bar is below nameRow in column flex container (nameRow is index 2, hpBarEl is index 3)
+      expect(slot.children[3]).toBe(hpBar);
+    }
+
+    expect(slots[0]!.querySelector('[data-testid="nametag-hp-fill"]')!.style.width).toBe('75.0%');
+    expect(slots[1]!.querySelector('[data-testid="nametag-hp-fill"]')!.style.width).toBe('50.0%');
+    expect(slots[5]!.querySelector('[data-testid="nametag-hp-fill"]')!.style.width).toBe('40.0%');
+
+    // Dead & out-of-vision enemy slots remain hidden
+    expect(slots[6]!.style.display).toBe('none');
+    expect(slots[7]!.style.display).toBe('none');
+
+    // Update HP -> bar width updates immediately
+    enemyVis.hp = Math.round(enemyVis.maxHp * 0.2);
+    overlay.syncNametags(world, getPos, self.id, null);
+    overlay.update(cam, 0.016, 1600, 900);
+    expect(slots[5]!.querySelector('[data-testid="nametag-hp-fill"]')!.style.width).toBe('20.0%');
+
+    // Verify viewer on Team 1 still gets self=green, team1=blue, team0=red!
+    const redOverlay = createCombatOverlay(host as unknown as HTMLElement, enemyVis.id, { nametagPoolSize: 10 });
+    self.x = 0; self.z = 0;
+    enemyVis.x = 2; enemyVis.z = 0;
+    recomputeTamLoVision(world);
+    redOverlay.syncNametags(world, getPos, enemyVis.id, null);
+    redOverlay.update(cam, 0.016, 1600, 900);
+    const redPool = host.querySelectorAll('[data-testid="nametag-pool"]')[1]!;
+    expect(redPool.children[5]!.querySelector('[data-testid="nametag-hp-bar"]')!.dataset.role).toBe('self');
+    expect(redPool.children[5]!.querySelector('[data-testid="nametag-hp-fill"]')!.style.background).toContain('#4ade80');
+    expect(redPool.children[0]!.querySelector('[data-testid="nametag-hp-bar"]')!.dataset.role).toBe('enemy');
+    expect(redPool.children[0]!.querySelector('[data-testid="nametag-hp-fill"]')!.style.background).toContain('#f87171');
+
+    redOverlay.dispose();
     overlay.dispose();
   });
 });

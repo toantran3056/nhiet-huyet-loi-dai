@@ -1109,7 +1109,9 @@ export function createTamLoEntities(
         recallFx.set(f.id, fx);
       }
       const prog = Math.min(1, Math.max(0, 1 - f.recallTicks / TAM_LO_RECALL_TICKS));
-      const fade = 0.28 + 0.72 * prog;
+      const inAllyBush = f.teamId === localTeamId && getTamLoBushIndex(f.x, f.z) >= 0;
+      const bushScale = inAllyBush ? 0.45 : 1;
+      const fade = (0.28 + 0.72 * prog) * bushScale;
       fx.group.position.set(f.x, tamLoGroundHeight(f.x, f.z), f.z);
       const pulse = 0.88 + 0.12 * Math.sin(elapsedSeconds * 7 + f.id);
       fx.disc.scale.set(1.35 * pulse, 1, 1.35 * pulse);
@@ -1117,8 +1119,8 @@ export function createTamLoEntities(
       fx.discMat.opacity = 0.9 * fade;
       const colR = 1.05 - prog * 0.25;
       fx.column.scale.set(colR, 1.4 + prog * 3.4, colR);
-      fx.colMat.opacity = 0.75 * fade * prog + 0.12 * fade;
-      fx.dotMat.opacity = Math.min(1, fade * 1.1);
+      fx.colMat.opacity = (0.75 * prog + 0.12) * fade;
+      fx.dotMat.opacity = Math.min(1, (0.28 + 0.72 * prog) * 1.1) * bushScale;
       const pos = fx.pointGeo.getAttribute('position') as THREE.BufferAttribute;
       for (let i = 0; i < RECALL_PARTICLES; i += 1) {
         const ang = fx.seeds[i * 3]! + elapsedSeconds * 1.6;

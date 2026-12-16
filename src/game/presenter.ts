@@ -101,6 +101,7 @@ interface FighterVisualState {
   readonly model: CharacterModelHandle;
   readonly controller: CharacterAnimController;
   readonly materials: MaterialEmissiveSnapshot[];
+  readonly alphaMaterials: THREE.Material[];
   readonly weaponHeadSnap: MaterialEmissiveSnapshot;
   renderX: number;
   renderY: number;
@@ -250,19 +251,27 @@ function shortestAngleDiff(from: number, to: number): number {
   return diff;
 }
 
-function collectStandardMaterials(
+function collectHeroMaterials(
   root: THREE.Object3D,
   excludeMat: THREE.MeshStandardMaterial
-): MaterialEmissiveSnapshot[] {
-  const seen = new Set<THREE.MeshStandardMaterial>([excludeMat]);
-  const list: MaterialEmissiveSnapshot[] = [];
+): { standard: MaterialEmissiveSnapshot[]; alpha: THREE.Material[] } {
+  const seenStd = new Set<THREE.MeshStandardMaterial>([excludeMat]);
+  const seenAlpha = new Set<THREE.Material>([excludeMat]);
+  const standard: MaterialEmissiveSnapshot[] = [];
+  const alpha: THREE.Material[] = [];
   root.traverse((obj) => {
+    if (obj.name === 'blade-edge-debug' || obj.parent?.name === 'blade-edge-debug') return;
     if (obj instanceof THREE.Mesh) {
       const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
       for (const m of mats) {
-        if (m instanceof THREE.MeshStandardMaterial && !seen.has(m)) {
-          seen.add(m);
-          list.push({
+        if (!m) continue;
+        if (!seenAlpha.has(m) && m instanceof THREE.Material) {
+          seenAlpha.add(m);
+          alpha.push(m);
+        }
+        if (m instanceof THREE.MeshStandardMaterial && !seenStd.has(m)) {
+          seenStd.add(m);
+          standard.push({
             material: m,
             baseColorHex: m.emissive.getHex(),
             baseIntensity: m.emissiveIntensity,
@@ -271,7 +280,27 @@ function collectStandardMaterials(
       }
     }
   });
-  return list;
+  return { standard, alpha };
+}
+
+function applyMaterialAlpha(mat: THREE.Material, alpha: number): void {
+  const wantTransparent = alpha < 1;
+  if (mat.transparent !== wantTransparent) {
+    mat.transparent = wantTransparent;
+    // Three.js compiles `#define OPAQUE` (`diffuseColor.a = 1.0`) when `transparent === false`
+    // and ignores `.transparent` toggles until `material.version` bumps (`needsUpdate = true`).
+    mat.needsUpdate = true;
+  }
+  mat.opacity = alpha;
+}
+
+function applyVisualAlpha(v: FighterVisualState, alpha: number): void {
+  v.deadAlpha = alpha;
+  for (const mat of v.alphaMaterials) {
+    applyMaterialAlpha(mat, alpha);
+  }
+  applyMaterialAlpha(v.weaponHeadSnap.material, alpha);
+  v.model.group.visible = alpha > 0;
 }
 
 /** Defeated fighters stay visible this long (seconds) before fading out. */
@@ -519,13 +548,14 @@ export function createMatchPresenter(
     controller: CharacterAnimController
   ): FighterVisualState => {
     const headMat = model.weapon.headMaterial;
-    const bodyMaterials = collectStandardMaterials(model.group, headMat);
+    const { standard: bodyMaterials, alpha: alphaMaterials } = collectHeroMaterials(model.group, headMat);
     return {
       idx,
       id: actor.id,
       model,
       controller,
       materials: bodyMaterials,
+      alphaMaterials,
       weaponHeadSnap: {
         material: headMat,
         baseColorHex: headMat.emissive.getHex(),
@@ -1406,14 +1436,7 @@ export function createMatchPresenter(
             const b = world.bosses.find((item) => item.id === ev.bossId);
             if (v && b) {
               v.deadSeconds = 0;
-              v.deadAlpha = 1;
-              for (const snap of v.materials) {
-                snap.material.transparent = false;
-                snap.material.opacity = 1;
-              }
-              v.weaponHeadSnap.material.transparent = false;
-              v.weaponHeadSnap.material.opacity = 1;
-              v.model.group.visible = true;
+              applyVisualAlpha(v, 1);
               v.renderX = b.x;
               v.renderZ = b.z;
               v.renderFacing = b.facing;
@@ -1652,14 +1675,7 @@ export function createMatchPresenter(
             }
           }
           if (a !== v.deadAlpha) {
-            v.deadAlpha = a;
-            for (const snap of v.materials) {
-              snap.material.transparent = a < 1;
-              snap.material.opacity = a;
-            }
-            v.weaponHeadSnap.material.transparent = a < 1;
-            v.weaponHeadSnap.material.opacity = a;
-            v.model.group.visible = a > 0;
+            applyVisualAlpha(v, a);
           }
           const wantShadow =
             !isRespawnHidden &&
@@ -2109,6 +2125,7 @@ export function createMatchPresenter(
           const isRespawnHidden = f.state === 'respawnHidden';
           const fogHidden = isTamLoMode && f.teamId !== localTeamId && !isTamLoFighterBodyVisibleToTeam(world, f, localTeamId);
           const aliveVis = f.state !== 'dead' && !isRespawnHidden && !fogHidden;
+          const bushVfxAlpha = isTamLoMode ? v.deadAlpha : 1;
           if (f.characterId === 'bachPhong') {
             const bpSkill = f.cast !== null && aliveVis ? getSkillFor(f, f.cast.skillId) : undefined;
             const bpOn = bpSkill !== undefined && (f.cast!.skillId === 'bachPhongF1' || f.cast!.skillId === 'bachPhongF2');
@@ -2119,7 +2136,8 @@ export function createMatchPresenter(
               bpOn ? f.cast!.targetId : -1,
               bpOn && f.cast!.skillId === 'bachPhongF2',
               v.renderX,
-              v.renderZ
+              v.renderZ,
+              bushVfxAlpha
             );
           }
           skillFx.setStatus(
@@ -2131,20 +2149,22 @@ export function createMatchPresenter(
             f.suyNhuocTicks > 0 && aliveVis,
             f.hoiXuanTicks > 0 && aliveVis,
             // Aura area only for the local player's own Đại phu.
-            f.characterId === 'daiPhu' && f.id === localPlayerId && aliveVis && f.hp > 0
+            f.characterId === 'daiPhu' && f.id === localPlayerId && aliveVis && f.hp > 0,
+            bushVfxAlpha
           );
-          vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && aliveVis && f.hp > 0);
+          vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && aliveVis && f.hp > 0, bushVfxAlpha);
           vfx.setFighterTocKich(
             f.id,
             v.renderX,
             v.renderZ,
             v.renderFacing,
-            f.characterId === 'ninja' && f.tocKichActive && aliveVis && f.hp > 0
+            f.characterId === 'ninja' && f.tocKichActive && aliveVis && f.hp > 0,
+            bushVfxAlpha
           );
           if (isTlcMode || isTamLoMode) {
             const hiddenToViewer = (isRespawnHidden && f.teamId !== localTeamId) || fogHidden;
             const auraVisible = !hiddenToViewer && f.state !== 'dead' && (f.hp > 0 || isRespawnHidden);
-            const auraOpacity = isRespawnHidden ? v.deadAlpha : 1;
+            const auraOpacity = isRespawnHidden || isTamLoMode ? v.deadAlpha : 1;
             vfx.setFighterTeamAura(
               f.id,
               v.model.group.position.x,
@@ -2181,14 +2201,7 @@ export function createMatchPresenter(
         v.deadSeconds = isDead ? v.deadSeconds + dt : 0;
         const deadFade = deadFadeAlpha(v.deadSeconds);
         if (deadFade !== v.deadAlpha) {
-          v.deadAlpha = deadFade;
-          for (const snap of v.materials) {
-            snap.material.transparent = deadFade < 1;
-            snap.material.opacity = deadFade;
-          }
-          v.weaponHeadSnap.material.transparent = deadFade < 1;
-          v.weaponHeadSnap.material.opacity = deadFade;
-          v.model.group.visible = deadFade > 0;
+          applyVisualAlpha(v, deadFade);
         }
 
         const isHovered = hoveredTargetId === b.id && !isDead;

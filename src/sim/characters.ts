@@ -1,7 +1,11 @@
 import { TLC_TIER_HP_MULT } from './config';
-import type { BalanceId, CharacterDef, FighterTier, OnHitFxDef, ProcDef } from './types';
+import type { BalanceId, CharacterDef, FighterTier, OnHitFxDef, ProcDef, SimMatchMode } from './types';
 
 export const DEFAULT_CHARACTER_ID = 'thietThuong';
+/** 19a: flat starting max-HP bonus added to every Tam Lộ hero at level 1 (excluded from % level/item scaling). */
+export const TAM_LO_START_HP_BONUS = 500;
+/** 19a: Cung thủ attackRange override in Tam Lộ (-25% from 11m -> 8.25m). */
+export const TAM_LO_CUNG_THU_ATTACK_RANGE = 8.25;
 
 /** Thương Khách procs, all rolled once per Phong Lôi cast (see rollProcs in procs.ts). */
 export const THIET_THUONG_PROCS: readonly ProcDef[] = [
@@ -337,8 +341,22 @@ export const CHARACTERS_V2: Readonly<Record<string, CharacterDef>> = {
   bachPhong: BACH_PHONG_V2,
 };
 
-/** Character table of a balance set ('v1' when omitted). */
-export function charactersOf(balance?: BalanceId): Readonly<Record<string, CharacterDef>> {
+function withTamLoOverrides(table: Readonly<Record<string, CharacterDef>>): Readonly<Record<string, CharacterDef>> {
+  return {
+    ...table,
+    cungThu: {
+      ...table.cungThu!,
+      attackRange: TAM_LO_CUNG_THU_ATTACK_RANGE,
+    },
+  };
+}
+
+export const CHARACTERS_TAM_LO: Readonly<Record<string, CharacterDef>> = withTamLoOverrides(CHARACTERS);
+export const CHARACTERS_V2_TAM_LO: Readonly<Record<string, CharacterDef>> = withTamLoOverrides(CHARACTERS_V2);
+
+/** Character table of a balance set and optional mode ('v1' when omitted). */
+export function charactersOf(balance?: BalanceId, mode?: SimMatchMode): Readonly<Record<string, CharacterDef>> {
+  if (mode === 'tamLo') return balance === 'v2' ? CHARACTERS_V2_TAM_LO : CHARACTERS_TAM_LO;
   return balance === 'v2' ? CHARACTERS_V2 : CHARACTERS;
 }
 
@@ -353,20 +371,24 @@ export function isCharacterSelectable(id: string): boolean {
 }
 
 /** Look up a character; unknown ids fall back to the default character. */
-export function getCharacter(characterId: string | undefined | null, balance?: BalanceId): CharacterDef {
-  const table = charactersOf(balance);
+export function getCharacter(
+  characterId: string | undefined | null,
+  balance?: BalanceId,
+  mode?: SimMatchMode,
+): CharacterDef {
+  const table = charactersOf(balance, mode);
   if (characterId && Object.prototype.hasOwnProperty.call(table, characterId)) {
     return table[characterId]!;
   }
   return table.thietThuong ?? THIET_THUONG;
 }
 
-export function listAvailableCharacters(balance?: BalanceId): CharacterDef[] {
-  return Object.values(charactersOf(balance)).filter((c) => c.available);
+export function listAvailableCharacters(balance?: BalanceId, mode?: SimMatchMode): CharacterDef[] {
+  return Object.values(charactersOf(balance, mode)).filter((c) => c.available);
 }
 
-export function listAllCharacters(balance?: BalanceId): CharacterDef[] {
-  return Object.values(charactersOf(balance));
+export function listAllCharacters(balance?: BalanceId, mode?: SimMatchMode): CharacterDef[] {
+  return Object.values(charactersOf(balance, mode));
 }
 
 /** Effective range (m) of `skill` for a fighter: the character's attackRange override, else the skill's own range. */
@@ -374,9 +396,22 @@ export function effectiveRange(
   fighter: { readonly characterId?: string | null },
   skill: { readonly range: number; readonly fixedRange?: boolean },
   balance?: BalanceId,
+  mode?: SimMatchMode,
 ): number {
   if (skill.fixedRange) return skill.range;
-  return getCharacter(fighter.characterId, balance).attackRange ?? skill.range;
+  return getCharacter(fighter.characterId, balance, mode).attackRange ?? skill.range;
+}
+
+/** Default starting max HP of a hero for `config` (Tam Lộ adds +500 flat at level 1; TLC scales by tier). */
+export function defaultMaxHpOf(
+  config: { readonly balance?: BalanceId; readonly mode?: string },
+  characterId: string | undefined | null,
+  tier: FighterTier | undefined,
+): number {
+  const baseMaxHp = getCharacter(characterId, config.balance).maxHp;
+  if (config.mode === 'tamLo') return baseMaxHp + TAM_LO_START_HP_BONUS;
+  const hpMult = config.mode === 'theLucChien' && tier !== undefined ? TLC_TIER_HP_MULT[tier] : 1;
+  return hpMult === 1 ? baseMaxHp : Math.round(baseMaxHp * hpMult);
 }
 
 /** Max shield of a fighter in a match ('v1' / no shield = 0). Scaled by the TLC tier HP multiplier like max HP. */

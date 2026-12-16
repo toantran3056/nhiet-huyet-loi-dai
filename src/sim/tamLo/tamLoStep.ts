@@ -22,7 +22,7 @@ import {
   isFighterActive,
   resolvePositionWithObstacles,
 } from '../entity';
-import { isTamLoSegmentClear, stepTamLoWalk, tamLoNextWaypoint } from './nav';
+import { isTamLoSegmentClear, isTamLoSightClear, stepTamLoWalk, tamLoNextWaypoint } from './nav';
 import { getSkillFor, SUY_NHUOC_DMG_MULT, SUY_NHUOC_VULN_MULT } from '../skills';
 import type { FighterState, MinionState, SimEvent, StructureState, TamLoLaneId, TeamId, World } from '../types';
 import { TAM_LO_MINION_ATTACK_INTERVAL_TICKS, TAM_LO_TOWER_DMG } from './balance';
@@ -604,7 +604,9 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
       const target = findAnyCombatTarget(world, m.targetId);
       if (target && isActorActive(target)) {
         const effDist = Math.max(0, distanceBetween(m, target) - bossExtraRadius(target));
-        if (effDist <= m.attackRange + RANGE_EPSILON) {
+        const hasLineOfSight =
+          m.minionKind === 'melee' || m.minionKind === 'brute' || isTamLoSightClear(m.x, m.z, target.x, target.z);
+        if (effDist <= m.attackRange + RANGE_EPSILON && hasLineOfSight) {
           m.facing = facingToward(m.x, m.z, target.x, target.z, m.facing);
           if (m.attackCooldown === 0) {
             let dmg = m.dmg;

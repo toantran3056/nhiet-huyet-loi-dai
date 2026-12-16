@@ -131,6 +131,36 @@ export function isTamLoSegmentClear(
   return true;
 }
 
+function traceTamLoGridRay(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+  radius: number,
+): { blocked: boolean; x: number; z: number } {
+  if (!isTamLoBodyClearAt(fromX, fromZ, radius)) {
+    return { blocked: true, x: normZero(fromX), z: normZero(fromZ) };
+  }
+  const dx = toX - fromX;
+  const dz = toZ - fromZ;
+  const dist = Math.hypot(dx, dz);
+  if (dist <= 1e-9) return { blocked: false, x: normZero(fromX), z: normZero(fromZ) };
+  const steps = Math.max(1, Math.ceil(dist / TAM_LO_SEG_STEP));
+  let lastX = fromX;
+  let lastZ = fromZ;
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps;
+    const px = i === steps ? toX : fromX + dx * t;
+    const pz = i === steps ? toZ : fromZ + dz * t;
+    if (!isTamLoBodyClearAt(px, pz, radius)) {
+      return { blocked: true, x: normZero(lastX), z: normZero(lastZ) };
+    }
+    lastX = px;
+    lastZ = pz;
+  }
+  return { blocked: false, x: normZero(toX), z: normZero(toZ) };
+}
+
 /**
  * Traces segment `(fromX, fromZ) -> (toX, toZ)` every `0.25m`, returning the last valid point
  * before hitting a terrain wall (prevents dash/knockback/teleport from crossing walls).
@@ -142,25 +172,30 @@ export function traceTamLoSegment(
   toZ: number,
   radius = TAM_LO_BODY_RADIUS,
 ): { x: number; z: number } {
-  if (!isTamLoBodyClearAt(fromX, fromZ, radius)) {
-    return { x: normZero(fromX), z: normZero(fromZ) };
-  }
-  const dx = toX - fromX;
-  const dz = toZ - fromZ;
-  const dist = Math.hypot(dx, dz);
-  if (dist <= 1e-9) return { x: normZero(fromX), z: normZero(fromZ) };
-  const steps = Math.max(1, Math.ceil(dist / TAM_LO_SEG_STEP));
-  let lastX = fromX;
-  let lastZ = fromZ;
-  for (let i = 1; i <= steps; i++) {
-    const t = i / steps;
-    const px = i === steps ? toX : fromX + dx * t;
-    const pz = i === steps ? toZ : fromZ + dz * t;
-    if (!isTamLoBodyClearAt(px, pz, radius)) break;
-    lastX = px;
-    lastZ = pz;
-  }
-  return { x: normZero(lastX), z: normZero(lastZ) };
+  const res = traceTamLoGridRay(fromX, fromZ, toX, toZ, radius);
+  return { x: res.x, z: res.z };
+}
+
+/**
+ * Checks whether a straight ranged line of sight from `(ax, az)` to `(bx, bz)` crosses any hard wall
+ * (rock 2, tree 3, base wall 7; bushes 4 and shallow water 5 do NOT block).
+ */
+export function isTamLoSightClear(ax: number, az: number, bx: number, bz: number): boolean {
+  return isTamLoSegmentClear(ax, az, bx, bz, 0);
+}
+
+/**
+ * Traces a straight ranged projectile/beam ray from `(fromX, fromZ)` toward `(toX, toZ)` against hard walls.
+ * When blocked, returns `{ hitWall: true, x, z }` at the last clear point right before wall contact.
+ */
+export function traceTamLoProjectile(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+): { hitWall: boolean; x: number; z: number } {
+  const res = traceTamLoGridRay(fromX, fromZ, toX, toZ, 0);
+  return { hitWall: res.blocked, x: res.x, z: res.z };
 }
 
 /**

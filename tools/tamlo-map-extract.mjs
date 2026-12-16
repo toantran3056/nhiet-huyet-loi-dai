@@ -26,7 +26,7 @@ export const C = { DIRT: 0, GRASS: 1, ROCK: 2, TREE: 3, BUSH: 4, WATER: 5, PLAZA
 const WALKABLE = new Set([C.DIRT, C.GRASS, C.BUSH, C.WATER, C.PLAZA]);
 
 // Hand-placed from the art (Blue half only, mirrored for Red). Bushes = bamboo groves and reed beds.
-const BUSHES_BLUE = [
+const BUSHES_BLUE_RAW = [
   [[44, -56.6, 3], [32.3, -58.9, 2.8]],
   [[-2, -24.5, 3], [-6.5, -21.5, 3], [-10.5, -22.5, 2.5]],
   [[-31, -18.5, 2.6], [-35.5, -18.5, 2.4]],
@@ -35,6 +35,8 @@ const BUSHES_BLUE = [
   [[-5, -57.5, 2.5], [-10, -57, 2.5], [-14.5, -56.5, 2.3]],
   [[-55.5, 24.5, 2.5]],
 ];
+const TOWER_BUSH_CLEARANCE = 12;
+const TOWER_BUSH_WALL_EXCEPTION = 1.5;
 const CAMPS_BLUE = [
   { x: -9.3, z: -39.2 },
   { x: -37.6, z: 6.4 },
@@ -203,7 +205,92 @@ for (let r = 0; r < G; r += 1) {
   }
 }
 
-// ---- 4. Bushes override everything except plaza.
+// ---- 4. Remove bush circles < 12m from any tower unless separated by >= 1.5m hard wall; turn removed discs to TREE.
+const towersAll = M.TAM_LO_STRUCTURES.filter((s) => s.structureKind === 'tower');
+function symClassAt(x, z) {
+  const r = Math.floor((x + HALF) / CELL);
+  const c = Math.floor((z + HALF) / CELL);
+  if (r < 0 || c < 0 || r >= G || c >= G) return C.ROCK;
+  const useMirror = r + c > G - 1 || (r + c === G - 1 && r >= G / 2);
+  return grid[useMirror ? idx(G - 1 - r, G - 1 - c) : idx(r, c)];
+}
+function wallThicknessBetween(ax, az, bx, bz) {
+  const dist = Math.hypot(bx - ax, bz - az);
+  const steps = Math.max(1, Math.ceil(dist / 0.05));
+  const dt = dist / steps;
+  let maxContig = 0;
+  let cur = 0;
+  for (let i = 0; i <= steps; i += 1) {
+    const t = i / steps;
+    if (isWall(symClassAt(ax + (bx - ax) * t, az + (bz - az) * t))) {
+      cur += 1;
+      if (cur > maxContig) maxContig = cur;
+    } else {
+      cur = 0;
+    }
+  }
+  return maxContig * dt;
+}
+function evaluateBushCircle(bx, bz) {
+  let nearestTower = towersAll[0];
+  let nearestDist = Infinity;
+  let exposed = false;
+  let minBlockingWall = Infinity;
+  for (const tw of towersAll) {
+    const d = Math.hypot(bx - tw.x, bz - tw.z);
+    if (d < nearestDist) {
+      nearestDist = d;
+      nearestTower = tw;
+    }
+    if (d < TOWER_BUSH_CLEARANCE) {
+      const wallLen = wallThicknessBetween(tw.x, tw.z, bx, bz);
+      if (wallLen < minBlockingWall) minBlockingWall = wallLen;
+      if (wallLen < TOWER_BUSH_WALL_EXCEPTION) exposed = true;
+    }
+  }
+  const nearestWall = minBlockingWall === Infinity ? wallThicknessBetween(nearestTower.x, nearestTower.z, bx, bz) : minBlockingWall;
+  return { keep: !exposed, nearestTower: nearestTower.id, nearestDist, wallLen: nearestWall };
+}
+const BUSHES_BLUE = [];
+const REMOVED_BUSHES_BLUE = [];
+const KEPT_BUSH_LOG = [];
+const REMOVED_BUSH_LOG = [];
+for (let gi = 0; gi < BUSHES_BLUE_RAW.length; gi += 1) {
+  const keptCircles = [];
+  for (const circle of BUSHES_BLUE_RAW[gi]) {
+    const [bx, bz, br] = circle;
+    const blueEval = evaluateBushCircle(bx, bz);
+    const redEval = evaluateBushCircle(-bx, -bz);
+    const keep = blueEval.keep && redEval.keep;
+    const entry = {
+      group: gi,
+      blue: circle,
+      red: [-bx, -bz, br],
+      nearestTowerBlue: blueEval.nearestTower,
+      nearestTowerRed: redEval.nearestTower,
+      nearestDist: Number(Math.min(blueEval.nearestDist, redEval.nearestDist).toFixed(3)),
+      wallLen: Number(Math.min(blueEval.wallLen, redEval.wallLen).toFixed(3)),
+    };
+    if (keep) {
+      keptCircles.push(circle);
+      KEPT_BUSH_LOG.push(entry);
+    } else {
+      REMOVED_BUSHES_BLUE.push(circle);
+      REMOVED_BUSH_LOG.push(entry);
+    }
+  }
+  if (keptCircles.length > 0) BUSHES_BLUE.push(keptCircles);
+}
+for (const [bx, bz, br] of REMOVED_BUSHES_BLUE) {
+  for (let r = 0; r < G; r += 1) {
+    for (let c = 0; c < G; c += 1) {
+      if (r + c > G - 1) continue;
+      if (Math.hypot(cellX(r) - bx, cellZ(c) - bz) <= br && grid[idx(r, c)] !== C.PLAZA && grid[idx(r, c)] !== C.BASEWALL) {
+        grid[idx(r, c)] = C.TREE;
+      }
+    }
+  }
+}
 for (const circles of BUSHES_BLUE) {
   for (const [bx, bz, br] of circles) {
     for (let r = 0; r < G; r += 1) {
@@ -214,6 +301,8 @@ for (const circles of BUSHES_BLUE) {
     }
   }
 }
+console.log('BUSHES REMOVED (<12m tower, wall<1.5m):', JSON.stringify(REMOVED_BUSH_LOG));
+console.log('BUSHES KEPT:', JSON.stringify(KEPT_BUSH_LOG));
 
 // ---- 5. Map border is always a wall (cliffs / forest edge, 1.5m).
 for (let r = 0; r < G; r += 1) {

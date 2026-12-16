@@ -1,11 +1,10 @@
 import { findBoss, isBossActive, isBossActor } from './boss';
-import { getCharacter, hoiXuanBonusOf, maxShieldOf } from './characters';
+import { defaultMaxHpOf, getCharacter, hoiXuanBonusOf, maxShieldOf } from './characters';
 import {
   TLC_CLOSED_RECTS,
   TLC_FIGHTER_RADIUS,
   TLC_OPEN_RECTS,
   TLC_RALLY_X,
-  TLC_TIER_HP_MULT,
   TLC_WALLS,
   WARMUP_ZONES,
 } from './config';
@@ -692,8 +691,7 @@ export function createFighter(
         );
   const character = getCharacter(init.characterId, config.balance);
   const tier: FighterTier = init.tier ?? 'human';
-  const hpMult = config.mode === 'theLucChien' ? TLC_TIER_HP_MULT[tier] : 1;
-  const defaultMaxHp = hpMult === 1 ? character.maxHp : Math.round(character.maxHp * hpMult);
+  const defaultMaxHp = defaultMaxHpOf(config, init.characterId, tier);
   const maxHp = init.maxHp ?? defaultMaxHp;
   const maxMp = init.maxMp ?? config.maxMp;
   const hp = Math.max(0, Math.min(maxHp, init.hp ?? maxHp));

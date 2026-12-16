@@ -31,7 +31,7 @@ export function createSnowCitadelArena(
   const group = new THREE.Group();
   const ownsTextures = !sharedTextures;
   const textures = sharedTextures ?? createArenaTextures();
-  const backdrop = createArenaBackdrop(sunDirection, mode);
+  const backdrop = createArenaBackdrop(sunDirection, mode, textures);
   const snow = createFallingSnow();
 
   if (mode === 'tamLo') {
@@ -50,6 +50,7 @@ export function createSnowCitadelArena(
       setGateElapsed(): void {},
       update(elapsedSeconds: number): void {
         tamLo.update(elapsedSeconds);
+        backdrop.update?.(elapsedSeconds);
       },
       dispose(disposeTextures = ownsTextures): void {
         backdrop.dispose();

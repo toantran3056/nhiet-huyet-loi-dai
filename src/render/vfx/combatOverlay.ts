@@ -195,12 +195,14 @@ export interface CombatBannerState {
 
 export interface CombatOverlayState {
   readonly localPlayerId: number;
+  viewerPlayerId: number;
   readonly slots: readonly CombatPopupSlotState[];
   readonly nametags: readonly NametagSlotState[];
   readonly banner: CombatBannerState;
   readonly targetStackSeq: Record<number, number>;
   /** 16ap Tam Lộ: ids of enemy fighters/minions currently hidden in the fog; popups targeting them are not drawn (refreshed every frame). */
   readonly fogHiddenIds: Set<number>;
+  isTamLoMode: boolean;
   kepCombo: number;
   lastKepTick: number;
   lastKepText: string;
@@ -302,6 +304,7 @@ export function createCombatOverlayState(
   }
   return {
     localPlayerId,
+    viewerPlayerId: localPlayerId,
     slots,
     nametags,
     banner: {
@@ -314,6 +317,7 @@ export function createCombatOverlayState(
     },
     targetStackSeq: {},
     fogHiddenIds: new Set<number>(),
+    isTamLoMode: false,
     kepCombo: 0,
     lastKepTick: -9999,
     lastKepText: '',
@@ -620,6 +624,9 @@ export function syncNametagPoolState(
 ): void {
   const localPlayer = world.fighters.find((f) => f.id === playerId);
   const localTeamId = localPlayer?.teamId ?? 0;
+  const isTamLo = world.config?.mode === 'tamLo';
+  state.isTamLoMode = isTamLo;
+  state.viewerPlayerId = playerId;
   refreshFogHiddenIds(state, world, localTeamId);
   const isLocalAlive =
     localPlayer !== undefined && localPlayer.state !== 'dead' && localPlayer.state !== 'respawnHidden' && localPlayer.hp > 0;
@@ -632,11 +639,11 @@ export function syncNametagPoolState(
     if (i < world.fighters.length) {
       const f = world.fighters[i]!;
       const hiddenInFog =
-        world.config?.mode === 'tamLo' &&
+        isTamLo &&
         f.teamId !== localTeamId &&
         !isActorVisibleToTeam(world, f, localTeamId);
       const hiddenToViewer = (f.state === 'respawnHidden' && f.teamId !== localTeamId) || hiddenInFog;
-      if (f.state === 'dead' || (f.hp <= 0 && f.state !== 'respawnHidden') || hiddenToViewer) {
+      if (f.state === 'dead' || (f.hp <= 0 && (isTamLo || f.state !== 'respawnHidden')) || hiddenToViewer) {
         slot.active = false;
         slot.isBoss = false;
         slot.alwaysShowHp = false;
@@ -658,7 +665,7 @@ export function syncNametagPoolState(
       slot.isAlly = isAlly;
       slot.teamId = f.teamId;
       slot.isBoss = false;
-      slot.alwaysShowHp = false;
+      slot.alwaysShowHp = isTamLo;
       slot.isSelected = isSelected;
       slot.isHovered = isHovered;
       slot.hpRatio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
@@ -1441,7 +1448,7 @@ export function createCombatOverlay(
     el.style.display = 'none';
     el.style.flexDirection = 'column';
     el.style.alignItems = 'center';
-    el.style.gap = '3px';
+    el.style.gap = '2px';
     el.style.pointerEvents = 'none';
     el.style.opacity = '1';
     el.style.zIndex = '2';
@@ -1469,11 +1476,12 @@ export function createCombatOverlay(
     hpBarEl.style.display = 'none';
     hpBarEl.style.width = '68px';
     hpBarEl.style.height = '5px';
-    hpBarEl.style.background = 'rgba(12, 8, 6, 0.88)';
-    hpBarEl.style.border = '1px solid rgba(255, 224, 178, 0.72)';
-    hpBarEl.style.borderRadius = '999px';
+    hpBarEl.style.flexShrink = '0';
+    hpBarEl.style.background = 'rgba(10, 12, 16, 0.92)';
+    hpBarEl.style.border = '1px solid rgba(8, 10, 14, 0.96)';
+    hpBarEl.style.borderRadius = '3px';
     hpBarEl.style.overflow = 'hidden';
-    hpBarEl.style.boxShadow = '0 1px 4px rgba(0, 0, 0, 0.85)';
+    hpBarEl.style.boxShadow = '0 1px 3px rgba(0, 0, 0, 0.85)';
 
     const hpFillEl = document.createElement('div');
     hpFillEl.dataset.testid = 'nametag-hp-fill';
@@ -1682,7 +1690,7 @@ export function createCombatOverlay(
             tag.screenY,
             tag.fontSizePx,
             tag.name,
-            false,
+            tag.alwaysShowHp === true,
             tag.depth
           )
         );
@@ -1731,7 +1739,7 @@ export function createCombatOverlay(
         const tooFar =
           tag.isBoss === true
             ? dist > maxBossDist
-            : activeSlotsCount > 2 && dist > NAMETAG_FAR_HIDE_DIST_M && !exemptFromFarHide;
+            : !state.isTamLoMode && activeSlotsCount > 2 && dist > NAMETAG_FAR_HIDE_DIST_M && !exemptFromFarHide;
 
         if (
           tooFar ||
@@ -1764,8 +1772,9 @@ export function createCombatOverlay(
         tag.fontSizePx = fontSize;
         tag.depth = dist;
 
-        const estW = Math.max(46, Math.ceil(tag.name.length * fontSize * 0.62 + 14));
-        const estH = Math.ceil(fontSize * 1.15 + 7);
+        const showHp = tag.alwaysShowHp === true;
+        const estW = Math.max(showHp ? 68 : 46, Math.ceil(tag.name.length * fontSize * 0.62 + 14));
+        const estH = Math.ceil(fontSize * 1.15 + (showHp ? 14 : 7));
         tagLefts[i] = snapX - estW * 0.5;
         tagRights[i] = snapX + estW * 0.5;
         tagTops[i] = snapY - estH;
@@ -1782,7 +1791,6 @@ export function createCombatOverlay(
           dom.root.style.transform = transform;
         }
 
-        const showHp = tag.alwaysShowHp === true;
         if (showHp) {
           if (dom.hpBarEl.style.display !== 'block') {
             dom.hpBarEl.style.display = 'block';
@@ -1796,12 +1804,18 @@ export function createCombatOverlay(
           if (dom.shieldEl.style.display !== shieldDisplay) dom.shieldEl.style.display = shieldDisplay;
           const shieldWidth = `${(shieldRatio * 100).toFixed(1)}%`;
           if (dom.shieldEl.style.width !== shieldWidth) dom.shieldEl.style.width = shieldWidth;
-          const teamGrad =
-            tag.teamId === 0
+          const isSelf = !tag.isBoss && tag.fighterId === state.viewerPlayerId;
+          const role = isSelf ? 'self' : tag.isAlly ? 'ally' : 'enemy';
+          if (dom.hpBarEl.dataset.role !== role) {
+            dom.hpBarEl.dataset.role = role;
+          }
+          const hpGrad = isSelf
+            ? 'linear-gradient(90deg, #16a34a 0%, #4ade80 100%)'
+            : tag.isAlly
               ? 'linear-gradient(90deg, #0284c7 0%, #38bdf8 100%)'
-              : 'linear-gradient(90deg, #ef4444 0%, #ff7a6b 100%)';
-          if (dom.hpFillEl.style.background !== teamGrad) {
-            dom.hpFillEl.style.background = teamGrad;
+              : 'linear-gradient(90deg, #dc2626 0%, #f87171 100%)';
+          if (dom.hpFillEl.style.background !== hpGrad) {
+            dom.hpFillEl.style.background = hpGrad;
           }
         } else if (dom.hpBarEl.style.display !== 'none') {
           dom.hpBarEl.style.display = 'none';

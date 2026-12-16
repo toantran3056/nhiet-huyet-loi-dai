@@ -27,6 +27,7 @@ import {
   skillBaseTotal,
 } from '../sim/skills';
 const BAO_DOC_AI_RADIUS = (BAO_DOC_SKILL.effect as { readonly radius: number }).radius;
+import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type {
   ArenaObstacle,
   BalanceId,
@@ -35,6 +36,7 @@ import type {
   FighterState,
   MatchPhase,
   SimEvent,
+  SimMatchMode,
   TeamId,
   World,
 } from '../sim/types';
@@ -184,6 +186,7 @@ export interface AiObservation {
   readonly potionCooldownTicks: number;
   readonly kepWindowTicks: number;
   readonly kepBankExpireTicks: number;
+  readonly mode?: SimMatchMode;
   readonly self: AiSelfView;
   readonly opponent: AiOpponentView;
   readonly allies: readonly AiAllyView[];
@@ -310,6 +313,7 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
     potionCooldownTicks: world.config.potionCooldownTicks,
     kepWindowTicks: world.config.kepWindowTicks,
     kepBankExpireTicks: world.config.kepBankExpireTicks,
+    mode: world.config.mode,
     self: {
       id: self.id,
       teamId: self.teamId,
@@ -1422,7 +1426,8 @@ export function createAiController(
         castKepAttemptRecorded = false;
 
         if (castSkill && castSkill.canKep) {
-          const canExecuteKep = intendedKepNextCast && self.mp >= castSkill.mpCost;
+          const canExecuteKep =
+            intendedKepNextCast && !(managed?.ambushBurstActive && self.kepBank === null) && self.mp >= castSkill.mpCost;
           if (canExecuteKep && cfg.canKep) {
             const winStart = Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, { kepWindowTicks: obs.kepWindowTicks }));
             const winEnd = Math.max(winStart, castSkill.commitTick - 1);
@@ -1590,7 +1595,7 @@ export function createAiController(
         if (mv) cmds.push({ actor: self.id, type: 'move', x: mv.x, z: mv.z });
         return cmds;
       }
-      const effR = effectiveRange(self, sk, balance);
+      const effR = effectiveRange(self, sk, balance, obs.mode);
       if (dist <= effR - 0.05) {
         cmds.push({ actor: self.id, type: 'skill', skillId });
       } else {
@@ -1687,6 +1692,13 @@ export function createAiController(
     // Wait out reaction timer before initiating a new neutral decision
     if (!managed && actionWaitTicks > 0) {
       actionWaitTicks -= 1;
+      return cmds;
+    }
+
+    const ambushBurst = managed?.ambushBurstActive === true;
+    if (managed?.shouldHoldOpeningHit?.(obs)) {
+      const mv = managed.pickSpacingMoveDest(obs);
+      if (mv) cmds.push({ actor: self.id, type: 'move', x: mv.x, z: mv.z });
       return cmds;
     }
 
@@ -1896,7 +1908,7 @@ export function createAiController(
       if (
         baoDocCd === 0 &&
         !opponent.isPoisoned &&
-        dist <= 1.3 &&
+        dist <= (ambushBurst ? 2.4 : 1.3) &&
         !(oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction)
       ) {
         return emitManagedSkill(BAO_DOC_SKILL.id);
@@ -1905,9 +1917,9 @@ export function createAiController(
       // 3) Stored-bonus punish or chase with F3 Lướt (7m)
       if (
         luotCd === 0 &&
-        dist > 2.6 &&
+        dist > (ambushBurst ? 1.8 : 2.6) &&
         dist <= LUOT_NINJA_SKILL.range &&
-        (urgentTocKichRefresh || storedBonus > 0 || oppProfile.attackRange > 5 || opponent.hp <= 550 || selfHpFrac >= 0.45) &&
+        (ambushBurst || urgentTocKichRefresh || storedBonus > 0 || oppProfile.attackRange > 5 || opponent.hp <= 550 || selfHpFrac >= 0.45) &&
         (!managed || managed.canCastGapCloser(LUOT_NINJA_SKILL.id, obs))
       ) {
         return emitManagedSkill(LUOT_NINJA_SKILL.id);
@@ -2023,7 +2035,8 @@ export function createAiController(
 
       const wantRelease = shouldHardReleaseKepBank(obs, LIEN_TIEN_SKILL.id, opponent);
       const avoidLongCommit = managed?.shouldAvoidLongCommit?.(obs) ?? false;
-      if (wantRelease && dist <= 11.0 && !avoidLongCommit) {
+      const lienTienRange = effectiveRange(self, LIEN_TIEN_SKILL, balance, obs.mode);
+      if (wantRelease && dist <= lienTienRange && !avoidLongCommit) {
         intendedKepNextCast = false;
         return emitManagedSkill(LIEN_TIEN_SKILL.id);
       }
@@ -2253,7 +2266,7 @@ export function createAiController(
     }
 
     if (managed) {
-      const normalRange = effectiveRange(self, normalSkill, balance);
+      const normalRange = effectiveRange(self, normalSkill, balance, obs.mode);
       // vs 1.3m melee, hold spear poke distance briefly while Phong Lôi finishes short cooldown instead of diving into 1.3m
       const holdSpearPoke = oppProfile.attackRange <= 1.6 && (self.phongLoiCd <= 20 || self.kepBank !== null);
       if (!holdSpearPoke && dist <= normalRange - 0.05) {
@@ -2901,6 +2914,7 @@ export function createAiController(
     let nearest = Infinity;
     for (const f of world.fighters) {
       if (f.teamId === me.teamId || f.state === 'dead' || f.state === 'respawnHidden' || f.hp <= 0) continue;
+      if (world.config.mode === 'tamLo' && !isActorVisibleToTeam(world, f, me.teamId)) continue;
       const d = Math.hypot(f.x - me.x, f.z - me.z);
       if (d < nearest) nearest = d;
     }

@@ -46,8 +46,8 @@ function advanceToFighting(world: ReturnType<typeof createTamLoWorld>): void {
 }
 
 describe('16ah Tam Lộ deterministic vision, stealth bushes & targeting rules', () => {
-  it('places 14–18 origin-symmetric multi-circle bushes clear of obstacles, towers and fountains', () => {
-    expect(TAM_LO_BUSHES.length).toBeGreaterThanOrEqual(14);
+  it('places 12–18 origin-symmetric multi-circle bushes clear of obstacles, towers and fountains', () => {
+    expect(TAM_LO_BUSHES.length).toBeGreaterThanOrEqual(12);
     expect(TAM_LO_BUSHES.length).toBeLessThanOrEqual(18);
     expect(TAM_LO_BUSHES.length).toBe(TAM_LO_ART_BUSHES.length);
 
@@ -311,12 +311,13 @@ describe('16ah Tam Lộ deterministic vision, stealth bushes & targeting rules',
     expect(chaser.autoAttack).toBe(false);
     expect(chaser.state).toBe('idle');
 
-    // Committed/in-flight projectile hits STILL land after target loses vision
+    // Committed/in-flight projectile hits STILL land after target loses vision in a bush
     const ranged = findFighter(world, 1)!;
     ranged.characterId = 'cungThu';
-    ranged.x = bush.circles[0]!.x - 7.0;
+    ranged.x = bush.circles[0]!.x + 6.0;
     ranged.z = bush.circles[0]!.z;
-    runner.x = bush.circles[0]!.x - 4.0;
+    runner.x = bush.circles[0]!.x + 3.5;
+    runner.z = bush.circles[0]!.z;
     recomputeTamLoVision(world);
     const hpBefore = runner.hp;
     step(world, [{ actor: ranged.id, type: 'skill', skillId: 'lienTien' }]);

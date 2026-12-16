@@ -157,7 +157,7 @@ export function createArenaScene(
 
   const width = Math.max(1, Math.round(options.initialWidth ?? (window.innerWidth || 1)));
   const height = Math.max(1, Math.round(options.initialHeight ?? (window.innerHeight || 1)));
-  const camera = new THREE.PerspectiveCamera(56, width / height, 0.2, 380);
+  const camera = new THREE.PerspectiveCamera(56, width / height, 0.2, 540);
 
   const renderer = new THREE.WebGLRenderer({
     powerPreference: 'high-performance',

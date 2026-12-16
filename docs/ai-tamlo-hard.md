@@ -153,3 +153,34 @@ ai.ts:nextCommands()
 
 **Kiểm chứng** `src/game/__tests__/tamLoAi18d.test.ts`: 6 tình huống dựng tay, mỗi tình huống ≤ 10s thực, không chạy AI-vs-AI. Chrome: `.agbridge/verify_18d.mjs` (ảnh `.agbridge/shots/18d-escape.png`).
 
+## 8. 19c — đi dài an toàn (MỤC TIÊU), không quên địch trong 12m, phối hợp phục kích (AMBUSH)
+
+Toàn bộ thay đổi nằm **bên trong** kiến trúc 1 bộ quyết định (`decideTamLoHardState`: SỐNG CÒN → GIAO TRANH → MỤC TIÊU) và 1 hàm an toàn trụ (`getEnemyTowerSafeRadius`), không thêm tầng ra lệnh di chuyển song song.
+
+**1. Đường đi an toàn khi di chuyển dài (> 20m trong MỤC TIÊU & luồn phục kích)**:
+- `planTamLoSafeNavRoute` (`src/game/aiTamLo.ts`): chạy A* trọng số trên lưới 1m (`160×160`) bám tường địa hình, vật cản, suối địch và tính chi phí:
+  - **Cấm** vòng bắn trụ địch còn sống (`getEnemyTowerSafeRadius` > 0, trừ khi được phép lặn trụ hoặc đang thoát ra ngoài) và bụi bị cấm (`forbidAllBushes` / `suspectedBushes`).
+  - **Phạt nặng** vùng quanh tướng địch đang thấy hoặc vừa thấy trong 4s (`TAM_LO_ENEMY_NAV_MEMORY_TICKS = 192` nhịp, bán kính = `enemyNavThreatRange` + 4m — tính cả tầm 8,25m của Cung Thủ trong mode `tamLo`).
+  - **Phạt nhẹ** (+1,65) lane đang có đợt lính địch nhìn thấy khi bot đi một mình (`soloMinionPenalty`).
+  - **Ưu tiên đường khuất**: giảm hệ số bước đi qua rừng phe mình hoặc bụi an toàn xuống `TAM_LO_STEALTH_COST_MULT = 0,78` (`1 / 0,78 = 1,282 ≤ 1,30`, đảm bảo lộ trình khuất dài hơn tối đa không quá 30%).
+- Làm mượt waypoint theo từng đoạn `≤ 8,5m` có kiểm tra an toàn để `tamLoNextWaypoint` của sim đi đúng đường vòng.
+- **Nhớ lộ trình & chỉ lập lại khi có thông tin mới** (`safeNavRoute`): giữ cache giữa các tick; chỉ lập lại khi đích lệch > 3,5m, cấu hình trụ/bụi thay đổi, hoặc có tướng địch mới xuất hiện / dịch chuyển `>= 2,8m` cắt ngang các đoạn còn lại của lộ trình. Gặp địch mới chặn đường -> đánh giá lại ngay (chuyển GIAO TRANH nếu đủ điều kiện, hoặc đổi lộ trình vòng qua).
+
+**2. Không quên đối thủ trong tầm mắt (12m) & cấm nhảy bụi**:
+- `decideTamLoHardState`: mọi tướng địch đang thấy trong `enemyAwarenessRadiusM = 12,0m` luôn được phân loại có lý do (`awarenessDecision` / `awarenessReason`: `'fight'` vào GIAO TRANH, `'retreat'` vào SỐNG CÒN, hoặc `'space'` giữ khoảng cách / rỉa an toàn khi bất lợi nhẹ ở dải trung lập hoặc địch đứng cạnh trụ địch).
+- Khi có địch đang thấy trong 12m, đặt `forbidAllBushes = true` trên `clampSafeTamLoPoint`, `collectAvoidCircles`, `pickSmoothKiteDest` (kể cả khi đi vòng qua tường trong GIAO TRANH), `tryBrushMemory` và `lanerBushAmbush` — cấm tuyệt đối vào bụi, **chỉ trừ** bụi nằm đúng hướng rút an toàn trong `SỐNG CÒN` (`pickRetreatDestination`, `allowedBushId`) hoặc bot `Phục` đã ngồi sẵn trong bụi phục kích trước đó.
+- `predictTamLoEnemyPosition`: mục tiêu đang lock hoặc địch gần (`<= 15m`) vừa khuất (vào bụi hoặc sương) được nhớ `TAM_LO_VANISH_MEMORY_TICKS = 216` nhịp (4,5s thực, ≥ 4s) với vị trí dự đoán theo vận tốc, **không tụt về MỤC TIÊU / farm lính** ngay khi khuất:
+  - **Đang có lợi thế / trong GIAO TRANH**: giữ chế độ `GIAO TRANH`; nếu khuất vào bụi thì chuyển trạng thái `SEARCH_BUSH` bám mép bụi phía chặn hướng thoát về trụ địch (`pickBushExitGuardDest`, cận chiến khoẻ vào mép bụi dò lộ, đánh xa / thận trọng giữ mép ngoài bụi không bước mù, dùng chiêu tự định tâm AoE nếu sẵn sàng và giữ tìm tối thiểu 144 nhịp / hết 4,5s nhớ trước khi thôi); nếu khuất vào sương thì tiếp tục truy đuổi vị trí dự đoán (chỉ dừng trước vòng trụ địch không an toàn).
+  - **Bất lợi trước mối đe doạ vừa khuất** (`advantage <= -0,10` hoặc máu < 45%): chủ động vào `SỐNG CÒN` rút ra hẳn ngoài tầm đánh + 2,5m tính từ bụi/vị trí đó.
+- **Bị đánh bởi kẻ không thấy (bụi / sương)**: `observeEvents` ghi nhận `recentHitSources` (bộ nhớ `TAM_LO_RECENT_ATTACKER_TICKS = 192` nhịp = 4s) cho mọi đòn/chiêu gây sát thương từ tướng địch (không phụ thuộc `targetId` hiện tại) kết hợp hướng đạn `world.pendingHits` ngoài bụi qua `inferHiddenAttackerLocation` để suy ra nguồn đe doạ hợp lệ và coi như "vừa thấy địch" tại vị trí/bụi đó → phản ứng trong `<= 1` nhịp (`0,02s ≪ 0,5s`), vào ngay `GIAO TRANH` (tiến tới xử lý / tìm bụi) hoặc `SỐNG CÒN` (rút xa khỏi tầm đe doạ) theo lợi thế, tuyệt đối không tiếp tục `MỤC TIÊU`/farm một cách vô tư.
+- **Cân bằng tầm đánh & lặn trụ theo thông số 19a**: cập nhật `effectiveRange(..., mode)` đồng bộ tầm Cung thủ `8,25m` (cả khi đánh lính/công trình và kẹp/giữ khoảng cách `[0,85R; 0,965R]` tránh tự trói chân `2,5s` trước cận chiến chưa dứt điểm được), bổ sung cửa sổ dứt điểm `1,5s` cho tướng khoẻ lặn trụ (`>= 70%` HP, `> 2,2x` phát trụ), và hiệu chỉnh `evaluateTamLoChase` với lượng máu khởi điểm +500 của 19a.
+
+**3. Phục kích phối hợp (`AMBUSH`, chỉ Hard / SuperHard)**:
+- Tích hợp vào `evaluateTamLoTeamPlan` (dưới `DEFEND_LANE` / `PUSH_TOWER`, trên `GROUP_8MIN` / `SPLIT`), dùng thông tin phe nhìn thấy, hoàn toàn tất định (không `Math.random`).
+- **Chọn mục tiêu**: tướng địch đơn độc (không đồng đội địch trong 24m, ngoài vùng trụ địch / căn cứ địch), máu ≤ 70% hoặc đẩy sâu (`progressRatio ≤ 0,56`) hoặc vào nửa rừng phe ta, gần bụi (≤ 18m) hoặc rừng phe ta; cần 2–3 bot rảnh máu ≥ 55% trong ≤ 35m và bot `Phục` tới nơi trong ≤ 8s (đo bằng độ dài `planTamLoSafeNavRoute`).
+- **Vai trò**: **Mồi** (`baitId`) giữ áp lực trên lane không bỏ tầm; 1–2 **Phục** (`ambusherIds`) đi đường khuất (rừng/bụi) qua `planTamLoSafeNavRoute` tới bụi/góc sườn hoặc sau lưng địch rồi đứng chờ.
+- **Lao ra đồng thời (`spring`)**: khi mọi `Phục` đã vào điểm chờ với địch trong tầm lao ra, hoặc địch tự bước vào vùng phục (≤ 7,2m), toàn nhóm chuyển đồng loạt vào GIAO TRANH (`ambushBurstActive = true`: tung chiêu khống chế / tiếp cận `luot`, `luotNinja`, `baoDoc`, `suyNhuoc` trước, bỏ nhá kẹp rỗng đòn mở đầu, `Mồi` giữ tối đa 22 nhịp nếu `Phục` còn đang khép góc để đòn đầu tiên của 2 bot khớp trong `≤ 1s`).
+- **Huỷ trong `≤ 1` nhịp (≤ 0,02s ≪ 1s)** kèm khoá lặp lại `30s` (`1440` nhịp): quá 12s chưa vào vị trí, địch rút về trụ / ra khỏi vùng (`>= 4,2m` về trụ hoặc vào vòng trụ / `> 22m`), xuất hiện thêm địch làm lợi thế < `+10%`, hoặc có bot tham gia rơi vào `SỐNG CÒN`.
+
+**Kiểm chứng**: `src/game/__tests__/tamLoAi19c.test.ts` (7 test tình huống ≤ 15s sim cho 4a–4f + ≥4s vanish + bị đánh từ bụi/sương + cooldown/tất định) và phiên Chrome `.agbridge/verify_19c.mjs` (ảnh `.agbridge/shots/19c-ambush.png`).
+

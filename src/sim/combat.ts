@@ -21,8 +21,10 @@ import {
 } from './tamLo/tamLo';
 import {
   isTamLoBodyClearAt,
+  isTamLoSightClear,
   nearestTamLoWalkablePoint,
   tamLoNextWaypoint,
+  traceTamLoProjectile,
 } from './tamLo/nav';
 import {
   awardTamLoKillXp,
@@ -63,7 +65,7 @@ import {
   tamLoItemEvade,
   tamLoItemSpeedMult,
 } from './tamLo/items';
-import { isActorVisibleToTeam, revealActorToTeam } from './tamLo/vision';
+import { getTamLoBushIndex, isActorVisibleToTeam, revealActorToTeam } from './tamLo/vision';
 import {
   AN_SAT_BURST_PER_MARK,
   AN_SAT_MAX,
@@ -849,6 +851,56 @@ export function isInRange(
   return distanceBetween(attacker, target) <= range + bossExtraRadius(target) + RANGE_EPSILON;
 }
 
+const TAM_LO_MELEE_MAX_RANGE = 2.5;
+const TAM_LO_RANGED_NORMAL_MIN_RANGE = 4;
+
+/** True in Tam Lộ for targeted ranged line shots/beams (bows/darts/palms; excludes melee, self-AoE, dashes, leaps). */
+function isTamLoRangedLineSkill(world: World, fighter: FighterState, skill: SkillDef): boolean {
+  if (world.config.mode !== 'tamLo') return false;
+  if (skill.selfAoE || skill.instantBuff || skill.effect?.type === 'dash' || skill.id === 'thienMaQuangHuyet') {
+    return false;
+  }
+  const range = effectiveRange(fighter, skill, world.config.balance, world.config.mode);
+  if (skill.visual === 'arrow') return true;
+  if (skill.visual === 'beam') return range > TAM_LO_MELEE_MAX_RANGE;
+  return !skill.fixedRange && range > TAM_LO_RANGED_NORMAL_MIN_RANGE;
+}
+
+/** True when `fighter` can cast `skill` on `target` from its current position (in range + clear Tam Lộ LOS for ranged shots). */
+function canCastAtTarget(
+  world: World,
+  fighter: FighterState,
+  target: AnyCombatTarget,
+  skill: SkillDef,
+): boolean {
+  const range = effectiveRange(fighter, skill, world.config.balance, world.config.mode);
+  if (!isInRange(fighter, target, range)) return false;
+  if (isTamLoRangedLineSkill(world, fighter, skill) && !isTamLoSightClear(fighter.x, fighter.z, target.x, target.z)) {
+    return false;
+  }
+  return true;
+}
+
+/** True when `skill` is a normal attack or damaging skill (can reveal a bush-hidden attacker). */
+function isDamagingAttackSkill(skill: SkillDef): boolean {
+  return skill.id === 'normal' || skill.hits.length > 0;
+}
+
+/** Reveal `attacker` to `target.teamId` for 1.5s real when launching an offensive attack from inside a Tam Lộ bush. */
+function revealBushAttackerOnAction(
+  world: World,
+  attacker: FighterState,
+  target: AnyCombatTarget,
+  skill: SkillDef,
+): void {
+  if (world.config.mode !== 'tamLo') return;
+  if (target.id === attacker.id || target.teamId === attacker.teamId) return;
+  if (!isDamagingAttackSkill(skill)) return;
+  if (getTamLoBushIndex(attacker.x, attacker.z) >= 0) {
+    revealActorToTeam(world, attacker, target.teamId);
+  }
+}
+
 function resolveSuyNhuoc(
   world: World,
   caster: FighterState,
@@ -1098,6 +1150,11 @@ export function triggerCommit(
 
   const target = earlyTarget;
   if (!target || !isActorActive(target)) {
+    return;
+  }
+  revealBushAttackerOnAction(world, fighter, target, skill);
+  const trackTamLoProjectile = isTamLoRangedLineSkill(world, fighter, skill);
+  if (trackTamLoProjectile && !isTamLoSightClear(fighter.x, fighter.z, target.x, target.z)) {
     return;
   }
   const targetIsStructure = isStructureActor(target);
@@ -1413,6 +1470,7 @@ export function triggerCommit(
       ...(chuongDodgeChance !== undefined ? { dodgeMult: chuongDodgeChance } : {}),
       ...(hutMauGroupId !== undefined ? { hutMauGroupId } : {}),
       ...(fxGroupId !== undefined ? { fxGroupId } : {}),
+      ...(trackTamLoProjectile ? { projX: fighter.x, projZ: fighter.z } : {}),
     });
     world.nextHitId += 1;
 
@@ -1513,6 +1571,8 @@ export function startCast(
     targetId: target.id,
     skillId: skill.id,
   });
+
+  revealBushAttackerOnAction(world, fighter, target, skill);
 
   if (skill.effect?.type === 'poison') {
     resolveBaoDoc(world, fighter, skill.effect, events);
@@ -1897,7 +1957,7 @@ export function handleSkillCommand(
   fighter.moveTarget = null;
   fighter.rememberedMove = null;
 
-  if (skill.selfAoE || (target && isInRange(fighter, target, effectiveRange(fighter, skill, world.config.balance)))) {
+  if (skill.selfAoE || (target && canCastAtTarget(world, fighter, target, skill))) {
     startCast(world, fighter, target ?? fighter, skill, events);
   } else {
     fighter.chaseSkillId = skillId;
@@ -1981,7 +2041,7 @@ export function updateFighterAction(
           }
           const target = resolveTarget(world, fighter);
           if (target) {
-            if (isInRange(fighter, target, effectiveRange(fighter, qSkill, world.config.balance))) {
+            if (canCastAtTarget(world, fighter, target, qSkill)) {
               startCast(world, fighter, target, qSkill, events);
               return;
             }
@@ -1993,7 +2053,7 @@ export function updateFighterAction(
       } else if (fighter.state !== 'move') {
         if (!qSkill.selfAoE) {
           const target = resolveTarget(world, fighter);
-          if (target && !isInRange(fighter, target, effectiveRange(fighter, qSkill, world.config.balance))) {
+          if (target && !canCastAtTarget(world, fighter, target, qSkill)) {
             fighter.state = 'chase';
             stepFighterToward(world, fighter, target.x, target.z, stepDist);
             return;
@@ -2034,12 +2094,12 @@ export function updateFighterAction(
       fighter.state = 'idle';
       return;
     }
-    if (isInRange(fighter, target, effectiveRange(fighter, skill, world.config.balance))) {
+    if (canCastAtTarget(world, fighter, target, skill)) {
       attemptCastOrStop(world, fighter, target, skill, events);
       return;
     }
     stepFighterToward(world, fighter, target.x, target.z, stepDist);
-    if (isInRange(fighter, target, effectiveRange(fighter, skill, world.config.balance))) {
+    if (canCastAtTarget(world, fighter, target, skill)) {
       attemptCastOrStop(world, fighter, target, skill, events);
     }
     return;
@@ -2051,14 +2111,14 @@ export function updateFighterAction(
     if (!normalSkill || !target) {
       return;
     }
-    if (isInRange(fighter, target, effectiveRange(fighter, normalSkill, world.config.balance))) {
+    if (canCastAtTarget(world, fighter, target, normalSkill)) {
       attemptCastOrStop(world, fighter, target, normalSkill, events);
       return;
     }
     fighter.state = 'chase';
     fighter.chaseSkillId = normalSkill.id;
     stepFighterToward(world, fighter, target.x, target.z, stepDist);
-    if (isInRange(fighter, target, effectiveRange(fighter, normalSkill, world.config.balance))) {
+    if (canCastAtTarget(world, fighter, target, normalSkill)) {
       attemptCastOrStop(world, fighter, target, normalSkill, events);
     }
   }
@@ -2544,7 +2604,7 @@ function applyTamLoItemHitEffects(
   // Thiết Bố Sam: 20% of the melee damage received from a hero is reflected, never lethal-chaining via passives.
   if (isHeroTarget && isFighterActive(target) && isFighterActive(attacker) && hasTamLoItem(target, 'thietBoSam')) {
     const sk = getSkillFor(attacker, hit.skillId);
-    const range = sk ? effectiveRange(attacker, sk, world.config.balance) : Infinity;
+    const range = sk ? effectiveRange(attacker, sk, world.config.balance, world.config.mode) : Infinity;
     if (range <= ITEM_MELEE_RANGE) {
       const thorn = Math.max(1, Math.round(dmg * ITEM_THORNS_PCT));
       events.push({ type: 'proc', tick: world.tick, actor: target.id, procId: 'thietBoSam', targetId: attacker.id, dmg: thorn });
@@ -2994,6 +3054,9 @@ export function dealHitOutcome(
       }
     } else if (targetIsMinion) {
       applyDamageToMinion(world, target, hit.attackerId, dmg, events);
+      if (!isReflected && attacker && dmg > 0 && isFighterActive(attacker) && getTamLoBushIndex(attacker.x, attacker.z) >= 0) {
+        revealActorToTeam(world, attacker, target.teamId);
+      }
       if (!isReflected && !hit.noDodge && target.hp > 0 && isMinionActive(target) && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
         recordNinjaTocKichStrike(world, attacker, target, events);
       }
@@ -3295,6 +3358,17 @@ export function resolvePendingHits(world: World, events: SimEvent[]): void {
 
   for (const hit of world.pendingHits) {
     if (isMatchEnded(world)) break;
+    if (hit.projX !== undefined && hit.projZ !== undefined) {
+      const projTarget = findAnyCombatTarget(world, hit.targetId);
+      if (!projTarget || !isActorActive(projTarget)) continue;
+      const denom = Math.max(1, hit.triggerTick - world.tick + 1);
+      const nx = denom === 1 ? projTarget.x : hit.projX + (projTarget.x - hit.projX) / denom;
+      const nz = denom === 1 ? projTarget.z : hit.projZ + (projTarget.z - hit.projZ) / denom;
+      const ray = traceTamLoProjectile(hit.projX, hit.projZ, nx, nz);
+      if (ray.hitWall) continue;
+      hit.projX = ray.x;
+      hit.projZ = ray.z;
+    }
     if (hit.triggerTick > world.tick) {
       futureHits.push(hit);
       continue;

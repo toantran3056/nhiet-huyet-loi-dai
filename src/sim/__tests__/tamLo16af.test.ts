@@ -8,7 +8,7 @@ import {
   encodeCommand,
   type WireFighterInit,
 } from '../../net/protocol';
-import { CHARACTERS_V2 } from '../characters';
+import { CHARACTERS_V2, TAM_LO_START_HP_BONUS, defaultMaxHpOf } from '../characters';
 import {
   computeCharacterBaseDpsV2,
   computeHeroAvgDps,
@@ -134,11 +134,12 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     expect(team0).toHaveLength(5);
     expect(team1).toHaveLength(5);
 
-    // Mixed tiers exist (like TLC) WITHOUT multiplying maxHp.
+    // Mixed tiers exist (like TLC) WITHOUT multiplying maxHp (+500 Tam Lộ base HP at level 1).
     const tiers = new Set(world.fighters.map((f) => f.tier));
     expect(tiers.size).toBeGreaterThanOrEqual(2);
     for (const f of world.fighters) {
-      expect(f.maxHp).toBe(CHARACTERS_V2[f.characterId]!.maxHp);
+      expect(f.maxHp).toBe(CHARACTERS_V2[f.characterId]!.maxHp + TAM_LO_START_HP_BONUS);
+      expect(f.maxHp).toBe(defaultMaxHpOf(world.config, f.characterId, f.tier));
       const ownFountain = TAM_LO_FOUNTAINS[f.teamId];
       const dFountain = Math.hypot(f.x - ownFountain.x, f.z - ownFountain.z);
       expect(dFountain).toBeLessThanOrEqual(TAM_LO_FOUNTAIN_RADIUS);
@@ -428,7 +429,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     expect(nearestPointOnLane(0, 0, 'mid').dist).toBeCloseTo(0, 5);
   }, 60000);
 
-  it('enforces tower targeting priority, guaranteed accuracy, +25%/shot heat up to +100%, heat reset, and Cung thủ 11m range', () => {
+  it('enforces tower targeting priority, guaranteed accuracy, +25%/shot heat up to +100%, heat reset, and Cung thủ 8.25m range', () => {
     const world = createTamLoWorld({
       seed: 404,
       players: [
@@ -473,7 +474,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     const ninja = findFighter(world, 1)!;
     const defenderHero = findFighter(world, 5)!;
     // Tower center (30.54, 23.46), range = 11.5 + towerExtra(0.675) = 12.175m center-to-center (16ao: radius 1.125).
-    // Place Cung thủ inside tower range at distance 12.0m (within tower's 12.175m, outside Cung thủ 11 + 0.675 = 11.675m!).
+    // Place Cung thủ inside tower range at distance 12.0m (within tower's 12.175m, outside Cung thủ 8.25 + 0.675 = 8.925m!).
     cung.x = 30.54 - 12.0;
     cung.z = 23.46;
     ninja.x = 25.54;
@@ -487,11 +488,11 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     expect(tower.targetId).toBe(enemyMinion.id);
     expect(tower.heatStacks).toBe(0);
 
-    // Also test Cung thủ range: cannot hit tower without stepping inside 12.05m (< 12.55m tower range).
+    // Also test Cung thủ range: cannot hit tower without stepping inside 8.925m (< 12.175m tower range).
     const towerStartHp = tower.hp;
     step(world, [{ actor: cung.id, type: 'target', targetId: tower.id }]);
     step(world);
-    // Cung thủ has to chase slightly closer (<11.675m), still strictly inside tower range (12.175m).
+    // Cung thủ has to chase closer (<8.925m), strictly inside tower range (12.175m).
     expect(Math.hypot(cung.x - tower.x, cung.z - tower.z)).toBeLessThanOrEqual(TAM_LO_TOWER_RANGE + 0.675 + 0.01);
     void towerStartHp;
 

@@ -310,9 +310,12 @@ export function setupLightingAndPost(
         sunLight.shadow.camera.top = 84;
         sunLight.shadow.camera.bottom = -84;
         sunLight.shadow.camera.far = 180;
+        // Bright sky-horizon fog & clear color for scenic outer meadow (near=145 keeps play area crystal clear).
+        scene.background = new THREE.Color(0xdcf0ff);
         if (scene.fog instanceof THREE.Fog) {
-          scene.fog.near = 135;
-          scene.fog.far = 290;
+          scene.fog.color.setHex(0xdcf0ff);
+          scene.fog.near = 145;
+          scene.fog.far = 330;
         }
       } else if (mode === 'theLucChien') {
         sunLight.position.set(24, 38, 26);
@@ -321,7 +324,9 @@ export function setupLightingAndPost(
         sunLight.shadow.camera.top = 34;
         sunLight.shadow.camera.bottom = -34;
         sunLight.shadow.camera.far = 120;
+        scene.background = null;
         if (scene.fog instanceof THREE.Fog) {
+          scene.fog.color.setHex(PALETTE.fog);
           scene.fog.near = 105;
           scene.fog.far = 215;
         }
@@ -332,7 +337,9 @@ export function setupLightingAndPost(
         sunLight.shadow.camera.top = 30;
         sunLight.shadow.camera.bottom = -26;
         sunLight.shadow.camera.far = 76;
+        scene.background = null;
         if (scene.fog instanceof THREE.Fog) {
+          scene.fog.color.setHex(PALETTE.fog);
           scene.fog.near = 75;
           scene.fog.far = 165;
         }

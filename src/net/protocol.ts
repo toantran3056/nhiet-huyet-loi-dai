@@ -1,6 +1,6 @@
 import { createInitialBoss } from '../sim/boss';
-import { DEFAULT_CHARACTER_ID, getCharacter, maxShieldOf } from '../sim/characters';
-import { DEFAULT_CONFIG, TLC_BOSS_IDS, TLC_TEAM_SIZE, TLC_TIER_HP_MULT, resolveConfig } from '../sim/config';
+import { DEFAULT_CHARACTER_ID, defaultMaxHpOf, getCharacter, maxShieldOf } from '../sim/characters';
+import { DEFAULT_CONFIG, TLC_BOSS_IDS, TLC_TEAM_SIZE, resolveConfig } from '../sim/config';
 import { getSkill } from '../sim/skills';
 import {
   TAM_LO_ITEM_SLOTS,
@@ -221,6 +221,9 @@ export type WirePendingHit = readonly [
   nguTinhOnly?: 0 | 1 | null,
   /** 16s v2: once-per-cast on-hit ability group id. */
   fxGroupId?: number | null,
+  /** 19a (Tam Lộ ranged projectiles): tracked projectile world coords. */
+  projX?: number | null,
+  projZ?: number | null,
 ];
 
 export interface WireFighterSparse {
@@ -648,12 +651,6 @@ function normNum(v: number): number {
   return v === 0 ? 0 : v;
 }
 
-function defaultMaxHpFor(cfg: SimConfig, characterId: string, tier: FighterTier): number {
-  const baseMaxHp = getCharacter(characterId, cfg.balance).maxHp;
-  const hpMult = cfg.mode === 'theLucChien' ? TLC_TIER_HP_MULT[tier] : 1;
-  return hpMult === 1 ? baseMaxHp : Math.round(baseMaxHp * hpMult);
-}
-
 /**
  * Compress a WorldSnapshot for wire transmission, omitting fields equal to defaults
  * (and, when `roster` is given, omitting `characterId`/`tier` matching the match roster).
@@ -672,7 +669,7 @@ export function compressSnapshot(
     const meta = rosterById?.get(f.id);
     const defaultChar = meta?.characterId ?? DEFAULT_CHARACTER_ID;
     const defaultTier: FighterTier = meta?.tier ?? 'human';
-    const defaultMaxHp = defaultMaxHpFor(cfg, f.characterId, f.tier);
+    const defaultMaxHp = defaultMaxHpOf(cfg, f.characterId, f.tier);
     const sp: Record<string, unknown> = {};
     if (f.hp !== f.maxHp) sp.hp = f.hp;
     if (f.mp !== f.maxMp) sp.mp = f.mp;
@@ -893,6 +890,8 @@ export function compressSnapshot(
         h.proc ?? null,
         hasNguTinhOnly ? 1 : null,
         h.fxGroupId ?? null, // 16s v2
+        h.projX !== undefined ? normNum(h.projX) : null,
+        h.projZ !== undefined ? normNum(h.projZ) : null,
       ];
       const used = [
         h.grantGroupId !== undefined,
@@ -905,6 +904,8 @@ export function compressSnapshot(
         hasProc,
         hasNguTinhOnly,
         h.fxGroupId !== undefined,
+        h.projX !== undefined,
+        h.projZ !== undefined,
       ];
       let last = -1;
       for (let i = 0; i < used.length; i += 1) if (used[i]) last = i;
@@ -940,7 +941,7 @@ export function decompressSnapshot(
     const meta = rosterById.get(id);
     const characterId = sp.ch ?? meta?.characterId ?? DEFAULT_CHARACTER_ID;
     const tier: FighterTier = sp.tr ?? meta?.tier ?? 'human';
-    const maxHp = sp.maxHp ?? defaultMaxHpFor(config, characterId, tier);
+    const maxHp = sp.maxHp ?? defaultMaxHpOf(config, characterId, tier);
     const maxMp = sp.maxMp ?? config.maxMp;
 
     const cast: ActiveCast | null = sp.ca
@@ -1115,6 +1116,8 @@ export function decompressSnapshot(
     ...(arr[17] !== undefined && arr[17] !== null ? { proc: arr[17] } : {}),
     ...(arr[18] === 1 ? { nguTinhOnly: true } : {}),
     ...(arr[19] !== undefined && arr[19] !== null ? { fxGroupId: arr[19] } : {}),
+    ...(arr[20] !== undefined && arr[20] !== null ? { projX: normNum(arr[20]) } : {}),
+    ...(arr[21] !== undefined && arr[21] !== null ? { projZ: normNum(arr[21]) } : {}),
   }));
 
   const structuresList: StructureState[] = wire.st

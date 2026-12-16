@@ -131,7 +131,7 @@ describe('18b hard Tam Lộ unified combat layer (hand-built 1v1 scenarios)', ()
     const d = makeDuel('cungThu', 'kiemKhach');
     place(d.bot, -6, -6);
     place(d.opp, 2, 2);
-    const range = effectiveRange(d.bot, getSkillFor(d.bot, NORMAL_SKILL.id) ?? NORMAL_SKILL, d.world.config.balance);
+    const range = effectiveRange(d.bot, getSkillFor(d.bot, NORMAL_SKILL.id) ?? NORMAL_SKILL, d.world.config.balance, d.world.config.mode);
     const standStill = 2 * TPS;
     const tr = runDuel(d, 12 * TPS, (w, opp, bot, t) => (t < standStill ? [] : chaseAndAttack(w, opp, bot, t)));
     let inBand = 0;
