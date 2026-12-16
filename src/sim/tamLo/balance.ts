@@ -171,11 +171,11 @@ export const TAM_LO_SIEGE_DMG = 14;
  * Structure HP (16aj: outer raised to 10000):
  * - Outer tower HP = 10000 -> solo avg hero kill time = 10000 / 137.54 = 72.7s real.
  * - Inner tower HP = round(10000 * 1.3) = 13000 (x1.3 outer).
- * - Nexus (Tổng đàn) HP = 10000 * 2 = 20000 (x2 outer).
+ * - Nexus (Tổng đàn) HP = 45000 (raised from 20000 at the user's request).
  */
 export const TAM_LO_OUTER_TOWER_HP = 10000;
 export const TAM_LO_INNER_TOWER_HP = Math.round(TAM_LO_OUTER_TOWER_HP * 1.3); // 13000
-export const TAM_LO_NEXUS_HP = TAM_LO_OUTER_TOWER_HP * 2; // 20000
+export const TAM_LO_NEXUS_HP = 45000;
 
 /**
  * Minion damage multipliers vs structures:

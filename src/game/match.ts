@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { generateTamLoObjectPortraits } from '../render/portraits/objectPortraits';
 import { getSharedAudioEngine } from '../audio';
 import { formatOpponentDisplayName, formatTeamBotDisplayName, t } from '../i18n';
 import {
@@ -1183,6 +1184,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   let presenter: ReturnType<typeof createMatchPresenter> | null = null;
   let portraitUrls: readonly [string | null, string | null] = [null, null];
   let fighterPortraitUrls: ReadonlyMap<number, string | null> = new Map();
+  /** 18c: minion / structure portraits rendered from their own models (Tam Lộ only). */
+  let objectPortraitUrls: ReadonlyMap<string, string> = new Map();
 
   let modelsReady = false;
   let paused = false;
@@ -1421,6 +1424,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       matchHud.mount(container);
       matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
       matchHud.setFighterPortraits(fighterPortraitUrls);
+      matchHud.setObjectPortraits(objectPortraitUrls);
 
       countdownOverlay = createCountdownOverlay();
       countdownOverlay.mount(container);
@@ -1777,14 +1781,15 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         return getWorld().fighters.map((f) => ({ id: f.id, team: f.teamId, x: Math.round(f.x), z: Math.round(f.z), hp: f.hp, state: f.state, recall: f.recallTicks }));
       },
       /** Debug: kill a fighter right now (killer = first enemy fighter) and dispatch the death events to the presenter/HUD. */
-      killFighter(id: number): boolean {
+      killFighter(id: number, killerId?: number): boolean {
         const w = getWorld();
         const victim = w.fighters.find((f) => f.id === id);
         if (!victim || victim.state === 'dead') return false;
         const killer = w.fighters.find((f) => f.teamId !== victim.teamId) ?? victim;
         victim.hp = 0;
         const evs: SimEvent[] = [];
-        finalizeFighterDeath(w, victim, killer.id, evs);
+        // killerId may be a tower / minion id (kill-feed portrait checks).
+        finalizeFighterDeath(w, victim, killerId ?? killer.id, evs);
         dispatchVisualCues(evs, w, false);
         return true;
       },
@@ -1961,6 +1966,18 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         portraitEntries.push([world.bosses[i]!.id, portraitOfModel(bossModels[i]!, bossControllers[i]!)]);
       }
       fighterPortraitUrls = new Map(portraitEntries);
+      if (isTamLoMode) {
+        // 18c: one-off offscreen renders on the loading screen; a slow/failed asset never blocks the match (late result is applied).
+        const objectTask = generateTamLoObjectPortraits(sceneHandle.renderer)
+          .then((r) => {
+            objectPortraitUrls = r.portraits;
+            matchHud?.setObjectPortraits(r.portraits);
+            return true;
+          })
+          .catch(() => false);
+        await Promise.race([objectTask, new Promise((res) => setTimeout(res, 5000))]);
+        if (disposed) return;
+      }
 
       for (const m of models) {
         sceneHandle.scene.add(m.group);
@@ -2014,6 +2031,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       if (matchHud) {
         matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
         matchHud.setFighterPortraits(fighterPortraitUrls);
+        matchHud.setObjectPortraits(objectPortraitUrls);
         matchHud.update(liveWorld, FIXED_DT, 0);
       }
 

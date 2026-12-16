@@ -88,6 +88,7 @@ export function fillTamLoFogField(
   viewerTeam: TeamId,
   outBytes: Uint8Array,
   size: number = TAM_LO_FOG_GRID_SIZE,
+  outerBytes?: Uint8Array,
 ): void {
   outBytes.fill(0);
   const halfSize = world.config.arenaHalfSize || TAM_LO_ARENA_HALF_SIZE;
@@ -120,6 +121,10 @@ export function fillTamLoFogField(
     const bi = getTamLoBushIndex(m.x, m.z);
     if (bi >= 0) teamInBush[bi] = 1;
   }
+
+  // 18a: "outer" vision = open-terrain coverage before bush interiors are blacked out. Bush foliage (seen from outside)
+  // samples this so reeds/bamboo are as bright as trees whenever the bush is inside our sight radius.
+  if (outerBytes) outerBytes.set(outBytes);
 
   // Enforce bush sight boundaries: dark inside unoccupied bushes, crisp inside occupied bushes.
   for (let bi = 0; bi < TAM_LO_BUSHES.length; bi += 1) {
@@ -158,13 +163,17 @@ export function createTamLoFogController(size: number = TAM_LO_FOG_GRID_SIZE): T
   for (let i = 0; i < size * size; i += 1) {
     texData[i * 4] = 255;
     texData[i * 4 + 1] = 255;
-    texData[i * 4 + 2] = 0;
+    texData[i * 4 + 2] = 255;
     texData[i * 4 + 3] = 255;
   }
   const prevMask = new Uint8Array(size * size);
   const currMask = new Uint8Array(size * size);
+  const prevOuter = new Uint8Array(size * size);
+  const currOuter = new Uint8Array(size * size);
   prevMask.fill(255);
   currMask.fill(255);
+  prevOuter.fill(255);
+  currOuter.fill(255);
 
   const tex = new THREE.DataTexture(texData, size, size, THREE.RGBAFormat);
   tex.magFilter = THREE.LinearFilter;
@@ -205,21 +214,25 @@ export function createTamLoFogController(size: number = TAM_LO_FOG_GRID_SIZE): T
 
       if (needsRefresh) {
         if (firstInit) {
-          fillTamLoFogField(world, viewerTeam, currMask, size);
+          fillTamLoFogField(world, viewerTeam, currMask, size, currOuter);
           prevMask.set(currMask);
+          prevOuter.set(currOuter);
           mixProgress = 1;
         } else {
           // Freeze current visual blend into `prevMask` so rapid snapshots stay pop-free.
           const k = mixProgress;
           for (let i = 0; i < prevMask.length; i += 1) {
             prevMask[i] = Math.round(prevMask[i]! + (currMask[i]! - prevMask[i]!) * k);
+            prevOuter[i] = Math.round(prevOuter[i]! + (currOuter[i]! - prevOuter[i]!) * k);
           }
-          fillTamLoFogField(world, viewerTeam, currMask, size);
+          fillTamLoFogField(world, viewerTeam, currMask, size, currOuter);
           mixProgress = 0;
         }
         for (let i = 0; i < prevMask.length; i += 1) {
           texData[i * 4] = prevMask[i]!;
           texData[i * 4 + 1] = currMask[i]!;
+          texData[i * 4 + 2] = prevOuter[i]!;
+          texData[i * 4 + 3] = currOuter[i]!;
         }
         tex.needsUpdate = true;
         lastBucket = bucket;
@@ -248,6 +261,7 @@ export function createTamLoFogController(size: number = TAM_LO_FOG_GRID_SIZE): T
 export function patchTamLoFogShader(
   shader: { vertexShader: string; fragmentShader: string; uniforms: Record<string, THREE.IUniform> },
   fogUniforms: TamLoFogUniforms,
+  foliage = false,
 ): void {
   shader.uniforms.uTamLoFogTex = fogUniforms.uTamLoFogTex;
   shader.uniforms.uTamLoFogMix = fogUniforms.uTamLoFogMix;
@@ -273,6 +287,7 @@ export function patchTamLoFogShader(
 `,
     );
 
+  const tamLoFogChan = foliage ? 'ba' : 'rg';
   shader.fragmentShader = shader.fragmentShader
     .replace(
       '#include <common>',
@@ -289,11 +304,17 @@ varying vec2 vTamLoWorldXZ;
       /* glsl */ `
 if (uTamLoFogEnabled > 0.5) {
   vec2 tamLoFogUv = clamp((vTamLoWorldXZ + 80.0) / 160.0, vec2(0.002), vec2(0.998));
-  vec2 tamLoFogSample = texture2D(uTamLoFogTex, tamLoFogUv).rg;
+  vec4 tamLoFogTexel = texture2D(uTamLoFogTex, tamLoFogUv);
+  vec2 tamLoFogSample = tamLoFogTexel.${tamLoFogChan};
   float tamLoVis = smoothstep(0.0, 1.0, mix(tamLoFogSample.r, tamLoFogSample.g, uTamLoFogMix));
+  float tamLoOuterVis = smoothstep(0.0, 1.0, mix(tamLoFogTexel.b, tamLoFogTexel.a, uTamLoFogMix));
   float tamLoLuma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
   vec3 tamLoFogCol = mix(gl_FragColor.rgb, vec3(tamLoLuma) * vec3(0.76, 0.84, 1.04), 0.72) * 0.34;
-  gl_FragColor.rgb = mix(tamLoFogCol, gl_FragColor.rgb, tamLoVis);
+  vec3 tamLoLitCol = gl_FragColor.rgb;
+  gl_FragColor.rgb = mix(tamLoFogCol, tamLoLitCol, tamLoVis);
+  // 18a: bush interior inside our open sight radius gets only a mild natural shade (x0.80), not fog.
+  float tamLoInterior = ${foliage ? '0.0' : 'clamp(tamLoOuterVis - tamLoVis, 0.0, 1.0)'};
+  gl_FragColor.rgb = mix(gl_FragColor.rgb, tamLoLitCol * 0.80, tamLoInterior);
 }
 #include <tonemapping_fragment>
 `,
@@ -308,6 +329,7 @@ export function attachTamLoFogToMaterial(
   mat: THREE.Material,
   fogUniforms: TamLoFogUniforms,
   cacheTag: string,
+  foliage = false,
 ): void {
   if ((mat.userData as { _tamLoFogAttached?: boolean })._tamLoFogAttached) return;
   (mat.userData as { _tamLoFogAttached?: boolean })._tamLoFogAttached = true;
@@ -318,7 +340,7 @@ export function attachTamLoFogToMaterial(
     if (prevCompile) {
       prevCompile.call(mat, shader, renderer);
     }
-    patchTamLoFogShader(shader, fogUniforms);
+    patchTamLoFogShader(shader, fogUniforms, foliage);
   };
   mat.needsUpdate = true;
 }

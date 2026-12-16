@@ -265,6 +265,22 @@ function makeCanvasTexture(
   return new THREE.CanvasTexture(canvas);
 }
 
+/**
+ * Clones a minion material for per-unit death fade while preserving custom shader hooks
+ * (`onBeforeCompile` and `customProgramCacheKey`) that `THREE.Material.clone()` drops.
+ */
+export function cloneMaterialForMinionFade(src: THREE.Material, initialOpacity = 1): THREE.Material {
+  const clone = src.clone();
+  if (src.customProgramCacheKey) {
+    clone.customProgramCacheKey = src.customProgramCacheKey;
+  }
+  clone.onBeforeCompile = src.onBeforeCompile;
+  clone.transparent = true;
+  clone.opacity = initialOpacity;
+  clone.needsUpdate = true;
+  return clone;
+}
+
 export function createTamLoEntities(
   scene: THREE.Scene,
   world: World,
@@ -749,6 +765,11 @@ export function createTamLoEntities(
             }
             bodyHolder.add(charModel.group);
             anim.play(slot.dying ? 'death' : 'idle', 0);
+            if (slot.dying) {
+              const curAlpha = slot.fadingMat ? slot.fadingMat.opacity : 1;
+              restoreSlotSharedMaterial(slot);
+              attachFadingMaterial(slot, curAlpha);
+            }
             slot.loadingModel = false;
           })
           .catch(() => {
@@ -820,6 +841,24 @@ export function createTamLoEntities(
     }
   };
 
+  const attachFadingMaterial = (slot: MinionVisual, initialOpacity = 1): void => {
+    const meshesToFade: THREE.Mesh[] = [];
+    slot.bodyHolder.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) meshesToFade.push(obj);
+    });
+    if (meshesToFade.length === 0) return;
+    const srcMat = meshesToFade[0]!.material;
+    const singleSrc = Array.isArray(srcMat) ? srcMat[0] : srcMat;
+    if (!singleSrc) return;
+    if (slot.charModel && !slot.charModel.group.userData._sharedMat) {
+      slot.charModel.group.userData._sharedMat = singleSrc;
+    }
+    const clone = cloneMaterialForMinionFade(singleSrc, initialOpacity);
+    for (const m of meshesToFade) m.material = clone;
+    slot.fadingMat = clone;
+    slot.fadingMeshes = meshesToFade;
+  };
+
   const enterMinionDeath = (slot: MinionVisual): void => {
     if (slot.dying) return;
     slot.dying = true;
@@ -831,25 +870,7 @@ export function createTamLoEntities(
       slot.anim.play('death', 0);
     }
     // Sao chép vật liệu tạm chỉ cho cá thể đang chết để làm mờ dần mà không làm mờ 70+ lính đang sống
-    const meshesToFade: THREE.Mesh[] = [];
-    slot.bodyHolder.traverse((obj) => {
-      if (obj instanceof THREE.Mesh) meshesToFade.push(obj);
-    });
-    if (meshesToFade.length > 0) {
-      const srcMat = meshesToFade[0]!.material;
-      const singleSrc = Array.isArray(srcMat) ? srcMat[0] : srcMat;
-      if (singleSrc) {
-        if (slot.charModel && !slot.charModel.group.userData._sharedMat) {
-          slot.charModel.group.userData._sharedMat = singleSrc;
-        }
-        const clone = singleSrc.clone();
-        clone.transparent = true;
-        clone.opacity = 1;
-        for (const m of meshesToFade) m.material = clone;
-        slot.fadingMat = clone;
-        slot.fadingMeshes = meshesToFade;
-      }
-    }
+    attachFadingMaterial(slot, 1);
     activeMinions.delete(slot.id);
     dyingMinions.push(slot);
   };

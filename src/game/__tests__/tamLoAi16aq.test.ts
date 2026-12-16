@@ -445,9 +445,10 @@ describe('16aq anti-idle', () => {
     const bot = makeBot('hard', 1);
     const cfg = TAM_LO_DIFFICULTY_CONFIG.hard;
     const early = forActor(run(world, bot, cfg.idleReplanTicks - 30), 1);
-    const startProg = me.x + me.z;
     const later = forActor(run(world, bot, 90), 1);
-    const forward = moves(later).some((c) => c.x + c.z > startProg + 6);
+    // 18b: "goes forward" = leaves the idle spot for a lane point >= 6 m away. The old check (x + z grows) only held
+    // because the long move to the bot lane used to detour through the map centre (0, 0); 18b caps such detours.
+    const forward = moves(later).some((c) => Math.hypot(c.x - me.x, c.z - me.z) > 6);
     expect(forward || later.some((c) => c.type === 'recall')).toBe(true);
     expect(early.some((c) => c.type === 'recall')).toBe(false);
   });

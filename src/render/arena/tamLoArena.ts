@@ -93,9 +93,9 @@ function buildGrassTuftGeometry(): THREE.BufferGeometry {
       const cz = sinA * out;
       const rx = -sinA * w;
       const rz = cosA * w;
-      const cr = 0.16 + t * 0.22;
-      const cg = 0.28 + t * 0.30;
-      const cb = 0.08 + t * 0.09;
+      const cr = 0.12 + t * 0.10;
+      const cg = 0.33 + t * 0.19;
+      const cb = 0.10 + t * 0.07;
       positions.push(cx - rx, y, cz - rz, cx + rx, y, cz + rz);
       colors.push(cr, cg, cb, cr, cg, cb);
       if (row < segsY) {
@@ -126,10 +126,10 @@ function buildBambooStalkGeometry(): THREE.BufferGeometry {
     const y = cPos.getY(i);
     const t = Math.max(0, Math.min(1, y / 2.35));
     cPos.setX(i, cPos.getX(i) + t * t * 0.14);
-    const shade = 0.78 + t * 0.28;
-    cCol[i * 3] = 0.22 * shade;
-    cCol[i * 3 + 1] = 0.44 * shade;
-    cCol[i * 3 + 2] = 0.13 * shade;
+    const shade = 0.82 + t * 0.24;
+    cCol[i * 3] = 0.15 * shade;
+    cCol[i * 3 + 1] = 0.42 * shade;
+    cCol[i * 3 + 2] = 0.14 * shade;
   }
   culm.setAttribute('color', new THREE.BufferAttribute(cCol, 3));
   culm.computeVertexNormals();
@@ -156,11 +156,11 @@ function buildBambooStalkGeometry(): THREE.BufferGeometry {
       bx + cosA * ls.len, ls.y - 0.04, sinA * ls.len,
     ]);
     const colors = new Float32Array([
-      0.20, 0.44, 0.12,
-      0.20, 0.44, 0.12,
-      0.30, 0.56, 0.16,
-      0.30, 0.56, 0.16,
-      0.35, 0.62, 0.18,
+      0.14, 0.44, 0.14,
+      0.14, 0.44, 0.14,
+      0.18, 0.55, 0.17,
+      0.18, 0.55, 0.17,
+      0.22, 0.62, 0.20,
     ]);
     const leaf = new THREE.BufferGeometry();
     leaf.setAttribute('position', new THREE.BufferAttribute(positions, 3));
@@ -545,29 +545,29 @@ uniform float uHasForest;
       addOrientedQuadGeo(
         positions, normals, uvs, colors,
         [aOut.x, yTop, aOut.z], [bOut.x, yTop, bOut.z], [bIn.x, yTop, bIn.z], [aIn.x, yTop, aIn.z],
-        [0, 1, 0], 0.58,
+        [0, 1, 0], 0.98,
       );
       // Sheer vertical 0.6m outer cliff face flush on TAM_LO_BASE_OUTLINES
       addOrientedQuadGeo(
         positions, normals, uvs, colors,
         [aOut.x, yTop, aOut.z], [bOut.x, yTop, bOut.z], [bOut.x, yBot, bOut.z], [aOut.x, yBot, aOut.z],
-        [wall.normal.x, 0, wall.normal.z], 0.48,
+        [wall.normal.x, 0, wall.normal.z], 0.89,
       );
       // Inner side skirt + end caps so closed from any angle
       addOrientedQuadGeo(
         positions, normals, uvs, colors,
         [aIn.x, yTop, aIn.z], [bIn.x, yTop, bIn.z], [bIn.x, yBot, bIn.z], [aIn.x, yBot, aIn.z],
-        [-wall.normal.x, 0, -wall.normal.z], 0.46,
+        [-wall.normal.x, 0, -wall.normal.z], 0.85,
       );
       addOrientedQuadGeo(
         positions, normals, uvs, colors,
         [aOut.x, yTop, aOut.z], [aIn.x, yTop, aIn.z], [aIn.x, yBot, aIn.z], [aOut.x, yBot, aOut.z],
-        [-wall.tangent.x, 0, -wall.tangent.z], 0.46,
+        [-wall.tangent.x, 0, -wall.tangent.z], 0.85,
       );
       addOrientedQuadGeo(
         positions, normals, uvs, colors,
         [bOut.x, yTop, bOut.z], [bIn.x, yTop, bIn.z], [bIn.x, yBot, bIn.z], [bOut.x, yBot, bOut.z],
-        [wall.tangent.x, 0, wall.tangent.z], 0.46,
+        [wall.tangent.x, 0, wall.tangent.z], 0.85,
       );
     }
     const retGeo = new THREE.BufferGeometry();
@@ -596,7 +596,7 @@ uniform float uHasForest;
         [ex.e2.x, TAM_LO_BASE_ELEVATION + 0.008, ex.e2.z],
         [ex.e2.x, hStep1 - 0.02, ex.e2.z],
         [ex.e1.x, hStep1 - 0.02, ex.e1.z],
-        [ex.out.x, 0, ex.out.z], 0.43,
+        [ex.out.x, 0, ex.out.z], 0.90,
       );
 
       for (let k = 1; k <= ex.steps; k += 1) {
@@ -607,8 +607,9 @@ uniform float uHasForest;
           k < ex.steps
             ? (TAM_LO_BASE_ELEVATION * (ex.steps - k)) / (ex.steps + 1) - 0.02
             : -0.02;
-        const treadShade = 0.64 - (k - 1) * 0.035;
-        const riserShade = 0.43 - (k - 1) * 0.015;
+        // Synchronized with plaza floor brightness (<= 8% delta) while keeping risers <= 15% darker than treads.
+        const treadShade = 0.99 - (k - 1) * 0.01;
+        const riserShade = 0.90 - (k - 1) * 0.01;
 
         for (let i = 0; i < ARC_SEGS; i += 1) {
           const t0 = i / ARC_SEGS;
@@ -666,15 +667,22 @@ uniform float uHasForest;
   const stoneBaseGeo = mergeNormalized(stoneBaseParts);
   for (const part of stoneBaseParts) part.dispose();
   const stoneMasonryMat = createSurfaceMaterial('generic', {
-    map: textures.stone.map,
+    map: null,
+    normalMap: textures.snow.normalMap,
+    normalScale: 0.6,
+    aoMap: null,
     color: 0xffffff,
     vertexColors: true,
-    rimStrength: 0.05,
-    specularStrength: 0.05,
-    shininess: 22,
+    rimStrength: 0,
+    specularStrength: 0.03,
+    shininess: 18,
   });
   stoneMasonryMat.onBeforeCompile = (shader) => {
     patchSurfaceToonShader(shader, stoneMasonryMat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
+    shader.uniforms.uTexPlaza = terrainUniforms.uTexPlaza;
+    shader.uniforms.uHasPlaza = terrainUniforms.uHasPlaza;
+    shader.uniforms.uMacroMap = terrainUniforms.uMacroMap;
+    shader.uniforms.uMacroReady = terrainUniforms.uMacroReady;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vStoneWPos;\nvarying vec3 vStoneWNorm;')
       .replace(
@@ -686,22 +694,38 @@ vStoneWNorm = normalize(mat3(modelMatrix) * objectNormal);
 `
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vStoneWPos;\nvarying vec3 vStoneWNorm;')
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+#include <common>
+varying vec3 vStoneWPos;
+varying vec3 vStoneWNorm;
+uniform sampler2D uTexPlaza;
+uniform float uHasPlaza;
+uniform sampler2D uMacroMap;
+uniform float uMacroReady;
+`
+      )
       .replace(
         '#include <map_fragment>',
         /* glsl */ `
-#ifdef USE_MAP
+#include <map_fragment>
+{
   vec3 normW = normalize(vStoneWNorm);
   vec3 awN = abs(normW);
   vec2 stTan = vec2(normW.z, -normW.x);
   float stTanL = length(stTan);
   float alongStone = stTanL > 0.01 ? dot(vStoneWPos.xz, stTan / stTanL) : vStoneWPos.x + vStoneWPos.z;
   vec2 sUv = awN.y > 0.6
-    ? vStoneWPos.xz * 0.24
+    ? vStoneWPos.xz * 0.25
     : vec2(alongStone, vStoneWPos.y) * vec2(0.22, 0.38);
-  vec3 st = texture2D(map, sUv).rgb;
-  float stL = dot(st, vec3(0.30, 0.59, 0.11));
-  float grainShade = mix(0.78, 1.20, smoothstep(0.24, 0.74, stL));
+  vec3 rawPlaza = texture2D(uTexPlaza, sUv).rgb;
+  vec3 plazaFallback = rawPlaza * vec3(0.55, 0.54, 0.49);
+  vec3 plazaCol = mix(plazaFallback, rawPlaza, uHasPlaza);
+  vec2 artUv = clamp((vStoneWPos.zx + 80.0) / 160.0, vec2(0.0015), vec2(0.9985));
+  vec3 macroCol = texture2D(uMacroMap, artUv).rgb;
+  vec3 baseStone = mix(plazaCol * 1.03, macroCol, 0.22 * uMacroReady);
+
   float coordH = alongStone * 1.15;
   float rowIdx = floor(vStoneWPos.y * 3.10);
   float rowF = fract(vStoneWPos.y * 3.10);
@@ -709,14 +733,14 @@ vStoneWNorm = normalize(mat3(modelMatrix) * objectNormal);
   float colF = fract(colU);
   float mortarH = smoothstep(0.0, 0.10, rowF) * smoothstep(1.0, 0.90, rowF);
   float mortarV = smoothstep(0.0, 0.08, colF) * smoothstep(1.0, 0.92, colF);
-  float sideMask = 0.64 + 0.36 * (mortarH * mortarV);
-  float topMask = 0.88 + 0.12 * smoothstep(0.0, 0.06, fract(coordH * 0.78)) * smoothstep(1.0, 0.94, fract(coordH * 0.78));
-  diffuseColor.rgb *= vec3(0.84, 0.88, 0.95) * grainShade * mix(sideMask, topMask, step(0.6, awN.y));
-#endif
+  float sideMask = 0.92 + 0.08 * (mortarH * mortarV);
+  float topMask = 1.0;
+  diffuseColor.rgb = baseStone * mix(sideMask, topMask, step(0.6, awN.y));
+}
 `
       );
   };
-  stoneMasonryMat.customProgramCacheKey = () => 'tam-lo-base-stone-v1';
+  stoneMasonryMat.customProgramCacheKey = () => 'tam-lo-base-stone-v2';
   attachTamLoFogToMaterial(stoneMasonryMat, fog.uniforms, 'base-stone');
 
   const stoneBaseMesh = new THREE.Mesh(stoneBaseGeo, stoneMasonryMat);
@@ -1094,15 +1118,22 @@ uniform float uTamLoWaterTime;
   const baseWallGeo = buildBaseWallBlockGeometry();
   const wallPillarGeo = buildWallPillarGeometry();
   const baseWallMat = createSurfaceMaterial('generic', {
-    map: textures.stone.map,
+    map: null,
+    normalMap: textures.snow.normalMap,
+    normalScale: 0.6,
+    aoMap: null,
     color: 0xffffff,
     vertexColors: true,
-    rimStrength: 0.05,
-    specularStrength: 0.04,
+    rimStrength: 0.02,
+    specularStrength: 0.03,
     shininess: 18,
   });
   baseWallMat.onBeforeCompile = (shader) => {
     patchSurfaceToonShader(shader, baseWallMat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
+    shader.uniforms.uTexPlaza = terrainUniforms.uTexPlaza;
+    shader.uniforms.uHasPlaza = terrainUniforms.uHasPlaza;
+    shader.uniforms.uMacroMap = terrainUniforms.uMacroMap;
+    shader.uniforms.uMacroReady = terrainUniforms.uMacroReady;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWallWPos;\nvarying vec3 vWallWNorm;')
       .replace(
@@ -1121,24 +1152,39 @@ uniform float uTamLoWaterTime;
 `
       );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWallWPos;\nvarying vec3 vWallWNorm;')
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+#include <common>
+varying vec3 vWallWPos;
+varying vec3 vWallWNorm;
+uniform sampler2D uTexPlaza;
+uniform float uHasPlaza;
+uniform sampler2D uMacroMap;
+uniform float uMacroReady;
+`
+      )
       .replace(
         '#include <map_fragment>',
         /* glsl */ `
-#ifdef USE_MAP
+#include <map_fragment>
+{
   vec3 wNorm = normalize(vWallWNorm);
   vec3 awN = abs(wNorm);
   vec2 wallTan = vec2(wNorm.z, -wNorm.x);
   float wallTanL = length(wallTan);
   float alongWall = wallTanL > 0.01 ? dot(vWallWPos.xz, wallTan / wallTanL) : vWallWPos.x + vWallWPos.z;
   vec2 wUv = awN.y > 0.6
-    ? vWallWPos.xz * 0.18
-    : vec2(alongWall, vWallWPos.y) * vec2(0.16, 0.30);
-  vec3 st = texture2D(map, wUv).rgb;
-  float stL = dot(st, vec3(0.30, 0.59, 0.11));
-  float grainShade = mix(0.76, 1.24, smoothstep(0.24, 0.74, stL));
+    ? vWallWPos.xz * 0.25
+    : vec2(alongWall, vWallWPos.y) * vec2(0.18, 0.32);
+  vec3 rawPlaza = texture2D(uTexPlaza, wUv).rgb;
+  vec3 plazaFallback = rawPlaza * vec3(0.55, 0.54, 0.49);
+  vec3 plazaCol = mix(plazaFallback, rawPlaza, uHasPlaza);
+  vec2 artUv = clamp((vWallWPos.zx + 80.0) / 160.0, vec2(0.0015), vec2(0.9985));
+  vec3 macroCol = texture2D(uMacroMap, artUv).rgb;
+  vec3 baseStone = mix(plazaCol, macroCol, 0.42 * uMacroReady);
 
-  // Bold ashlar stone courses on sides + carved capstone joint seams on top
+  // Subtle ashlar stone courses on sides + carved capstone joint seams on top, synced with plaza tone
   float isSide = 1.0 - step(0.6, awN.y);
   float coordH = alongWall * 1.15;
   float rowIdx = floor(vWallWPos.y * 3.10);
@@ -1147,20 +1193,20 @@ uniform float uTamLoWaterTime;
   float colF = fract(colU);
   float mortarH = smoothstep(0.0, 0.10, rowF) * smoothstep(1.0, 0.90, rowF);
   float mortarV = smoothstep(0.0, 0.08, colF) * smoothstep(1.0, 0.92, colF);
-  float sideBrickMask = 0.54 + 0.46 * (mortarH * mortarV);
+  float sideBrickMask = 0.80 + 0.20 * (mortarH * mortarV);
   float sideHash = fract(sin(floor(colU) * 127.1 + rowIdx * 311.7) * 43758.5453);
-  float sideVar = 0.88 + 0.24 * sideHash;
+  float sideVar = 0.94 + 0.12 * sideHash;
 
   float capJoint = smoothstep(0.0, 0.06, fract(coordH * 0.78)) * smoothstep(1.0, 0.94, fract(coordH * 0.78));
-  float topSeam = 0.84 + 0.16 * capJoint;
+  float topSeam = 0.94 + 0.06 * capJoint;
   float masonryMask = mix(topSeam, sideBrickMask * sideVar, isSide);
 
-  diffuseColor.rgb *= vec3(0.84, 0.89, 0.96) * grainShade * masonryMask;
-#endif
+  diffuseColor.rgb = baseStone * masonryMask;
+}
 `
       );
   };
-  baseWallMat.customProgramCacheKey = () => 'tam-lo-base-wall-v2';
+  baseWallMat.customProgramCacheKey = () => 'tam-lo-base-wall-v3';
   attachTamLoFogToMaterial(baseWallMat, fog.uniforms, 'base-walls');
   attachTamLoOcclusionToMaterial(baseWallMat, occlusion.uniforms, 'base-walls');
 
@@ -1256,7 +1302,7 @@ uniform float uTamLoWaterTime;
       const bodyH = totalH - capH;
       const body = createBeveledBoxGeometry(lenX, bodyH, thickZ, 0.03, 1);
       transformGeometry(body, { x: cx, y: botY + bodyH * 0.5, z: cz, ry });
-      pushGatePart(body, 0x959796);
+      pushGatePart(body, 0xf4f4f2);
       const cap = createBeveledBoxGeometry(
         lenX > thickZ * 1.3 ? lenX + 0.04 : lenX * capScale,
         capH,
@@ -1265,7 +1311,7 @@ uniform float uTamLoWaterTime;
         1,
       );
       transformGeometry(cap, { x: cx, y: botY + bodyH + capH * 0.5, z: cz, ry });
-      pushGatePart(cap, 0x7c7f81);
+      pushGatePart(cap, 0xe6e6e4);
     };
 
     for (const ex of baseSpec.exits) {
@@ -1495,19 +1541,24 @@ varying float vFlamePhase;
   const bambooGeo = buildBambooStalkGeometry();
   const grassTimeUniform = { value: 0 };
 
-  const makeFoliageMaterial = (transparent: boolean, tag: string, swayHeight: number): THREE.MeshStandardMaterial => {
-    const mat = new THREE.MeshStandardMaterial({
+  const makeFoliageMaterial = (transparent: boolean, tag: string, swayHeight: number): THREE.MeshToonMaterial => {
+    const mat = createSurfaceMaterial('generic', {
+      map: null,
+      normalMap: null,
+      aoMap: null,
       color: 0xffffff,
       vertexColors: true,
-      roughness: 0.82,
-      metalness: 0,
       side: THREE.DoubleSide,
       transparent,
       opacity: transparent ? TAM_LO_BUSH_FADE_OPACITY : 1.0,
-      depthWrite: !transparent,
+      rimStrength: 0.06,
+      specularStrength: 0,
+      shininess: 12,
     });
-    mat.customProgramCacheKey = () => `tam-lo-${tag}-${transparent ? 'fade' : 'solid'}-v1`;
+    mat.depthWrite = !transparent;
+    mat.customProgramCacheKey = () => `tam-lo-${tag}-${transparent ? 'fade' : 'solid'}-v2`;
     mat.onBeforeCompile = (shader) => {
+      patchSurfaceToonShader(shader, mat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
       shader.uniforms.uTamLoGrassTime = grassTimeUniform;
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nuniform float uTamLoGrassTime;')
@@ -1528,7 +1579,7 @@ varying float vFlamePhase;
 `
         );
     };
-    attachTamLoFogToMaterial(mat, fog.uniforms, `${tag}-${transparent ? 'fade' : 'solid'}`);
+    attachTamLoFogToMaterial(mat, fog.uniforms, `${tag}-${transparent ? 'fade' : 'solid'}`, true);
     if (!transparent) {
       attachTamLoOcclusionToMaterial(mat, occlusion.uniforms, `${tag}-solid`);
     }

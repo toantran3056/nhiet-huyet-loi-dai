@@ -347,3 +347,137 @@ export async function renderCharacterFullBodyPortrait(
   fullBodyInFlight.set(key, task);
   return task;
 }
+
+export interface RenderObjectPortraitOptions {
+  /** Background colour (team tint, same palette as the hero face portraits). */
+  readonly bgColor: number;
+  /** `face`: head + shoulders of a figure; `fit`: the whole object fills the frame. */
+  readonly frame: 'face' | 'fit';
+  readonly size?: number;
+  /** `face` only: height used to size the frame (a bigger figure then overflows it instead of being normalised). */
+  readonly refHeight?: number;
+  /** Anim controller (posed idle, paused) for skinned models. */
+  readonly ctrl?: CharacterAnimController;
+}
+
+/**
+ * 18c: renders any in-game object (minion / structure / boss model) once into a square data-URL portrait, with the same
+ * lighting + tone mapping as the hero portraits. The caller owns caching. Returns null without WebGL.
+ */
+export function renderObjectPortrait(
+  renderer: THREE.WebGLRenderer | null | undefined,
+  object: THREE.Object3D,
+  options: RenderObjectPortraitOptions
+): string | null {
+  if (!hasWebGlContext(renderer)) return null;
+  const size = Math.max(16, Math.round(options.size ?? PORTRAIT_SIZE));
+  const prevParent = object.parent;
+  const prevVisible = object.visible;
+  const ctrl = options.ctrl;
+  const prevAnim = ctrl?.currentAnim;
+  const prevTick = ctrl?.currentTick ?? 0;
+  const prevPaused = ctrl?.isPaused ?? false;
+  const prevTarget = renderer.getRenderTarget();
+  const prevClearAlpha = renderer.getClearAlpha();
+  const prevClearColor = renderer.getClearColor(new THREE.Color());
+  const prevShadow = renderer.shadowMap.enabled;
+  const prevTone = renderer.toneMapping;
+  const rt = new THREE.WebGLRenderTarget(size, size, {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    format: THREE.RGBAFormat,
+    type: THREE.UnsignedByteType,
+    depthBuffer: true,
+    stencilBuffer: false,
+  });
+  const scene = new THREE.Scene();
+  const bg = new THREE.Color(options.bgColor);
+  scene.background = bg;
+  const hemi = new THREE.HemisphereLight(0xeef6ff, 0x7d7064, 1.05);
+  const key = new THREE.DirectionalLight(0xfff1d6, 1.45);
+  key.position.set(1.3, 2.1, 2.6);
+  const fill = new THREE.DirectionalLight(0xc4deff, 0.52);
+  fill.position.set(-1.6, 1.3, 1.4);
+  const rim = new THREE.DirectionalLight(0xffe0a8, 0.58);
+  rim.position.set(-0.6, 2.2, -1.8);
+  scene.add(hemi, key, fill, rim);
+
+  let dataUrl: string | null = null;
+  try {
+    if (ctrl) {
+      ctrl.play('idle', 0);
+      ctrl.setPaused(true);
+    }
+    object.visible = true;
+    scene.add(object);
+    object.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(object);
+    if (box.isEmpty()) return null;
+    const c = box.getCenter(new THREE.Vector3());
+    const sz = box.getSize(new THREE.Vector3());
+    const cam = new THREE.PerspectiveCamera(30, 1, 0.05, 200);
+    const dir = new THREE.Vector3(0.28, 0.12, 1).normalize();
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(15));
+    let target: THREE.Vector3;
+    let extent: number;
+    if (options.frame === 'face') {
+      const h = options.refHeight ?? sz.y;
+      target = new THREE.Vector3(c.x, box.max.y - 0.2 * h, c.z);
+      extent = 0.46 * h;
+    } else {
+      target = c.clone();
+      extent = Math.max(sz.y, Math.max(sz.x, sz.z) * 1.05) * 1.12;
+    }
+    const dist = extent / 2 / tanHalf + Math.max(sz.x, sz.z) * 0.5;
+    cam.position.copy(target).addScaledVector(dir, dist);
+    cam.lookAt(target);
+
+    renderer.shadowMap.enabled = false;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setRenderTarget(rt);
+    renderer.setClearColor(bg, 1);
+    renderer.clear(true, true, false);
+    renderer.render(scene, cam);
+
+    const raw = new Uint8Array(size * size * 4);
+    renderer.readRenderTargetPixels(rt, 0, 0, size, size, raw);
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const img = ctx.createImageData(size, size);
+      const dst = img.data;
+      for (let y = 0; y < size; y += 1) {
+        const srcRow = size - 1 - y;
+        for (let x = 0; x < size; x += 1) {
+          const s = (srcRow * size + x) * 4;
+          const d = (y * size + x) * 4;
+          for (let k = 0; k < 3; k += 1) {
+            const lin = (raw[s + k] ?? 0) / 255;
+            dst[d + k] = linearToSrgbByte((lin * 1.18) / (1 + lin * 0.22));
+          }
+          dst[d + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      dataUrl = canvas.toDataURL('image/png');
+    }
+  } catch {
+    dataUrl = null;
+  } finally {
+    object.removeFromParent();
+    if (prevParent) prevParent.add(object);
+    object.visible = prevVisible;
+    if (ctrl && prevAnim !== undefined) {
+      ctrl.play(prevAnim, prevTick);
+      ctrl.setPaused(prevPaused);
+    }
+    renderer.setRenderTarget(prevTarget);
+    renderer.setClearColor(prevClearColor, prevClearAlpha);
+    renderer.shadowMap.enabled = prevShadow;
+    renderer.toneMapping = prevTone;
+    rt.dispose();
+  }
+  return dataUrl;
+}

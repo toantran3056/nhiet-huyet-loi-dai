@@ -7,6 +7,8 @@ export interface TamLoFeedDomContext {
   readonly styles: StyleMap;
   /** Fighter id -> portrait data URL (null / missing -> coloured chip with the initial). */
   readonly portraits: ReadonlyMap<number, string | null>;
+  /** 18c: minion / structure portraits by object key (missing -> empty team-coloured chip, never another object's image). */
+  readonly objectPortraits?: ReadonlyMap<string, string>;
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -37,8 +39,9 @@ function portraitEl(
   name: string,
   team: 0 | 1,
   icon: 'hero' | 'tower' | 'minion',
+  objectKey?: string | null,
 ): HTMLElement {
-  const url = icon === 'hero' ? ctx.portraits.get(id) : null;
+  const url = icon === 'hero' ? ctx.portraits.get(id) : objectKey ? ctx.objectPortraits?.get(objectKey) : null;
   const box = document.createElement('span');
   box.className = cls(ctx.styles, 'tamLoFeedPortrait', team === 1 && 'tamLoFeedPortraitRed');
   if (url) {
@@ -48,7 +51,8 @@ function portraitEl(
     img.draggable = false;
     box.appendChild(img);
   } else {
-    box.textContent = icon === 'hero' ? (name.trim().charAt(0) || '?').toUpperCase() : icon === 'tower' ? 'T' : 'L';
+    // Heroes keep their initial; objects stay an empty chip until their own portrait exists.
+    if (icon === 'hero') box.textContent = (name.trim().charAt(0) || '?').toUpperCase();
   }
   return box;
 }
@@ -73,7 +77,11 @@ export function buildTamLoFeedRowEl(row: TamLoFeedRow, ctx: TamLoFeedDomContext)
       struct: t(`tamLo.struct.${row.structureTier}`),
       lane: row.lane === 'base' ? '' : t(`tamLo.lane.${row.lane}`),
     }).trim();
-    el.append(swordIcon(ctx.styles), text);
+    const destroyedTeam: 0 | 1 = row.teamId === 0 ? 1 : 0;
+    el.append(
+      portraitEl(ctx, -1, '', destroyedTeam, 'tower', row.structureKey),
+      text,
+    );
     return el;
   }
 
@@ -82,7 +90,7 @@ export function buildTamLoFeedRowEl(row: TamLoFeedRow, ctx: TamLoFeedDomContext)
   const killerName =
     row.killerIcon === 'hero' ? row.killerName : t(row.killerIcon === 'tower' ? 'tamLo.feed.tower' : 'tamLo.feed.minion');
   el.append(
-    portraitEl(ctx, row.killerId, killerName, row.killerTeam, row.killerIcon),
+    portraitEl(ctx, row.killerId, killerName, row.killerTeam, row.killerIcon, row.killerObjectKey),
     nameEl(ctx, killerName, row.killerTeam),
   );
   if (row.assists > 0) {

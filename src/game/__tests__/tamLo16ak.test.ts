@@ -374,8 +374,8 @@ describe('16ak Tam Lộ kill feed + announcements', () => {
     const nexus = world.structures.find((s) => s.structureKind === 'nexus')!;
     const u = tr.process([death(1, enemyTower.id, 0), death(2, ownTower.id, 5), death(3, nexus.id, 0)], world, 0);
     expect(u.rows).toEqual([
-      { kind: 'structure', teamId: 0, structureTier: 'outer', lane: 'top' },
-      { kind: 'structure', teamId: 1, structureTier: ownTower.tier, lane: ownTower.lane },
+      { kind: 'structure', teamId: 0, structureTier: 'outer', lane: 'top', structureKey: 'structure:outer:1' },
+      { kind: 'structure', teamId: 1, structureTier: ownTower.tier, lane: ownTower.lane, structureKey: `structure:${ownTower.tier}:0` },
     ]);
     expect(keys(u)).toEqual(['tamLo.announce.towerTaken', 'tamLo.announce.towerLost']);
   });

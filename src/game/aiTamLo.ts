@@ -3,6 +3,7 @@ import {
   CHIEN_HON_DEALT_MULT,
   DEFAULT_CHARACTER_ID,
   NO_TAM_DEALT_MULT,
+  SKILL_BASE_DAMAGE_V2,
   TU_LUC_DMG_MULT,
   effectiveRange,
   getCharacter,
@@ -12,6 +13,8 @@ import { bossExtraRadius, isActorActive, isFighterActive } from '../sim/entity';
 import {
   BACH_PHONG_F1_BASE_DAMAGE,
   BACH_PHONG_F1_SKILL,
+  BACH_PHONG_F2_SKILL,
+  CHUONG_COMBO_BONUS,
   CHUONG_SKILL,
   DAO_PHAP_SKILL,
   HOI_XUAN_DMG_MULT,
@@ -23,9 +26,14 @@ import {
   NHAT_KICH_SKILL,
   NORMAL_SKILL,
   PHONG_LOI_SKILL,
+  QUYEN_LIEN_BONUS,
+  QUYEN_LIEN_DAMAGE,
+  QUYEN_LIEN_SKILL,
   SUY_NHUOC_DMG_MULT,
   SUY_NHUOC_VULN_MULT,
   THAN_CHUONG_SKILL,
+  THIEN_MA_BASE_DAMAGE,
+  THIEN_MA_NHIET_DAN_BONUS_PCT,
   THIEN_MA_QUANG_HUYET_SKILL,
   getSkillFor,
   skillBaseTotal,
@@ -70,7 +78,7 @@ import {
   tamLoTowerDamageVsFighter,
 } from '../sim/tamLo/levels';
 import { tamLoBuildFor } from '../sim/tamLo/itemBuilds';
-import { isTamLoBodyClearAt, nearestTamLoWalkablePoint } from '../sim/tamLo/nav';
+import { isTamLoBodyClearAt, isTamLoSegmentClear, nearestTamLoWalkablePoint } from '../sim/tamLo/nav';
 import { getTamLoBushIndex, isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type {
   CombatTarget,
@@ -89,7 +97,7 @@ import {
   type TamLoDifficultyTier,
   type TamLoLevelConfig,
 } from './aiConfig';
-import { getOpponentProfile } from './aiKnowledge';
+import { getOpponentProfile, isHeavyWindupSkill } from './aiKnowledge';
 import { createAiRng } from './aiRng';
 import { clampSafeArenaPoint } from './aiTeam';
 import {
@@ -103,7 +111,14 @@ import type { AiDifficulty } from './flow';
 
 export type TamLoRole = TamLoLaneId | 'roam';
 
-export const TAM_LO_TOWER_SAFE_MARGIN = 0.75;
+export const TAM_LO_TOWER_SAFE_MARGIN = 1.5;
+export const TAM_LO_TOWER_EXIT_MARGIN = 4.0;
+export const TAM_LO_TOWER_HOLD_TICKS = 120; // >= 2.0s sim (2.5s real) tower pullback lock
+export const TAM_LO_SURVIVE_COMMIT_TICKS = 90; // >= 1.5s sim (1.875s real) retreat commit
+export const TAM_LO_ENGAGE_MIN_COMMIT_TICKS = 36; // 0.6s sim (0.75s real) engage commit
+export const TAM_LO_DUEL_INITIATIVE_BONUS = 0.15;
+/** After leaving SỐNG CÒN, re-entering GIAO TRANH needs +25% (not +10%) for 3 real seconds: no retreat-then-turn-back. */
+export const TAM_LO_REENGAGE_COOLDOWN_TICKS = 144;
 export const TAM_LO_TOWER_PUSH_CLEAR_RADIUS = 14.0;
 export const TAM_LO_TOWER_DEFEND_RADIUS = 40.0;
 export const TAM_LO_ENGAGE_TRIGGER_RADIUS = 10.0;
@@ -463,9 +478,38 @@ export function effectiveStructureAttackRadius(s: Pick<StructureState, 'attackRa
   return s.attackRange + bossExtraRadius(s as StructureState);
 }
 
-/** Safe stay-outside radius around an unsafe enemy structure (11.5m + body extra + margin). */
+/** Safe entry boundary around an unsafe enemy structure (`attackRadius + 1.5m`). */
 export function towerDangerRadius(s: Pick<StructureState, 'attackRange' | 'radius'>): number {
   return effectiveStructureAttackRadius(s) + TAM_LO_TOWER_SAFE_MARGIN;
+}
+
+/** Safe exit boundary around an enemy tower (`attackRadius + 4.0m`) for hysteresis pullback. */
+export function towerExitRadius(s: Pick<StructureState, 'attackRange' | 'radius'>): number {
+  return effectiveStructureAttackRadius(s) + TAM_LO_TOWER_EXIT_MARGIN;
+}
+
+/**
+ * Single authoritative enemy-tower safety radius check with 1.5m enter / 4.0m exit hysteresis.
+ * Returns `0` when the structure does not shoot or is safely diveable.
+ */
+export function getEnemyTowerSafeRadius(
+  world: Pick<World, 'minions'>,
+  s: StructureState,
+  selfTeamId: TeamId,
+  opts?: TamLoClampOpts,
+): number {
+  // Same coverage as before 18b: every active enemy structure (towers and the shooting Tổng đàn alike).
+  if (s.teamId === selfTeamId || !isStructureActive(s)) return 0;
+  if (opts?.exitTowerIds?.has(s.id)) {
+    return towerExitRadius(s);
+  }
+  if (
+    opts?.allowDiveStructureId === s.id &&
+    (opts?.allowDiveByBurst || isEnemyTowerSafeToEnter(world, s, selfTeamId))
+  ) {
+    return 0;
+  }
+  return towerDangerRadius(s);
 }
 
 /** Counts living allied minions inside `s`'s attack range. */
@@ -670,6 +714,8 @@ interface AvoidCircle {
 
 export interface TamLoClampOpts {
   readonly allowDiveStructureId?: number | null;
+  readonly allowDiveByBurst?: boolean;
+  readonly exitTowerIds?: ReadonlySet<number>;
   readonly suspectedBushes?: ReadonlySet<number>;
   readonly avoidSuspectedBushes?: boolean;
 }
@@ -727,10 +773,9 @@ export function clampSafeTamLoPoint(
       if (!isStructureActive(s)) continue;
       pushOut(s.x, s.z, s.radius + 0.78);
       if (s.teamId !== selfTeamId) {
-        const allowDive =
-          opts?.allowDiveStructureId === s.id && isEnemyTowerSafeToEnter(world, s, selfTeamId);
-        if (!allowDive) {
-          pushOut(s.x, s.z, towerDangerRadius(s));
+        const safeTowerR = getEnemyTowerSafeRadius(world, s, selfTeamId, opts);
+        if (safeTowerR > 0) {
+          pushOut(s.x, s.z, safeTowerR);
         }
       }
     }
@@ -792,10 +837,9 @@ function collectAvoidCircles(
     if (!isStructureActive(s)) continue;
     circles.push({ x: s.x, z: s.z, r: s.radius + 0.9 });
     if (s.teamId !== selfTeamId) {
-      const allowDive =
-        opts?.allowDiveStructureId === s.id && isEnemyTowerSafeToEnter(world, s, selfTeamId);
-      if (!allowDive) {
-        circles.push({ x: s.x, z: s.z, r: towerDangerRadius(s) });
+      const safeTowerR = getEnemyTowerSafeRadius(world, s, selfTeamId, opts);
+      if (safeTowerR > 0) {
+        circles.push({ x: s.x, z: s.z, r: safeTowerR });
       }
     }
   }
@@ -888,6 +932,8 @@ export function steerTamLoDestination(
       }
       if (isSegmentClear(sx, sz, j.x, j.z, circles) && isSegmentClear(j.x, j.z, safeDest.x, safeDest.z, circles)) {
         const cost = Math.hypot(j.x - sx, j.z - sz) + Math.hypot(safeDest.x - j.x, safeDest.z - j.z);
+        // 18b: never detour across the map (e.g. via the opposite corner on the way to the own fountain).
+        if (cost > segLen * 1.6) continue;
         if (cost < bestHubCost) {
           bestHubCost = cost;
           bestHub = j;
@@ -1283,6 +1329,15 @@ export function createTamLoShopper(): TamLoShopper {
   };
 }
 
+export interface ManagedCombatPolicy {
+  readonly pickKepMoveDest: (obs: AiObservation) => { x: number; z: number };
+  readonly canCastGapCloser: (skillId: string, obs: AiObservation) => boolean;
+  readonly pickSpacingMoveDest: (obs: AiObservation) => { x: number; z: number } | null;
+  readonly shouldHoldCastForSpacing: (obs: AiObservation) => boolean;
+  readonly shouldAbortCastForSafety: (obs: AiObservation) => 'none' | 'kite' | 'urgent';
+  readonly shouldAvoidLongCommit?: (obs: AiObservation) => boolean;
+}
+
 export interface TamLoBrainParams {
   readonly difficulty: AiDifficulty;
   readonly actorId: number;
@@ -1291,6 +1346,7 @@ export interface TamLoBrainParams {
   readonly execCombat: (
     obs: AiObservation,
     clampPoint: (x: number, z: number) => { x: number; z: number },
+    managedCombat?: ManagedCombatPolicy,
   ) => Command[];
   readonly resetCombatState: () => void;
 }
@@ -1462,6 +1518,349 @@ const GAP_CLOSER_SKILLS: ReadonlySet<string> = new Set([
   LUOT_NINJA_SKILL.id,
   THIEN_MA_QUANG_HUYET_SKILL.id,
 ]);
+
+const NON_DAMAGE_SKILLS: ReadonlySet<string> = new Set([
+  'kinhCong',
+  'hoiXuan',
+  'giaiDoc',
+  'suyNhuoc',
+  'khiCong',
+  'tangHinh',
+]);
+
+function tamLoDamageFactorVsFighter(world: World, self: FighterState, target: FighterState): number {
+  const def = getCharacter(self.characterId, world.config.balance);
+  let mult = 1;
+  if (self.rageTicks > 0) {
+    mult *= RAGE_DAMAGE_DEALT_MULT;
+    if (def.rage) mult *= def.rage.dealtMult;
+  }
+  if (self.hoiXuanTicks > 0) mult *= HOI_XUAN_DMG_MULT;
+  if (self.suyNhuocTicks > 0) mult *= SUY_NHUOC_DMG_MULT;
+  if (self.tuLucTicks > 0 && self.phaKhiTicks === 0) mult *= TU_LUC_DMG_MULT;
+  if (self.chienHonTicks > 0) mult *= CHIEN_HON_DEALT_MULT;
+  if (self.noTamTicks > 0) mult *= NO_TAM_DEALT_MULT;
+  if (world.config.mode === 'tamLo') {
+    mult *= tamLoItemDamageMult(self) * tamLoLevelDamageMult(self.level);
+    mult *= tamLoLevelDefenseMult(target.level) * tamLoItemDefenseMult(target);
+  }
+  if (target.suyNhuocTicks > 0) mult *= SUY_NHUOC_VULN_MULT;
+  if (world.config.balance === 'v2' && target.poisonTicks > 0) mult *= BAO_DOC_V2_VULN_MULT;
+  return mult;
+}
+
+function estimateSkillTotalDamageVsFighter(
+  world: World,
+  self: FighterState,
+  skillId: string,
+  target: FighterState,
+): number {
+  const def = getCharacter(self.characterId, world.config.balance);
+  const sk = getSkillFor(self, skillId);
+  if (!sk) return 0;
+
+  let base: number;
+  if (skillId === CHUONG_SKILL.id) {
+    base = skillBaseTotal(CHUONG_SKILL, 0) * (1 + (CHUONG_COMBO_BONUS[self.combo] ?? 0));
+  } else if (skillId === QUYEN_LIEN_SKILL.id) {
+    base = (QUYEN_LIEN_DAMAGE[self.combo] ?? 150) + (self.combo >= 1 ? QUYEN_LIEN_BONUS : 0);
+  } else if (skillId === THIEN_MA_QUANG_HUYET_SKILL.id) {
+    base = Math.round(THIEN_MA_BASE_DAMAGE * (1 + THIEN_MA_NHIET_DAN_BONUS_PCT * self.nhietDan));
+  } else if (skillId === BACH_PHONG_F1_SKILL.id || (skillId === NORMAL_SKILL.id && def.normalIsF1)) {
+    base = BACH_PHONG_F1_BASE_DAMAGE + Math.max(0, self.maxHp - self.hp);
+  } else if (skillId === NORMAL_SKILL.id) {
+    base = def.normal?.hits[0]?.damage ?? NORMAL_SKILL.hits[0]!.damage;
+  } else {
+    const v2Base = world.config.balance === 'v2' ? SKILL_BASE_DAMAGE_V2[skillId] : undefined;
+    base = v2Base ?? skillBaseTotal(sk, 0);
+  }
+
+  return Math.round(base * tamLoDamageFactorVsFighter(world, self, target));
+}
+
+function estimateFighterMoveSpeed(world: World, self: FighterState, allowKinhCongIfReady: boolean): number {
+  let speed = world.config.moveSpeed;
+  if (world.config.mode === 'tamLo') speed *= tamLoItemSpeedMult(world, self);
+  const def = getCharacter(self.characterId, world.config.balance);
+  const kcDef = getSkillFor(self, 'kinhCong');
+  const kcReady =
+    allowKinhCongIfReady &&
+    def.skills.includes('kinhCong') &&
+    (self.cooldowns.kinhCong ?? 0) <= 0 &&
+    self.mp >= (kcDef?.mpCost ?? 0);
+  if (self.kinhCongTicks > 0 || kcReady) {
+    speed *= KINH_CONG_SPEED_MULT;
+  }
+  return Math.max(1, speed);
+}
+
+/**
+ * Conservative upper bound of damage `self` can actually land on `target` within `windowSec`
+ * using off-cooldown skills and movement (factoring `kinhCong` speed when ready).
+ */
+export function estimateAvailableBurstDamageInWindow(
+  world: World,
+  self: FighterState,
+  target: FighterState,
+  windowSec = 1.2,
+): number {
+  const tickRate = Math.max(1, world.config.tickRate);
+  const windowTicks = Math.max(12, Math.round(windowSec * tickRate));
+  const dist = Math.hypot(target.x - self.x, target.z - self.z);
+  const def = getCharacter(self.characterId, world.config.balance);
+  const moveSpeed = estimateFighterMoveSpeed(world, self, true);
+
+  let initWaitTicks = 0;
+  if (self.rootTicks > 0) {
+    const normalR = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance);
+    if (dist > normalR) initWaitTicks = Math.max(initWaitTicks, self.rootTicks);
+  }
+  if (self.cast !== null) {
+    const activeSk = getSkillFor(self, self.cast.skillId);
+    if (activeSk) {
+      initWaitTicks = Math.max(initWaitTicks, Math.max(0, activeSk.commitTick - self.cast.tick));
+    }
+  }
+  if (initWaitTicks >= windowTicks) return 0;
+
+  const kepBonus =
+    self.kepBank !== null &&
+    self.kepBank.targetId === target.id &&
+    world.tick - self.kepBank.lastKepTick < world.config.kepBankExpireTicks
+      ? self.kepBank.count * 60
+      : 0;
+
+  const normalSk = getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL;
+  const normalHitTick = normalSk.hits[0]?.tick ?? 12;
+  const normalDmg = estimateSkillTotalDamageVsFighter(world, self, NORMAL_SKILL.id, target);
+  const candidates: string[] = [NORMAL_SKILL.id];
+  for (const sid of def.skills) {
+    if (sid !== null && !NON_DAMAGE_SKILLS.has(sid) && sid !== NORMAL_SKILL.id) candidates.push(sid);
+  }
+
+  let bestBurst = 0;
+  for (const sid of candidates) {
+    const sk = getSkillFor(self, sid);
+    if (!sk) continue;
+    const cd = self.cooldowns[sid] ?? 0;
+    if (cd > windowTicks * 0.4 || self.mp < sk.mpCost) continue;
+    const skRange = effectiveRange(self, sk, world.config.balance);
+    const gapCloser = GAP_CLOSER_SKILLS.has(sid) && dist <= skRange + 0.1;
+    const walkDist = gapCloser ? 0 : Math.max(0, dist - skRange + 0.15);
+    const startDelay = initWaitTicks + Math.max(cd, (walkDist / moveSpeed) * tickRate);
+    if (startDelay >= windowTicks) continue;
+
+    const totalDmg = estimateSkillTotalDamageVsFighter(world, self, sid, target);
+    const hits = sk.hits;
+    if (hits.length === 0) continue;
+    const baseTotal = Math.max(1, skillBaseTotal(sk, 0));
+    let landedDmg = 0;
+    for (let i = 0; i < hits.length; i += 1) {
+      const h = hits[i]!;
+      const hitAt = startDelay + h.tick;
+      if (hitAt <= windowTicks) {
+        landedDmg += (totalDmg * h.damage) / baseTotal;
+      }
+    }
+    if (landedDmg <= 0) continue;
+
+    let followDmg = 0;
+    const afterFirstCommit = startDelay + (gapCloser ? Math.min(sk.commitTick, sk.duration) : sk.duration);
+    if (sid !== NORMAL_SKILL.id && afterFirstCommit + normalHitTick <= windowTicks) {
+      followDmg = normalDmg;
+    } else if (sid === NORMAL_SKILL.id && startDelay + normalSk.duration + normalHitTick <= windowTicks) {
+      followDmg = normalDmg;
+    }
+    const candidateTotal = Math.round(landedDmg + followDmg + (sid !== NORMAL_SKILL.id ? kepBonus : 0));
+    if (candidateTotal > bestBurst) bestBurst = candidateTotal;
+  }
+
+  return bestBurst;
+}
+
+/**
+ * Deterministic instant-combo damage available right now within melee/skill range without chasing,
+ * used in SỐNG CÒN to allow guaranteed lethal finishes during retreat.
+ */
+function estimateGuaranteedComboDamage(world: World, self: FighterState, target: FighterState): number {
+  if (self.cast !== null) return 0;
+  const dist = Math.hypot(target.x - self.x, target.z - self.z);
+  const def = getCharacter(self.characterId, world.config.balance);
+  let best = 0;
+  const checkIds: string[] = [NORMAL_SKILL.id];
+  for (const sid of def.skills) if (sid !== null) checkIds.push(sid);
+  for (const sid of checkIds) {
+    if (NON_DAMAGE_SKILLS.has(sid)) continue;
+    const sk = getSkillFor(self, sid);
+    if (!sk || (self.cooldowns[sid] ?? 0) > 0 || self.mp < sk.mpCost) continue;
+    const r = effectiveRange(self, sk, world.config.balance);
+    if (dist > r - 0.15) continue;
+    const firstHitTick = sk.hits[0]?.tick ?? sk.commitTick;
+    if (firstHitTick > 26 && sk.commitTick > 26) continue;
+    const dmg = estimateSkillTotalDamageVsFighter(world, self, sid, target);
+    if (dmg > best) best = dmg;
+  }
+  return best;
+}
+
+/**
+ * Checks whether `self` is allowed to dive enemy tower `s` to hit/kill `target`:
+ * 1) >= 2 allied minions inside tower range currently tanking aggro, OR
+ * 2) `target` is killable in <= 1.2s with available burst AND `self` has > 50% HP.
+ */
+export function canDiveEnemyTower(
+  world: World,
+  self: FighterState,
+  s: StructureState,
+  target: FighterState | null,
+): { readonly safe: boolean; readonly byMinions: boolean; readonly byBurst: boolean } {
+  if (s.teamId === self.teamId || !isStructureActive(s) || s.structureKind !== 'tower') {
+    return { safe: true, byMinions: false, byBurst: false };
+  }
+  if (isEnemyTowerSafeToEnter(world, s, self.teamId)) {
+    return { safe: true, byMinions: true, byBurst: false };
+  }
+  if (!target || !isFighterActive(target)) {
+    return { safe: false, byMinions: false, byBurst: false };
+  }
+  const selfHpFrac = self.hp / Math.max(1, self.maxHp);
+  if (selfHpFrac <= 0.5) {
+    return { safe: false, byMinions: false, byBurst: false };
+  }
+  const towerShot = tamLoTowerDamageVsFighter(self.maxHp, self.level);
+  if (self.hp <= towerShot * 1.15) {
+    return { safe: false, byMinions: false, byBurst: false };
+  }
+  const targetEffHp = Math.max(0, target.hp) + Math.max(0, target.shield);
+  const burst = estimateAvailableBurstDamageInWindow(world, self, target, 1.2);
+  const byBurst = burst >= targetEffHp;
+  return { safe: byBurst, byMinions: false, byBurst };
+}
+
+function normalizedHeroCombatPower(world: World, f: FighterState): number {
+  // Current effective HP relative to max HP: a shield is a bonus on top, never a penalty when it is down
+  // (Cung thủ's Khiên Khí starts / regenerates separately; dividing by maxHp + maxShield made a full-HP archer
+  // "lose" every duel before it started).
+  const effHpFrac = Math.max(0, f.hp + Math.max(0, f.shield)) / Math.max(1, f.maxHp);
+  if (world.config.mode !== 'tamLo') return effHpFrac;
+  const dmgFactor = tamLoLevelDamageMult(f.level) * tamLoItemDamageMult(f);
+  const defFactor = Math.max(0.25, tamLoLevelDefenseMult(f.level) * tamLoItemDefenseMult(f));
+  return effHpFrac * Math.sqrt(dmgFactor / defFactor);
+}
+
+/**
+ * Hard Tam Lộ advantage score using normalized hero combat power (accounts for level, items & maxHP
+ * scaling cleanly), local minion wave balance, tower safety, and healthy 1v1 duel initiative bonus.
+ */
+export function computeTamLoHardAdvantage(params: {
+  readonly self: FighterState;
+  readonly world: World;
+  readonly visibleEnemies: readonly FighterState[];
+  readonly target: FighterState | null;
+  readonly allowDiveStructureId?: number | null;
+}): {
+  readonly advantage: number;
+  readonly allyCount: number;
+  readonly enemyCount: number;
+  readonly nearAllyTower: boolean;
+  readonly nearUnsafeEnemyTower: boolean;
+} {
+  const { self, world, visibleEnemies, target, allowDiveStructureId } = params;
+  const rSq = TAM_LO_ADVANTAGE_SCAN_RADIUS * TAM_LO_ADVANTAGE_SCAN_RADIUS;
+
+  let allyCount = 0;
+  let allyPower = 0;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId !== self.teamId || !isFighterActive(f)) continue;
+    const dx = f.x - self.x;
+    const dz = f.z - self.z;
+    if (dx * dx + dz * dz <= rSq) {
+      allyCount += 1;
+      allyPower += normalizedHeroCombatPower(world, f);
+    }
+  }
+
+  let enemyCount = 0;
+  let enemyPower = 0;
+  for (let i = 0; i < visibleEnemies.length; i += 1) {
+    const e = visibleEnemies[i]!;
+    const dx = e.x - self.x;
+    const dz = e.z - self.z;
+    if (dx * dx + dz * dz <= rSq) {
+      enemyCount += 1;
+      enemyPower += normalizedHeroCombatPower(world, e);
+    }
+  }
+
+  let allyMinions = 0;
+  let enemyMinions = 0;
+  const minionSq = 10.0 * 10.0;
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (!isMinionActive(m)) continue;
+    const dx = m.x - self.x;
+    const dz = m.z - self.z;
+    if (dx * dx + dz * dz > minionSq) continue;
+    if (m.teamId === self.teamId) allyMinions += 1;
+    else enemyMinions += 1;
+  }
+  const minionBias = Math.max(-0.12, Math.min(0.12, (allyMinions - enemyMinions) * 0.04));
+
+  let nearAllyTower = false;
+  let nearUnsafeEnemyTower = false;
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (!isStructureActive(s)) continue;
+    if (s.teamId === self.teamId) {
+      // Only counts when the own tower would actually shoot the opponent (it stands inside the tower ring).
+      if (s.attackRange <= 0) continue;
+      const dEnemy = target ? Math.hypot(s.x - target.x, s.z - target.z) : Infinity;
+      if (dEnemy <= effectiveStructureAttackRadius(s) + 0.5) {
+        nearAllyTower = true;
+      }
+    } else if (s.structureKind === 'tower') {
+      const dSelf = Math.hypot(s.x - self.x, s.z - self.z);
+      const dTarget = target ? Math.hypot(s.x - target.x, s.z - target.z) : Infinity;
+      const diveSafe =
+        allowDiveStructureId === s.id || isEnemyTowerSafeToEnter(world, s, self.teamId);
+      if (!diveSafe && (dSelf <= towerDangerRadius(s) + 0.5 || dTarget <= towerDangerRadius(s))) {
+        nearUnsafeEnemyTower = true;
+      }
+    }
+  }
+
+  const powerRatio = enemyCount > 0 ? allyPower / Math.max(0.08, enemyPower) : 2.0;
+  const countDiff = allyCount - enemyCount;
+  const selfHpFrac = self.hp / Math.max(1, self.maxHp);
+  const targetDist = target ? Math.hypot(target.x - self.x, target.z - self.z) : Infinity;
+  const duelBonus =
+    target !== null &&
+    targetDist <= 14.5 &&
+    selfHpFrac >= 0.65 &&
+    allyCount >= enemyCount &&
+    !nearUnsafeEnemyTower &&
+    powerRatio >= 0.88
+      ? TAM_LO_DUEL_INITIATIVE_BONUS
+      : 0;
+
+  const advantage =
+    powerRatio -
+    1.0 +
+    countDiff * 0.45 +
+    minionBias +
+    (nearAllyTower ? 0.5 : 0) -
+    (nearUnsafeEnemyTower ? 0.6 : 0) +
+    duelBonus;
+
+  return {
+    advantage,
+    allyCount,
+    enemyCount,
+    nearAllyTower,
+    nearUnsafeEnemyTower,
+  };
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 16aq: smarter hard AI helpers (fight/chase evaluation, damage-skill choice, brush memory)
@@ -2658,6 +3057,23 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   let patrolSign = 1;
   let lastPatrolFlipTick = 0;
 
+  // 18b unified hard-AI state (hard / superHard only)
+  const hardBrain = difficulty === 'hard';
+  type HardRegime = 'survive' | 'engage' | 'objective';
+  let hardRegime: HardRegime = 'objective';
+  let surviveCommitUntil = -1;
+  let engageCommitUntil = -1;
+  let lockedTargetId: number | null = null;
+  let avoidTowerHoldUntil = new Map<number, number>();
+  let orbitSign: 1 | -1 = actorId % 2 === 0 ? 1 : -1;
+  let combatMoveMode: 'kite' | 'approach' | 'hold' = 'hold';
+  let lastMoveDirX = 0;
+  let lastMoveDirZ = 0;
+  const hardEnemyVel = new Map<number, { x: number; z: number; tick: number; vx: number; vz: number }>();
+  let surviveGoal: { x: number; z: number } | null = null;
+  let surviveGoalTick = -1;
+  let lastSurviveExitTick = -100000;
+
   // Reusable scratch buffers
   const visibleEnemiesScratch: FighterState[] = [];
   const visibleMinionsScratch: MinionState[] = [];
@@ -2704,6 +3120,18 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     walkingHomeToShop = false;
     prevRecallTicks = 0;
     lastRecallWasForShop = false;
+    hardRegime = 'objective';
+    surviveCommitUntil = -1;
+    engageCommitUntil = -1;
+    lockedTargetId = null;
+    avoidTowerHoldUntil.clear();
+    combatMoveMode = 'hold';
+    lastMoveDirX = 0;
+    lastMoveDirZ = 0;
+    hardEnemyVel.clear();
+    surviveGoal = null;
+    surviveGoalTick = -1;
+    lastSurviveExitTick = -100000;
     if (fullReset) {
       teamPlannerState = null;
       prevPlanKey = '';
@@ -2961,10 +3389,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const needNewMove =
       self.state !== 'move' ||
       self.moveTarget === null ||
-      Math.hypot(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) > 1.6 ||
-      world.tick - lastMoveIssuedTick >= 10;
+      Math.hypot(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) > (hardBrain ? 1.0 : 1.6) ||
+      world.tick - lastMoveIssuedTick >= (hardBrain ? 8 : 10);
     if (needNewMove) {
       lastMoveIssuedTick = world.tick;
+      const dx = wp.x - self.x;
+      const dz = wp.z - self.z;
+      const dl = Math.hypot(dx, dz);
+      if (dl > 0.2) {
+        lastMoveDirX = dx / dl;
+        lastMoveDirZ = dz / dl;
+      }
       cmds.push({ actor: self.id, type: 'move', x: wp.x, z: wp.z });
     }
   };
@@ -3111,15 +3546,21 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     };
   };
 
-  const findThreateningEnemyStructure = (world: World, self: FighterState): StructureState | null => {
+  const findThreateningEnemyStructure = (
+    world: World,
+    self: FighterState,
+    opts?: TamLoClampOpts,
+  ): StructureState | null => {
     let worst: StructureState | null = null;
     let worstDist = Infinity;
     for (let i = 0; i < world.structures.length; i += 1) {
       const s = world.structures[i]!;
       if (s.teamId === self.teamId || !isStructureActive(s)) continue;
       const d = Math.hypot(self.x - s.x, self.z - s.z);
+      const safeR = getEnemyTowerSafeRadius(world, s, self.teamId, opts);
+      if (safeR <= 0 && !(s.targetId === self.id && !opts?.allowDiveByBurst)) continue;
       const targetedByTower = s.targetId === self.id;
-      const unsafeInside = d <= towerDangerRadius(s) && !isEnemyTowerSafeToEnter(world, s, self.teamId);
+      const unsafeInside = safeR > 0 && d <= safeR;
       if (targetedByTower || unsafeInside) {
         if (targetedByTower && (!worst || worst.targetId !== self.id || d < worstDist)) {
           worst = s;
@@ -3766,6 +4207,1498 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
 
   const shopper = createTamLoShopper();
 
+  const executeObjectiveMode = (
+    world: World,
+    self: FighterState,
+    cfg: TamLoLevelConfig,
+    activeLane: TamLoLaneId,
+    avoidBushes: boolean,
+    clampOpts: TamLoClampOpts,
+    clampPointFn: (x: number, z: number) => { x: number; z: number },
+    skipIdlePatrolNearHeldTower = false,
+  ): Command[] => {
+    if (macroMode === 'defend') {
+      const target =
+        cachedTargetId !== null ? findFighterFast(world.fighters, cachedTargetId) : undefined;
+      if (!hardBrain && target && isFighterActive(target) && isActorVisibleToTeam(world, target, self.teamId)) {
+        // (hard: fighting the attacker is GIAO TRANH's job, see decideTamLoHardState)
+        const d = Math.hypot(target.x - self.x, target.z - self.z);
+        if (d <= 11.0) {
+          const obs = buildTamLoCombatObs(self, target, world);
+          return execCombat(obs, clampPointFn);
+        }
+      }
+      if (cachedDest !== null && (cachedTargetId !== null || Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z) > 9.5)) {
+        const cmds: Command[] = [];
+        issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, clampOpts);
+        maybeAddKinhCong(self, world, cmds, true, 0);
+        return cmds;
+      }
+    }
+
+    if (macroMode === 'push' && cachedTargetId === null && cachedDest !== null) {
+      if (Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z) > 8.5) {
+        const cmds: Command[] = [];
+        issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, clampOpts);
+        maybeAddKinhCong(self, world, cmds, false, Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z));
+        return cmds;
+      }
+    }
+
+    if (macroMode === 'push' && cachedTargetId !== null) {
+      const s = world.structures.find((st) => st.id === cachedTargetId);
+      if (s && isStructureActive(s) && !isStructureInvulnerable(world, s) && isEnemyTowerSafeToEnter(world, s, self.teamId)) {
+        const cmds: Command[] = [];
+        if (self.targetId !== s.id) {
+          cmds.push({ actor: self.id, type: 'target', targetId: s.id, autoAttack: false });
+        }
+        if (self.cast !== null) {
+          return cmds;
+        }
+        const dist = Math.hypot(s.x - self.x, s.z - self.z);
+        let skillId: string;
+        let effRange: number;
+        if (cfg.skillOnAll) {
+          const pick = pickTamLoDamageSkill(self, world, dist, { extraRadius: bossExtraRadius(s) });
+          skillId = pick.skillId;
+          effRange = pick.range;
+        } else {
+          skillId = pickStructureAttackSkill(self, dist, world);
+          const sk = getSkillFor(self, skillId);
+          effRange = (sk ? effectiveRange(self, sk, world.config.balance) : 2.2) + bossExtraRadius(s);
+        }
+        if (dist <= effRange + 0.05) {
+          cmds.push({ actor: self.id, type: 'skill', skillId });
+        } else {
+          issueSafeMove(self, world, s.x, s.z, cmds, {
+            allowDiveStructureId: s.id,
+            exitTowerIds: clampOpts.exitTowerIds,
+            suspectedBushes,
+            avoidSuspectedBushes: avoidBushes,
+          });
+        }
+        return cmds;
+      }
+    }
+
+    if (macroMode === 'roam_gank' && cachedDest !== null) {
+      const cmds: Command[] = [];
+      const via = pickRouteBush(self, cachedDest);
+      const wp = via !== null ? { x: via.cx, z: via.cz } : cachedDest;
+      issueSafeMove(self, world, wp.x, wp.z, cmds, clampOpts);
+      maybeAddKinhCong(self, world, cmds, false, Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z));
+      return cmds;
+    }
+
+    if (macroMode === 'search_bush' && cachedDest !== null) {
+      const cmds: Command[] = [];
+      if (getTamLoBushIndex(self.x, self.z) === searchBushIdx) {
+        if (searchInsideSince < 0) searchInsideSince = world.tick;
+        if (world.tick - searchInsideSince > 36) {
+          const rec = searchEnemyId !== null ? lastSeenEnemies.get(searchEnemyId) : undefined;
+          if (rec) rec.searched = true;
+          macroMode = 'lane';
+          cachedDest = null;
+          searchEnemyId = null;
+          searchBushIdx = -1;
+          searchInsideSince = -1;
+          intentCommitUntil = world.tick;
+          lastMacroEvalTick = -1000;
+        }
+      } else {
+        issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, { exitTowerIds: clampOpts.exitTowerIds });
+      }
+      return cmds;
+    }
+
+    if (macroMode === 'ambush' && cachedDest !== null) {
+      const cmds: Command[] = [];
+      const dBush = Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z);
+      if (dBush > 1.8) {
+        issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, clampOpts);
+      } else if (world.tick - lastPatrolFlipTick >= 140 && self.state !== 'move') {
+        lastPatrolFlipTick = world.tick;
+        patrolSign = -patrolSign;
+        issueSafeMove(self, world, cachedDest.x + patrolSign * 1.1, cachedDest.z - patrolSign * 1.1, cmds, clampOpts);
+      }
+      return cmds;
+    }
+
+    // Default 'lane' mode: Farm minions (last-hit priority) + wave positioning
+    const holdProgress = computeHoldProgressForLane(world, self.teamId, activeLane);
+    let leadAllyMinionProg = -1;
+    let leadAllyMinion: MinionState | null = null;
+    for (let i = 0; i < world.minions.length; i += 1) {
+      const m = world.minions[i]!;
+      if (m.teamId !== self.teamId || !isMinionActive(m) || m.lane !== activeLane) continue;
+      const proj = projectOntoTeamLane(m.x, m.z, self.teamId, activeLane);
+      if (proj.progress > leadAllyMinionProg) {
+        leadAllyMinionProg = proj.progress;
+        leadAllyMinion = m;
+      }
+    }
+
+    const hasWaveAhead = leadAllyMinion !== null && leadAllyMinionProg >= holdProgress - 6.0;
+    const normalSkill = getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL;
+    const normalRange = effectiveRange(self, normalSkill, world.config.balance);
+
+    let killableMinion: MinionState | null = null;
+    let killableHp = Infinity;
+    let killableDist = Infinity;
+    let nearestSafeMinion: MinionState | null = null;
+    let nearestSafeMinionDist = Infinity;
+
+    const myTower = world.structures.find(
+      (s) => s.teamId === self.teamId && isStructureActive(s) && s.lane === activeLane,
+    );
+
+    for (let i = 0; i < visibleMinionsScratch.length; i += 1) {
+      const m = visibleMinionsScratch[i]!;
+      const d = Math.hypot(m.x - self.x, m.z - self.z);
+      const searchCap = Math.max(normalRange + 5.5, 11.5);
+      if (d > searchCap) continue;
+
+      const nearAllyWave = leadAllyMinion !== null && Math.hypot(m.x - leadAllyMinion.x, m.z - leadAllyMinion.z) <= 9.0;
+      const nearOwnTower = myTower !== undefined && Math.hypot(m.x - myTower.x, m.z - myTower.z) <= 15.0;
+      const mProj = projectOntoTeamLane(m.x, m.z, self.teamId, activeLane);
+      const safeDepth =
+        hasWaveAhead
+          ? mProj.progress <= leadAllyMinionProg + 5.5
+          : nearOwnTower || mProj.progress <= holdProgress + cfg.pushWithoutWaveMarginM + 3.0;
+
+      if (!nearAllyWave && !nearOwnTower && !safeDepth) continue;
+      if (!isMinionSafeToAttack(world, self, m, normalRange, avoidBushes)) continue;
+
+      if (cfg.lastHitMinions) {
+        const dmg = estimateNormalDamageV2(self, m, world);
+        if (m.hp <= dmg && d <= Math.max(normalRange + 4.5, 10.5)) {
+          if (m.hp < killableHp || (m.hp === killableHp && d < killableDist)) {
+            killableMinion = m;
+            killableHp = m.hp;
+            killableDist = d;
+          }
+        }
+      }
+
+      if (d <= Math.max(normalRange + 3.0, 6.5) && d < nearestSafeMinionDist) {
+        nearestSafeMinion = m;
+        nearestSafeMinionDist = d;
+      }
+    }
+
+    const chosenMinion = killableMinion ?? nearestSafeMinion;
+    if (chosenMinion !== null) {
+      const cmds: Command[] = [];
+      if (self.targetId !== chosenMinion.id) {
+        cmds.push({ actor: self.id, type: 'target', targetId: chosenMinion.id, autoAttack: false });
+      }
+      if (self.cast !== null) {
+        return cmds;
+      }
+      const d = Math.hypot(chosenMinion.x - self.x, chosenMinion.z - self.z);
+      let minionSkill = 'normal';
+      let minionRange = normalRange;
+      if (cfg.skillOnAll) {
+        let cluster = 0;
+        for (let i = 0; i < visibleMinionsScratch.length; i += 1) {
+          const o = visibleMinionsScratch[i]!;
+          if (o.id !== chosenMinion.id && Math.hypot(o.x - chosenMinion.x, o.z - chosenMinion.z) <= 2.2) cluster += 1;
+        }
+        const pick = pickTamLoDamageSkill(self, world, d, { clusterExtra: cluster, lastHitHp: chosenMinion.hp });
+        minionSkill = pick.skillId;
+        minionRange = Math.max(normalRange, pick.range);
+      }
+      if (d <= minionRange) {
+        cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
+      } else {
+        const dx = self.x - chosenMinion.x;
+        const dz = self.z - chosenMinion.z;
+        const len = d || 1;
+        const standR = Math.max(0.4, normalRange - 0.25);
+        issueSafeMove(
+          self,
+          world,
+          chosenMinion.x + (dx / len) * standR,
+          chosenMinion.z + (dz / len) * standR,
+          cmds,
+          clampOpts,
+        );
+      }
+      return cmds;
+    }
+
+    if (hasWaveAhead) idleAdvance = false;
+    const desiredProg = hasWaveAhead
+      ? Math.max(8, leadAllyMinionProg + cfg.standDepthOffsetM)
+      : holdProgress + cfg.pushWithoutWaveMarginM + (cfg.purposefulPlan && idleAdvance ? 9 : 0);
+    const selfProj = projectOntoTeamLane(self.x, self.z, self.teamId, activeLane);
+
+    if (cfg.lanerBushAmbush && !avoidBushes && !hasWaveAhead && selfProj.distToLane <= 12) {
+      const targetPtPreview = pointAtLaneProgress(self.teamId, activeLane, desiredProg);
+      const bush = pickSafeBushNearLane(
+        world,
+        self.teamId,
+        activeLane,
+        targetPtPreview.x,
+        targetPtPreview.z,
+        suspectedBushes,
+        avoidBushes,
+      );
+      if (bush && Math.hypot(bush.cx - self.x, bush.cz - self.z) <= 18) {
+        const cmds: Command[] = [];
+        const dBush = Math.hypot(bush.cx - self.x, bush.cz - self.z);
+        if (dBush > 1.8) {
+          issueSafeMove(self, world, bush.cx, bush.cz, cmds, clampOpts);
+        } else if (world.tick - lastPatrolFlipTick >= 140 && self.state !== 'move') {
+          lastPatrolFlipTick = world.tick;
+          patrolSign = -patrolSign;
+          issueSafeMove(self, world, bush.cx + patrolSign * 1.1, bush.cz - patrolSign * 1.1, cmds, clampOpts);
+        }
+        return cmds;
+      }
+    }
+
+    let destPt: TamLoPoint;
+    if (selfProj.distToLane <= 10 && Math.abs(desiredProg - selfProj.progress) > 20) {
+      const stepProg =
+        desiredProg > selfProj.progress
+          ? Math.min(desiredProg, selfProj.progress + 18)
+          : Math.max(desiredProg, selfProj.progress - 18);
+      destPt = pointAtLaneProgress(self.teamId, activeLane, stepProg);
+    } else {
+      destPt = pointAtLaneProgress(self.teamId, activeLane, desiredProg);
+    }
+
+    const cmds: Command[] = [];
+    const distToDest = Math.hypot(destPt.x - self.x, destPt.z - self.z);
+    if (distToDest > 2.2) {
+      issueSafeMove(self, world, destPt.x, destPt.z, cmds, clampOpts);
+      maybeAddKinhCong(self, world, cmds, false, distToDest);
+    } else if (!skipIdlePatrolNearHeldTower && world.tick - lastPatrolFlipTick >= 120 && self.state !== 'move') {
+      lastPatrolFlipTick = world.tick;
+      patrolSign = -patrolSign;
+      const latPt = pointAtLaneProgress(self.teamId, activeLane, Math.max(4, desiredProg - 1.5));
+      const perpX = activeLane === 'top' ? 1 : activeLane === 'bot' ? 0 : Math.SQRT1_2;
+      const perpZ = activeLane === 'top' ? 0 : activeLane === 'bot' ? 1 : -Math.SQRT1_2;
+      issueSafeMove(
+        self,
+        world,
+        latPt.x + perpX * patrolSign * 1.8,
+        latPt.z + perpZ * patrolSign * 1.8,
+        cmds,
+        clampOpts,
+      );
+    } else if (
+      self.state !== 'move' &&
+      world.tick - lastSepMoveTick >= 16 &&
+      computeAllySeparation(self, world.fighters, sepScratch, TLC_ALLY_SEPARATION_RADIUS) > 0.1
+    ) {
+      lastSepMoveTick = world.tick;
+      issueSafeMove(self, world, self.x + sepScratch.x, self.z + sepScratch.z, cmds, clampOpts, false);
+    }
+    return cmds;
+  };
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // 18b Hard/SuperHard unified combat + tower + spacing engine
+  // -------------------------------------------------------------------------------------------------------------------
+
+  const recordHeading = (self: FighterState, tx: number, tz: number): void => {
+    const dx = tx - self.x;
+    const dz = tz - self.z;
+    const len = Math.hypot(dx, dz);
+    if (len > 0.25) {
+      lastMoveDirX = dx / len;
+      lastMoveDirZ = dz / len;
+    }
+  };
+
+  const enemyClosingSpeedVsSelf = (self: FighterState, opp: FighterState): number => {
+    const vel = hardEnemyVel.get(opp.id);
+    if (!vel) return 0;
+    const dx = self.x - opp.x;
+    const dz = self.z - opp.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 0.05) return 0;
+    return (vel.vx * dx + vel.vz * dz) / d;
+  };
+
+  const enemyMaxThreatRadius = (world: World, opp: FighterState): number => {
+    const def = getCharacter(opp.characterId, world.config.balance);
+    let maxR = def.attackRange ?? 2.2;
+    for (const sid of def.skills) {
+      if (sid === null) continue;
+      const sk = getSkillFor(opp, sid);
+      if (!sk || NON_DAMAGE_SKILLS.has(sid)) continue;
+      const r = effectiveRange(opp, sk, world.config.balance);
+      if (r > maxR) maxR = r;
+    }
+    return maxR;
+  };
+
+  const pickSmoothKiteDest = (
+    world: World,
+    self: FighterState,
+    opp: { x: number; z: number },
+    desiredDist: number,
+    opts: TamLoClampOpts,
+    laneHint: TamLoLaneId,
+  ): { x: number; z: number } => {
+    const d = Math.hypot(self.x - opp.x, self.z - opp.z);
+    const anchor = findNearestOwnSafeAnchor(world, self, laneHint);
+    const toHomeX = anchor.x - self.x;
+    const toHomeZ = anchor.z - self.z;
+    const toHomeLen = Math.hypot(toHomeX, toHomeZ) || 1;
+    const hx = toHomeX / toHomeLen;
+    const hz = toHomeZ / toHomeLen;
+
+    const ux = d > 0.05 ? (self.x - opp.x) / d : hx;
+    const uz = d > 0.05 ? (self.z - opp.z) / d : hz;
+    const rawPx = ux * 0.78 + hx * 0.22;
+    const rawPz = uz * 0.78 + hz * 0.22;
+    const pLen = Math.hypot(rawPx, rawPz) || 1;
+    const px = rawPx / pLen;
+    const pz = rawPz / pLen;
+
+    const stepLen = Math.max(3.6, Math.min(6.2, desiredDist - d + 3.4));
+    const offsets = [0, 0.42 * orbitSign, -0.42 * orbitSign, 0.85 * orbitSign, -0.85 * orbitSign, 1.28 * orbitSign, -1.28 * orbitSign];
+    let best: { x: number; z: number } | null = null;
+    let bestScore = -Infinity;
+    let bestSignUsed: number = 0;
+
+    for (const ang of offsets) {
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      const rx = px * cosA - pz * sinA;
+      const rz = px * sinA + pz * cosA;
+      const cand = clampSafeTamLoPoint(self.x + rx * stepLen, self.z + rz * stepLen, world, self.teamId, opts);
+      const moveLen = Math.hypot(cand.x - self.x, cand.z - self.z);
+      if (moveLen < 1.0 || !isTamLoBodyClearAt(cand.x, cand.z)) continue;
+      const mx = (cand.x - self.x) / moveLen;
+      const mz = (cand.z - self.z) / moveLen;
+      const awayDot = mx * ux + mz * uz;
+      if (awayDot < -0.15) continue;
+      const homeDot = mx * hx + mz * hz;
+      const inertiaDot =
+        lastMoveDirX !== 0 || lastMoveDirZ !== 0 ? mx * lastMoveDirX + mz * lastMoveDirZ : awayDot;
+      const segClear = isTamLoSegmentClear(self.x, self.z, cand.x, cand.z);
+      const newOppDist = Math.hypot(cand.x - opp.x, cand.z - opp.z);
+      const score =
+        awayDot * 3.0 +
+        homeDot * 1.1 +
+        inertiaDot * 1.8 -
+        (inertiaDot < -0.35 ? 2.5 : 0) -
+        (segClear ? 0 : 4.0) +
+        (newOppDist > d ? 0.8 : -0.5);
+      if (score > bestScore) {
+        bestScore = score;
+        best = cand;
+        bestSignUsed = ang;
+      }
+    }
+
+    if (bestSignUsed !== 0 && Math.sign(bestSignUsed) !== orbitSign) {
+      orbitSign = bestSignUsed > 0 ? 1 : -1;
+    }
+    if (!best) {
+      best = steerTamLoDestination(self, anchor.x, anchor.z, world, opts);
+    }
+    recordHeading(self, best.x, best.z);
+    return best;
+  };
+
+  /**
+   * A chaser that just left vision: an enemy hero last seen <= `maxAgeTicks` ago within `radius` whose last known
+   * velocity was closing on us. (A recall would only be interrupted when it walks back into view.)
+   */
+  const rememberedEnemyNear = (world: World, self: FighterState, radius: number, maxAgeTicks: number): boolean => {
+    for (const rec of lastSeenEnemies.values()) {
+      const age = world.tick - rec.tick;
+      if (age <= 0 || age > maxAgeTicks) continue;
+      const dx = self.x - rec.x;
+      const dz = self.z - rec.z;
+      const d = Math.hypot(dx, dz);
+      if (d > radius || d < 0.05) continue;
+      if ((rec.vx * dx + rec.vz * dz) / d > 0.01) return true;
+    }
+    return false;
+  };
+
+  const pickHardRetreatDestination = (
+    world: World,
+    self: FighterState,
+    activeLane: TamLoLaneId,
+    opts: TamLoClampOpts,
+    nearestEnemy: FighterState | null,
+  ): { x: number; z: number } => {
+    // The retreat goal is committed: re-planned only on arrival or every ~2 real seconds, so the bot never
+    // alternates between two goals (e.g. "anchor tower" vs "fountain") on consecutive ticks.
+    void opts;
+    const now = world.tick;
+    if (
+      surviveGoal !== null &&
+      now - surviveGoalTick < 2 * TAM_LO_TICKS_PER_REAL_SEC &&
+      Math.hypot(surviveGoal.x - self.x, surviveGoal.z - self.z) > 3.0
+    ) {
+      return surviveGoal;
+    }
+    void activeLane;
+    const fnt = TAM_LO_FOUNTAINS[self.teamId];
+    const enemyD = nearestEnemy ? Math.hypot(nearestEnemy.x - self.x, nearestEnemy.z - self.z) : Infinity;
+    // Home-ward along the nearest own lane (passes the own towers, never a cross-map detour): a point 18 m closer
+    // to base on that lane; near the base or off-lane, the fountain itself.
+    let chosenDest: { x: number; z: number } = { x: fnt.x, z: fnt.z };
+    let bestLaneD = Infinity;
+    for (const lane of ['top', 'mid', 'bot'] as const) {
+      const proj = projectOntoTeamLane(self.x, self.z, self.teamId, lane);
+      if (proj.distToLane < bestLaneD && proj.distToLane <= 14 && proj.progress > 14) {
+        bestLaneD = proj.distToLane;
+        chosenDest = pointAtLaneProgress(self.teamId, lane, proj.progress - 18);
+      }
+    }
+
+    if (nearestEnemy !== null) {
+      const ax = (self.x - nearestEnemy.x) / (enemyD || 1);
+      const az = (self.z - nearestEnemy.z) / (enemyD || 1);
+      const homeDist = Math.hypot(chosenDest.x - self.x, chosenDest.z - self.z);
+      let bestAllyScore = 0;
+      for (let i = 0; i < world.fighters.length; i += 1) {
+        const ally = world.fighters[i]!;
+        if (ally.id === self.id || ally.teamId !== self.teamId || !isFighterActive(ally)) continue;
+        if (ally.hp / Math.max(1, ally.maxHp) < 0.45) continue;
+        const dAlly = Math.hypot(ally.x - self.x, ally.z - self.z);
+        if (dAlly < 2.5 || dAlly > Math.min(20.0, homeDist)) continue;
+        const dotAway = ((ally.x - self.x) / dAlly) * ax + ((ally.z - self.z) / dAlly) * az;
+        if (dotAway < 0.35) continue;
+        const allyEnemyD = Math.hypot(ally.x - nearestEnemy.x, ally.z - nearestEnemy.z);
+        if (allyEnemyD <= enemyD + 1.0) continue;
+        const score = dotAway * 2.0 - dAlly * 0.05;
+        if (score > bestAllyScore) {
+          bestAllyScore = score;
+          chosenDest = { x: ally.x, z: ally.z };
+        }
+      }
+    }
+    surviveGoal = chosenDest;
+    surviveGoalTick = now;
+    return chosenDest;
+  };
+
+  const pickHardKepMoveDest = (
+    world: World,
+    self: FighterState,
+    target: FighterState,
+    opts: TamLoClampOpts,
+    activeLane: TamLoLaneId,
+  ): { x: number; z: number } => {
+    if (hardRegime !== 'engage') {
+      return findNearestOwnSafeAnchor(world, self, activeLane);
+    }
+    const d = Math.hypot(target.x - self.x, target.z - self.z);
+    const selfRange = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance);
+    const targetRange = getCharacter(target.characterId, world.config.balance).attackRange ?? 2.2;
+    const isSpearKite =
+      self.characterId === 'thietThuong' &&
+      targetRange <= 2.5 &&
+      ((self.cooldowns.phongLoi ?? 0) <= 20 || self.kepBank !== null);
+
+    if (selfRange >= 5.0 || isSpearKite) {
+      const idealFloor = selfRange >= 5.0 ? selfRange * 0.87 : 3.05;
+      const desired = selfRange >= 5.0 ? selfRange * 0.93 : 3.35;
+      if (d < idealFloor) {
+        return pickSmoothKiteDest(world, self, target, desired, opts, activeLane);
+      }
+      const rx = d > 0.2 ? (self.x - target.x) / d : 1;
+      const rz = d > 0.2 ? (self.z - target.z) / d : 0;
+      const tx = -rz * orbitSign;
+      const tz = rx * orbitSign;
+      const cand = clampSafeTamLoPoint(
+        self.x + (tx * 0.82 + rx * 0.57) * 1.4,
+        self.z + (tz * 0.82 + rz * 0.57) * 1.4,
+        world,
+        self.teamId,
+        opts,
+      );
+      if (isTamLoSegmentClear(self.x, self.z, cand.x, cand.z) && Math.hypot(cand.x - target.x, cand.z - target.z) >= idealFloor - 0.1) {
+        recordHeading(self, cand.x, cand.z);
+        return cand;
+      }
+      orbitSign = orbitSign === 1 ? -1 : 1;
+      return pickSmoothKiteDest(world, self, target, desired, opts, activeLane);
+    }
+
+    const idealR = Math.max(0.85, Math.min(selfRange * 0.72, 1.45));
+    const rx = d > 0.2 ? (self.x - target.x) / d : 1;
+    const rz = d > 0.2 ? (self.z - target.z) / d : 0;
+    const tryOrbit = (sign: 1 | -1): { x: number; z: number } => {
+      const ang = sign * 0.95;
+      const cosA = Math.cos(ang);
+      const sinA = Math.sin(ang);
+      const ox = rx * cosA - rz * sinA;
+      const oz = rx * sinA + rz * cosA;
+      return clampSafeTamLoPoint(target.x + ox * idealR, target.z + oz * idealR, world, self.teamId, opts);
+    };
+
+    const primary = tryOrbit(orbitSign);
+    if (Math.hypot(primary.x - self.x, primary.z - self.z) >= 0.35 && isTamLoSegmentClear(self.x, self.z, primary.x, primary.z)) {
+      recordHeading(self, primary.x, primary.z);
+      return primary;
+    }
+    const flipped: 1 | -1 = orbitSign === 1 ? -1 : 1;
+    const alt = tryOrbit(flipped);
+    if (Math.hypot(alt.x - self.x, alt.z - self.z) >= 0.35 && isTamLoSegmentClear(self.x, self.z, alt.x, alt.z)) {
+      orbitSign = flipped;
+      recordHeading(self, alt.x, alt.z);
+      return alt;
+    }
+    recordHeading(self, primary.x, primary.z);
+    return primary;
+  };
+
+  /**
+   * Ranged spacing state machine (hard only). Band: shoot from [0.80R, R]; kite when the opponent is inside 0.78R
+   * (or closing inside 0.85R); stop kiting only at 0.92R; approach above R - 0.2 and stop approaching at 0.9R.
+   * Kiting is pointless without a speed edge once the opponent is already on top of us (< 0.45R): then we shoot.
+   */
+  const updateRangedSpacingMode = (self: FighterState, target: FighterState, selfRange: number): 'kite' | 'approach' | 'hold' => {
+    const d = Math.hypot(target.x - self.x, target.z - self.z);
+    const closing = enemyClosingSpeedVsSelf(self, target);
+    const speedEdge = self.kinhCongTicks > 0 && target.kinhCongTicks <= 0;
+    if (d < selfRange * 0.45 && !speedEdge) {
+      combatMoveMode = 'hold';
+      return combatMoveMode;
+    }
+    if (combatMoveMode === 'kite') {
+      if (d >= selfRange * 0.92) combatMoveMode = 'hold';
+    } else if (combatMoveMode === 'approach') {
+      if (d <= selfRange * 0.9) combatMoveMode = 'hold';
+    } else if (d < selfRange * 0.78 || (closing > 0.015 && d < selfRange * 0.85)) {
+      combatMoveMode = 'kite';
+    } else if (d > selfRange - 0.2) {
+      combatMoveMode = 'approach';
+    }
+    return combatMoveMode;
+  };
+
+  const pickHardSpacingMoveDest = (
+    obs: AiObservation,
+    world: World,
+    self: FighterState,
+    target: FighterState,
+    opts: TamLoClampOpts,
+    activeLane: TamLoLaneId,
+  ): { x: number; z: number } | null => {
+    const d = Math.hypot(target.x - self.x, target.z - self.z);
+    const selfRange = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance);
+    const targetRange = getCharacter(target.characterId, world.config.balance).attackRange ?? 2.2;
+    const closingSpeed = enemyClosingSpeedVsSelf(self, target);
+
+    const smoothReturn = (wp: { x: number; z: number }): { x: number; z: number } | null => {
+      if (
+        self.state === 'move' &&
+        self.moveTarget !== null &&
+        Math.hypot(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) < 0.45 &&
+        Math.hypot(self.moveTarget.x - self.x, self.moveTarget.z - self.z) > 0.4
+      ) {
+        return null;
+      }
+      recordHeading(self, wp.x, wp.z);
+      return wp;
+    };
+
+    // Dodge heavy windup skill pro-actively BEFORE getting hit
+    if (target.cast !== null && !target.cast.committed && target.cast.targetId === self.id) {
+      const oppSkill = getSkillFor(target, target.cast.skillId);
+      if (oppSkill && isHeavyWindupSkill(oppSkill.id)) {
+        const threatR = oppSkill.id === 'baoDoc' ? 2.8 : effectiveRange(target, oppSkill, world.config.balance);
+        if (selfRange >= 5.0 && d < threatR + 1.8) {
+          combatMoveMode = 'kite';
+          return smoothReturn(pickSmoothKiteDest(world, self, target, threatR + 2.5, opts, activeLane));
+        }
+        if (selfRange < 5.0 && oppSkill.id === 'baoDoc' && d < 2.8) {
+          combatMoveMode = 'kite';
+          return smoothReturn(pickSmoothKiteDest(world, self, target, 3.05, opts, activeLane));
+        }
+        if (selfRange < 5.0 && oppSkill.id !== 'nhatKich' && oppSkill.commitTick - target.cast.tick <= 24 && d <= threatR + 0.5) {
+          const rx = d > 0.2 ? (self.x - target.x) / d : 1;
+          const rz = d > 0.2 ? (self.z - target.z) / d : 0;
+          const perp = clampSafeTamLoPoint(
+            self.x + (-rz * orbitSign) * 1.7,
+            self.z + (rx * orbitSign) * 1.7,
+            world,
+            self.teamId,
+            opts,
+          );
+          if (isTamLoSegmentClear(self.x, self.z, perp.x, perp.z)) {
+            return smoothReturn(perp);
+          }
+        }
+      }
+    }
+
+    // 1. Ranged spacing: one hysteresis state machine (updateRangedSpacingMode) shared with the cast gates.
+    if (selfRange >= 5.0) {
+      const mode = updateRangedSpacingMode(self, target, selfRange);
+      if (mode === 'kite') {
+        return smoothReturn(pickSmoothKiteDest(world, self, target, selfRange * 0.93, opts, activeLane));
+      }
+      if (mode === 'approach') {
+        const rx = d > 0.2 ? (self.x - target.x) / d : 0;
+        const rz = d > 0.2 ? (self.z - target.z) / d : 1;
+        const standR = selfRange * 0.9;
+        const wp = steerTamLoDestination(self, target.x + rx * standR, target.z + rz * standR, world, opts);
+        return smoothReturn(wp);
+      }
+      return null;
+    }
+
+    // 2. Thiet Thuong spear spacing vs short melee
+    const isSpearKite =
+      self.characterId === 'thietThuong' &&
+      targetRange <= 2.5 &&
+      ((self.cooldowns.phongLoi ?? 0) <= 20 || self.kepBank !== null);
+    if (isSpearKite) {
+      if (combatMoveMode === 'kite') {
+        if (d >= 3.30) combatMoveMode = d > 3.85 ? 'approach' : 'hold';
+      } else if (combatMoveMode === 'approach') {
+        if (d <= 3.40) combatMoveMode = 'hold';
+      } else {
+        if (d < 2.65 || (d < 3.10 && closingSpeed > 0.015)) combatMoveMode = 'kite';
+        else if (d > 3.85) combatMoveMode = 'approach';
+      }
+
+      if (combatMoveMode === 'kite') {
+        return smoothReturn(pickSmoothKiteDest(world, self, target, 3.35, opts, activeLane));
+      }
+      if (combatMoveMode === 'approach') {
+        const rx = d > 0.2 ? (self.x - target.x) / d : 0;
+        const rz = d > 0.2 ? (self.z - target.z) / d : 1;
+        return smoothReturn(steerTamLoDestination(self, target.x + rx * 3.30, target.z + rz * 3.30, world, opts));
+      }
+      if (self.state === 'move' && self.moveTarget !== null && d < 3.55) {
+        return { x: self.x, z: self.z };
+      }
+      return null;
+    }
+
+    // 3. Standard melee close cleanly without random pacing inside range
+    const standR = Math.max(0.75, Math.min(selfRange * 0.65, 1.35));
+    if (d > selfRange - 0.15) {
+      combatMoveMode = 'approach';
+      const rx = d > 0.2 ? (self.x - target.x) / d : 0;
+      const rz = d > 0.2 ? (self.z - target.z) / d : 1;
+      const wp = steerTamLoDestination(self, target.x + rx * standR, target.z + rz * standR, world, opts);
+      return smoothReturn(wp);
+    }
+    combatMoveMode = 'hold';
+    return null;
+  };
+
+  interface TowerAssessment {
+    readonly diveStructId: number | null;
+    readonly diveByBurst: boolean;
+    readonly mustEscapeTower: StructureState | null;
+    readonly unsafeTargetTower: StructureState | null;
+    readonly pullBackTower: StructureState | null;
+    readonly exitTowerIds: Set<number>;
+  }
+
+  const assessEnemyTowersForHard = (
+    world: World,
+    self: FighterState,
+    candTarget: FighterState | null,
+  ): TowerAssessment => {
+    const exitTowerIds = new Set<number>();
+    for (const [id, until] of avoidTowerHoldUntil) {
+      if (world.tick < until) exitTowerIds.add(id);
+      else avoidTowerHoldUntil.delete(id);
+    }
+
+    let diveStructId: number | null = null;
+    let diveByBurst = false;
+    let mustEscapeTower: StructureState | null = null;
+    let unsafeTargetTower: StructureState | null = null;
+    let pullBackTower: StructureState | null = null;
+
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const s = world.structures[i]!;
+      if (s.teamId === self.teamId || !isStructureActive(s) || s.attackRange <= 0) continue; // barracks never shoot
+      if (s.structureKind !== 'tower') {
+        // Tổng đàn: leave when it aims at us or when we stand in its ring without minion cover
+        const dSelf = Math.hypot(self.x - s.x, self.z - s.z);
+        if (s.targetId === self.id || (dSelf <= towerDangerRadius(s) && !isEnemyTowerSafeToEnter(world, s, self.teamId))) {
+          mustEscapeTower = s;
+        }
+        continue;
+      }
+
+      const dSelf = Math.hypot(self.x - s.x, self.z - s.z);
+      const dTarget = candTarget ? Math.hypot(candTarget.x - s.x, candTarget.z - s.z) : Infinity;
+      const targetInTower = dTarget <= towerDangerRadius(s);
+      const selfInDanger = dSelf <= towerDangerRadius(s) || s.targetId === self.id;
+
+      if (targetInTower || selfInDanger) {
+        const dive = canDiveEnemyTower(world, self, s, candTarget);
+        if (dive.safe) {
+          diveStructId = s.id;
+          diveByBurst = dive.byBurst;
+          avoidTowerHoldUntil.delete(s.id);
+          exitTowerIds.delete(s.id);
+        } else {
+          avoidTowerHoldUntil.set(s.id, Math.max(avoidTowerHoldUntil.get(s.id) ?? -1, world.tick + TAM_LO_TOWER_HOLD_TICKS));
+          exitTowerIds.add(s.id);
+          if (selfInDanger) mustEscapeTower = s;
+          if (targetInTower) unsafeTargetTower = s;
+        }
+      }
+
+      if (exitTowerIds.has(s.id) && dSelf < towerExitRadius(s) - 0.1) {
+        pullBackTower = s;
+      }
+    }
+
+    return { diveStructId, diveByBurst, mustEscapeTower, unsafeTargetTower, pullBackTower, exitTowerIds };
+  };
+
+  /**
+   * ONE unified regime decision function for Hard / SuperHard:
+   * Priority 1: SỐNG CÒN ('survive') -> Priority 2: GIAO TRANH ('engage') -> Priority 3: MỤC TIÊU ('objective').
+   */
+  const decideTamLoHardState = (
+    world: World,
+    self: FighterState,
+    cfg: TamLoLevelConfig,
+    selfHpFrac: number,
+    nearestVisEnemy: FighterState | null,
+    nearestVisEnemyDist: number,
+    candTarget: FighterState | null,
+    towers: TowerAssessment,
+  ): { readonly adv: ReturnType<typeof computeTamLoHardAdvantage>; readonly defendInfo: ReturnType<typeof selectTowerDefenseAssignment> } => {
+    const now = world.tick;
+    const isEmergencyTower = towers.mustEscapeTower !== null;
+
+    let engageCandidate = candTarget;
+    if (towers.unsafeTargetTower !== null) {
+      lockedTargetId = null;
+      engageCandidate = null;
+    }
+
+    // Refuse locking a target near a held enemy tower unless legitimately diving
+    if (engageCandidate !== null && towers.diveStructId === null && towers.exitTowerIds.size > 0) {
+      const selfR = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance);
+      for (const tid of towers.exitTowerIds) {
+        const ts = world.structures.find((s) => s.id === tid);
+        if (!ts) continue;
+        const blockR = selfR >= 5.0 ? towerDangerRadius(ts) : towerExitRadius(ts);
+        if (Math.hypot(engageCandidate.x - ts.x, engageCandidate.z - ts.z) <= blockR) {
+          lockedTargetId = null;
+          engageCandidate = null;
+          break;
+        }
+      }
+    }
+
+    const adv = computeTamLoHardAdvantage({
+      self,
+      world,
+      visibleEnemies: visibleEnemiesScratch,
+      target: engageCandidate ?? nearestVisEnemy,
+      allowDiveStructureId: towers.diveStructId,
+    });
+
+    const defendInfo = selectTowerDefenseAssignment({
+      world,
+      self,
+      visibleEnemies: visibleEnemiesScratch,
+      roles: assignedTeamRoles,
+      recentStructHits,
+    });
+
+    const hasNearbyEnemy = nearestVisEnemy !== null && nearestVisEnemyDist <= 16.0;
+    const enemyThreatR = nearestVisEnemy ? enemyMaxThreatRadius(world, nearestVisEnemy) : 0;
+    const safeOutsideEnemies = nearestVisEnemy === null || nearestVisEnemyDist > enemyThreatR + 3.0;
+    const safeOutsideTowers = towers.mustEscapeTower === null && towers.pullBackTower === null;
+    const peacefulHealNeed = selfHpFrac < cfg.retreatHpFrac || healingToFull;
+
+    // Under attack there is no neutral band: an enemy hero that targets us from within its reach (+2 m) means we
+    // either fight back (entry bar drops to the exit bar, -10%) or leave decisively (SỐNG CÒN at <= -10%).
+    let attacker: FighterState | null = null;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (e.targetId !== self.id || !isFighterActive(e)) continue;
+      if (Math.hypot(e.x - self.x, e.z - self.z) <= enemyMaxThreatRadius(world, e) + 2.0) {
+        attacker = e;
+        break;
+      }
+    }
+    const attackerAdv =
+      attacker === null
+        ? null
+        : attacker === (engageCandidate ?? nearestVisEnemy)
+          ? adv
+          : computeTamLoHardAdvantage({
+              self,
+              world,
+              visibleEnemies: visibleEnemiesScratch,
+              target: attacker,
+              allowDiveStructureId: towers.diveStructId,
+            });
+
+    // 1. Priority: SỐNG CÒN ('survive')
+    const urgentSurviveTrigger =
+      isEmergencyTower ||
+      adv.advantage <= -0.25 ||
+      (selfHpFrac <= 0.30 && hasNearbyEnemy) ||
+      (attackerAdv !== null && attackerAdv.advantage <= -0.1);
+
+    if (urgentSurviveTrigger) {
+      hardRegime = 'survive';
+      lockedTargetId = null;
+      surviveCommitUntil = Math.max(surviveCommitUntil, now + TAM_LO_SURVIVE_COMMIT_TICKS);
+      return { adv, defendInfo };
+    }
+
+    if (hardRegime === 'survive') {
+      const commitActive = now < surviveCommitUntil;
+      if (commitActive || !safeOutsideEnemies || !safeOutsideTowers || peacefulHealNeed) {
+        if (selfHpFrac < cfg.retreatHpFrac) healingToFull = true;
+        return { adv, defendInfo };
+      }
+    } else if (peacefulHealNeed) {
+      if (selfHpFrac < cfg.retreatHpFrac) healingToFull = true;
+      hardRegime = 'survive';
+      lockedTargetId = null;
+      return { adv, defendInfo };
+    }
+
+    if (hardRegime === 'survive') lastSurviveExitTick = now;
+    surviveGoal = null; // left SỐNG CÒN: the next retreat plans a fresh goal
+
+    // 2. Priority: GIAO TRANH ('engage')
+    // Defending an own structure: its visible attacker within 12 m is the engage candidate and the entry bar drops
+    // to the exit bar (-10%), because holding the structure is the objective anyway.
+    let defendBias = false;
+    if (attacker !== null && towers.unsafeTargetTower === null && (engageCandidate === null || engageCandidate.id !== attacker.id)) {
+      if (!(hardRegime === 'engage' && lockedTargetId !== null && engageCandidate !== null)) {
+        engageCandidate = attacker;
+      }
+    }
+    if (attacker !== null && engageCandidate !== null && engageCandidate.id === attacker.id) defendBias = true;
+    if (
+      defendInfo !== null &&
+      isFighterActive(defendInfo.attacker) &&
+      towers.unsafeTargetTower === null &&
+      Math.hypot(defendInfo.attacker.x - self.x, defendInfo.attacker.z - self.z) <= 12.0
+    ) {
+      engageCandidate = defendInfo.attacker;
+      defendBias = true;
+    }
+    if (engageCandidate !== null) {
+      const targetAdv =
+        engageCandidate === nearestVisEnemy || engageCandidate === (candTarget ?? null)
+          ? adv
+          : computeTamLoHardAdvantage({
+              self,
+              world,
+              visibleEnemies: visibleEnemiesScratch,
+              target: engageCandidate,
+              allowDiveStructureId: towers.diveStructId,
+            });
+      const alreadyLockedThis = hardRegime === 'engage' && lockedTargetId === engageCandidate.id;
+      const canDive = towers.diveStructId !== null;
+      if (alreadyLockedThis) {
+        if (targetAdv.advantage > -0.10 || (now < engageCommitUntil && canDive)) {
+          return { adv: targetAdv, defendInfo };
+        }
+        // Exit engage on advantage <= -0.10 (-0.25 handled by Priority 1)
+        lockedTargetId = null;
+      } else if (
+        targetAdv.advantage >=
+          (defendBias ? -0.1 : now - lastSurviveExitTick < TAM_LO_REENGAGE_COOLDOWN_TICKS ? 0.25 : 0.1) ||
+        canDive
+      ) {
+        hardRegime = 'engage';
+        lockedTargetId = engageCandidate.id;
+        engageCommitUntil = now + TAM_LO_ENGAGE_MIN_COMMIT_TICKS;
+        combatMoveMode = 'hold';
+        return { adv: targetAdv, defendInfo };
+      }
+    }
+
+    // 3. Priority: MỤC TIÊU ('objective')
+    hardRegime = 'objective';
+    lockedTargetId = null;
+    combatMoveMode = 'hold';
+    return { adv, defendInfo };
+  };
+
+  const nextCommandsHard = (world: World, self: FighterState, tier: TamLoDifficultyTier, cfg: TamLoLevelConfig): Command[] => {
+    const now = world.tick;
+    if (hardRegime !== 'engage' && self.state === 'move' && self.rootTicks === 0 && self.cast === null && self.recallTicks === 0) {
+      if (stuckCheckTick < 0 || now - stuckCheckTick >= 30) {
+        const moved = Math.hypot(self.x - stuckCheckX, self.z - stuckCheckZ);
+        if (stuckCheckTick >= 0 && moved < 0.2) {
+          stuckSign = stuckSign === 1 ? -1 : 1;
+          stuckUntilTick = now + 14;
+        }
+        stuckCheckTick = now;
+        stuckCheckX = self.x;
+        stuckCheckZ = self.z;
+      }
+    } else {
+      stuckCheckTick = now;
+      stuckCheckX = self.x;
+      stuckCheckZ = self.z;
+    }
+
+    updateVisibilityMemory(world, self);
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      const prev = hardEnemyVel.get(e.id);
+      const dt = prev ? Math.max(1, now - prev.tick) : 1;
+      const rawVx = prev && dt <= 6 ? (e.x - prev.x) / dt : 0;
+      const rawVz = prev && dt <= 6 ? (e.z - prev.z) / dt : 0;
+      const vx = prev && dt <= 6 ? prev.vx * 0.5 + rawVx * 0.5 : 0;
+      const vz = prev && dt <= 6 ? prev.vz * 0.5 + rawVz * 0.5 : 0;
+      hardEnemyVel.set(e.id, { x: e.x, z: e.z, tick: now, vx, vz });
+    }
+
+    updateTeamRoles(world, self);
+    if (cfg.teamMacroPlan) {
+      teamPlannerState = evaluateTamLoTeamPlan({
+        world,
+        selfOrTeam: self,
+        prevState: teamPlannerState,
+        updateIntervalTicks: cfg.teamPlanUpdateTicks,
+        minHoldTicks: cfg.teamPlanMinHoldTicks,
+      });
+    } else {
+      teamPlannerState = null;
+    }
+    const teamPlan = cfg.teamMacroPlan ? (teamPlannerState?.plan ?? null) : null;
+    const inAssignedPlan = teamPlan !== null && teamPlan.assignedIds.includes(self.id);
+    const isLaneCover = teamPlan?.laneCover?.fighterId === self.id;
+    const inCriticalTeamPlan =
+      teamPlan !== null &&
+      (isLaneCover || (inAssignedPlan && (teamPlan.mode === 'DEFEND_LANE' || teamPlan.mode === 'PUSH_TOWER')));
+    const nextPlanKey = teamPlan
+      ? `${teamPlan.mode}:${teamPlan.lane ?? ''}:${teamPlan.targetStructureId ?? ''}:${inAssignedPlan ? 1 : 0}:${isLaneCover ? 1 : 0}`
+      : '';
+    if (nextPlanKey !== prevPlanKey) {
+      prevPlanKey = nextPlanKey;
+      intentCommitUntil = -1;
+      lastMacroEvalTick = -1000;
+      if (inCriticalTeamPlan) {
+        assistLane = null;
+        roamAllyId = null;
+        roamTargetLane = null;
+        roamMiss = 0;
+      }
+    }
+
+    const ownFountain = TAM_LO_FOUNTAINS[self.teamId];
+    if (
+      prevRecallTicks > 0 &&
+      self.recallTicks === 0 &&
+      lastRecallWasForShop &&
+      !isFighterShopping(self, ownFountain)
+    ) {
+      shopper.resetRecallCooldown?.();
+      lastRecallWasForShop = false;
+    }
+    prevRecallTicks = self.recallTicks;
+
+    if (prevSelfHp >= 0 && self.hp < prevSelfHp - 0.5) lastDamagedTick = now;
+    prevSelfHp = self.hp;
+    if (cfg.purposefulPlan) updateIdleTracking(world, self, cfg);
+
+    const selfHpFrac = self.hp / Math.max(1, self.maxHp);
+    if (healingToFull && self.hp >= self.maxHp) {
+      healingToFull = false;
+    }
+    const avoidBushes = selfHpFrac < TAM_LO_BUSH_AVOID_HP_FRAC;
+    const myRole: TamLoRole = assignedRole ?? 'mid';
+    const baseLane: TamLoLaneId = myRole === 'roam' ? 'mid' : myRole;
+    const elapsed = world.tamLo?.elapsedTicks ?? now;
+    let activeLane: TamLoLaneId = baseLane;
+    if (teamPlan !== null) {
+      if (isLaneCover && teamPlan.laneCover) {
+        activeLane = teamPlan.laneCover.lane;
+      } else if (
+        inAssignedPlan &&
+        teamPlan.lane !== null &&
+        (teamPlan.mode === 'DEFEND_LANE' || teamPlan.mode === 'PUSH_TOWER' || teamPlan.mode === 'GROUP_8MIN')
+      ) {
+        activeLane = teamPlan.lane;
+      } else if (teamPlan.mode === 'SPLIT' && cfg.allyAssist && assistLane !== null) {
+        if (now < assistLaneUntil) activeLane = assistLane;
+        else assistLane = null;
+      }
+    } else {
+      activeLane =
+        cfg.groupPushAt8Min && elapsed >= TAM_LO_PRESSURE_START_TICKS
+          ? pickTamLoWeakestEnemyLane(world, self.teamId === 0 ? 1 : 0)
+          : baseLane;
+      if (cfg.allyAssist && assistLane !== null) {
+        if (now < assistLaneUntil) activeLane = assistLane;
+        else assistLane = null;
+      }
+    }
+
+    const { enemy: nearestVisEnemy, dist: nearestVisEnemyDist } = findNearestVisibleEnemyHero(self);
+
+    // Maintain locked combat target if still active & visible within awareness range
+    const selfNormalRange = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance);
+    const engageScanRange = Math.max(13.5, selfNormalRange + 3.0);
+    let candTarget: FighterState | null = null;
+    if (lockedTargetId !== null) {
+      const existing = findFighterFast(world.fighters, lockedTargetId);
+      if (
+        existing &&
+        isFighterActive(existing) &&
+        isActorVisibleToTeam(world, existing, self.teamId) &&
+        Math.hypot(existing.x - self.x, existing.z - self.z) <= Math.max(16.0, selfNormalRange + 4.5)
+      ) {
+        candTarget = existing;
+      } else {
+        lockedTargetId = null;
+      }
+    }
+    if (candTarget === null) {
+      candTarget = pickBestVisibleHeroTarget(self, world, cfg, engageScanRange);
+      if (candTarget === null) {
+        const far = pickBestVisibleHeroTarget(self, world, cfg, 16.0);
+        if (far !== null && (far.hp + far.shield) / Math.max(1, far.maxHp) <= 0.45) {
+          candTarget = far;
+        }
+      }
+    }
+
+    const towers = assessEnemyTowersForHard(world, self, candTarget);
+    cachedAllowDiveStructId = towers.diveStructId;
+
+    // Recall channel guard
+    if (self.recallTicks > 0) {
+      const threatClose =
+        nearestVisEnemy !== null &&
+        (nearestVisEnemyDist <= 8.5 || (nearestVisEnemyDist <= 14.0 && enemyClosingSpeedVsSelf(self, nearestVisEnemy) > 0.01));
+      const towerThreat = towers.mustEscapeTower !== null;
+      const hitWhileChanneling =
+        cfg.safeRecall && now - lastDamagedTick < 12 && nearestVisEnemy !== null && nearestVisEnemyDist <= cfg.recallSafeEnemyRadius;
+      if (threatClose || towerThreat || hitWhileChanneling) {
+        hardRegime = 'survive';
+        macroMode = 'disengage';
+        surviveCommitUntil = Math.max(surviveCommitUntil, now + TAM_LO_SURVIVE_COMMIT_TICKS);
+        const abortDest = shouldWalkHomeInsteadOfRecall(world, self, cfg)
+          ? ownFountain
+          : pickHardRetreatDestination(world, self, activeLane, { exitTowerIds: towers.exitTowerIds, suspectedBushes, avoidSuspectedBushes: true }, nearestVisEnemy);
+        const cmds: Command[] = [];
+        issueSafeMove(self, world, abortDest.x, abortDest.z, cmds, {
+          exitTowerIds: towers.exitTowerIds,
+          suspectedBushes,
+          avoidSuspectedBushes: true,
+        });
+        return cmds;
+      }
+      return [];
+    }
+
+    const clampOpts: TamLoClampOpts = {
+      allowDiveStructureId: towers.diveStructId,
+      allowDiveByBurst: towers.diveByBurst,
+      exitTowerIds: towers.exitTowerIds.size > 0 ? towers.exitTowerIds : undefined,
+      suspectedBushes,
+      avoidSuspectedBushes: avoidBushes || now < ghostAvoidUntil,
+    };
+    const clampPointFn = (x: number, z: number): { x: number; z: number } =>
+      clampSafeTamLoPoint(x, z, world, self.teamId, clampOpts);
+
+    // Unified regime selection (Priority: SỐNG CÒN -> GIAO TRANH -> MỤC TIÊU)
+    const { defendInfo } = decideTamLoHardState(
+      world,
+      self,
+      cfg,
+      selfHpFrac,
+      nearestVisEnemy,
+      nearestVisEnemyDist,
+      candTarget,
+      towers,
+    );
+
+    const distToOwnFountain = Math.hypot(self.x - ownFountain.x, self.z - ownFountain.z);
+
+    // Execute 1: SỐNG CÒN ('survive')
+    if (hardRegime === 'survive') {
+      walkingHomeToShop = false;
+      // Recall/walk-home is still "retreating" (no turning back), so the survive commit window does not block it;
+      // only a nearby threat does.
+      const chaserClosing =
+        nearestVisEnemy !== null && nearestVisEnemyDist <= 26.0 && enemyClosingSpeedVsSelf(self, nearestVisEnemy) > 0.01;
+      const inCommitOrThreat =
+        towers.mustEscapeTower !== null ||
+        nearestVisEnemyDist <= 18.0 ||
+        chaserClosing ||
+        rememberedEnemyNear(world, self, 20.0, Math.round(2.5 * TAM_LO_TICKS_PER_REAL_SEC));
+      // Optional guaranteed-lethal finish exception during retreat commit (only if safe from towers and instant kill)
+      if (towers.mustEscapeTower === null && nearestVisEnemy !== null && nearestVisEnemyDist <= selfNormalRange + 2.0) {
+        const effTargetHp = Math.max(0, nearestVisEnemy.hp) + Math.max(0, nearestVisEnemy.shield);
+        const guaranteedDmg = estimateGuaranteedComboDamage(world, self, nearestVisEnemy);
+        if (guaranteedDmg > 0 && effTargetHp <= guaranteedDmg && self.hp > self.maxHp * 0.12) {
+          const obs = buildTamLoCombatObs(self, nearestVisEnemy, world);
+          // the finisher only borrows the skill/target choice; movement stays with SỐNG CÒN
+          const cmds = execCombat(obs, clampPointFn).filter((c) => c.type !== 'move');
+          if (cmds.some((c) => c.type === 'skill')) {
+            macroMode = 'disengage';
+            return cmds;
+          }
+        }
+      }
+
+      if (distToOwnFountain <= TAM_LO_FOUNTAIN_RADIUS - 1.2) {
+        macroMode = 'fountain_heal';
+        const cmds: Command[] = [];
+        if (distToOwnFountain > 3.5) {
+          issueSafeMove(self, world, ownFountain.x, ownFountain.z, cmds, clampOpts);
+        }
+        return cmds;
+      }
+
+      if (!inCommitOrThreat && (selfHpFrac < cfg.retreatHpFrac || healingToFull)) {
+        macroMode = 'retreat_recall';
+        const nearestEnemyMinionDist = findNearestVisibleEnemyMinionDist(self);
+        let retreatDest = pickRetreatDestination(world, self, cfg, activeLane);
+        if (shouldWalkHomeInsteadOfRecall(world, self, cfg)) {
+          lastRecallWasForShop = false;
+          const cmds: Command[] = [];
+          issueSafeMove(self, world, ownFountain.x, ownFountain.z, cmds, {
+            exitTowerIds: towers.exitTowerIds,
+            suspectedBushes,
+            avoidSuspectedBushes: true,
+          });
+          maybeAddKinhCong(self, world, cmds, nearestVisEnemyDist <= TAM_LO_RECALL_SAFE_ENEMY_RADIUS, 0);
+          return cmds;
+        }
+        if (isSafeRecallSpot(world, self, cfg, nearestVisEnemyDist, nearestEnemyMinionDist, cfg.safeRecall ? retreatDest : null)) {
+          lastRecallWasForShop = false;
+          return [{ actor: self.id, type: 'recall' }];
+        }
+        if (cfg.safeRecall && Math.hypot(self.x - retreatDest.x, self.z - retreatDest.z) <= 3.5) {
+          retreatDest = { x: ownFountain.x, z: ownFountain.z };
+        }
+        const cmds: Command[] = [];
+        issueSafeMove(self, world, retreatDest.x, retreatDest.z, cmds, {
+          exitTowerIds: towers.exitTowerIds,
+          suspectedBushes,
+          avoidSuspectedBushes: true,
+        });
+        maybeAddKinhCong(self, world, cmds, nearestVisEnemyDist <= TAM_LO_RECALL_SAFE_ENEMY_RADIUS, 0);
+        return cmds;
+      }
+
+      macroMode = selfHpFrac < cfg.retreatHpFrac || healingToFull ? 'retreat_recall' : 'disengage';
+      const escDest = towers.mustEscapeTower !== null
+        ? (() => {
+            const st = towers.mustEscapeTower;
+            const home = TAM_LO_HOMES[self.teamId];
+            const ax = self.x - st.x;
+            const az = self.z - st.z;
+            const alen = Math.hypot(ax, az);
+            const hdx = home.x - st.x;
+            const hdz = home.z - st.z;
+            const hlen = Math.hypot(hdx, hdz) || 1;
+            const safeDist = towerExitRadius(st) + 1.0;
+            return {
+              x: st.x + (alen > 0.2 ? ax / alen : hdx / hlen) * safeDist,
+              z: st.z + (alen > 0.2 ? az / alen : hdz / hlen) * safeDist,
+            };
+          })()
+        : pickHardRetreatDestination(
+            world,
+            self,
+            activeLane,
+            { exitTowerIds: towers.exitTowerIds, suspectedBushes, avoidSuspectedBushes: true },
+            nearestVisEnemy,
+          );
+      cachedDest = escDest;
+      cachedTargetId = null;
+      const cmds: Command[] = [];
+      issueSafeMove(self, world, escDest.x, escDest.z, cmds, {
+        exitTowerIds: towers.exitTowerIds,
+        suspectedBushes,
+        avoidSuspectedBushes: true,
+      });
+      maybeAddKinhCong(self, world, cmds, true, 0);
+      return cmds;
+    }
+
+    // Execute 2: GIAO TRANH ('engage')
+    if (hardRegime === 'engage' && lockedTargetId !== null) {
+      const target = findFighterFast(world.fighters, lockedTargetId);
+      if (target && isFighterActive(target) && isActorVisibleToTeam(world, target, self.teamId)) {
+        macroMode = 'fight';
+        cachedTargetId = target.id;
+        cachedDest = null;
+        const obs = buildTamLoCombatObs(self, target, world);
+
+        const managedPolicy: ManagedCombatPolicy = {
+          pickKepMoveDest: () => pickHardKepMoveDest(world, self, target, clampOpts, activeLane),
+          canCastGapCloser: (skillId) => {
+            const sk = getSkillFor(self, skillId);
+            if (!sk) return false;
+            const d = Math.hypot(target.x - self.x, target.z - self.z);
+            const dirX = d > 0.1 ? (target.x - self.x) / d : 0;
+            const dirZ = d > 0.1 ? (target.z - self.z) / d : 0;
+            const dashDist = skillId === THIEN_MA_QUANG_HUYET_SKILL.id ? d : Math.min(d, sk.range);
+            const endX = self.x + dirX * dashDist;
+            const endZ = self.z + dirZ * dashDist;
+            const clampedEnd = clampSafeTamLoPoint(endX, endZ, world, self.teamId, clampOpts);
+            if (Math.hypot(clampedEnd.x - endX, clampedEnd.z - endZ) > 0.65) return false;
+            return isTamLoSegmentClear(self.x, self.z, clampedEnd.x, clampedEnd.z);
+          },
+          pickSpacingMoveDest: (curObs) => pickHardSpacingMoveDest(curObs, world, self, target, clampOpts, activeLane),
+          shouldHoldCastForSpacing: (curObs) => {
+            const selfR = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance);
+            if (selfR < 5.0) return false;
+            const oppHpFrac = curObs.opponent.hp / Math.max(1, curObs.opponent.maxHp);
+            if (oppHpFrac <= 0.22) return false; // finishing shot beats spacing
+            return updateRangedSpacingMode(self, target, selfR) !== 'hold';
+          },
+          shouldAbortCastForSafety: (curObs) => {
+            if (towers.mustEscapeTower !== null) return 'urgent';
+            const selfR = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance);
+            const d = Math.hypot(target.x - self.x, target.z - self.z);
+            if (target.cast !== null && !target.cast.committed && target.cast.targetId === self.id) {
+              const oppSk = getSkillFor(target, target.cast.skillId);
+              if (oppSk && isHeavyWindupSkill(oppSk.id)) {
+                const threatR = oppSk.id === 'baoDoc' ? 2.8 : effectiveRange(target, oppSk, world.config.balance);
+                if (selfR >= 5.0 && d < threatR + 1.5) return 'urgent';
+                if (oppSk.id === 'baoDoc' && d < 2.6) return 'urgent';
+              }
+            }
+            if (selfR >= 5.0) {
+              // Leave the cast at the kẹp window (banks a stack) instead of standing still while being closed on.
+              return updateRangedSpacingMode(self, target, selfR) === 'kite' ? 'kite' : 'none';
+            }
+            if (self.characterId === 'thietThuong' && combatMoveMode === 'kite' && d < 2.9) return 'kite';
+            return 'none';
+          },
+          shouldAvoidLongCommit: () => {
+            const selfR = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance);
+            const d = Math.hypot(target.x - self.x, target.z - self.z);
+            const closing = enemyClosingSpeedVsSelf(self, target);
+            // Ranged: while being closed on, only bank kẹp stacks; with >= 3 banked the release is worth the stand.
+            const bankCount = self.kepBank?.count ?? 0;
+            return (selfR >= 5.0 && closing > 0.015 && d < selfR * 0.94 && bankCount < 3) || towers.diveByBurst;
+          },
+        };
+
+        const cmds = execCombat(obs, clampPointFn, managedPolicy);
+        for (let i = 0; i < cmds.length; i += 1) {
+          const c = cmds[i]!;
+          if (c.type === 'move') {
+            const clamped = clampPointFn(c.x, c.z);
+            cmds[i] = { actor: self.id, type: 'move', x: clamped.x, z: clamped.z };
+            recordHeading(self, clamped.x, clamped.z);
+          } else if (c.type === 'skill' && GAP_CLOSER_SKILLS.has(c.skillId) && !managedPolicy.canCastGapCloser(c.skillId, obs)) {
+            const safeMove = pickHardSpacingMoveDest(obs, world, self, target, clampOpts, activeLane);
+            if (safeMove) {
+              cmds[i] = { actor: self.id, type: 'move', x: safeMove.x, z: safeMove.z };
+            } else {
+              cmds.splice(i, 1);
+              i -= 1;
+            }
+          }
+        }
+        const tDist = Math.hypot(target.x - self.x, target.z - self.z);
+        maybeAddKinhCong(self, world, cmds, combatMoveMode === 'kite' || towers.diveByBurst, target.hp <= 380 ? tDist : 0);
+        return cmds;
+      }
+      hardRegime = 'objective';
+      lockedTargetId = null;
+    }
+
+    // Execute 3: MỤC TIÊU ('objective')
+    // Complete pullback out of any held enemy tower (>= 4m) before lane/push actions
+    if (towers.pullBackTower !== null) {
+      const s = towers.pullBackTower;
+      const home = TAM_LO_HOMES[self.teamId];
+      const ax = self.x - s.x;
+      const az = self.z - s.z;
+      const alen = Math.hypot(ax, az);
+      const hdx = home.x - s.x;
+      const hdz = home.z - s.z;
+      const hlen = Math.hypot(hdx, hdz) || 1;
+      const pullR = towerExitRadius(s) + 0.8;
+      const pullDest = {
+        x: s.x + (alen > 0.2 ? ax / alen : hdx / hlen) * pullR,
+        z: s.z + (alen > 0.2 ? az / alen : hdz / hlen) * pullR,
+      };
+      macroMode = 'lane';
+      cachedTargetId = null;
+      cachedDest = null;
+      const cmds: Command[] = [];
+      issueSafeMove(self, world, pullDest.x, pullDest.z, cmds, clampOpts);
+      return cmds;
+    }
+
+    // Soft recall / shopping trip only when safely out of combat
+    if (!inCriticalTeamPlan && cfg.safeRecall && cfg.softRecallHpFrac > 0 && self.cast === null) {
+      const softThr = now < idleRescueUntil ? Math.max(cfg.softRecallHpFrac, 0.7) : cfg.softRecallHpFrac;
+      if (selfHpFrac < softThr && nearestVisEnemyDist > 10) {
+        if (shouldWalkHomeInsteadOfRecall(world, self, cfg)) {
+          healingToFull = true;
+          macroMode = 'retreat_recall';
+          const cmds: Command[] = [];
+          issueSafeMove(self, world, ownFountain.x, ownFountain.z, cmds, clampOpts);
+          return cmds;
+        }
+        const softDest = pickRetreatDestination(world, self, cfg, activeLane);
+        if (isSafeRecallSpot(world, self, cfg, nearestVisEnemyDist, findNearestVisibleEnemyMinionDist(self), softDest)) {
+          healingToFull = true;
+          lastRecallWasForShop = false;
+          return [{ actor: self.id, type: 'recall' }];
+        }
+        macroMode = 'retreat_recall';
+        const cmds: Command[] = [];
+        const arrived = Math.hypot(self.x - softDest.x, self.z - softDest.z) <= 3.5;
+        issueSafeMove(self, world, arrived ? ownFountain.x : softDest.x, arrived ? ownFountain.z : softDest.z, cmds, clampOpts);
+        return cmds;
+      }
+    }
+
+    if (walkingHomeToShop) {
+      if (isFighterShopping(self, ownFountain) || now >= shopTripUntil || nearestVisEnemyDist <= 10 || inCriticalTeamPlan) {
+        walkingHomeToShop = false;
+      } else {
+        macroMode = 'retreat_recall';
+        const cmds: Command[] = [];
+        issueSafeMove(self, world, ownFountain.x, ownFountain.z, cmds, clampOpts);
+        maybeAddKinhCong(self, world, cmds, false, distToOwnFountain);
+        return cmds;
+      }
+    }
+    if (
+      !inCriticalTeamPlan &&
+      world.tamLo !== undefined &&
+      isSafeRecallSpot(world, self, cfg, nearestVisEnemyDist, findNearestVisibleEnemyMinionDist(self), null) &&
+      nearestVisEnemyDist > 22 &&
+      shopper.wantsShopRecall(world, self)
+    ) {
+      shopper.noteRecall(now);
+      shopTripUntil = now + 12 * TAM_LO_TICKS_PER_REAL_SEC;
+      if (shouldWalkHomeInsteadOfRecall(world, self, cfg)) {
+        walkingHomeToShop = true;
+        lastRecallWasForShop = false;
+        macroMode = 'retreat_recall';
+        const cmds: Command[] = [];
+        issueSafeMove(self, world, ownFountain.x, ownFountain.z, cmds, clampOpts);
+        maybeAddKinhCong(self, world, cmds, false, distToOwnFountain);
+        return cmds;
+      }
+      lastRecallWasForShop = true;
+      return [{ actor: self.id, type: 'recall' }];
+    }
+
+    // Plan objective sub-mode (defend / push / roam_gank / search_bush / ambush / lane)
+    if (defendInfo !== null) {
+      let resolvedDefend: VisibleEnemyStructAttack | null = defendInfo;
+      if (teamPlan !== null && teamPlan.mode === 'DEFEND_LANE') {
+        if (inAssignedPlan && teamPlan.targetStructureId !== null) {
+          const defStruct = world.structures.find((s) => s.id === teamPlan.targetStructureId && isStructureActive(s));
+          if (defStruct) {
+            let bestAtk: FighterState | null = null;
+            let bestAtkDist = 24.0;
+            for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+              const e = visibleEnemiesScratch[i]!;
+              const d = Math.hypot(e.x - defStruct.x, e.z - defStruct.z);
+              if (d < bestAtkDist) {
+                bestAtkDist = d;
+                bestAtk = e;
+              }
+            }
+            if (bestAtk) resolvedDefend = { structure: defStruct, attacker: bestAtk };
+          }
+        } else if (defendInfo.structure.lane === teamPlan.lane) {
+          resolvedDefend = null;
+        }
+      }
+      if (resolvedDefend !== null) {
+        macroMode = 'defend';
+        macroModeEnteredTick = now;
+        cachedTargetId = resolvedDefend.attacker.id;
+        const sx = resolvedDefend.structure.x;
+        const sz = resolvedDefend.structure.z;
+        const ax = resolvedDefend.attacker.x;
+        const az = resolvedDefend.attacker.z;
+        const ad = Math.hypot(ax - sx, az - sz) || 1;
+        cachedDest = Math.hypot(ax - self.x, az - self.z) <= 12.5
+          ? null
+          : { x: sx + ((ax - sx) / ad) * 3.5, z: sz + ((az - sz) / ad) * 3.5 };
+        return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, towers.exitTowerIds.size > 0);
+      }
+    }
+
+    if (teamPlan !== null && inAssignedPlan && teamPlan.mode === 'DEFEND_LANE' && teamPlan.targetStructureId !== null) {
+      const defStruct = world.structures.find((s) => s.id === teamPlan.targetStructureId && isStructureActive(s));
+      if (defStruct && Math.hypot(defStruct.x - self.x, defStruct.z - self.z) > 10.5) {
+        macroMode = 'defend';
+        macroModeEnteredTick = now;
+        cachedTargetId = null;
+        cachedDest = { x: defStruct.x, z: defStruct.z };
+        return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, towers.exitTowerIds.size > 0);
+      }
+    }
+
+    if (teamPlan !== null && inAssignedPlan && teamPlan.mode === 'PUSH_TOWER' && teamPlan.targetStructureId !== null) {
+      const pushStruct = world.structures.find((s) => s.id === teamPlan.targetStructureId && isStructureActive(s));
+      if (pushStruct) {
+        const rally = teamPlan.rallyPoint ?? { x: pushStruct.x, z: pushStruct.z };
+        let activeAssigned = 0;
+        let readyCount = 0;
+        for (let i = 0; i < teamPlan.assignedIds.length; i += 1) {
+          const mate = findFighterFast(world.fighters, teamPlan.assignedIds[i]!);
+          if (!mate || !isFighterActive(mate) || mate.hp / Math.max(1, mate.maxHp) < cfg.retreatHpFrac) continue;
+          activeAssigned += 1;
+          if (Math.hypot(mate.x - rally.x, mate.z - rally.z) <= 16.0 || Math.hypot(mate.x - pushStruct.x, mate.z - pushStruct.z) <= 18.0) {
+            readyCount += 1;
+          }
+        }
+        const neededGathered = Math.min(activeAssigned, Math.max(2, activeAssigned - 1));
+        const towerSafe = !isStructureInvulnerable(world, pushStruct) && isEnemyTowerSafeToEnter(world, pushStruct, self.teamId);
+        if (towerSafe && readyCount >= neededGathered) {
+          macroMode = 'push';
+          macroModeEnteredTick = now;
+          cachedTargetId = pushStruct.id;
+          cachedAllowDiveStructId = pushStruct.id;
+          cachedDest = { x: pushStruct.x, z: pushStruct.z };
+          return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, towers.exitTowerIds.size > 0);
+        }
+        if (Math.hypot(rally.x - self.x, rally.z - self.z) > 9.5) {
+          macroMode = 'push';
+          macroModeEnteredTick = now;
+          cachedTargetId = null;
+          cachedDest = rally;
+          return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, towers.exitTowerIds.size > 0);
+        }
+        // Hold behind minions at the rally point until enough assigned teammates gather and the tower is safe.
+        macroMode = 'lane';
+        cachedTargetId = null;
+        cachedDest = null;
+        return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, towers.exitTowerIds.size > 0);
+      }
+    }
+
+    const skipRoam = isLaneCover || (teamPlan !== null && teamPlan.mode !== 'SPLIT');
+    planNonCombat(world, self, cfg, tier, myRole, activeLane, avoidBushes, selfHpFrac, nearestVisEnemyDist, skipRoam);
+    // Guard against legacy roam check sneaking macroMode into 'fight' outside Priority 2
+    if (macroMode === 'fight') {
+      macroMode = 'lane';
+      cachedTargetId = null;
+      cachedDest = null;
+    }
+    return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, towers.exitTowerIds.size > 0);
+  };
+
   let world0Tick = 0;
   const nextCommandsCore = (world: World): Command[] => {
     world0Tick = world.tick;
@@ -3811,6 +5744,23 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       stuckCheckTick = world.tick;
       stuckCheckX = self.x;
       stuckCheckZ = self.z;
+    }
+
+    if (tier === 'hard' || tier === 'superHard') {
+      const cmds = nextCommandsHard(world, self, tier, cfg);
+      // Outside GIAO TRANH nobody may keep the sim's auto-chase of an enemy hero running (it would walk the bot
+      // after the hero, e.g. into its tower): stop it unless this tick already gave a new order.
+      if (
+        hardRegime !== 'engage' &&
+        self.state === 'chase' &&
+        self.targetId !== null &&
+        findFighterFast(world.fighters, self.targetId)?.teamId !== undefined &&
+        findFighterFast(world.fighters, self.targetId)!.teamId !== self.teamId &&
+        !cmds.some((c) => c.type === 'move' || c.type === 'skill' || c.type === 'recall')
+      ) {
+        cmds.push({ actor: self.id, type: 'move', x: self.x, z: self.z });
+      }
+      return cmds;
     }
 
     // Update anti-stuck check every 16 ticks while actively trying to move
@@ -4393,293 +6343,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return cmds;
     }
 
-    if (macroMode === 'defend') {
-      const target =
-        cachedTargetId !== null ? findFighterFast(world.fighters, cachedTargetId) : undefined;
-      if (target && isFighterActive(target) && isActorVisibleToTeam(world, target, self.teamId)) {
-        const d = Math.hypot(target.x - self.x, target.z - self.z);
-        if (d <= 11.0) {
-          const obs = buildTamLoCombatObs(self, target, world);
-          return execCombat(obs, clampPointFn);
-        }
-      }
-      if (cachedDest !== null && (cachedTargetId !== null || Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z) > 9.5)) {
-        const cmds: Command[] = [];
-        issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, clampOpts);
-        maybeAddKinhCong(self, world, cmds, true, 0);
-        return cmds;
-      }
-    }
-
-    if (macroMode === 'push' && cachedTargetId === null && cachedDest !== null) {
-      if (Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z) > 8.5) {
-        const cmds: Command[] = [];
-        issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, clampOpts);
-        maybeAddKinhCong(self, world, cmds, false, Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z));
-        return cmds;
-      }
-    }
-
-    if (macroMode === 'push' && cachedTargetId !== null) {
-      const s = world.structures.find((st) => st.id === cachedTargetId);
-      if (s && isStructureActive(s) && !isStructureInvulnerable(world, s) && isEnemyTowerSafeToEnter(world, s, self.teamId)) {
-        const cmds: Command[] = [];
-        if (self.targetId !== s.id) {
-          cmds.push({ actor: self.id, type: 'target', targetId: s.id, autoAttack: false });
-        }
-        if (self.cast !== null) {
-          return cmds;
-        }
-        const dist = Math.hypot(s.x - self.x, s.z - self.z);
-        let skillId: string;
-        let effRange: number;
-        if (cfg.skillOnAll) {
-          // 16aq: every ready damage skill on towers / barracks / the Tổng đàn, normal attack only as a filler
-          const pick = pickTamLoDamageSkill(self, world, dist, { extraRadius: bossExtraRadius(s) });
-          skillId = pick.skillId;
-          effRange = pick.range;
-        } else {
-          skillId = pickStructureAttackSkill(self, dist, world);
-          const sk = getSkillFor(self, skillId);
-          effRange = (sk ? effectiveRange(self, sk, world.config.balance) : 2.2) + bossExtraRadius(s);
-        }
-        if (dist <= effRange + 0.05) {
-          cmds.push({ actor: self.id, type: 'skill', skillId });
-        } else {
-          issueSafeMove(self, world, s.x, s.z, cmds, {
-            allowDiveStructureId: s.id,
-            suspectedBushes,
-            avoidSuspectedBushes: avoidBushes,
-          });
-        }
-        return cmds;
-      }
-    }
-
-    if (macroMode === 'roam_gank' && cachedDest !== null) {
-      // Sec 2: walk to the fight (through a brush when it is on the way); heroes in range take over via 'fight'
-      const cmds: Command[] = [];
-      const via = pickRouteBush(self, cachedDest);
-      const wp = via !== null ? { x: via.cx, z: via.cz } : cachedDest;
-      issueSafeMove(self, world, wp.x, wp.z, cmds, clampOpts);
-      maybeAddKinhCong(self, world, cmds, false, Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z));
-      return cmds;
-    }
-
-    if (macroMode === 'search_bush' && cachedDest !== null) {
-      // Sec 6: walk into the brush the enemy vanished in so it is revealed again, then keep attacking
-      const cmds: Command[] = [];
-      if (getTamLoBushIndex(self.x, self.z) === searchBushIdx) {
-        if (searchInsideSince < 0) searchInsideSince = world.tick;
-        if (world.tick - searchInsideSince > 36) {
-          const rec = searchEnemyId !== null ? lastSeenEnemies.get(searchEnemyId) : undefined;
-          if (rec) rec.searched = true;
-          macroMode = 'lane';
-          cachedDest = null;
-          searchEnemyId = null;
-          searchBushIdx = -1;
-          searchInsideSince = -1;
-          intentCommitUntil = world.tick;
-          lastMacroEvalTick = -1000;
-        }
-      } else {
-        issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, {});
-      }
-      return cmds;
-    }
-
-    if (macroMode === 'ambush' && cachedDest !== null) {
-      const cmds: Command[] = [];
-      const dBush = Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z);
-      if (dBush > 1.8) {
-        issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, clampOpts);
-      } else if (world.tick - lastPatrolFlipTick >= 140 && self.state !== 'move') {
-        lastPatrolFlipTick = world.tick;
-        patrolSign = -patrolSign;
-        issueSafeMove(self, world, cachedDest.x + patrolSign * 1.1, cachedDest.z - patrolSign * 1.1, cmds, clampOpts);
-      }
-      return cmds;
-    }
-
-    // 7. Default 'lane' mode: Farm minions (last-hit priority) + wave positioning
-    const holdProgress = computeHoldProgressForLane(world, self.teamId, activeLane);
-    let leadAllyMinionProg = -1;
-    let leadAllyMinion: MinionState | null = null;
-    for (let i = 0; i < world.minions.length; i += 1) {
-      const m = world.minions[i]!;
-      if (m.teamId !== self.teamId || !isMinionActive(m) || m.lane !== activeLane) continue;
-      const proj = projectOntoTeamLane(m.x, m.z, self.teamId, activeLane);
-      if (proj.progress > leadAllyMinionProg) {
-        leadAllyMinionProg = proj.progress;
-        leadAllyMinion = m;
-      }
-    }
-
-    const hasWaveAhead = leadAllyMinion !== null && leadAllyMinionProg >= holdProgress - 6.0;
-    const normalSkill = getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL;
-    const normalRange = effectiveRange(self, normalSkill, world.config.balance);
-
-    // Search visible enemy minions to last-hit or clear safely
-    let killableMinion: MinionState | null = null;
-    let killableHp = Infinity;
-    let killableDist = Infinity;
-    let nearestSafeMinion: MinionState | null = null;
-    let nearestSafeMinionDist = Infinity;
-
-    const myTower = world.structures.find(
-      (s) => s.teamId === self.teamId && isStructureActive(s) && s.lane === activeLane,
-    );
-
-    for (let i = 0; i < visibleMinionsScratch.length; i += 1) {
-      const m = visibleMinionsScratch[i]!;
-      const d = Math.hypot(m.x - self.x, m.z - self.z);
-      const searchCap = Math.max(normalRange + 5.5, 11.5);
-      if (d > searchCap) continue;
-
-      const nearAllyWave = leadAllyMinion !== null && Math.hypot(m.x - leadAllyMinion.x, m.z - leadAllyMinion.z) <= 9.0;
-      const nearOwnTower = myTower !== undefined && Math.hypot(m.x - myTower.x, m.z - myTower.z) <= 15.0;
-      const mProj = projectOntoTeamLane(m.x, m.z, self.teamId, activeLane);
-      const safeDepth =
-        hasWaveAhead
-          ? mProj.progress <= leadAllyMinionProg + 5.5
-          : nearOwnTower || mProj.progress <= holdProgress + cfg.pushWithoutWaveMarginM + 3.0;
-
-      if (!nearAllyWave && !nearOwnTower && !safeDepth) continue;
-      if (!isMinionSafeToAttack(world, self, m, normalRange, avoidBushes)) continue;
-
-      if (cfg.lastHitMinions) {
-        const dmg = estimateNormalDamageV2(self, m, world);
-        if (m.hp <= dmg && d <= Math.max(normalRange + 4.5, 10.5)) {
-          if (m.hp < killableHp || (m.hp === killableHp && d < killableDist)) {
-            killableMinion = m;
-            killableHp = m.hp;
-            killableDist = d;
-          }
-        }
-      }
-
-      if (d <= Math.max(normalRange + 3.0, 6.5) && d < nearestSafeMinionDist) {
-        nearestSafeMinion = m;
-        nearestSafeMinionDist = d;
-      }
-    }
-
-    const chosenMinion = killableMinion ?? nearestSafeMinion;
-    if (chosenMinion !== null) {
-      const cmds: Command[] = [];
-      if (self.targetId !== chosenMinion.id) {
-        cmds.push({ actor: self.id, type: 'target', targetId: chosenMinion.id, autoAttack: false });
-      }
-      if (self.cast !== null) {
-        return cmds;
-      }
-      const d = Math.hypot(chosenMinion.x - self.x, chosenMinion.z - self.z);
-      let minionSkill = 'normal';
-      let minionRange = normalRange;
-      if (cfg.skillOnAll) {
-        // 16aq Sec 4: skill the minions (AoE onto groups); the normal attack only when nothing useful is ready
-        let cluster = 0;
-        for (let i = 0; i < visibleMinionsScratch.length; i += 1) {
-          const o = visibleMinionsScratch[i]!;
-          if (o.id !== chosenMinion.id && Math.hypot(o.x - chosenMinion.x, o.z - chosenMinion.z) <= 2.2) cluster += 1;
-        }
-        const pick = pickTamLoDamageSkill(self, world, d, { clusterExtra: cluster, lastHitHp: chosenMinion.hp });
-        minionSkill = pick.skillId;
-        minionRange = Math.max(normalRange, pick.range);
-      }
-      if (d <= minionRange) {
-        cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
-      } else {
-        const dx = self.x - chosenMinion.x;
-        const dz = self.z - chosenMinion.z;
-        const len = d || 1;
-        const standR = Math.max(0.4, normalRange - 0.25);
-        issueSafeMove(
-          self,
-          world,
-          chosenMinion.x + (dx / len) * standR,
-          chosenMinion.z + (dz / len) * standR,
-          cmds,
-          clampOpts,
-        );
-      }
-      return cmds;
-    }
-
-    // No minion target to attack -> move to lane posture
-    if (hasWaveAhead) idleAdvance = false;
-    const desiredProg = hasWaveAhead
-      ? Math.max(8, leadAllyMinionProg + cfg.standDepthOffsetM)
-      : holdProgress + cfg.pushWithoutWaveMarginM + (cfg.purposefulPlan && idleAdvance ? 9 : 0);
-    const selfProj = projectOntoTeamLane(self.x, self.z, self.teamId, activeLane);
-
-    // SuperHard laner bush ambush when waiting safely at >=50% HP near a lane bush
-    if (cfg.lanerBushAmbush && !avoidBushes && !hasWaveAhead && selfProj.distToLane <= 12) {
-      const targetPtPreview = pointAtLaneProgress(self.teamId, activeLane, desiredProg);
-      const bush = pickSafeBushNearLane(
-        world,
-        self.teamId,
-        activeLane,
-        targetPtPreview.x,
-        targetPtPreview.z,
-        suspectedBushes,
-        avoidBushes,
-      );
-      if (bush && Math.hypot(bush.cx - self.x, bush.cz - self.z) <= 18) {
-        const cmds: Command[] = [];
-        const dBush = Math.hypot(bush.cx - self.x, bush.cz - self.z);
-        if (dBush > 1.8) {
-          issueSafeMove(self, world, bush.cx, bush.cz, cmds, clampOpts);
-        } else if (world.tick - lastPatrolFlipTick >= 140 && self.state !== 'move') {
-          lastPatrolFlipTick = world.tick;
-          patrolSign = -patrolSign;
-          issueSafeMove(self, world, bush.cx + patrolSign * 1.1, bush.cz - patrolSign * 1.1, cmds, clampOpts);
-        }
-        return cmds;
-      }
-    }
-
-    // If far off-lane or behind lane waypoint (e.g. Top/Bot corner), step along lane waypoints cleanly
-    let destPt: TamLoPoint;
-    if (selfProj.distToLane <= 10 && Math.abs(desiredProg - selfProj.progress) > 20) {
-      const stepProg =
-        desiredProg > selfProj.progress
-          ? Math.min(desiredProg, selfProj.progress + 18)
-          : Math.max(desiredProg, selfProj.progress - 18);
-      destPt = pointAtLaneProgress(self.teamId, activeLane, stepProg);
-    } else {
-      destPt = pointAtLaneProgress(self.teamId, activeLane, desiredProg);
-    }
-
-    const cmds: Command[] = [];
-    const distToDest = Math.hypot(destPt.x - self.x, destPt.z - self.z);
-    if (distToDest > 2.2) {
-      issueSafeMove(self, world, destPt.x, destPt.z, cmds, clampOpts);
-      maybeAddKinhCong(self, world, cmds, false, distToDest);
-    } else if (world.tick - lastPatrolFlipTick >= 120 && self.state !== 'move') {
-      // Gentle micro-step behind tower/wave so bot stays responsive and never freezes >5s
-      lastPatrolFlipTick = world.tick;
-      patrolSign = -patrolSign;
-      const latPt = pointAtLaneProgress(self.teamId, activeLane, Math.max(4, desiredProg - 1.5));
-      const perpX = activeLane === 'top' ? 1 : activeLane === 'bot' ? 0 : Math.SQRT1_2;
-      const perpZ = activeLane === 'top' ? 0 : activeLane === 'bot' ? 1 : -Math.SQRT1_2;
-      issueSafeMove(
-        self,
-        world,
-        latPt.x + perpX * patrolSign * 1.8,
-        latPt.z + perpZ * patrolSign * 1.8,
-        cmds,
-        clampOpts,
-      );
-    } else if (
-      self.state !== 'move' &&
-      world.tick - lastSepMoveTick >= 16 &&
-      computeAllySeparation(self, world.fighters, sepScratch, TLC_ALLY_SEPARATION_RADIUS) > 0.1
-    ) {
-      lastSepMoveTick = world.tick;
-      issueSafeMove(self, world, self.x + sepScratch.x, self.z + sepScratch.z, cmds, clampOpts, false);
-    }
-    return cmds;
+    return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, false);
   };
 
   const nextCommands = (world: World): Command[] => {

@@ -48,6 +48,7 @@ import {
   TAM_LO_TOWER_ATTACK_INTERVAL_TICKS,
   TAM_LO_TOWER_HEAT_MAX_STACKS,
   TAM_LO_TOWER_HEAT_STEP,
+  TAM_LO_TOWER_PROTECT_RADIUS,
   TAM_LO_WAVE_INTERVAL_TICKS,
 } from './mapConfig';
 import { healTamLoFighter } from './items';
@@ -424,7 +425,7 @@ function stepMinionToward(
 }
 
 function selectMinionTarget(world: World, m: MinionState): number | null {
-  // Priority: enemy minion in acquisition range > vulnerable structure in own range > nearest visible enemy hero.
+  // Priority: enemy minion in acquisition range > vulnerable structure in aggro range > nearest visible enemy hero.
   // Minions never switch to a hero while any visible enemy minion is in range (no call-for-help rule).
   // (1) Nearest enemy minion within 7m
   let bestMinionId: number | null = null;
@@ -441,13 +442,14 @@ function selectMinionTarget(world: World, m: MinionState): number | null {
   }
   if (bestMinionId !== null) return bestMinionId;
 
-  // (2) Vulnerable enemy structure within minion's own attack range
+  // (2) Vulnerable enemy structure within aggro radius (7m from structure edge)
   let bestStructId: number | null = null;
   let bestStructDist = Infinity;
+  const structAcquireRange = Math.max(m.attackRange, TAM_LO_MINION_AGGRO_RADIUS);
   for (const s of world.structures) {
     if (s.teamId === m.teamId || !isStructureActive(s) || isStructureInvulnerable(world, s)) continue;
     const effDist = Math.max(0, distanceBetween(m, s) - bossExtraRadius(s));
-    if (effDist <= m.attackRange + RANGE_EPSILON) {
+    if (effDist <= structAcquireRange + RANGE_EPSILON) {
       if (effDist < bestStructDist - RANGE_EPSILON || (Math.abs(effDist - bestStructDist) <= RANGE_EPSILON && (bestStructId === null || s.id < bestStructId))) {
         bestStructId = s.id;
         bestStructDist = effDist;
@@ -750,7 +752,7 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
     }
 
     // Call-for-help: if current target is NOT already a hero, switch to any visible enemy hero in range
-    // who damaged an ally hero in range on this tick (keep current hero target if already locked onto a hero).
+    // who damaged an ally hero within 15m of the tower on this tick (keep current hero target if already locked onto a hero).
     if ((cur === undefined || !isFighterActor(cur)) && world.tamLo && world.tamLo.heroAggro.length > 0) {
       let aggroHero: FighterState | undefined;
       let aggroDist = Infinity;
@@ -761,7 +763,8 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
         if (!attacker || !victim || !isFighterActive(attacker) || !isFighterActive(victim)) continue;
         if (victim.teamId !== s.teamId) continue;
         if (!isActorVisibleToTeam(world, attacker, s.teamId)) continue;
-        if (!isInStructureRange(s, attacker) || !isInStructureRange(s, victim)) continue;
+        if (!isInStructureRange(s, attacker)) continue;
+        if (distanceBetween(s, victim) > TAM_LO_TOWER_PROTECT_RADIUS + RANGE_EPSILON) continue;
         const d = distanceBetween(s, attacker);
         if (d < aggroDist - RANGE_EPSILON || (Math.abs(d - aggroDist) <= RANGE_EPSILON && (!aggroHero || attacker.id < aggroHero.id))) {
           aggroHero = attacker;

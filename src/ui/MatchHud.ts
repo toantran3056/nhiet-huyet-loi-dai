@@ -19,6 +19,11 @@ import { createTamLoRoster, type TamLoRosterHandle } from './TamLoRoster';
 import { createTamLoShop, type TamLoShopHandle } from './TamLoShop';
 import { createTamLoFeedTracker, type TamLoFeedRow } from './tamLoKillFeed';
 import { buildTamLoFeedRowEl } from './tamLoKillFeedDom';
+import {
+  resolveTargetPortraitUrl,
+  type ObjectPortraitMap,
+  type TargetPortraitRef,
+} from '../render/portraits/objectPortraitKeys';
 import { TAM_LO_MAX_LEVEL, TAM_LO_XP_THRESHOLDS } from '../sim/tamLo/levels';
 import {
   compareTlcLeaderboardStats,
@@ -35,7 +40,6 @@ import {
   createKepBoltSvg,
   createLockSvg,
   createSkillIcon,
-  createSpearMiniSvg,
 } from './svgIcons';
 
 
@@ -90,6 +94,8 @@ export interface MatchHudHandle {
   setPortraits(playerUrl: string | null, opponentUrl: string | null): void;
   /** Face portrait per fighter id; the target card shows the selected target's own portrait. */
   setFighterPortraits(map: ReadonlyMap<number, string | null>): void;
+  /** 18c: minion / structure portraits (rendered from their own models); keys from `objectPortraitKeys`. */
+  setObjectPortraits(map: ObjectPortraitMap): void;
   setPaused?(paused: boolean): void;
   onTickEvents(events: readonly SimEvent[], world: World): void;
   update(
@@ -144,7 +150,7 @@ function createFighterHudCard(
   const portraitBox = document.createElement('div');
   setClass(portraitBox, `${styles.portraitBox ?? ''} ${variant === 'crimson' ? (styles.portraitCrimson ?? '') : ''}`);
   setData(portraitBox, 'testid', isOpponent ? 'hud-opponent-portrait' : 'hud-player-portrait');
-  portraitBox.appendChild(createSpearMiniSvg());
+  // 18c: no placeholder icon - the frame stays empty (team border only) until the object's own portrait is ready.
 
   const barsCol = document.createElement('div');
   setClass(barsCol, styles.barsCol ?? '');
@@ -449,6 +455,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
   let cachedPortraitUrls: readonly [string | null, string | null] = [null, null];
   let fighterPortraits: ReadonlyMap<number, string | null> = new Map();
+  let objectPortraits: ObjectPortraitMap = new Map();
   /** Fighter id whose portrait is drawn in the target card (-1 = none yet). */
   let shownTargetPortraitId = -1;
 
@@ -550,7 +557,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   };
 
   const applyPortraitToBox = (box: HTMLDivElement, url: string | null): void => {
-    if (!url) return;
+    if (!url) {
+      box.replaceChildren();
+      return;
+    }
     const img = document.createElement('img');
     setClass(img, styles.portraitImg ?? '');
     img.src = url;
@@ -1330,6 +1340,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       fighterPortraits = map;
       shownTargetPortraitId = -1;
     },
+    setObjectPortraits(map: ObjectPortraitMap): void {
+      objectPortraits = map;
+      shownTargetPortraitId = -1;
+    },
     setPortraits(playerUrl: string | null, opponentUrl: string | null): void {
       cachedPortraitUrls = [playerUrl, opponentUrl];
       if (p1Hud) applyPortraitToBox(p1Hud.portraitBox, playerUrl);
@@ -1456,7 +1470,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           ? selectedBoss
           : undefined;
       const targetCardNonHero:
-        | { readonly id: number; readonly name: string; readonly sub: string; readonly teamId: 0 | 1; readonly hp: number; readonly maxHp: number }
+        | { readonly id: number; readonly name: string; readonly sub: string; readonly teamId: 0 | 1; readonly hp: number; readonly maxHp: number; readonly portrait: TargetPortraitRef }
         | undefined = targetCardBoss
         ? {
             id: targetCardBoss.id,
@@ -1465,6 +1479,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
             teamId: targetCardBoss.teamId,
             hp: targetCardBoss.hp,
             maxHp: targetCardBoss.maxHp,
+            portrait: { kind: 'boss', id: targetCardBoss.id },
           }
         : selectedMinion && selectedMinion.teamId !== p0.teamId && selectedMinion.hp > 0
           ? {
@@ -1474,15 +1489,17 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
               teamId: selectedMinion.teamId,
               hp: selectedMinion.hp,
               maxHp: selectedMinion.maxHp,
+              portrait: { kind: 'minion', minionKind: selectedMinion.minionKind, teamId: selectedMinion.teamId },
             }
           : selectedStructure && selectedStructure.teamId !== p0.teamId && selectedStructure.hp > 0
             ? {
                 id: selectedStructure.id,
-                name: t(`tamLo.struct.${selectedStructure.structureKind}`),
-                sub: `${t(`tamLo.lane.${selectedStructure.lane}`)} · ${t(selectedStructure.teamId === 1 ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}`,
+                name: t(`tamLo.struct.${selectedStructure.tier}`),
+                sub: `${selectedStructure.lane === 'base' ? '' : `${t(`tamLo.lane.${selectedStructure.lane}`)} · `}${t(selectedStructure.teamId === 1 ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}`,
                 teamId: selectedStructure.teamId,
                 hp: selectedStructure.hp,
                 maxHp: selectedStructure.maxHp,
+                portrait: { kind: 'structure', tier: selectedStructure.tier, teamId: selectedStructure.teamId },
               }
             : undefined;
 
@@ -1516,7 +1533,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         }
         if (shownTargetPortraitId !== targetCardFighter.id) {
           shownTargetPortraitId = targetCardFighter.id;
-          const url = fighterPortraits.get(targetCardFighter.id) ?? cachedPortraitUrls[1];
+          const url = resolveTargetPortraitUrl({ kind: 'hero', id: targetCardFighter.id }, fighterPortraits, objectPortraits);
           setClass(p2Hud.portraitBox, `${styles.portraitBox ?? ''} ${red ? (styles.portraitCrimson ?? '') : ''}`);
           applyPortraitToBox(p2Hud.portraitBox, url);
         }
@@ -1533,7 +1550,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         }
         if (shownTargetPortraitId !== targetCardNonHero.id) {
           shownTargetPortraitId = targetCardNonHero.id;
-          const url = fighterPortraits.get(targetCardNonHero.id) ?? cachedPortraitUrls[1];
+          const url = resolveTargetPortraitUrl(targetCardNonHero.portrait, fighterPortraits, objectPortraits);
           setClass(p2Hud.portraitBox, `${styles.portraitBox ?? ''} ${red ? (styles.portraitCrimson ?? '') : ''}`);
           applyPortraitToBox(p2Hud.portraitBox, url);
         }
@@ -1631,7 +1648,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           } else {
             const nodes = killFeedEntries.map((entry, idx) => {
               if (entry.row) {
-                const rowEl = buildTamLoFeedRowEl(entry.row, { styles, portraits: fighterPortraits });
+                const rowEl = buildTamLoFeedRowEl(entry.row, { styles, portraits: fighterPortraits, objectPortraits });
                 rowEl.dataset.testid = `tamlo-feed-item-${idx}`;
                 if (entry.fading) rowEl.className = `${rowEl.className} ${styles.tamLoFeedFading ?? ''}`;
                 return rowEl;

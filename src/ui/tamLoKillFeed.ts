@@ -1,4 +1,5 @@
 import { TAM_LO_MINION_ID_BASE } from '../sim/tamLo/mapConfig';
+import { minionPortraitKey, structurePortraitKey } from '../render/portraits/objectPortraitKeys';
 import type { SimEvent, TamLoLaneId, TamLoStructureTier, TeamId, World } from '../sim/types';
 
 /** Consecutive hero kills by the same hero within this many ticks (10s real at 48 ticks/s) chain into Song/Tam/Tứ/Ngũ Sát. */
@@ -12,6 +13,8 @@ export type TamLoFeedRow =
       readonly killerId: number;
       readonly killerIcon: TamLoFeedKillerIcon;
       readonly killerName: string;
+      /** 18c: object-portrait key of a minion / tower killer (null when unknown); heroes use `killerId`. */
+      readonly killerObjectKey?: string | null;
       readonly killerTeam: TeamId;
       readonly victimId: number;
       readonly victimName: string;
@@ -24,6 +27,8 @@ export type TamLoFeedRow =
       readonly teamId: TeamId;
       readonly structureTier: TamLoStructureTier;
       readonly lane: TamLoLaneId | 'base';
+      /** 18c: object-portrait key of the destroyed structure (it belongs to the other team). */
+      readonly structureKey?: string;
     };
 
 /** An i18n key (+ optional params) for the big centre-screen announcement. */
@@ -66,7 +71,13 @@ export function createTamLoFeedTracker(): TamLoFeedTracker {
         if (st) {
           if (st.structureKind === 'nexus') continue;
           const destroyer: TeamId = st.teamId === 0 ? 1 : 0;
-          rows.push({ kind: 'structure', teamId: destroyer, structureTier: st.tier, lane: st.lane });
+          rows.push({
+            kind: 'structure',
+            teamId: destroyer,
+            structureTier: st.tier,
+            lane: st.lane,
+            structureKey: structurePortraitKey(st.tier, st.teamId),
+          });
           const own = st.teamId === localTeamId;
           announcements.push({
             key:
@@ -124,10 +135,17 @@ export function createTamLoFeedTracker(): TamLoFeedTracker {
           const byMinion = ev.killerId !== null && ev.killerId >= TAM_LO_MINION_ID_BASE;
           const killerStruct = ev.killerId !== null ? world.structures.find((s) => s.id === ev.killerId) : undefined;
           const killerTeam: TeamId = killerStruct ? killerStruct.teamId : victim.teamId === 0 ? 1 : 0;
+          const killerMinion = byMinion ? world.minions.find((m) => m.id === ev.killerId) : undefined;
+          const killerObjectKey = killerMinion
+            ? minionPortraitKey(killerMinion.minionKind, killerMinion.teamId)
+            : killerStruct
+              ? structurePortraitKey(killerStruct.tier, killerStruct.teamId)
+              : null;
           rows.push({
             kind: 'kill',
             killerId: ev.killerId ?? -1,
             killerIcon: byMinion ? 'minion' : 'tower',
+            killerObjectKey,
             killerName: '',
             killerTeam,
             victimId: victim.id,

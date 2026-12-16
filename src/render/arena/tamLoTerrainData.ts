@@ -311,8 +311,8 @@ const AUTUMN_TINTS = [0xd64b2c, 0xdf712d, 0xe39434, 0xbd3a26] as const;
 // Neutral-cool stone greys matching docs/tam-lo-minimap-art-fixed.png (never muddy brown)
 const ROCK_TINTS = [0x8a8a84, 0x93928b, 0x9d9b93, 0xa8a59c] as const;
 const BORDER_ROCK_TINTS = [0x868680, 0x8f8e88, 0x97958e, 0x9e9c95] as const;
-const WALL_TINTS = [0x959796, 0x939594, 0x979998] as const;
-const WALL_CAP_TINTS = [0x7c7f81, 0x7e8183] as const;
+const WALL_TINTS = [0xf4f4f2, 0xf1f1ef, 0xf7f7f5] as const;
+const WALL_CAP_TINTS = [0xe4e4e2, 0xe7e7e5] as const;
 
 interface ScatterCandidate {
   readonly x: number;

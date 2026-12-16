@@ -218,12 +218,12 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     // Outer tower solo avg hero duration ~73s real (10000 HP), inner 13000, nexus 20000
     expect(TAM_LO_OUTER_TOWER_HP).toBe(10000);
     expect(TAM_LO_INNER_TOWER_HP).toBe(13000);
-    expect(TAM_LO_NEXUS_HP).toBe(20000);
+    expect(TAM_LO_NEXUS_HP).toBe(45000);
     const soloTowerRealSec = TAM_LO_OUTER_TOWER_HP / report.avgDps;
     expect(soloTowerRealSec).toBeGreaterThan(70);
     expect(soloTowerRealSec).toBeLessThan(76);
     expect(TAM_LO_INNER_TOWER_HP).toBe(Math.round(TAM_LO_OUTER_TOWER_HP * 1.3));
-    expect(TAM_LO_NEXUS_HP).toBe(TAM_LO_OUTER_TOWER_HP * 2);
+    expect(TAM_LO_NEXUS_HP).toBe(45000);
 
     // Undefended wave (3 melee + 2 ranged) in front of enemy outer tower with no defenders:
     // Spawn minions on Team 0 top lane just outside Team 1 outer tower (-9, 66) at (-14, 66) and measure tower HP drop.

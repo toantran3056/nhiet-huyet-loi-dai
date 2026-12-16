@@ -73,6 +73,8 @@ export const TAM_LO_STRUCTURE_ID_BASE = 200;
 export const TAM_LO_MINION_ID_BASE = 1000;
 export const TAM_LO_TOWER_ATTACK_INTERVAL_TICKS = TAM_LO_TICKS_PER_REAL_SEC; // 48 ticks (1.0s real)
 export const TAM_LO_TOWER_RANGE = 11.5; // > Cung Thủ 11m
+/** 18a: tower switches to protect an ally hero within this distance (15m from tower) when the attacker is inside tower range. */
+export const TAM_LO_TOWER_PROTECT_RADIUS = 15.0;
 /** 16ao: all structure bodies are 25% smaller (towers 1.5 -> 1.125, Tổng đàn 3.0 -> 2.25, barracks follow Tổng đàn at 50%). */
 /** Tam Lộ: automatic target acquisition (auto-attack, Tab cycle) only considers enemies within this many metres. */
 export const TAM_LO_AUTO_TARGET_RANGE = 15;
