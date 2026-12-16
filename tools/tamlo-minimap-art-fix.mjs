@@ -4,7 +4,7 @@
 // Out: docs/tam-lo-minimap-art-fixed.png (2048x2048, 12.8 px per metre, Blue view: right = +z, up = +x)
 // Steps: Red base = Blue base rotated 180°; painted tower pads moved onto the real tower spots;
 // hall at each Tổng đàn, fountain at each spawn, square foundations at the barracks; watermark removed;
-// centre bridge replaced by an open shallow ford.
+// centre bridge replaced by an open shallow ford; Red half = Blue half rotated 180°.
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
@@ -79,7 +79,7 @@ const TILE_SRC = { x: 166, y: 1473 }; // ornate square floor tile (barracks foun
 
 // 1a. Blue base clean-up: cover the old fountain and the corner pavilion with plain paving.
 disc(orig, 150, 1640, FOUNTAIN_SRC.x, FOUNTAIN_SRC.y, 66, 16); // paving from the left strip
-disc(orig, 300, 1880, 84, 1958, 80, 18); // corner pavilion -> paving from the bottom plaza
+disc(orig, 500, 1870, 84, 1958, 80, 18); // corner pavilion -> paving from the bottom plaza
 
 // 1b. Blue Tổng đàn hall + spawn fountain at the real spots.
 const [nbx, nby] = P(M.TAM_LO_HOMES[0].x, M.TAM_LO_HOMES[0].z);
@@ -145,6 +145,21 @@ disc(Buffer.from(img), 1850, 1952, 1916, 1952, 30, 12);
       if (al > 0) put(x, y, px(from, x + ox, y + oy), al);
     }
   }
+}
+
+// ---- 6. Whole map point-symmetric: the river runs along the px = py diagonal, so the Red half
+// (above the river) becomes the Blue half rotated 180°, feathered across the river. Fair walls
+// for both teams and a minimap that matches the game everywhere.
+{
+  const from = Buffer.from(img);
+  const F = 48;
+  for (let y = 0; y < N; y += 1) {
+    for (let x = 0; x < N; x += 1) {
+      const a = clamp01(((x - y) / Math.SQRT2 + F / 2) / F);
+      if (a > 0) put(x, y, px(from, N - 1 - x, N - 1 - y), a);
+    }
+  }
+  stampHall(nrx, nry); // keep the Red hall lit from the same side as the Blue one
 }
 
 await sharp(img, { raw: { width: N, height: N, channels: 4 } })
