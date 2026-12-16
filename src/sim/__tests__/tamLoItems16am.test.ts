@@ -396,13 +396,13 @@ describe('16am item stats', () => {
     // Real movement: 10 ticks of walking is 12% further with Bất Động Ngoa.
     const world2 = makeWorld(1701);
     for (const w of [world, world2]) {
-      for (const id of [A0, A1]) place(w, id, id === A0 ? -30 : -28, 30);
+      for (const id of [A0, A1]) place(w, id, id === A0 ? -30 : -28, -66);
     }
     give(world, A0, ['batDongNgoa']);
     give(world2, A0, []);
     for (const w of [world, world2]) {
       w.fighters.forEach((x) => (x.inv.idleTicks = 0));
-      step(w, [{ actor: A0, type: 'move', x: 10, z: 30 }]);
+      step(w, [{ actor: A0, type: 'move', x: 10, z: -66 }]);
       for (let i = 0; i < 20; i += 1) step(w);
     }
     const d1 = findFighter(world, A0)!.x + 30;

@@ -136,6 +136,18 @@ export {
   revealActorToTeam,
 } from './tamLo/vision';
 export {
+  TAM_LO_BODY_RADIUS,
+  TAM_LO_NAV_CACHE_LIMIT,
+  TAM_LO_SEG_STEP,
+  clearTamLoNavCache,
+  isTamLoBodyClearAt,
+  isTamLoSegmentClear,
+  nearestTamLoWalkablePoint,
+  stepTamLoWalk,
+  tamLoNextWaypoint,
+  traceTamLoSegment,
+} from './tamLo/nav';
+export {
   findBoss,
   isBossActive,
   isBossActor,

@@ -148,12 +148,11 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     expect(world.phase).toBe('fighting');
   });
 
-  it('map geometry has exact origin symmetry, 34 non-blocking jungle obstacles with >=3m gaps, and clean hero sliding', () => {
-    expect(TAM_LO_OBSTACLES.length).toBeGreaterThanOrEqual(25);
-    expect(TAM_LO_OBSTACLES.length).toBeLessThanOrEqual(40);
+  it('map geometry has exact origin symmetry, empty circular jungle obstacles, and clean hero navigation', () => {
+    expect(TAM_LO_OBSTACLES).toHaveLength(0);
     expect(TAM_LO_STRUCTURES).toHaveLength(20);
 
-    // 1. Origin symmetry for fountains, homes, structures, obstacles.
+    // 1. Origin symmetry for fountains, homes, and structures.
     expect(TAM_LO_HOMES[0].x).toBe(-TAM_LO_HOMES[1].x);
     expect(TAM_LO_HOMES[0].z).toBe(-TAM_LO_HOMES[1].z);
     expect(TAM_LO_FOUNTAINS[0].x).toBe(-TAM_LO_FOUNTAINS[1].x);
@@ -174,11 +173,6 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
       expect(mirror!.z).toBe(-st.z);
     }
 
-    for (const obs of TAM_LO_OBSTACLES) {
-      const mirror = TAM_LO_OBSTACLES.find((m) => m.x === -obs.x && m.z === -obs.z && m.r === obs.r);
-      expect(mirror).toBeDefined();
-    }
-
     // 2. Tower lane-distance check from team home (-66,-66).
     const t0TopInner = TAM_LO_STRUCTURES.find((s) => s.teamId === 0 && s.lane === 'top' && s.tier === 'inner')!;
     const t0TopOuter = TAM_LO_STRUCTURES.find((s) => s.teamId === 0 && s.lane === 'top' && s.tier === 'outer')!;
@@ -189,33 +183,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     expect(Math.hypot(t0MidInner.x - (-66), t0MidInner.z - (-66))).toBeCloseTo(28.3, 0);
     expect(Math.hypot(t0MidOuter.x - (-66), t0MidOuter.z - (-66))).toBeCloseTo(55.2, 0);
 
-    // 3. No obstacle overlaps any 12m lane, base fountain, structure, or arena wall (<3m), and every obstacle gap >= 3m.
-    for (let i = 0; i < TAM_LO_OBSTACLES.length; i += 1) {
-      const a = TAM_LO_OBSTACLES[i]!;
-      expect(Math.abs(a.x) + a.r).toBeLessThanOrEqual(TAM_LO_ARENA_HALF_SIZE - 3);
-      expect(Math.abs(a.z) + a.r).toBeLessThanOrEqual(TAM_LO_ARENA_HALF_SIZE - 3);
-
-      for (const lane of ['top', 'mid', 'bot'] as const) {
-        const dLane = distToLaneCenterline(a.x, a.z, lane);
-        expect(dLane - a.r).toBeGreaterThanOrEqual(TAM_LO_LANE_HALF_WIDTH);
-      }
-
-      for (const ftn of TAM_LO_FOUNTAINS) {
-        expect(Math.hypot(a.x - ftn.x, a.z - ftn.z) - a.r - ftn.r).toBeGreaterThanOrEqual(3);
-      }
-
-      for (const st of TAM_LO_STRUCTURES) {
-        expect(Math.hypot(a.x - st.x, a.z - st.z) - a.r - st.radius).toBeGreaterThanOrEqual(3);
-      }
-
-      for (let j = i + 1; j < TAM_LO_OBSTACLES.length; j += 1) {
-        const b = TAM_LO_OBSTACLES[j]!;
-        const gap = Math.hypot(a.x - b.x, a.z - b.z) - a.r - b.r;
-        expect(gap).toBeGreaterThanOrEqual(3);
-      }
-    }
-
-    // 4. Sliding test: fighter walking slightly off-center around jungle cluster (-24, 0, r=3.0) slides cleanly past it.
+    // 3. Sliding / pathfinding test across mid lane near (-30, 0.8) -> (-16, 0.8).
     const world = createTamLoWorld({ seed: 42 });
     advanceCountdown(world);
     const f0 = findFighter(world, 0)!;

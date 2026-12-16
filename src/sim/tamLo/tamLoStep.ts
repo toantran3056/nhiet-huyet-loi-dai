@@ -22,6 +22,7 @@ import {
   isFighterActive,
   resolvePositionWithObstacles,
 } from '../entity';
+import { isTamLoSegmentClear, stepTamLoWalk, tamLoNextWaypoint } from './nav';
 import { getSkillFor, SUY_NHUOC_DMG_MULT, SUY_NHUOC_VULN_MULT } from '../skills';
 import type { FighterState, MinionState, SimEvent, StructureState, TamLoLaneId, TeamId, World } from '../types';
 import { TAM_LO_MINION_ATTACK_INTERVAL_TICKS, TAM_LO_TOWER_DMG } from './balance';
@@ -320,21 +321,30 @@ function stepMinionToward(
   targetX: number,
   targetZ: number,
   maxStep: number,
+  usePathfinding = false,
 ): void {
   if (maxStep <= 0) return;
   const startX = m.x;
   const startZ = m.z;
   const halfSize = world.config.arenaHalfSize;
   const clamped = clampToArena(targetX, targetZ, halfSize);
-  const dx = clamped.x - startX;
-  const dz = clamped.z - startZ;
+  const tamLo = world.config.mode === 'tamLo';
+  const navGoal =
+    usePathfinding && tamLo && !isTamLoSegmentClear(startX, startZ, clamped.x, clamped.z)
+      ? tamLoNextWaypoint(startX, startZ, clamped.x, clamped.z)
+      : clamped;
+  const dx = navGoal.x - startX;
+  const dz = navGoal.z - startZ;
   const dist = Math.hypot(dx, dz);
   if (dist <= 1e-9) return;
 
   const stepLen = Math.min(dist, maxStep);
   const ratio = stepLen / dist;
-  const candX = startX + dx * ratio;
-  const candZ = startZ + dz * ratio;
+  const rawX = startX + dx * ratio;
+  const rawZ = startZ + dz * ratio;
+  const walked = tamLo ? stepTamLoWalk(startX, startZ, rawX, rawZ) : { x: rawX, z: rawZ };
+  const candX = walked.x;
+  const candZ = walked.z;
 
   let next = resolvePositionWithObstacles(
     candX,
@@ -344,6 +354,7 @@ function stepMinionToward(
     startX,
     startZ,
     world.structures,
+    tamLo,
   );
   let moved = Math.hypot(next.x - startX, next.z - startZ);
 
@@ -383,14 +394,20 @@ function stepMinionToward(
         const dot2 = t2x * dx + t2z * dz;
         const tx = dot1 >= dot2 ? t1x : t2x;
         const tz = dot1 >= dot2 ? t1z : t2z;
+        const tangRawX = startX + tx * stepLen;
+        const tangRawZ = startZ + tz * stepLen;
+        const tangStepped = tamLo
+          ? stepTamLoWalk(startX, startZ, tangRawX, tangRawZ)
+          : { x: tangRawX, z: tangRawZ };
         next = resolvePositionWithObstacles(
-          startX + tx * stepLen,
-          startZ + tz * stepLen,
+          tangStepped.x,
+          tangStepped.z,
           halfSize,
           world.config.obstacles,
           startX,
           startZ,
           world.structures,
+          tamLo,
         );
         moved = Math.hypot(next.x - startX, next.z - startZ);
       }
@@ -540,6 +557,7 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
           m.x,
           m.z,
           world.structures,
+          world.config.mode === 'tamLo',
         );
         m.x = resolved.x;
         m.z = resolved.z;
@@ -606,14 +624,14 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
           }
           continue;
         }
-        stepMinionToward(world, m, target.x, target.z, stepDist);
+        stepMinionToward(world, m, target.x, target.z, stepDist, true);
         continue;
       }
       m.targetId = null;
     }
 
     if (m.returning) {
-      stepMinionToward(world, m, lanePt.x, lanePt.z, stepDist);
+      stepMinionToward(world, m, lanePt.x, lanePt.z, stepDist, true);
       continue;
     }
 

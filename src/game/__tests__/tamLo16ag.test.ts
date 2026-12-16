@@ -403,7 +403,7 @@ describe('16ag Tam Lộ Tranh Hùng — models, render, HUD/minimap, input & off
       tex.dispose();
     });
     expect(arena.group.name).toBe('tam-lo-arena');
-    expect(TAM_LO_OBSTACLES.length).toBe(34);
+    expect(TAM_LO_OBSTACLES.length).toBe(0);
     arena.update(1.5);
 
     const world = createTamLoWorld({ seed: 11 });

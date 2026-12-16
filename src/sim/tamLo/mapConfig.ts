@@ -1,4 +1,5 @@
 import type { ArenaObstacle, TamLoLaneId, TamLoStructureTier, TeamId } from '../types';
+import { TAM_LO_ART_BUSHES } from './mapGrid';
 
 export interface TamLoPoint {
   readonly x: number;
@@ -260,100 +261,11 @@ export const TAM_LO_STRUCTURES: readonly TamLoStructureDef[] = [
   { id: 219, teamId: 1, lane: 'bot', structureKind: 'barracks', tier: 'barracks', name: 'Nhà lính Dưới (Đỏ)', x: 66, z: 43.5, facing: FACING_SOUTH, radius: TAM_LO_BARRACKS_RADIUS },
 ];
 
-/**
- * 17 circular tree/rock jungle clusters in the Upper-Left jungle (z > x + 20), mirrored 180° across origin
- * into Lower-Right jungle -> 34 total circular obstacles (within 25–40), clear of all 12m lanes, all gaps >= 3m.
- */
-const UPPER_LEFT_JUNGLE_CLUSTERS: readonly ArenaObstacle[] = [
-  { x: -52, z: -26, r: 3.0 },
-  { x: -46, z: -12, r: 3.2 },
-  { x: -34, z: -14, r: 2.8 },
-  { x: -50, z: 4, r: 3.4 },
-  { x: -38, z: 12, r: 3.5 },
-  { x: -24, z: 0, r: 3.0 },
-  { x: -48, z: 24, r: 3.2 },
-  { x: -30, z: 28, r: 3.6 },
-  { x: -52, z: 42, r: 3.2 },
-  { x: -44, z: 52, r: 3.0 },
-  { x: -26, z: 46, r: 3.4 },
-  { x: -14, z: 16, r: 2.8 },
-  { x: -12, z: 34, r: 3.2 },
-  { x: -6, z: 52, r: 3.4 },
-  { x: 6, z: 26, r: 2.8 },
-  { x: 14, z: 44, r: 3.2 },
-  { x: 28, z: 52, r: 2.8 },
-];
+/** Terrain walls in Tam Lộ are driven by `TAM_LO_GRID` (`src/sim/tamLo/mapGrid.ts`), not circular obstacles. */
+export const TAM_LO_OBSTACLES: readonly ArenaObstacle[] = [];
 
-export const TAM_LO_OBSTACLES: readonly ArenaObstacle[] = [
-  ...UPPER_LEFT_JUNGLE_CLUSTERS,
-  ...UPPER_LEFT_JUNGLE_CLUSTERS.map((c) => ({ x: -c.x, z: -c.z, r: c.r })),
-];
-
-/**
- * 18 origin-symmetric stealth bushes (9 pairs, each a union of 2–3 circles with r in 2.6..2.8m):
- * - Mid lane UL/LR shoulders between outer towers
- * - Top & Bot vertical/horizontal outer-lane gaps (both edges)
- * - Jungle entrances near Top & Mid inner/outer approaches
- * - Deep jungle cross-lane junctions
- * Every circle clears all 34 obstacles by >= 1.5m and overlaps no structures or fountains.
- */
-const HALF_SIDE_BUSHES: readonly (readonly TamLoBushCircle[])[] = [
-  // 0 / 9: Mid lane UL & LR edges (between mid outer towers)
-  [
-    { x: -8.5, z: 4.5, r: 2.7 },
-    { x: -6.0, z: 7.0, r: 2.8 },
-    { x: -3.5, z: 9.5, r: 2.7 },
-  ],
-  // 1 / 10: Top/Bot vertical outer shoulder
-  [
-    { x: -74.5, z: 32.5, r: 2.7 },
-    { x: -74.5, z: 36.5, r: 2.8 },
-    { x: -74.5, z: 40.5, r: 2.7 },
-  ],
-  // 2 / 11: Top/Bot vertical inner shoulder
-  [
-    { x: -58.5, z: 29.5, r: 2.6 },
-    { x: -58.5, z: 33.0, r: 2.7 },
-    { x: -58.5, z: 36.5, r: 2.6 },
-  ],
-  // 3 / 12: Top/Bot horizontal outer shoulder
-  [
-    { x: -40.5, z: 74.5, r: 2.7 },
-    { x: -36.5, z: 74.5, r: 2.8 },
-    { x: -32.5, z: 74.5, r: 2.7 },
-  ],
-  // 4 / 13: Top/Bot horizontal inner shoulder
-  [
-    { x: -36.5, z: 58.2, r: 2.6 },
-    { x: -33.0, z: 58.2, r: 2.7 },
-    { x: -29.5, z: 58.2, r: 2.6 },
-  ],
-  // 5 / 14: Jungle entrance near Top outer tower (-66, 9) / Bot outer (66, -9)
-  [
-    { x: -58.5, z: -4.0, r: 2.8 },
-    { x: -56.5, z: 0.0, r: 2.7 },
-  ],
-  // 6 / 15: Inner-base jungle entrance visible near Blue/Red home approach (outside inner tower 11.5m range)
-  [
-    { x: -51.5, z: -34.5, r: 2.7 },
-    { x: -48.5, z: -33.0, r: 2.7 },
-  ],
-  // 7 / 16: Deep jungle cross-lane junction (inner)
-  [
-    { x: -22.0, z: 19.5, r: 2.8 },
-    { x: -19.5, z: 23.0, r: 2.8 },
-  ],
-  // 8 / 17: Deep jungle cross-lane junction (upper corner)
-  [
-    { x: -39.0, z: 42.5, r: 2.8 },
-    { x: -35.5, z: 45.5, r: 2.7 },
-  ],
-];
-
-export const TAM_LO_BUSHES: readonly TamLoBushDef[] = [
-  ...HALF_SIDE_BUSHES.map((circles, id) => ({ id, circles })),
-  ...HALF_SIDE_BUSHES.map((circles, idx) => ({
-    id: idx + HALF_SIDE_BUSHES.length,
-    circles: circles.map((c) => ({ x: -c.x, z: -c.z, r: c.r })),
-  })),
-];
+/** Stealth bushes built directly from `TAM_LO_ART_BUSHES` (group index = id, `[x, z, r]` circles). */
+export const TAM_LO_BUSHES: readonly TamLoBushDef[] = TAM_LO_ART_BUSHES.map((circles, id) => ({
+  id,
+  circles: circles.map(([x, z, r]) => ({ x, z, r })),
+}));

@@ -1808,7 +1808,8 @@ export function createAiController(
           cmds.push({ actor: self.id, type: 'skill', skillId: LUOT_NINJA_SKILL.id });
           return cmds;
         }
-        cmds.push({ actor: self.id, type: 'move', x: baoDocSpot.x, z: baoDocSpot.z });
+        const spot = clampPoint ? clampPoint(baoDocSpot.x, baoDocSpot.z) : baoDocSpot;
+        cmds.push({ actor: self.id, type: 'move', x: spot.x, z: spot.z });
         actionWaitTicks = 2;
         return cmds;
       }
@@ -2551,7 +2552,8 @@ export function createAiController(
   const tlcSimpleCharacterCommands = (
     obs: AiObservation,
     allowKep: boolean,
-    tlcPersonality?: TlcBotPersonality
+    tlcPersonality?: TlcBotPersonality,
+    clampFn: PointClampFn = tlcClampFn
   ): Command[] => {
     const { self, opponent } = obs;
     const cmds: Command[] = [];
@@ -2575,7 +2577,7 @@ export function createAiController(
           if (simplePlannedKep && self.cast.tick === Math.max(0, sk.commitTick - 6)) {
             simplePlannedKep = false;
             const flankZ = tlcPersonality ? tlcPersonality.flankSign * 0.6 : 0;
-            const safePt = clampSafeTlcPoint(self.x + 0.05, self.z + flankZ, obs.obstacles);
+            const safePt = clampFn(self.x + 0.05, self.z + flankZ);
             cmds.push({ actor: self.id, type: 'move', x: safePt.x, z: safePt.z });
           }
         }
@@ -2603,7 +2605,7 @@ export function createAiController(
         const nearestAlly = obs.allies.reduce((best, cur) =>
           Math.hypot(cur.x - self.x, cur.z - self.z) < Math.hypot(best.x - self.x, best.z - self.z) ? cur : best
         );
-        const pt = clampSafeTlcPoint(nearestAlly.x, nearestAlly.z, obs.obstacles);
+        const pt = clampFn(nearestAlly.x, nearestAlly.z);
         cmds.push({ actor: self.id, type: 'move', x: pt.x, z: pt.z });
         return cmds;
       }
@@ -2627,7 +2629,7 @@ export function createAiController(
         obs,
         desDist,
         tlcPersonality.flankSign * (tlcPersonality.flankAngleRad + 0.35),
-        tlcClampFn
+        clampFn
       );
       cmds.push({ actor: self.id, type: 'move', x: sepPt.x, z: sepPt.z });
       return cmds;
@@ -2761,7 +2763,7 @@ export function createAiController(
         return hardNextCommandsFromObs(obs, hardOpts);
       }
       if ((obs.self.characterId ?? DEFAULT_CHARACTER_ID) !== DEFAULT_CHARACTER_ID) {
-        return tlcSimpleCharacterCommands(obs, false, tlcPersonality);
+        return tlcSimpleCharacterCommands(obs, false, tlcPersonality, clampPoint);
       }
       return standardNextCommandsFromObs(obs, stdOpts);
     },

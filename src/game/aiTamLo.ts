@@ -70,6 +70,7 @@ import {
   tamLoTowerDamageVsFighter,
 } from '../sim/tamLo/levels';
 import { tamLoBuildFor } from '../sim/tamLo/itemBuilds';
+import { isTamLoBodyClearAt, nearestTamLoWalkablePoint } from '../sim/tamLo/nav';
 import { getTamLoBushIndex, isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type {
   CombatTarget,
@@ -684,7 +685,13 @@ export function clampSafeTamLoPoint(
   selfTeamId: TeamId,
   opts?: TamLoClampOpts,
 ): { x: number; z: number } {
-  const base = clampSafeArenaPoint(x, z, world.config.arenaHalfSize, world.config.obstacles);
+  const base = clampSafeArenaPoint(
+    x,
+    z,
+    world.config.arenaHalfSize,
+    world.config.obstacles,
+    world.config.mode,
+  );
   let px = base.x;
   let pz = base.z;
   const limit = Math.max(2, world.config.arenaHalfSize - 1.1);
@@ -737,6 +744,12 @@ export function clampSafeTamLoPoint(
           pushOut(c.x, c.z, c.r + 0.55);
         }
       }
+    }
+
+    if (world.config.mode === 'tamLo' && !isTamLoBodyClearAt(px, pz)) {
+      const walkable = nearestTamLoWalkablePoint(px, pz);
+      px = walkable.x;
+      pz = walkable.z;
     }
   }
 

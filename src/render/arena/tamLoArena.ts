@@ -4,9 +4,6 @@ import {
   TAM_LO_BUSHES,
   TAM_LO_FOUNTAINS,
   TAM_LO_HOMES,
-  TAM_LO_LANE_POLYLINES,
-  TAM_LO_LANE_WIDTH,
-  TAM_LO_OBSTACLES,
 } from '../../sim/tamLo/mapConfig';
 import type { TeamId, World } from '../../sim/types';
 import {
@@ -20,7 +17,15 @@ import {
   createSurfaceMaterial,
   patchSurfaceToonShader,
 } from '../materials';
-import { mergeNormalized, transformGeometry } from './geometryUtils';
+import { applyVertexAO, mergeNormalized, transformGeometry } from './geometryUtils';
+import {
+  TAM_LO_MASK_TEX_SIZE,
+  TAM_LO_MAX_ARENA_INSTANCES,
+  buildTamLoGridProps,
+  createTamLoTerrainMasks,
+  makeTamLoRng,
+} from './tamLoTerrainData';
+import { loadTamLoArenaTexturesAsync } from './tamLoTextures';
 
 /**
  * Opacity of the bush the local hero stands in (the whole tuft group of that bush is drawn with `bushFadedMat`).
@@ -41,11 +46,11 @@ export interface TamLoArenaHandle {
 }
 
 function buildGrassTuftGeometry(): THREE.BufferGeometry {
-  // 3 crossed curved tapered blades forming a ~1.2m tall stylized grass tuft.
+  // 3 crossed curved tapered blades forming a ~1.2m tall stylized grass/reed tuft.
   const bladeParts: THREE.BufferGeometry[] = [];
   const angles = [0, (Math.PI * 2) / 3, (Math.PI * 4) / 3];
   const leanOffsets = [0.16, 0.22, 0.18];
-  const heights = [1.22, 1.14, 1.20];
+  const heights = [1.24, 1.16, 1.22];
   const widths = [0.22, 0.20, 0.22];
 
   for (let b = 0; b < angles.length; b += 1) {
@@ -66,14 +71,13 @@ function buildGrassTuftGeometry(): THREE.BufferGeometry {
       const y = t * h;
       const w = halfW * (1 - t * 0.88);
       const out = t * t * lean;
-      // Local blade: right axis (-sinA, cosA), outward normal axis (cosA, sinA)
       const cx = cosA * out;
       const cz = sinA * out;
       const rx = -sinA * w;
       const rz = cosA * w;
-      const cr = 0.08 + t * 0.16;
-      const cg = 0.22 + t * 0.30;
-      const cb = 0.07 + t * 0.08;
+      const cr = 0.16 + t * 0.22;
+      const cg = 0.28 + t * 0.30;
+      const cb = 0.08 + t * 0.09;
       positions.push(cx - rx, y, cz - rz, cx + rx, y, cz + rz);
       colors.push(cr, cg, cb, cr, cg, cb);
       if (row < segsY) {
@@ -93,17 +97,166 @@ function buildGrassTuftGeometry(): THREE.BufferGeometry {
   return merged;
 }
 
-function makeSeededRng(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    return s / 4294967296;
-  };
+function buildBambooStalkGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  // Slender segmented bamboo culm (~2.35m tall, ~4cm radius)
+  const culm = new THREE.CylinderGeometry(0.036, 0.052, 2.35, 5, 3);
+  transformGeometry(culm, { y: 1.175 });
+  const cPos = culm.getAttribute('position');
+  const cCol = new Float32Array(cPos.count * 3);
+  for (let i = 0; i < cPos.count; i += 1) {
+    const y = cPos.getY(i);
+    const t = Math.max(0, Math.min(1, y / 2.35));
+    cPos.setX(i, cPos.getX(i) + t * t * 0.14);
+    const shade = 0.78 + t * 0.28;
+    cCol[i * 3] = 0.22 * shade;
+    cCol[i * 3 + 1] = 0.44 * shade;
+    cCol[i * 3 + 2] = 0.13 * shade;
+  }
+  culm.setAttribute('color', new THREE.BufferAttribute(cCol, 3));
+  culm.computeVertexNormals();
+  parts.push(culm);
+
+  // 4 slender bamboo leaf blades emerging from upper nodes
+  const leafSpecs = [
+    { y: 1.42, ang: 0.4, len: 0.48 },
+    { y: 1.70, ang: 2.3, len: 0.52 },
+    { y: 1.98, ang: 4.1, len: 0.46 },
+    { y: 2.22, ang: 5.5, len: 0.42 },
+  ];
+  for (const ls of leafSpecs) {
+    const cosA = Math.cos(ls.ang);
+    const sinA = Math.sin(ls.ang);
+    const rx = -sinA * 0.095;
+    const rz = cosA * 0.095;
+    const bx = 0.14 * Math.pow(ls.y / 2.35, 2);
+    const positions = new Float32Array([
+      bx - rx, ls.y, -rz,
+      bx + rx, ls.y, rz,
+      bx + cosA * ls.len * 0.5 - rx * 0.65, ls.y + 0.11, sinA * ls.len * 0.5 - rz * 0.65,
+      bx + cosA * ls.len * 0.5 + rx * 0.65, ls.y + 0.11, sinA * ls.len * 0.5 + rz * 0.65,
+      bx + cosA * ls.len, ls.y - 0.04, sinA * ls.len,
+    ]);
+    const colors = new Float32Array([
+      0.20, 0.44, 0.12,
+      0.20, 0.44, 0.12,
+      0.30, 0.56, 0.16,
+      0.30, 0.56, 0.16,
+      0.35, 0.62, 0.18,
+    ]);
+    const leaf = new THREE.BufferGeometry();
+    leaf.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    leaf.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    leaf.setIndex([0, 1, 2, 1, 3, 2, 2, 3, 4]);
+    leaf.computeVertexNormals();
+    parts.push(leaf);
+  }
+
+  const merged = mergeNormalized(parts);
+  for (const p of parts) p.dispose();
+  return merged;
+}
+
+function buildAutumnCrownGeometry(): THREE.BufferGeometry {
+  // Clustered round autumn canopy normalized to horizontal radius ~1.0m, resting above trunk at y=2.2..4.1m
+  const lobes: Array<{ x: number; y: number; z: number; r: number }> = [
+    { x: 0, y: 3.15, z: 0, r: 0.78 },
+    { x: 0.48, y: 2.75, z: 0.28, r: 0.54 },
+    { x: -0.46, y: 2.82, z: 0.24, r: 0.52 },
+    { x: 0.05, y: 2.78, z: -0.48, r: 0.54 },
+  ];
+  const parts: THREE.BufferGeometry[] = [];
+  for (const lb of lobes) {
+    const g = new THREE.IcosahedronGeometry(lb.r, 1);
+    transformGeometry(g, { x: lb.x, y: lb.y, z: lb.z, sy: 0.88 });
+    parts.push(g);
+  }
+  const merged = mergeNormalized(parts);
+  for (const p of parts) p.dispose();
+  applyVertexAO(merged, (_x, y, _z, _nx, ny) => {
+    const heightNorm = Math.max(0, Math.min(1, (y - 2.2) / 1.8));
+    return 0.66 + 0.24 * heightNorm + 0.10 * Math.max(0, ny);
+  });
+  return merged;
+}
+
+function buildBoulderGeometry(): THREE.BufferGeometry {
+  // Angular faceted granite boulder normalized to y in [0, 1.0] and horizontal radius ~1.0.
+  const geo = new THREE.IcosahedronGeometry(1.0, 1);
+  const pos = geo.getAttribute('position');
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // Deterministic vertex perturbation keyed strictly by original position so shared vertices stay watertight.
+    const h1 = Math.sin(x * 5.3 + y * 3.1 + z * 4.7);
+    const h2 = Math.cos(x * 2.9 - y * 6.1 + z * 3.7);
+    const taper = y > 0 ? 1.0 - y * 0.24 : 1.0;
+    const facXZ = (0.86 + 0.24 * h1 + 0.10 * h2) * taper;
+    const ny = y < -0.08 ? -0.08 + (y + 0.08) * 0.14 : y * (0.94 + 0.14 * h2);
+    pos.setXYZ(i, x * facXZ, (ny + 0.20) / 1.24, z * facXZ);
+  }
+  geo.computeVertexNormals();
+  applyVertexAO(
+    geo,
+    (_x, y, _z, _nx, ny) => 0.56 + 0.28 * Math.min(1, Math.max(0, y)) + 0.16 * Math.max(0, ny)
+  );
+  return geo;
+}
+
+function buildBaseWallBlockGeometry(): THREE.BufferGeometry {
+  // Unit 1x1x1 block spanning y in [0, 1.0] for wall body & wider coping slabs.
+  const geo = new THREE.BoxGeometry(1.0, 1.0, 1.0);
+  transformGeometry(geo, { y: 0.5 });
+  applyVertexAO(geo, (_x, y, _z, _nx, ny) => {
+    if (y < 0.08) return 0.64;
+    if (ny > 0.5) return 1.0;
+    return 0.78 + 0.20 * Math.min(1, Math.max(0, y));
+  });
+  return geo;
+}
+
+function buildWallPillarGeometry(): THREE.BufferGeometry {
+  // Square stone bastion pillar with overhanging stone plinth cap, normalized to y in [0, 1.0], width 1.0.
+  const body = new THREE.BoxGeometry(1.0, 0.84, 1.0);
+  transformGeometry(body, { y: 0.42 });
+  const cap = new THREE.BoxGeometry(1.16, 0.16, 1.16);
+  transformGeometry(cap, { y: 0.92 });
+  const merged = mergeNormalized([body, cap]);
+  body.dispose();
+  cap.dispose();
+  applyVertexAO(merged, (_x, y, _z, _nx, ny) => {
+    if (y < 0.08) return 0.62;
+    if (y > 0.78 && y < 0.86) return 0.78;
+    if (ny > 0.5) return 1.0;
+    return 0.84 + 0.12 * y;
+  });
+  return merged;
+}
+
+function buildCampEmberBedGeometry(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const bed = new THREE.CylinderGeometry(0.44, 0.50, 0.09, 10);
+  transformGeometry(bed, { y: 0.045 });
+  parts.push(bed);
+  for (let i = 0; i < 3; i += 1) {
+    const ang = (i / 3) * Math.PI + 0.25;
+    const log = new THREE.CylinderGeometry(0.06, 0.07, 0.78, 6);
+    transformGeometry(log, { y: 0.11, rx: Math.PI / 2 - 0.18, ry: ang });
+    parts.push(log);
+  }
+  const merged = mergeNormalized(parts);
+  for (const p of parts) p.dispose();
+  return merged;
 }
 
 /**
- * Xây dựng mặt đất 160x160m (rừng cỏ tối, 3 làn đường đất nện ~12m, nền đá + vòng sáng nhà/suối 2 đội)
- * và 34 cụm vật cản cây/đá instanced khớp bán kính sim.
+ * Xây dựng bản đồ Tam Lộ 160x160m theo lưới `TAM_LO_GRID` + ảnh `public/tamlo/map-art.webp`:
+ * - Nền đất lọc tuyến tính từ DataTexture 320x320 + macro map-art + chỗ nạp 5 texture lặp `/tamlo/tex/*.webp`
+ * - Nước nông bán trong suốt gợn sóng tại class 5 (+0.05m)
+ * - Vách cây/đá instanced tất định (thông + ~25% cây tán tròn lá đỏ/cam + đá thấp + viền núi/rừng)
+ * - Tường căn cứ đá class 7 (~1.4m), bụi cỏ lau + thân trúc mờ khi đứng trong bụi
+ * - Lửa trại ở 10 bãi quái + vòng đá ~5m ở 2 hang boss
  */
 export function createTamLoArena(
   textures: ArenaTextureSet,
@@ -113,51 +266,96 @@ export function createTamLoArena(
   group.name = 'tam-lo-arena';
 
   const fog = createTamLoFogController();
+  const terrainMasks = createTamLoTerrainMasks();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
+  const ownedTextures: THREE.Texture[] = [];
+  let disposed = false;
 
-  // 1. Mặt đất 160x160m với shader tô 3 làn đường đất nện + rừng cỏ + nền đá nhà chính
+  const placeholderMacro = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, THREE.RGBAFormat);
+  placeholderMacro.colorSpace = THREE.SRGBColorSpace;
+  placeholderMacro.needsUpdate = true;
+  ownedTextures.push(placeholderMacro);
+
+  // 1. Mặt đất 160x160m theo lưới DataTexture 1280x1280 + macro map-art + 5 texture chi tiết lặp mỗi 4m
   const arenaSize = TAM_LO_ARENA_HALF_SIZE * 2;
   const groundGeo = new THREE.PlaneGeometry(arenaSize, arenaSize, 1, 1);
   groundGeo.rotateX(-Math.PI / 2);
-  const uv = groundGeo.getAttribute('uv');
-  for (let i = 0; i < uv.count; i += 1) {
-    uv.setXY(i, uv.getX(i) * 16, uv.getY(i) * 16);
-  }
-  uv.needsUpdate = true;
 
-  const groundMat = createSurfaceMaterial('courtyard', {
-    map: textures.snow.map,
+  const groundMat = createSurfaceMaterial('generic', {
+    map: null,
     normalMap: textures.snow.normalMap,
-    aoMap: textures.snow.aoMap,
+    normalScale: 1.0,
+    aoMap: null,
     color: 0xffffff,
-    repeat: [16, 16],
+    repeat: [40, 40],
     rimStrength: 0,
-    specularStrength: 0.04,
+    specularStrength: 0.03,
+    shininess: 18,
   });
 
-  const topPts = TAM_LO_LANE_POLYLINES.top;
-  const midPts = TAM_LO_LANE_POLYLINES.mid;
-  const botPts = TAM_LO_LANE_POLYLINES.bot;
-  const halfLane = (TAM_LO_LANE_WIDTH * 0.5).toFixed(2);
+  const terrainUniforms = {
+    uTerrainMaskTex: { value: terrainMasks.maskTex },
+    uTerrainSubTex: { value: terrainMasks.subMaskTex },
+    uMacroMap: { value: placeholderMacro as THREE.Texture },
+    uMacroReady: { value: 0.0 },
+    uTexGrass: { value: textures.pine.map as THREE.Texture },
+    uTexDirt: { value: textures.snow.map as THREE.Texture },
+    uTexPlaza: { value: textures.stone.map as THREE.Texture },
+    uTexRiverbed: { value: textures.snow.map as THREE.Texture },
+    uTexForest: { value: textures.pine.map as THREE.Texture },
+    uHasGrass: { value: 0.0 },
+    uHasDirt: { value: 0.0 },
+    uHasPlaza: { value: 0.0 },
+    uHasRiverbed: { value: 0.0 },
+    uHasForest: { value: 0.0 },
+  };
+  groundMat.userData.terrainUniforms = terrainUniforms;
+
+  const halfCellUv = (0.5 / TAM_LO_MASK_TEX_SIZE).toFixed(6);
+  const maxCellUv = (1.0 - 0.5 / TAM_LO_MASK_TEX_SIZE).toFixed(6);
 
   groundMat.onBeforeCompile = (shader) => {
     patchSurfaceToonShader(shader, groundMat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
+    shader.uniforms.uTerrainMaskTex = terrainUniforms.uTerrainMaskTex;
+    shader.uniforms.uTerrainSubTex = terrainUniforms.uTerrainSubTex;
+    shader.uniforms.uMacroMap = terrainUniforms.uMacroMap;
+    shader.uniforms.uMacroReady = terrainUniforms.uMacroReady;
+    shader.uniforms.uTexGrass = terrainUniforms.uTexGrass;
+    shader.uniforms.uTexDirt = terrainUniforms.uTexDirt;
+    shader.uniforms.uTexPlaza = terrainUniforms.uTexPlaza;
+    shader.uniforms.uTexRiverbed = terrainUniforms.uTexRiverbed;
+    shader.uniforms.uTexForest = terrainUniforms.uTexForest;
+    shader.uniforms.uHasGrass = terrainUniforms.uHasGrass;
+    shader.uniforms.uHasDirt = terrainUniforms.uHasDirt;
+    shader.uniforms.uHasPlaza = terrainUniforms.uHasPlaza;
+    shader.uniforms.uHasRiverbed = terrainUniforms.uHasRiverbed;
+    shader.uniforms.uHasForest = terrainUniforms.uHasForest;
+
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vTamLoXZ;')
       .replace('#include <begin_vertex>', '#include <begin_vertex>\nvTamLoXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+
     shader.fragmentShader = shader.fragmentShader
       .replace(
         '#include <common>',
         /* glsl */ `
 #include <common>
 varying vec2 vTamLoXZ;
-float tlSegDist(vec2 p, vec2 a, vec2 b) {
-  vec2 pa = p - a;
-  vec2 ba = b - a;
-  float h = clamp(dot(pa, ba) / max(1e-5, dot(ba, ba)), 0.0, 1.0);
-  return length(pa - ba * h);
-}
+uniform sampler2D uTerrainMaskTex;
+uniform sampler2D uTerrainSubTex;
+uniform sampler2D uMacroMap;
+uniform float uMacroReady;
+uniform sampler2D uTexGrass;
+uniform sampler2D uTexDirt;
+uniform sampler2D uTexPlaza;
+uniform sampler2D uTexRiverbed;
+uniform sampler2D uTexForest;
+uniform float uHasGrass;
+uniform float uHasDirt;
+uniform float uHasPlaza;
+uniform float uHasRiverbed;
+uniform float uHasForest;
 `
       )
       .replace(
@@ -166,47 +364,71 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
 #include <map_fragment>
 {
   vec2 p = vTamLoXZ;
-  float dLane = 999.0;
-  dLane = min(dLane, tlSegDist(p, vec2(${topPts[0]!.x.toFixed(1)}, ${topPts[0]!.z.toFixed(1)}), vec2(${topPts[1]!.x.toFixed(1)}, ${topPts[1]!.z.toFixed(1)})));
-  dLane = min(dLane, tlSegDist(p, vec2(${topPts[1]!.x.toFixed(1)}, ${topPts[1]!.z.toFixed(1)}), vec2(${topPts[2]!.x.toFixed(1)}, ${topPts[2]!.z.toFixed(1)})));
-  dLane = min(dLane, tlSegDist(p, vec2(${midPts[0]!.x.toFixed(1)}, ${midPts[0]!.z.toFixed(1)}), vec2(${midPts[1]!.x.toFixed(1)}, ${midPts[1]!.z.toFixed(1)})));
-  dLane = min(dLane, tlSegDist(p, vec2(${botPts[0]!.x.toFixed(1)}, ${botPts[0]!.z.toFixed(1)}), vec2(${botPts[1]!.x.toFixed(1)}, ${botPts[1]!.z.toFixed(1)})));
-  dLane = min(dLane, tlSegDist(p, vec2(${botPts[1]!.x.toFixed(1)}, ${botPts[1]!.z.toFixed(1)}), vec2(${botPts[2]!.x.toFixed(1)}, ${botPts[2]!.z.toFixed(1)})));
+  vec2 artUv = clamp((p.yx + 80.0) / 160.0, vec2(0.0015), vec2(0.9985));
+  vec2 gridUv = clamp((p.yx + 80.0) / 160.0, vec2(${halfCellUv}), vec2(${maxCellUv}));
+  vec2 detailUv = p * 0.25;
 
-  float texGrain = dot(diffuseColor.rgb, vec3(0.333));
-  float roadMask = 1.0 - smoothstep(${halfLane} - 0.75, ${halfLane} + 0.85, dLane);
-  float edgeMask = (1.0 - smoothstep(${halfLane} + 0.1, ${halfLane} + 1.5, dLane)) * (1.0 - roadMask * 0.7);
-  float roadTrack = 1.0 - smoothstep(0.0, 1.6, abs(dLane - 2.1));
+  vec4 rawMask = texture2D(uTerrainMaskTex, gridUv);
+  vec4 subW = texture2D(uTerrainSubTex, gridUv);
+  vec4 ssMask = smoothstep(vec4(0.35), vec4(0.65), rawMask) + rawMask * 0.04;
+  float wSum = max(0.0001, ssMask.r + ssMask.g + ssMask.b + ssMask.a);
+  vec4 maskW = ssMask / wSum;
 
-  // Rừng cỏ tối giàu tương phản với đường đất nện vàng nâu ấm
-  vec3 grassBase = mix(vec3(0.085, 0.175, 0.092), vec3(0.145, 0.255, 0.132), clamp(texGrain * 1.15, 0.0, 1.0));
-  vec3 dirtBase = mix(vec3(0.41, 0.31, 0.19), vec3(0.55, 0.43, 0.27), clamp(texGrain * 1.1, 0.0, 1.0));
-  dirtBase = mix(dirtBase, dirtBase * 0.90, roadTrack * 0.45);
-  vec3 shoulderCol = vec3(0.24, 0.23, 0.15);
+  float forestSub = smoothstep(0.30, 0.70, subW.r);
+  float wDirt = maskW.r;
+  float wForest = maskW.g * forestSub;
+  float wGrass = maskW.g * (1.0 - forestSub);
+  float wWater = maskW.b;
+  float wPlaza = maskW.a;
 
-  vec3 groundCol = mix(grassBase, shoulderCol, edgeMask * 0.65);
-  groundCol = mix(groundCol, dirtBase, roadMask);
+  vec3 rawDirt = texture2D(uTexDirt, detailUv).rgb;
+  vec3 rawGrass = texture2D(uTexGrass, detailUv).rgb;
+  vec3 rawForest = texture2D(uTexForest, detailUv).rgb;
+  vec3 rawRiver = texture2D(uTexRiverbed, detailUv).rgb;
+  vec3 rawPlaza = texture2D(uTexPlaza, detailUv).rgb;
 
-  // Sân lát đá ở hai góc nhà chính
-  float dBlueBase = length(p - vec2(-67.0, -67.0));
-  float dRedBase = length(p - vec2(67.0, 67.0));
-  float bluePlaza = 1.0 - smoothstep(14.5, 17.5, dBlueBase);
-  float redPlaza = 1.0 - smoothstep(14.5, 17.5, dRedBase);
-  vec3 blueStone = mix(vec3(0.18, 0.24, 0.34), vec3(0.28, 0.36, 0.48), clamp(texGrain * 1.1, 0.0, 1.0));
-  vec3 redStone = mix(vec3(0.30, 0.18, 0.20), vec3(0.42, 0.27, 0.28), clamp(texGrain * 1.1, 0.0, 1.0));
-  float gridCheck = step(0.06, abs(fract(p.x * 0.45) - 0.5)) * step(0.06, abs(fract(p.y * 0.45) - 0.5));
-  blueStone *= mix(0.84, 1.03, gridCheck);
-  redStone *= mix(0.84, 1.03, gridCheck);
+  float dirtGrain = dot(rawDirt, vec3(0.333));
+  float dirtL = clamp((dirtGrain - 0.92) * 7.5 + 0.5, 0.0, 1.0);
+  vec3 dirtFallback = vec3(0.205, 0.155, 0.095) * mix(0.80, 1.20, dirtL);
+  vec3 dirtCol = mix(dirtFallback, rawDirt, uHasDirt);
 
-  groundCol = mix(groundCol, blueStone, bluePlaza);
-  groundCol = mix(groundCol, redStone, redPlaza);
+  float grassPat = dot(rawGrass, vec3(0.28, 0.58, 0.14));
+  float grassL = clamp((grassPat - 0.07) * 8.5, 0.0, 1.0);
+  vec3 grassFallback = vec3(0.098, 0.112, 0.056) * mix(0.76, 1.24, grassL);
+  vec3 grassCol = mix(grassFallback, rawGrass, uHasGrass);
 
-  diffuseColor.rgb = groundCol;
+  float forestPat = dot(rawForest, vec3(0.28, 0.58, 0.14));
+  float forestL = clamp((forestPat - 0.07) * 8.5, 0.0, 1.0);
+  vec3 forestFallback = vec3(0.048, 0.066, 0.036) * mix(0.72, 1.22, forestL);
+  vec3 forestCol = mix(forestFallback, rawForest, uHasForest);
+
+  float riverGrain = dot(rawRiver, vec3(0.333));
+  float riverL = clamp((riverGrain - 0.92) * 7.5 + 0.5, 0.0, 1.0);
+  vec3 riverFallback = vec3(0.050, 0.098, 0.092) * mix(0.76, 1.20, riverL);
+  vec3 riverCol = mix(riverFallback, rawRiver, uHasRiverbed);
+
+  vec3 plazaFallback = rawPlaza * vec3(0.55, 0.54, 0.49);
+  vec3 plazaCol = mix(plazaFallback, rawPlaza, uHasPlaza);
+
+  vec3 detailCol = dirtCol * wDirt
+                 + grassCol * wGrass
+                 + forestCol * wForest
+                 + riverCol * wWater
+                 + plazaCol * wPlaza;
+
+  // Thin ~0.3m pale sandy bank hugging river shoreline (rawMask.b in 0.15..0.58)
+  float sandBank = smoothstep(0.15, 0.35, rawMask.b) * (1.0 - smoothstep(0.38, 0.62, rawMask.b));
+  vec3 sandCol = vec3(0.54, 0.48, 0.36) * mix(0.86, 1.14, dirtL);
+  detailCol = mix(detailCol, sandCol, sandBank * 0.75);
+
+  vec3 macroCol = texture2D(uMacroMap, artUv).rgb;
+  diffuseColor.rgb = mix(detailCol, macroCol, 0.42 * uMacroReady);
+  diffuseColor.rgb = mix(diffuseColor.rgb, sandCol * 0.94, sandBank * 0.38);
 }
 `
       );
   };
-  groundMat.customProgramCacheKey = () => 'tam-lo-ground-v2';
+  groundMat.customProgramCacheKey = () => 'tam-lo-ground-v4';
   attachTamLoFogToMaterial(groundMat, fog.uniforms, 'ground');
 
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
@@ -216,7 +438,122 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
   geometries.push(groundGeo);
   materials.push(groundMat);
 
-  // 2. Nền lát đá suối hồi máu & vòng sáng màu đội ở 2 đầu bản đồ
+  void loadTamLoArenaTexturesAsync({
+    isDisposed: () => disposed,
+    onMacroLoaded: (tex) => {
+      ownedTextures.push(tex);
+      terrainUniforms.uMacroMap.value = tex;
+      terrainUniforms.uMacroReady.value = 1.0;
+    },
+    onDetailLoaded: (key, tex) => {
+      ownedTextures.push(tex);
+      if (key === 'grass') {
+        terrainUniforms.uTexGrass.value = tex;
+        terrainUniforms.uHasGrass.value = 1.0;
+      } else if (key === 'dirt') {
+        terrainUniforms.uTexDirt.value = tex;
+        terrainUniforms.uHasDirt.value = 1.0;
+      } else if (key === 'plaza') {
+        terrainUniforms.uTexPlaza.value = tex;
+        terrainUniforms.uHasPlaza.value = 1.0;
+      } else if (key === 'riverbed') {
+        terrainUniforms.uTexRiverbed.value = tex;
+        terrainUniforms.uHasRiverbed.value = 1.0;
+      } else if (key === 'forest') {
+        terrainUniforms.uTexForest.value = tex;
+        terrainUniforms.uHasForest.value = 1.0;
+      }
+    },
+  });
+
+  // 2. Nước nông bán trong suốt tại ô class 5, cao +0.05m, gợn nhẹ theo thời gian
+  const waterTimeUniform = { value: 0 };
+  const waterGeo = new THREE.PlaneGeometry(arenaSize, arenaSize, 1, 1);
+  waterGeo.rotateX(-Math.PI / 2);
+  const waterMat = createSurfaceMaterial('generic', {
+    map: null,
+    normalMap: null,
+    aoMap: null,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 1,
+    rimStrength: 0.06,
+    rimColor: 0xa7f3d0,
+    specularStrength: 0.22,
+    shininess: 36,
+    specularColor: 0xdffef8,
+  });
+  waterMat.depthWrite = false;
+  waterMat.userData.waterUniforms = {
+    uTerrainMaskTex: { value: terrainMasks.maskTex },
+    uTamLoWaterTime: waterTimeUniform,
+  };
+  waterMat.onBeforeCompile = (shader) => {
+    patchSurfaceToonShader(shader, waterMat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
+    const wu = waterMat.userData.waterUniforms as {
+      uTerrainMaskTex: { value: THREE.DataTexture };
+      uTamLoWaterTime: { value: number };
+    };
+    shader.uniforms.uTerrainMaskTex = wu.uTerrainMaskTex;
+    shader.uniforms.uTamLoWaterTime = wu.uTamLoWaterTime;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec2 vWaterXZ;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWaterXZ = (modelMatrix * vec4(transformed, 1.0)).xz;');
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+#include <common>
+varying vec2 vWaterXZ;
+uniform sampler2D uTerrainMaskTex;
+uniform float uTamLoWaterTime;
+`
+      )
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `
+#include <map_fragment>
+{
+  vec2 gridUv = clamp((vWaterXZ.yx + 80.0) / 160.0, vec2(${halfCellUv}), vec2(${maxCellUv}));
+  float waterMask = texture2D(uTerrainMaskTex, gridUv).b;
+  float edgeAlpha = smoothstep(0.35, 0.65, waterMask);
+  if (edgeAlpha < 0.01) discard;
+
+  float flow = (vWaterXZ.x - vWaterXZ.y) * 0.55 - uTamLoWaterTime * 1.45;
+  float w1 = sin(flow * 2.2 + sin(vWaterXZ.x * 0.8 + vWaterXZ.y * 0.9) * 1.8);
+  float w2 = cos((vWaterXZ.x * 1.9 + vWaterXZ.y * 2.3) + uTamLoWaterTime * 1.9);
+  float ripple = 0.5 + 0.28 * w1 + 0.22 * w2;
+  float glint = smoothstep(0.76, 0.98, ripple);
+  float shoreFoam = smoothstep(0.35, 0.48, waterMask) * (1.0 - smoothstep(0.52, 0.72, waterMask));
+
+  vec3 deepCol = vec3(0.055, 0.215, 0.220);
+  vec3 midCol = vec3(0.115, 0.340, 0.330);
+  vec3 crestCol = vec3(0.42, 0.70, 0.67);
+  vec3 foamCol = vec3(0.68, 0.84, 0.80);
+  vec3 waterCol = mix(deepCol, midCol, ripple);
+  waterCol = mix(waterCol, crestCol, glint * 0.55);
+  waterCol = mix(waterCol, foamCol, shoreFoam * 0.58);
+
+  diffuseColor.rgb = waterCol;
+  diffuseColor.a = clamp(0.64 * edgeAlpha + (glint * 0.16 + shoreFoam * 0.18) * edgeAlpha, 0.0, 0.84);
+}
+`
+      );
+  };
+  waterMat.customProgramCacheKey = () => 'tam-lo-water-v2';
+  attachTamLoFogToMaterial(waterMat, fog.uniforms, 'water');
+
+  const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+  waterMesh.name = 'tam-lo-water';
+  waterMesh.position.y = 0.05;
+  waterMesh.renderOrder = 1;
+  waterMesh.layers.set(2);
+  waterMesh.receiveShadow = true;
+  group.add(waterMesh);
+  geometries.push(waterGeo);
+  materials.push(waterMat);
+
+  // 3. Suối hồi máu & vòng sáng màu đội ở 2 đầu bản đồ
   const fountainDaisGeo = new THREE.CylinderGeometry(8.1, 8.55, 0.14, 24);
   transformGeometry(fountainDaisGeo, { y: 0.05 });
   const fountainOuterRingGeo = new THREE.RingGeometry(7.25, 8.05, 48);
@@ -226,14 +563,15 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
   const homeRingGeo = new THREE.RingGeometry(3.5, 4.1, 36);
   homeRingGeo.rotateX(-Math.PI / 2);
 
-  const daisMat = createSurfaceMaterial('courtyard', {
+  const daisMat = createSurfaceMaterial('generic', {
     map: textures.stone.map,
     normalMap: textures.stone.normalMap,
     aoMap: textures.stone.aoMap,
-    color: 0xb7c2cf,
+    color: 0x9ca199,
     repeat: [2, 2],
     rimStrength: 0.05,
     specularStrength: 0.06,
+    shininess: 20,
   });
   const blueGlowMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
@@ -249,6 +587,9 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
     side: THREE.DoubleSide,
     depthWrite: false,
   });
+  attachTamLoFogToMaterial(daisMat, fog.uniforms, 'dais');
+  attachTamLoFogToMaterial(blueGlowMat, fog.uniforms, 'glow-blue');
+  attachTamLoFogToMaterial(redGlowMat, fog.uniforms, 'glow-red');
 
   const animatedRings: THREE.MeshBasicMaterial[] = [blueGlowMat, redGlowMat];
 
@@ -272,71 +613,23 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
   geometries.push(fountainDaisGeo, fountainOuterRingGeo, fountainInnerRingGeo, homeRingGeo);
   materials.push(daisMat, blueGlowMat, redGlowMat);
 
-  // 3. Viền đá ranh giới bản đồ 160x160m
-  const borderHeight = 1.25;
-  const borderThick = 0.8;
-  const span = arenaSize + borderThick * 2;
-  const edgeN = new THREE.BoxGeometry(span, borderHeight, borderThick);
-  transformGeometry(edgeN, { y: borderHeight * 0.5, z: -TAM_LO_ARENA_HALF_SIZE - borderThick * 0.5 });
-  const edgeS = new THREE.BoxGeometry(span, borderHeight, borderThick);
-  transformGeometry(edgeS, { y: borderHeight * 0.5, z: TAM_LO_ARENA_HALF_SIZE + borderThick * 0.5 });
-  const edgeW = new THREE.BoxGeometry(borderThick, borderHeight, arenaSize);
-  transformGeometry(edgeW, { x: -TAM_LO_ARENA_HALF_SIZE - borderThick * 0.5, y: borderHeight * 0.5 });
-  const edgeE = new THREE.BoxGeometry(borderThick, borderHeight, arenaSize);
-  transformGeometry(edgeE, { x: TAM_LO_ARENA_HALF_SIZE + borderThick * 0.5, y: borderHeight * 0.5 });
-  const borderGeo = mergeNormalized([edgeN, edgeS, edgeW, edgeE]);
-  edgeN.dispose();
-  edgeS.dispose();
-  edgeW.dispose();
-  edgeE.dispose();
-  const borderMat = createSurfaceMaterial('stone', {
-    map: textures.carvedStone.map,
-    normalMap: textures.carvedStone.normalMap,
-    aoMap: textures.carvedStone.aoMap,
-    color: 0x6b7280,
-    repeat: [8, 1],
-    rimStrength: 0.04,
-    specularStrength: 0.05,
-  });
-  const borderMesh = new THREE.Mesh(borderGeo, borderMat);
-  borderMesh.name = 'tam-lo-border-wall';
-  borderMesh.receiveShadow = true;
-  group.add(borderMesh);
-  geometries.push(borderGeo);
-  materials.push(borderMat);
+  // 4. Vách cây/đá (class 2, 3), viền núi/rừng ngoài lưới, tường căn cứ (class 7), bãi quái & hang boss
+  const gridProps = buildTamLoGridProps();
+  const dummy = new THREE.Object3D();
+  const tempCol = new THREE.Color();
+  let totalInstances = 0;
 
-  // 4. 34 cụm vật cản rừng (InstancedMesh): khối đá chân + viền bán kính thật + các cây thông/cây rừng
-  const rng = makeSeededRng(16072026);
-  const rockGeo = new THREE.DodecahedronGeometry(1, 0);
-  rockGeo.scale(1, 0.42, 1);
-  transformGeometry(rockGeo, { y: 0.36 });
-  const rockMat = createSurfaceMaterial('stone', {
-    map: textures.stone.map,
-    normalMap: textures.stone.normalMap,
-    color: 0x676f78,
-    rimStrength: 0.08,
-    specularStrength: 0.05,
-  });
-
-  const rimGeo = new THREE.RingGeometry(0.94, 1.0, 24);
-  rimGeo.rotateX(-Math.PI / 2);
-  const rimMat = new THREE.MeshBasicMaterial({
-    color: 0x4b5563,
-    transparent: true,
-    opacity: 0.48,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-  });
-
-  const trunkGeo = new THREE.CylinderGeometry(0.18, 0.30, 2.2, 7);
-  transformGeometry(trunkGeo, { y: 1.1 });
-  const trunkMat = createSurfaceMaterial('wood', {
+  // 4a. Cây: trộn thông xanh (hình nón hiện có) & cây tán tròn lá đỏ/cam (~25%)
+  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.29, 2.25, 7);
+  transformGeometry(trunkGeo, { y: 1.125 });
+  const trunkMat = createSurfaceMaterial('generic', {
     map: textures.wood.map,
     normalMap: textures.wood.normalMap,
-    color: 0x5c3d28,
+    color: 0x62432c,
     rimStrength: 0,
     specularStrength: 0,
   });
+  attachTamLoFogToMaterial(trunkMat, fog.uniforms, 'trunk');
 
   const cone1 = new THREE.ConeGeometry(1.45, 2.3, 8);
   transformGeometry(cone1, { y: 2.65 });
@@ -344,91 +637,487 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
   transformGeometry(cone2, { y: 3.85 });
   const cone3 = new THREE.ConeGeometry(0.74, 1.45, 8);
   transformGeometry(cone3, { y: 4.85 });
-  const foliageGeo = mergeNormalized([cone1, cone2, cone3]);
+  const pineGeo = mergeNormalized([cone1, cone2, cone3]);
   cone1.dispose();
   cone2.dispose();
   cone3.dispose();
-  const foliageMat = createSurfaceMaterial('pine', {
+  applyVertexAO(pineGeo, (_x, y) => 0.72 + 0.28 * Math.min(1, Math.max(0, (y - 1.5) / 3.8)));
+
+  const pineMat = createSurfaceMaterial('generic', {
     map: textures.pine.map,
     normalMap: textures.pine.normalMap,
-    color: 0x2f6b3f,
+    color: 0xffffff,
+    vertexColors: true,
     normalScale: 0.3,
     rimStrength: 0.06,
     specularStrength: 0,
   });
+  attachTamLoFogToMaterial(pineMat, fog.uniforms, 'pine');
 
-  const treeTransforms: Array<{ x: number; y: number; z: number; sx: number; sy: number; ry: number }> = [];
-  const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, TAM_LO_OBSTACLES.length);
-  rockInst.name = 'tam-lo-obstacle-rocks';
-  rockInst.receiveShadow = true;
-  const rimInst = new THREE.InstancedMesh(rimGeo, rimMat, TAM_LO_OBSTACLES.length);
-  rimInst.name = 'tam-lo-obstacle-rims';
-
-  const dummy = new THREE.Object3D();
-  TAM_LO_OBSTACLES.forEach((obs, i) => {
-    const ry = rng() * Math.PI * 2;
-    dummy.position.set(obs.x, 0, obs.z);
-    dummy.rotation.set(0, ry, 0);
-    dummy.scale.set(obs.r * 0.96, 1.0 + (obs.r - 3.2) * 0.25, obs.r * 0.96);
-    dummy.updateMatrix();
-    rockInst.setMatrixAt(i, dummy.matrix);
-
-    dummy.position.set(obs.x, 0.028, obs.z);
-    dummy.rotation.set(0, 0, 0);
-    dummy.scale.set(obs.r, 1, obs.r);
-    dummy.updateMatrix();
-    rimInst.setMatrixAt(i, dummy.matrix);
-
-    const treeCount = obs.r >= 4.5 ? 5 : 3;
-    for (let k = 0; k < treeCount; k += 1) {
-      const ang = (k / treeCount) * Math.PI * 2 + rng() * 0.7;
-      const dist = obs.r * (0.22 + rng() * 0.42);
-      treeTransforms.push({
-        x: obs.x + Math.cos(ang) * dist,
-        y: 0.25,
-        z: obs.z + Math.sin(ang) * dist,
-        sx: 0.78 + rng() * 0.45,
-        sy: 0.85 + rng() * 0.55,
-        ry: rng() * Math.PI * 2,
-      });
-    }
+  const autumnGeo = buildAutumnCrownGeometry();
+  const autumnMat = createSurfaceMaterial('generic', {
+    map: textures.snow.map,
+    normalMap: textures.pine.normalMap,
+    color: 0xffffff,
+    vertexColors: true,
+    normalScale: 0.35,
+    rimStrength: 0.09,
+    specularStrength: 0.02,
   });
-  rockInst.instanceMatrix.needsUpdate = true;
-  rimInst.instanceMatrix.needsUpdate = true;
+  attachTamLoFogToMaterial(autumnMat, fog.uniforms, 'autumn');
 
-  const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, treeTransforms.length);
-  trunkInst.name = 'tam-lo-obstacle-trunks';
-  const foliageInst = new THREE.InstancedMesh(foliageGeo, foliageMat, treeTransforms.length);
-  foliageInst.name = 'tam-lo-obstacle-foliage';
+  const pineTrees = gridProps.trees.filter((t) => !t.isAutumn);
+  const autumnTrees = gridProps.trees.filter((t) => t.isAutumn);
 
-  treeTransforms.forEach((t, i) => {
-    dummy.position.set(t.x, t.y, t.z);
-    dummy.rotation.set(0, t.ry, 0);
-    dummy.scale.set(t.sx, t.sy, t.sx);
+  const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, Math.max(1, gridProps.trees.length));
+  trunkInst.name = 'tam-lo-tree-trunks';
+  trunkInst.count = gridProps.trees.length;
+  trunkInst.receiveShadow = true;
+
+  const pineInst = new THREE.InstancedMesh(pineGeo, pineMat, Math.max(1, pineTrees.length));
+  pineInst.name = 'tam-lo-pines';
+  pineInst.count = pineTrees.length;
+  pineInst.receiveShadow = true;
+
+  const autumnInst = new THREE.InstancedMesh(autumnGeo, autumnMat, Math.max(1, autumnTrees.length));
+  autumnInst.name = 'tam-lo-autumn-trees';
+  autumnInst.count = autumnTrees.length;
+  autumnInst.receiveShadow = true;
+
+  let pineIdx = 0;
+  let autumnIdx = 0;
+  for (let i = 0; i < gridProps.trees.length; i += 1) {
+    const tr = gridProps.trees[i]!;
+    const trunkScale = Math.max(0.72, tr.canopyRadius / 1.4);
+    dummy.position.set(tr.x, 0, tr.z);
+    dummy.rotation.set(0, tr.ry, 0);
+    dummy.scale.set(trunkScale, tr.heightScale, trunkScale);
     dummy.updateMatrix();
     trunkInst.setMatrixAt(i, dummy.matrix);
-    foliageInst.setMatrixAt(i, dummy.matrix);
-  });
+
+    if (!tr.isAutumn) {
+      const pineSx = tr.canopyRadius / 1.45;
+      dummy.scale.set(pineSx, tr.heightScale, pineSx);
+      dummy.updateMatrix();
+      pineInst.setMatrixAt(pineIdx, dummy.matrix);
+      pineInst.setColorAt(pineIdx, tempCol.setHex(tr.tintHex));
+      pineIdx += 1;
+    } else {
+      dummy.scale.set(tr.canopyRadius, tr.heightScale, tr.canopyRadius);
+      dummy.updateMatrix();
+      autumnInst.setMatrixAt(autumnIdx, dummy.matrix);
+      autumnInst.setColorAt(autumnIdx, tempCol.setHex(tr.tintHex));
+      autumnIdx += 1;
+    }
+  }
   trunkInst.instanceMatrix.needsUpdate = true;
-  foliageInst.instanceMatrix.needsUpdate = true;
+  pineInst.instanceMatrix.needsUpdate = true;
+  if (pineInst.instanceColor) pineInst.instanceColor.needsUpdate = true;
+  autumnInst.instanceMatrix.needsUpdate = true;
+  if (autumnInst.instanceColor) autumnInst.instanceColor.needsUpdate = true;
 
-  attachTamLoFogToMaterial(daisMat, fog.uniforms, 'dais');
-  attachTamLoFogToMaterial(borderMat, fog.uniforms, 'border');
-  attachTamLoFogToMaterial(rockMat, fog.uniforms, 'rock');
-  attachTamLoFogToMaterial(rimMat, fog.uniforms, 'rim');
-  attachTamLoFogToMaterial(trunkMat, fog.uniforms, 'trunk');
-  attachTamLoFogToMaterial(foliageMat, fog.uniforms, 'foliage');
+  group.add(trunkInst, pineInst, autumnInst);
+  geometries.push(trunkGeo, pineGeo, autumnGeo);
+  materials.push(trunkMat, pineMat, autumnMat);
+  totalInstances += trunkInst.count + pineInst.count + autumnInst.count;
 
-  group.add(rockInst, rimInst, trunkInst, foliageInst);
-  geometries.push(rockGeo, rimGeo, trunkGeo, foliageGeo);
-  materials.push(rockMat, rimMat, trunkMat, foliageMat);
+  // 4b. Đá góc cạnh xám (class 2 + vách núi viền ngoài): triplanar thế giới + trung hoà sắc xám đá
+  const rockGeo = buildBoulderGeometry();
+  const rockMat = createSurfaceMaterial('generic', {
+    map: textures.carvedStone.map,
+    color: 0xffffff,
+    vertexColors: true,
+    rimStrength: 0.06,
+    specularStrength: 0.04,
+    shininess: 18,
+  });
+  rockMat.onBeforeCompile = (shader) => {
+    patchSurfaceToonShader(shader, rockMat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockWPos;\nvarying vec3 vRockWNorm;')
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+#include <begin_vertex>
+#ifdef USE_INSTANCING
+  vec4 rW = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+  vRockWPos = rW.xyz;
+  vRockWNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+#else
+  vec4 rW = modelMatrix * vec4(transformed, 1.0);
+  vRockWPos = rW.xyz;
+  vRockWNorm = normalize(mat3(modelMatrix) * objectNormal);
+#endif
+`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vRockWPos;\nvarying vec3 vRockWNorm;')
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `
+#ifdef USE_MAP
+  vec3 nW = abs(normalize(vRockWNorm));
+  vec3 tw = pow(nW, vec3(4.0));
+  tw /= max(0.0001, tw.x + tw.y + tw.z);
+  vec3 sX = texture2D(map, vRockWPos.zy * 0.42).rgb;
+  vec3 sY = texture2D(map, vRockWPos.xz * 0.42).rgb;
+  vec3 sZ = texture2D(map, vRockWPos.xy * 0.42).rgb;
+  vec3 tri = sX * tw.x + sY * tw.y + sZ * tw.z;
+  float grainL = dot(tri, vec3(0.30, 0.59, 0.11));
+  float rockTone = mix(0.76, 1.18, smoothstep(0.28, 0.72, grainL));
+  // Neutral slate-grey shift to counter warm sunlight and WarmColorGrade
+  diffuseColor.rgb *= vec3(0.84, 0.89, 0.96) * rockTone;
+#endif
+`
+      );
+  };
+  rockMat.customProgramCacheKey = () => 'tam-lo-rock-v2';
+  attachTamLoFogToMaterial(rockMat, fog.uniforms, 'rocks');
 
-  // 5. 18 bụi cỏ ẩn mình (InstancedMesh): cao ~1.2m, đung đưa nhẹ bằng shader, mờ 50% khi người chơi đứng trong bụi
-  const bushRng = makeSeededRng(16082026);
+  const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, gridProps.rocks.length));
+  rockInst.name = 'tam-lo-rocks';
+  rockInst.count = gridProps.rocks.length;
+  rockInst.receiveShadow = true;
+  for (let i = 0; i < gridProps.rocks.length; i += 1) {
+    const rk = gridProps.rocks[i]!;
+    dummy.position.set(rk.x, -0.04, rk.z);
+    dummy.rotation.set(rk.rx, rk.ry, rk.rz);
+    dummy.scale.set(rk.radiusXZ, rk.height, rk.radiusXZ);
+    dummy.updateMatrix();
+    rockInst.setMatrixAt(i, dummy.matrix);
+    rockInst.setColorAt(i, tempCol.setHex(rk.tintHex));
+  }
+  rockInst.instanceMatrix.needsUpdate = true;
+  if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
+
+  group.add(rockInst);
+  geometries.push(rockGeo);
+  materials.push(rockMat);
+  totalInstances += rockInst.count;
+
+  // 4c. Tường căn cứ (class 7): tường gạch đá xám ~1.4m, gờ đỉnh rộng >= 10%, cột vuông mỗi ~4m
+  const baseWallGeo = buildBaseWallBlockGeometry();
+  const wallPillarGeo = buildWallPillarGeometry();
+  const baseWallMat = createSurfaceMaterial('generic', {
+    map: textures.stone.map,
+    color: 0xffffff,
+    vertexColors: true,
+    rimStrength: 0.05,
+    specularStrength: 0.04,
+    shininess: 18,
+  });
+  baseWallMat.onBeforeCompile = (shader) => {
+    patchSurfaceToonShader(shader, baseWallMat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWallWPos;\nvarying vec3 vWallWNorm;')
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+#include <begin_vertex>
+#ifdef USE_INSTANCING
+  vec4 wPos = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
+  vWallWPos = wPos.xyz;
+  vWallWNorm = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * objectNormal);
+#else
+  vec4 wPos = modelMatrix * vec4(transformed, 1.0);
+  vWallWPos = wPos.xyz;
+  vWallWNorm = normalize(mat3(modelMatrix) * objectNormal);
+#endif
+`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWallWPos;\nvarying vec3 vWallWNorm;')
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `
+#ifdef USE_MAP
+  vec3 awN = abs(normalize(vWallWNorm));
+  vec2 wUv = awN.y > 0.6
+    ? vWallWPos.xz * 0.18
+    : vec2(awN.x > awN.z ? vWallWPos.z : vWallWPos.x, vWallWPos.y) * vec2(0.16, 0.30);
+  vec3 st = texture2D(map, wUv).rgb;
+  float stL = dot(st, vec3(0.30, 0.59, 0.11));
+  float grainShade = mix(0.76, 1.24, smoothstep(0.24, 0.74, stL));
+
+  // Bold ashlar stone courses on sides + carved capstone joint seams on top
+  float isSide = 1.0 - step(0.6, awN.y);
+  float coordH = (vWallWPos.x + vWallWPos.z) * 1.15;
+  float rowIdx = floor(vWallWPos.y * 3.10);
+  float rowF = fract(vWallWPos.y * 3.10);
+  float colU = coordH * 0.68 + mod(rowIdx, 2.0) * 0.5;
+  float colF = fract(colU);
+  float mortarH = smoothstep(0.0, 0.10, rowF) * smoothstep(1.0, 0.90, rowF);
+  float mortarV = smoothstep(0.0, 0.08, colF) * smoothstep(1.0, 0.92, colF);
+  float sideBrickMask = 0.54 + 0.46 * (mortarH * mortarV);
+  float sideHash = fract(sin(floor(colU) * 127.1 + rowIdx * 311.7) * 43758.5453);
+  float sideVar = 0.88 + 0.24 * sideHash;
+
+  float capJoint = smoothstep(0.0, 0.06, fract(coordH * 0.78)) * smoothstep(1.0, 0.94, fract(coordH * 0.78));
+  float topSeam = 0.84 + 0.16 * capJoint;
+  float masonryMask = mix(topSeam, sideBrickMask * sideVar, isSide);
+
+  diffuseColor.rgb *= vec3(0.84, 0.89, 0.96) * grainShade * masonryMask;
+#endif
+`
+      );
+  };
+  baseWallMat.customProgramCacheKey = () => 'tam-lo-base-wall-v2';
+  attachTamLoFogToMaterial(baseWallMat, fog.uniforms, 'base-walls');
+
+  const baseWallInst = new THREE.InstancedMesh(baseWallGeo, baseWallMat, Math.max(1, gridProps.baseWalls.length));
+  baseWallInst.name = 'tam-lo-base-walls';
+  baseWallInst.count = gridProps.baseWalls.length;
+  baseWallInst.receiveShadow = true;
+
+  const baseWallCapInst = new THREE.InstancedMesh(baseWallGeo, baseWallMat, Math.max(1, gridProps.baseWalls.length));
+  baseWallCapInst.name = 'tam-lo-base-wall-caps';
+  baseWallCapInst.count = gridProps.baseWalls.length;
+  baseWallCapInst.receiveShadow = true;
+
+  for (let i = 0; i < gridProps.baseWalls.length; i += 1) {
+    const bw = gridProps.baseWalls[i]!;
+    const bodyH = bw.height * 0.84;
+    const capH = bw.height * 0.16;
+
+    dummy.position.set(bw.x, 0, bw.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(bw.sizeX, bodyH, bw.sizeZ);
+    dummy.updateMatrix();
+    baseWallInst.setMatrixAt(i, dummy.matrix);
+    baseWallInst.setColorAt(i, tempCol.setHex(bw.tintHex));
+
+    dummy.position.set(bw.x, bodyH, bw.z);
+    dummy.scale.set(bw.capSizeX, capH, bw.capSizeZ);
+    dummy.updateMatrix();
+    baseWallCapInst.setMatrixAt(i, dummy.matrix);
+    baseWallCapInst.setColorAt(i, tempCol.setHex(bw.capTintHex));
+  }
+  baseWallInst.instanceMatrix.needsUpdate = true;
+  if (baseWallInst.instanceColor) baseWallInst.instanceColor.needsUpdate = true;
+  baseWallCapInst.instanceMatrix.needsUpdate = true;
+  if (baseWallCapInst.instanceColor) baseWallCapInst.instanceColor.needsUpdate = true;
+
+  const baseWallPillarInst = new THREE.InstancedMesh(
+    wallPillarGeo,
+    baseWallMat,
+    Math.max(1, gridProps.wallPillars.length)
+  );
+  baseWallPillarInst.name = 'tam-lo-base-wall-pillars';
+  baseWallPillarInst.count = gridProps.wallPillars.length;
+  baseWallPillarInst.receiveShadow = true;
+  for (let i = 0; i < gridProps.wallPillars.length; i += 1) {
+    const p = gridProps.wallPillars[i]!;
+    dummy.position.set(p.x, 0, p.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(p.sizeXZ, p.height, p.sizeXZ);
+    dummy.updateMatrix();
+    baseWallPillarInst.setMatrixAt(i, dummy.matrix);
+    baseWallPillarInst.setColorAt(i, tempCol.setHex(p.tintHex));
+  }
+  baseWallPillarInst.instanceMatrix.needsUpdate = true;
+  if (baseWallPillarInst.instanceColor) baseWallPillarInst.instanceColor.needsUpdate = true;
+
+  group.add(baseWallInst, baseWallCapInst, baseWallPillarInst);
+  geometries.push(baseWallGeo, wallPillarGeo);
+  materials.push(baseWallMat);
+  totalInstances += baseWallInst.count + baseWallCapInst.count + baseWallPillarInst.count;
+
+  // 4d. Trang trí 10 bãi quái (bếp lửa trại: vòng đá + củi/than hồng + ngọn lửa phát sáng nhẹ)
+  const campStoneMats: THREE.Matrix4[] = [];
+  for (const camp of gridProps.camps) {
+    for (const st of camp.stones) {
+      dummy.position.set(st.x, 0.02, st.z);
+      dummy.rotation.set(0, st.ry, 0);
+      dummy.scale.set(st.scale, st.scale * 0.72, st.scale * 0.9);
+      dummy.updateMatrix();
+      campStoneMats.push(dummy.matrix.clone());
+    }
+  }
+  const campStoneInst = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, campStoneMats.length));
+  campStoneInst.name = 'tam-lo-camp-stones';
+  campStoneInst.count = campStoneMats.length;
+  for (let i = 0; i < campStoneMats.length; i += 1) {
+    campStoneInst.setMatrixAt(i, campStoneMats[i]!);
+    campStoneInst.setColorAt(i, tempCol.setHex(0x7c7b73));
+  }
+  campStoneInst.instanceMatrix.needsUpdate = true;
+  if (campStoneInst.instanceColor) campStoneInst.instanceColor.needsUpdate = true;
+
+  const campEmberGeo = buildCampEmberBedGeometry();
+  const campEmberMat = createSurfaceMaterial('generic', {
+    color: 0x3b2416,
+    emissive: 0xff6a1a,
+    emissiveIntensity: 0.75,
+    rimStrength: 0,
+    specularStrength: 0,
+  });
+  attachTamLoFogToMaterial(campEmberMat, fog.uniforms, 'camp-embers');
+
+  const campEmberInst = new THREE.InstancedMesh(campEmberGeo, campEmberMat, Math.max(1, gridProps.camps.length));
+  campEmberInst.name = 'tam-lo-camp-embers';
+  campEmberInst.count = gridProps.camps.length;
+  for (let i = 0; i < gridProps.camps.length; i += 1) {
+    const camp = gridProps.camps[i]!;
+    dummy.position.set(camp.x, 0, camp.z);
+    dummy.rotation.set(0, i * 0.8, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    campEmberInst.setMatrixAt(i, dummy.matrix);
+  }
+  campEmberInst.instanceMatrix.needsUpdate = true;
+
+  const flameCard1 = new THREE.PlaneGeometry(0.84, 1.25, 3, 6);
+  flameCard1.translate(0, 0.58, 0);
+  const flameCard2 = flameCard1.clone();
+  flameCard2.rotateY(Math.PI / 3);
+  const flameCard3 = flameCard1.clone();
+  flameCard3.rotateY((2 * Math.PI) / 3);
+  const campFlameGeo = mergeNormalized([flameCard1, flameCard2, flameCard3]);
+  flameCard1.dispose();
+  flameCard2.dispose();
+  flameCard3.dispose();
+
+  const campPhases = new Float32Array(Math.max(1, gridProps.camps.length));
+  gridProps.camps.forEach((c, i) => {
+    campPhases[i] = c.phase;
+  });
+  campFlameGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(campPhases, 1));
+
+  const flameTimeUniform = { value: 0 };
+  const campFlameMat = new THREE.MeshBasicMaterial({
+    color: 0xffffff,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  campFlameMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = flameTimeUniform;
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float aPhase;\nuniform float uTime;\nvarying vec2 vFlameUv;\nvarying float vFlamePhase;')
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+#include <begin_vertex>
+vFlameUv = uv;
+vFlamePhase = aPhase;
+float fh = clamp(uv.y, 0.0, 1.0);
+transformed.x += sin(uTime * 5.0 + fh * 4.2 + aPhase) * 0.07 * fh;
+transformed.z += cos(uTime * 4.1 + fh * 3.6 + aPhase * 1.5) * 0.05 * fh;
+transformed.xz *= mix(1.0, 0.52, fh * fh);
+`
+      );
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+#include <common>
+uniform float uTime;
+varying vec2 vFlameUv;
+varying float vFlamePhase;
+`
+      )
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `
+#include <map_fragment>
+{
+  float cx = abs(vFlameUv.x - 0.5) * 2.0;
+  float y = vFlameUv.y;
+  float turb = 0.5 + 0.35 * sin(vFlameUv.x * 7.0 + y * 5.5 - uTime * 4.2 + vFlamePhase)
+                   + 0.15 * cos(vFlameUv.x * 11.0 - y * 8.0 + uTime * 5.8 - vFlamePhase);
+  float widthMask = mix(0.84, 0.08, pow(y, 0.85));
+  float shape = smoothstep(widthMask, widthMask * 0.22, cx + (turb - 0.5) * 0.34 * (0.3 + y));
+  float intensity = shape * smoothstep(0.0, 0.15, y) * smoothstep(1.0, 0.48, y) * (0.68 + 0.42 * turb);
+  if (intensity < 0.03) discard;
+  vec3 outerC = vec3(1.15, 0.28, 0.05);
+  vec3 coreC = vec3(1.85, 1.15, 0.35);
+  vec3 col = mix(outerC, coreC, smoothstep(0.25, 0.85, intensity) * (1.0 - y * 0.45));
+  diffuseColor = vec4(col * intensity, intensity);
+}
+`
+      );
+  };
+  campFlameMat.customProgramCacheKey = () => 'tam-lo-camp-flame-v1';
+  attachTamLoFogToMaterial(campFlameMat, fog.uniforms, 'camp-flames');
+
+  const campFlameInst = new THREE.InstancedMesh(campFlameGeo, campFlameMat, Math.max(1, gridProps.camps.length));
+  campFlameInst.name = 'tam-lo-camp-flames';
+  campFlameInst.count = gridProps.camps.length;
+  campFlameInst.layers.set(2);
+  for (let i = 0; i < gridProps.camps.length; i += 1) {
+    const camp = gridProps.camps[i]!;
+    dummy.position.set(camp.x, 0.10, camp.z);
+    dummy.rotation.set(0, i * 0.7, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    campFlameInst.setMatrixAt(i, dummy.matrix);
+  }
+  campFlameInst.instanceMatrix.needsUpdate = true;
+
+  group.add(campStoneInst, campEmberInst, campFlameInst);
+  geometries.push(campEmberGeo, campFlameGeo);
+  materials.push(campEmberMat, campFlameMat);
+  totalInstances += campStoneInst.count + campEmberInst.count + campFlameInst.count;
+
+  // 4e. Trang trí 2 hang boss: vòng đá tròn bán kính ~5m
+  const bossRingGeo = new THREE.RingGeometry(4.72, 5.18, 48);
+  bossRingGeo.rotateX(-Math.PI / 2);
+  const bossRingMat = createSurfaceMaterial('generic', {
+    map: textures.carvedStone.map,
+    normalMap: textures.carvedStone.normalMap,
+    color: 0x8f8e84,
+    rimStrength: 0.05,
+    specularStrength: 0.04,
+    shininess: 18,
+  });
+  attachTamLoFogToMaterial(bossRingMat, fog.uniforms, 'boss-pit-rings');
+
+  const bossRingInst = new THREE.InstancedMesh(bossRingGeo, bossRingMat, Math.max(1, gridProps.bossPits.length));
+  bossRingInst.name = 'tam-lo-boss-pit-rings';
+  bossRingInst.count = gridProps.bossPits.length;
+  bossRingInst.receiveShadow = true;
+
+  const bossRimStoneFlat: Array<{ x: number; z: number; radiusXZ: number; height: number; ry: number; tintHex: number }> = [];
+  for (let i = 0; i < gridProps.bossPits.length; i += 1) {
+    const pit = gridProps.bossPits[i]!;
+    dummy.position.set(pit.x, 0.02, pit.z);
+    dummy.rotation.set(0, 0, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    bossRingInst.setMatrixAt(i, dummy.matrix);
+    bossRimStoneFlat.push(...pit.rimStones);
+  }
+  bossRingInst.instanceMatrix.needsUpdate = true;
+
+  const bossPitStoneInst = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, bossRimStoneFlat.length));
+  bossPitStoneInst.name = 'tam-lo-boss-pit-stones';
+  bossPitStoneInst.count = bossRimStoneFlat.length;
+  bossPitStoneInst.receiveShadow = true;
+  for (let i = 0; i < bossRimStoneFlat.length; i += 1) {
+    const st = bossRimStoneFlat[i]!;
+    dummy.position.set(st.x, -0.05, st.z);
+    dummy.rotation.set(0, st.ry, 0);
+    dummy.scale.set(st.radiusXZ, st.height, st.radiusXZ);
+    dummy.updateMatrix();
+    bossPitStoneInst.setMatrixAt(i, dummy.matrix);
+    bossPitStoneInst.setColorAt(i, tempCol.setHex(st.tintHex));
+  }
+  bossPitStoneInst.instanceMatrix.needsUpdate = true;
+  if (bossPitStoneInst.instanceColor) bossPitStoneInst.instanceColor.needsUpdate = true;
+
+  group.add(bossRingInst, bossPitStoneInst);
+  geometries.push(bossRingGeo);
+  materials.push(bossRingMat);
+  totalInstances += bossRingInst.count + bossPitStoneInst.count;
+
+  // 5. Bụi (đọc từ TAM_LO_BUSHES): cỏ lau dày (buildGrassTuftGeometry) + thân trúc mảnh, mờ khi người chơi đứng trong bụi
+  const bushRng = makeTamLoRng(16082026);
   const bushTuftGeo = buildGrassTuftGeometry();
+  const bambooGeo = buildBambooStalkGeometry();
   const grassTimeUniform = { value: 0 };
 
-  const makeBushMaterial = (transparent: boolean): THREE.MeshStandardMaterial => {
+  const makeFoliageMaterial = (transparent: boolean, tag: string, swayHeight: number): THREE.MeshStandardMaterial => {
     const mat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
@@ -439,7 +1128,7 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
       opacity: transparent ? TAM_LO_BUSH_FADE_OPACITY : 1.0,
       depthWrite: !transparent,
     });
-    mat.customProgramCacheKey = () => (transparent ? 'tam-lo-bush-faded-v1' : 'tam-lo-bush-solid-v1');
+    mat.customProgramCacheKey = () => `tam-lo-${tag}-${transparent ? 'fade' : 'solid'}-v1`;
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTamLoGrassTime = grassTimeUniform;
       shader.vertexShader = shader.vertexShader
@@ -453,38 +1142,44 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
   #ifdef USE_INSTANCING
     bWPos = instanceMatrix * bWPos;
   #endif
-  float swayAmt = pow(clamp(transformed.y / 1.2, 0.0, 1.0), 1.35);
+  float swayAmt = pow(clamp(transformed.y / ${swayHeight.toFixed(2)}, 0.0, 1.0), 1.35);
   float phase = uTamLoGrassTime * 2.1 + bWPos.x * 0.65 + bWPos.z * 0.55;
   transformed.x += sin(phase) * 0.11 * swayAmt;
   transformed.z += cos(phase * 0.83) * 0.08 * swayAmt;
 }
-`,
+`
         );
     };
-    attachTamLoFogToMaterial(mat, fog.uniforms, transparent ? 'bush-fade' : 'bush-solid');
+    attachTamLoFogToMaterial(mat, fog.uniforms, `${tag}-${transparent ? 'fade' : 'solid'}`);
     return mat;
   };
 
-  const bushSolidMat = makeBushMaterial(false);
-  const bushFadedMat = makeBushMaterial(true);
+  const bushSolidMat = makeFoliageMaterial(false, 'bush', 1.2);
+  const bushFadedMat = makeFoliageMaterial(true, 'bush', 1.2);
+  const bambooSolidMat = makeFoliageMaterial(false, 'bamboo', 2.25);
+  const bambooFadedMat = makeFoliageMaterial(true, 'bamboo', 2.25);
 
   const tuftMatricesPerBush: THREE.Matrix4[][] = [];
+  const bambooMatricesPerBush: THREE.Matrix4[][] = [];
   let totalTufts = 0;
+  let totalBamboo = 0;
   let maxTuftsInSingleBush = 1;
+  let maxBambooInSingleBush = 1;
   const zeroMat = new THREE.Matrix4().makeScale(0, 0, 0);
 
   for (let bi = 0; bi < TAM_LO_BUSHES.length; bi += 1) {
     const bush = TAM_LO_BUSHES[bi]!;
-    const list: THREE.Matrix4[] = [];
+    const tufts: THREE.Matrix4[] = [];
+    const bamboos: THREE.Matrix4[] = [];
+
     for (let ci = 0; ci < bush.circles.length; ci += 1) {
       const c = bush.circles[ci]!;
-      const countForCircle = 30;
+      const countForCircle = 24;
       for (let k = 0; k < countForCircle; k += 1) {
-        const radial = Math.sqrt(bushRng()) * (c.r - 0.25);
+        const radial = Math.sqrt(bushRng()) * Math.max(0.4, c.r - 0.25);
         const theta = bushRng() * Math.PI * 2;
         const tx = c.x + Math.cos(theta) * radial;
         const tz = c.z + Math.sin(theta) * radial;
-        // Skip duplicate overlap inside previous circles of same bush for uniform density.
         let inPrevCircle = false;
         for (let pj = 0; pj < ci; pj += 1) {
           const pc = bush.circles[pj]!;
@@ -495,42 +1190,89 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
         }
         if (inPrevCircle) continue;
         const scXZ = 0.85 + bushRng() * 0.48;
-        const scY = 0.90 + bushRng() * 0.25; // ~1.08..1.38m around 1.2m
+        const scY = 0.90 + bushRng() * 0.28;
         dummy.position.set(tx, 0, tz);
         dummy.rotation.set((bushRng() - 0.5) * 0.14, bushRng() * Math.PI * 2, (bushRng() - 0.5) * 0.14);
         dummy.scale.set(scXZ, scY, scXZ);
         dummy.updateMatrix();
-        list.push(dummy.matrix.clone());
+        tufts.push(dummy.matrix.clone());
+      }
+
+      const bambooCount = 6;
+      for (let b = 0; b < bambooCount; b += 1) {
+        const radial = Math.sqrt(bushRng()) * Math.max(0.3, c.r - 0.4);
+        const theta = bushRng() * Math.PI * 2;
+        const bx = c.x + Math.cos(theta) * radial;
+        const bz = c.z + Math.sin(theta) * radial;
+        let inPrevCircle = false;
+        for (let pj = 0; pj < ci; pj += 1) {
+          const pc = bush.circles[pj]!;
+          if (Math.hypot(bx - pc.x, bz - pc.z) < pc.r * 0.72) {
+            inPrevCircle = true;
+            break;
+          }
+        }
+        if (inPrevCircle) continue;
+        const bScale = 0.85 + bushRng() * 0.35;
+        dummy.position.set(bx, 0, bz);
+        dummy.rotation.set((bushRng() - 0.5) * 0.08, bushRng() * Math.PI * 2, (bushRng() - 0.5) * 0.08);
+        dummy.scale.set(bScale, 0.9 + bushRng() * 0.3, bScale);
+        dummy.updateMatrix();
+        bamboos.push(dummy.matrix.clone());
       }
     }
-    tuftMatricesPerBush.push(list);
-    totalTufts += list.length;
-    if (list.length > maxTuftsInSingleBush) maxTuftsInSingleBush = list.length;
+
+    tuftMatricesPerBush.push(tufts);
+    bambooMatricesPerBush.push(bamboos);
+    totalTufts += tufts.length;
+    totalBamboo += bamboos.length;
+    if (tufts.length > maxTuftsInSingleBush) maxTuftsInSingleBush = tufts.length;
+    if (bamboos.length > maxBambooInSingleBush) maxBambooInSingleBush = bamboos.length;
   }
 
   const bushSolidInst = new THREE.InstancedMesh(bushTuftGeo, bushSolidMat, Math.max(1, totalTufts));
   bushSolidInst.name = 'tam-lo-bushes-solid';
+  bushSolidInst.count = totalTufts;
   bushSolidInst.receiveShadow = true;
 
   const bushFadedInst = new THREE.InstancedMesh(bushTuftGeo, bushFadedMat, maxTuftsInSingleBush);
   bushFadedInst.name = 'tam-lo-bushes-faded';
   bushFadedInst.count = 0;
   bushFadedInst.renderOrder = 4;
-  // 16an: this instanced mesh starts with count 0, so three caches an EMPTY bounding sphere at the origin and frustum-culls it
-  // everywhere else: the bush the local hero stood in used to vanish instead of fading. Never cull it.
   bushFadedInst.frustumCulled = false;
 
+  const bambooSolidInst = new THREE.InstancedMesh(bambooGeo, bambooSolidMat, Math.max(1, totalBamboo));
+  bambooSolidInst.name = 'tam-lo-bamboo-solid';
+  bambooSolidInst.count = totalBamboo;
+  bambooSolidInst.receiveShadow = true;
+
+  const bambooFadedInst = new THREE.InstancedMesh(bambooGeo, bambooFadedMat, maxBambooInSingleBush);
+  bambooFadedInst.name = 'tam-lo-bamboo-faded';
+  bambooFadedInst.count = 0;
+  bambooFadedInst.renderOrder = 4;
+  bambooFadedInst.frustumCulled = false;
+
   const bushRanges: Array<{ readonly start: number; readonly count: number }> = [];
+  const bambooRanges: Array<{ readonly start: number; readonly count: number }> = [];
   let cursor = 0;
-  for (let bi = 0; bi < tuftMatricesPerBush.length; bi += 1) {
+  let bCursor = 0;
+  for (let bi = 0; bi < TAM_LO_BUSHES.length; bi += 1) {
     const mats = tuftMatricesPerBush[bi]!;
     bushRanges.push({ start: cursor, count: mats.length });
     for (let j = 0; j < mats.length; j += 1) {
       bushSolidInst.setMatrixAt(cursor + j, mats[j]!);
     }
     cursor += mats.length;
+
+    const bmats = bambooMatricesPerBush[bi]!;
+    bambooRanges.push({ start: bCursor, count: bmats.length });
+    for (let j = 0; j < bmats.length; j += 1) {
+      bambooSolidInst.setMatrixAt(bCursor + j, bmats[j]!);
+    }
+    bCursor += bmats.length;
   }
   bushSolidInst.instanceMatrix.needsUpdate = true;
+  bambooSolidInst.instanceMatrix.needsUpdate = true;
 
   let activeFadedBush = -1;
   const setLocalPlayerBush = (bushIndex: number): void => {
@@ -542,6 +1284,11 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
       for (let j = 0; j < prevRange.count; j += 1) {
         bushSolidInst.setMatrixAt(prevRange.start + j, prevMats[j]!);
       }
+      const prevBRange = bambooRanges[activeFadedBush]!;
+      const prevBMats = bambooMatricesPerBush[activeFadedBush]!;
+      for (let j = 0; j < prevBRange.count; j += 1) {
+        bambooSolidInst.setMatrixAt(prevBRange.start + j, prevBMats[j]!);
+      }
     }
     if (next >= 0) {
       const nextRange = bushRanges[next]!;
@@ -552,16 +1299,35 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
       }
       bushFadedInst.count = nextRange.count;
       bushFadedInst.instanceMatrix.needsUpdate = true;
+
+      const nextBRange = bambooRanges[next]!;
+      const nextBMats = bambooMatricesPerBush[next]!;
+      for (let j = 0; j < nextBRange.count; j += 1) {
+        bambooSolidInst.setMatrixAt(nextBRange.start + j, zeroMat);
+        bambooFadedInst.setMatrixAt(j, nextBMats[j]!);
+      }
+      bambooFadedInst.count = nextBRange.count;
+      bambooFadedInst.instanceMatrix.needsUpdate = true;
     } else {
       bushFadedInst.count = 0;
+      bambooFadedInst.count = 0;
     }
     bushSolidInst.instanceMatrix.needsUpdate = true;
+    bambooSolidInst.instanceMatrix.needsUpdate = true;
     activeFadedBush = next;
   };
 
-  group.add(bushSolidInst, bushFadedInst);
-  geometries.push(bushTuftGeo);
-  materials.push(bushSolidMat, bushFadedMat);
+  group.add(bushSolidInst, bushFadedInst, bambooSolidInst, bambooFadedInst);
+  geometries.push(bushTuftGeo, bambooGeo);
+  materials.push(bushSolidMat, bushFadedMat, bambooSolidMat, bambooFadedMat);
+  totalInstances += totalTufts + totalBamboo;
+
+  // Freeze static arena matrices for rendering performance (faded bush meshes use count/matrix updates)
+  group.traverse((obj) => {
+    if (obj === bushFadedInst || obj === bambooFadedInst) return;
+    obj.updateMatrix();
+    obj.matrixAutoUpdate = false;
+  });
 
   const tamLoEnv: TamLoSceneEnv = {
     fogUniforms: fog.uniforms,
@@ -571,18 +1337,25 @@ float tlSegDist(vec2 p, vec2 a, vec2 b) {
     },
   };
   group.userData.tamLoEnv = tamLoEnv;
+  group.userData.tamLoInstanceCount = totalInstances;
+  group.userData.tamLoMaxInstances = TAM_LO_MAX_ARENA_INSTANCES;
 
   return {
     group,
     update(elapsedSeconds: number): void {
       grassTimeUniform.value = elapsedSeconds;
+      waterTimeUniform.value = elapsedSeconds;
+      flameTimeUniform.value = elapsedSeconds;
       const pulse = 0.72 + Math.sin(elapsedSeconds * 3.0) * 0.18;
       for (const m of animatedRings) {
         m.opacity = pulse;
       }
     },
     dispose(): void {
+      disposed = true;
       fog.dispose();
+      terrainMasks.dispose();
+      for (const t of ownedTextures) t.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
     },

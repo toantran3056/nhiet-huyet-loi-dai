@@ -7,7 +7,8 @@ import {
   TLC_RIGHT_WAIT_WALK_RECT,
 } from '../sim/config';
 import { BAO_DOC_SKILL } from '../sim/skills';
-import type { ArenaObstacle, ArenaRect, BalanceId, FighterPhaseState, TeamId } from '../sim/types';
+import { nearestTamLoWalkablePoint } from '../sim/tamLo/nav';
+import type { ArenaObstacle, ArenaRect, BalanceId, FighterPhaseState, SimMatchMode, TeamId } from '../sim/types';
 import { getOpponentProfile } from './aiKnowledge';
 
 export const TEAM_RECALC_TICKS = 10;
@@ -118,15 +119,20 @@ function pushOutsideObstacles(
   return { x: px, z: pz };
 }
 
-/** Clamps a point inside playable arena boundaries and pushes outside circular obstacles. */
+/** Clamps a point inside playable arena boundaries, outside circular obstacles, and walkable on Tam Lộ grid walls. */
 export function clampSafeArenaPoint(
   x: number,
   z: number,
   arenaHalfSize: number,
-  obstacles: readonly ArenaObstacle[]
+  obstacles: readonly ArenaObstacle[],
+  mode?: SimMatchMode,
 ): { x: number; z: number } {
   const limit = Math.max(2, arenaHalfSize - 1.1);
-  return pushOutsideObstacles(x, z, -limit, limit, -limit, limit, obstacles);
+  const clamped = pushOutsideObstacles(x, z, -limit, limit, -limit, limit, obstacles);
+  if (mode === 'tamLo') {
+    return nearestTamLoWalkablePoint(clamped.x, clamped.z);
+  }
+  return clamped;
 }
 
 const TLC_SAFE_INSET = 0.15;

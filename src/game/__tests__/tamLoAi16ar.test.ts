@@ -387,16 +387,17 @@ describe('16ar Scenario 4: Walk home when close instead of Recall', () => {
 describe('16ar Scenario 5: Fog of war (no hidden enemies in plan)', () => {
   it('hidden enemy in a bush <= 15m from allied tower is NOT counted toward DEFEND_LANE', () => {
     const world = makeWorld();
-    // Bush 6 is at (-51.5, -34.5) / (-48.5, -33.0), which is ~13.2m (<= 15m!) from Team 0 mid inner tower 203 (-46, -46).
-    const bush6 = TAM_LO_BUSHES[6]!;
-    const c = bush6.circles[1]!; // (-48.5, -33.0)
-    const midInner = world.structures.find((s) => s.id === 203)!;
-    midInner.hp = Math.round(midInner.maxHp * 0.45);
-    expect(Math.hypot(c.x - midInner.x, c.z - midInner.z)).toBeLessThanOrEqual(15);
+    // Bush 2 is near Team 0 mid outer tower 202 (-30.54, -23.46) within 15m (using TAM_LO_ART_BUSHES layout).
+    const bush2 = TAM_LO_BUSHES[2]!;
+    const c = bush2.circles[0]!;
+    const c2 = bush2.circles[1] ?? { x: c.x + 0.5, z: c.z + 0.5 };
+    const midOuter = world.structures.find((s) => s.id === 202)!;
+    midOuter.hp = Math.round(midOuter.maxHp * 0.45);
+    expect(Math.hypot(c.x - midOuter.x, c.z - midOuter.z)).toBeLessThanOrEqual(15);
 
     const enemies = world.fighters.filter((f) => f.teamId === 1);
     place(enemies[0]!, c.x, c.z);
-    place(enemies[1]!, bush6.circles[0]!.x, bush6.circles[0]!.z);
+    place(enemies[1]!, c2.x, c2.z);
     recomputeTamLoVision(world);
 
     expect((enemies[0]!.visibleMask! & 1)).toBe(0);

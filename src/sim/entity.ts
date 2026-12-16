@@ -21,6 +21,7 @@ import {
   isStructureActor,
   isStructureInvulnerable,
 } from './tamLo/tamLo';
+import { isTamLoBodyClearAt, nearestTamLoWalkablePoint, stepTamLoWalk, traceTamLoSegment } from './tamLo/nav';
 import { isActorVisibleToTeam } from './tamLo/vision';
 import type {
   AnyCombatTarget,
@@ -361,6 +362,7 @@ export function resolvePositionInBounds(
   fallbackFromX = x,
   fallbackFromZ = z,
   extraStructures?: readonly Pick<StructureState, 'x' | 'z' | 'radius' | 'hp'>[],
+  tamLoTerrain = false,
 ): { x: number; z: number } {
   let pos = clampToArenaBounds(x, z, bounds);
   if ((bounds.walls.length > 0 || bounds.rects.length > 1) && isPointInBounds(fallbackFromX, fallbackFromZ, bounds)) {
@@ -379,6 +381,16 @@ export function resolvePositionInBounds(
       }
     }
   }
+  if (tamLoTerrain) {
+    const sameOrigin = Math.abs(fallbackFromX - pos.x) <= 1e-9 && Math.abs(fallbackFromZ - pos.z) <= 1e-9;
+    if (!sameOrigin && isTamLoBodyClearAt(fallbackFromX, fallbackFromZ)) {
+      pos = traceTamLoSegment(fallbackFromX, fallbackFromZ, pos.x, pos.z);
+    } else if (!isTamLoBodyClearAt(pos.x, pos.z)) {
+      pos = isTamLoBodyClearAt(fallbackFromX, fallbackFromZ)
+        ? { x: normalizeZero(fallbackFromX), z: normalizeZero(fallbackFromZ) }
+        : nearestTamLoWalkablePoint(pos.x, pos.z);
+    }
+  }
   const hasExtra = extraStructures !== undefined && extraStructures.length > 0;
   if (obstacles.length === 0 && !hasExtra) {
     return pos;
@@ -391,6 +403,11 @@ export function resolvePositionInBounds(
       pos = { x: traced.x, z: traced.z };
     } else {
       pos = clamped;
+    }
+    if (tamLoTerrain && !isTamLoBodyClearAt(pos.x, pos.z)) {
+      pos = isTamLoBodyClearAt(fallbackFromX, fallbackFromZ)
+        ? traceTamLoSegment(fallbackFromX, fallbackFromZ, pos.x, pos.z)
+        : nearestTamLoWalkablePoint(pos.x, pos.z);
     }
   };
 
@@ -442,7 +459,16 @@ export function resolveSegmentInArena(
     );
   }
   const bounds = getArenaBounds(config, gateOpen);
-  return resolvePositionInBounds(toX, toZ, bounds, config.obstacles, fromX, fromZ, extraStructures);
+  return resolvePositionInBounds(
+    toX,
+    toZ,
+    bounds,
+    config.obstacles,
+    fromX,
+    fromZ,
+    extraStructures,
+    config.mode === 'tamLo',
+  );
 }
 
 /** Clamp a world-space coordinate pair to the playable square arena. */
@@ -478,12 +504,32 @@ export function resolvePositionWithObstacles(
   fallbackFromX = 0,
   fallbackFromZ = 1,
   extraStructures?: readonly Pick<StructureState, 'x' | 'z' | 'radius' | 'hp'>[],
+  tamLoTerrain = false,
 ): { x: number; z: number } {
   let pos = clampToArena(x, z, arenaHalfSize);
+  if (tamLoTerrain) {
+    const sameOrigin = Math.abs(fallbackFromX - pos.x) <= 1e-9 && Math.abs(fallbackFromZ - pos.z) <= 1e-9;
+    if (!sameOrigin && isTamLoBodyClearAt(fallbackFromX, fallbackFromZ)) {
+      pos = traceTamLoSegment(fallbackFromX, fallbackFromZ, pos.x, pos.z);
+    } else if (!isTamLoBodyClearAt(pos.x, pos.z)) {
+      pos = isTamLoBodyClearAt(fallbackFromX, fallbackFromZ)
+        ? { x: normalizeZero(fallbackFromX), z: normalizeZero(fallbackFromZ) }
+        : nearestTamLoWalkablePoint(pos.x, pos.z);
+    }
+  }
   const hasExtra = extraStructures !== undefined && extraStructures.length > 0;
   if (obstacles.length === 0 && !hasExtra) {
     return pos;
   }
+
+  const applyCirclePos = (candX: number, candZ: number): void => {
+    pos = clampToArena(candX, candZ, arenaHalfSize);
+    if (tamLoTerrain && !isTamLoBodyClearAt(pos.x, pos.z)) {
+      pos = isTamLoBodyClearAt(fallbackFromX, fallbackFromZ)
+        ? traceTamLoSegment(fallbackFromX, fallbackFromZ, pos.x, pos.z)
+        : nearestTamLoWalkablePoint(pos.x, pos.z);
+    }
+  };
 
   for (let pass = 0; pass < 3; pass += 1) {
     let adjusted = false;
@@ -491,7 +537,7 @@ export function resolvePositionWithObstacles(
       const cand = pushOutOfCircle(pos.x, pos.z, obs.x, obs.z, obs.r, fallbackFromX, fallbackFromZ);
       if (cand) {
         adjusted = true;
-        pos = clampToArena(cand.x, cand.z, arenaHalfSize);
+        applyCirclePos(cand.x, cand.z);
       }
     }
     if (hasExtra) {
@@ -500,7 +546,7 @@ export function resolvePositionWithObstacles(
         const cand = pushOutOfCircle(pos.x, pos.z, st.x, st.z, st.radius, fallbackFromX, fallbackFromZ);
         if (cand) {
           adjusted = true;
-          pos = clampToArena(cand.x, cand.z, arenaHalfSize);
+          applyCirclePos(cand.x, cand.z);
         }
       }
     }
@@ -642,6 +688,7 @@ export function createFighter(
           config.mode === 'tamLo'
             ? TAM_LO_STRUCTURES.map((s) => ({ x: s.x, z: s.z, radius: s.radius, hp: 1 }))
             : undefined,
+          config.mode === 'tamLo',
         );
   const character = getCharacter(init.characterId, config.balance);
   const tier: FighterTier = init.tier ?? 'human';
@@ -939,6 +986,7 @@ export function stepTowards(
   arenaHalfSize: number,
   obstacles: readonly ArenaObstacle[] = [],
   extraStructures?: readonly Pick<StructureState, 'x' | 'z' | 'radius' | 'hp'>[],
+  tamLoTerrain = false,
 ): boolean {
   const startX = fighter.x;
   const startZ = fighter.z;
@@ -951,29 +999,19 @@ export function stepTowards(
     return true;
   }
 
-  let next: { x: number; z: number };
-  if (dist <= maxStep) {
-    next = resolvePositionWithObstacles(
-      clamped.x,
-      clamped.z,
-      arenaHalfSize,
-      obstacles,
-      startX,
-      startZ,
-      extraStructures,
-    );
-  } else {
-    const ratio = maxStep / dist;
-    next = resolvePositionWithObstacles(
-      startX + dx * ratio,
-      startZ + dz * ratio,
-      arenaHalfSize,
-      obstacles,
-      startX,
-      startZ,
-      extraStructures,
-    );
-  }
+  const rawX = dist <= maxStep ? clamped.x : startX + dx * (maxStep / dist);
+  const rawZ = dist <= maxStep ? clamped.z : startZ + dz * (maxStep / dist);
+  const walked = tamLoTerrain ? stepTamLoWalk(startX, startZ, rawX, rawZ) : { x: rawX, z: rawZ };
+  const next = resolvePositionWithObstacles(
+    walked.x,
+    walked.z,
+    arenaHalfSize,
+    obstacles,
+    startX,
+    startZ,
+    extraStructures,
+    tamLoTerrain,
+  );
 
   const moved = dist2d(next.x - startX, next.z - startZ);
   if (moved > 1e-5) {
@@ -1000,6 +1038,7 @@ export function stepTowardsInBounds(
   bounds: ArenaBounds,
   obstacles: readonly ArenaObstacle[] = [],
   extraStructures?: readonly Pick<StructureState, 'x' | 'z' | 'radius' | 'hp'>[],
+  tamLoTerrain = false,
 ): boolean {
   const startX = fighter.x;
   const startZ = fighter.z;
@@ -1044,10 +1083,16 @@ export function stepTowardsInBounds(
     }
   }
 
+  if (tamLoTerrain) {
+    const walked = stepTamLoWalk(startX, startZ, curX, curZ);
+    curX = walked.x;
+    curZ = walked.z;
+  }
+
   const hasExtra = extraStructures !== undefined && extraStructures.length > 0;
   const next =
     obstacles.length > 0 || hasExtra
-      ? resolvePositionInBounds(curX, curZ, bounds, obstacles, startX, startZ, extraStructures)
+      ? resolvePositionInBounds(curX, curZ, bounds, obstacles, startX, startZ, extraStructures, tamLoTerrain)
       : { x: curX, z: curZ };
 
   const moved = dist2d(next.x - startX, next.z - startZ);

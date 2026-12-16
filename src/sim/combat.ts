@@ -20,6 +20,11 @@ import {
   tamLoStructureDmgMult,
 } from './tamLo/tamLo';
 import {
+  isTamLoBodyClearAt,
+  nearestTamLoWalkablePoint,
+  tamLoNextWaypoint,
+} from './tamLo/nav';
+import {
   awardTamLoKillXp,
   awardTamLoMinionXp,
   collectTamLoAssists,
@@ -225,12 +230,32 @@ function stepFighterToward(
       extraStructures,
     );
   }
+  const bounds = getArenaBounds(world.config, isGateOpen(world));
+  if (world.config.mode === 'tamLo') {
+    const goal = isTamLoBodyClearAt(targetX, targetZ)
+      ? { x: targetX, z: targetZ }
+      : nearestTamLoWalkablePoint(targetX, targetZ);
+    const wp = tamLoNextWaypoint(fighter.x, fighter.z, goal.x, goal.z);
+    const reachedWp = stepTowardsInBounds(
+      fighter,
+      wp.x,
+      wp.z,
+      stepDist,
+      bounds,
+      world.config.obstacles,
+      extraStructures,
+      true,
+    );
+    // Only report arrival when stepping directly toward the snapped final goal (not an intermediate waypoint).
+    const onFinalLeg = Math.hypot(wp.x - goal.x, wp.z - goal.z) <= 1e-4;
+    return onFinalLeg && reachedWp;
+  }
   return stepTowardsInBounds(
     fighter,
     targetX,
     targetZ,
     stepDist,
-    getArenaBounds(world.config, isGateOpen(world)),
+    bounds,
     world.config.obstacles,
     extraStructures,
   );

@@ -33,6 +33,7 @@ import {
   TAM_LO_VISION_INTERVAL_TICKS,
 } from '../index';
 import { TAM_LO_MELEE_DMG, TAM_LO_MELEE_HP } from '../tamLo/balance';
+import { isTamLoWalkableAt, TAM_LO_ART_BUSHES } from '../tamLo/mapGrid';
 import { createTamLoMinion } from '../tamLo/tamLo';
 import type { Command } from '../types';
 
@@ -48,6 +49,7 @@ describe('16ah Tam Lộ deterministic vision, stealth bushes & targeting rules',
   it('places 14–18 origin-symmetric multi-circle bushes clear of obstacles, towers and fountains', () => {
     expect(TAM_LO_BUSHES.length).toBeGreaterThanOrEqual(14);
     expect(TAM_LO_BUSHES.length).toBeLessThanOrEqual(18);
+    expect(TAM_LO_BUSHES.length).toBe(TAM_LO_ART_BUSHES.length);
 
     const n = TAM_LO_BUSHES.length;
     const half = n / 2;
@@ -68,8 +70,9 @@ describe('16ah Tam Lộ deterministic vision, stealth bushes & targeting rules',
 
     for (let i = 0; i < n; i += 1) {
       for (const c of TAM_LO_BUSHES[i]!.circles) {
-        expect(c.r).toBeGreaterThanOrEqual(2.5);
+        expect(c.r).toBeGreaterThanOrEqual(2.3);
         expect(c.r).toBeLessThanOrEqual(4.0);
+        expect(isTamLoWalkableAt(c.x, c.z)).toBe(true);
         expect(Math.abs(c.x) + c.r).toBeLessThanOrEqual(TAM_LO_ARENA_HALF_SIZE);
         expect(Math.abs(c.z) + c.r).toBeLessThanOrEqual(TAM_LO_ARENA_HALF_SIZE);
 

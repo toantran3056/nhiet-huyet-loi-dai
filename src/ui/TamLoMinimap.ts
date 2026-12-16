@@ -1,13 +1,9 @@
-import {
-  TAM_LO_ARENA_HALF_SIZE,
-  TAM_LO_LANE_POLYLINES,
-  TAM_LO_LANE_WIDTH,
-  TAM_LO_OBSTACLES,
-} from '../sim/tamLo/mapConfig';
+import { TAM_LO_ARENA_HALF_SIZE } from '../sim/tamLo/mapConfig';
 import { isMinionActive, isStructureActive } from '../sim/tamLo/tamLo';
 import { TAM_LO_VISION_INTERVAL_TICKS } from '../sim/tamLo/mapConfig';
 import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import { TAM_LO_FOG_GRID_SIZE, fillTamLoFogField } from '../render/arena/tamLoFog';
+import { assetUrl } from '../assetUrl';
 import type { TeamId, World } from '../sim/types';
 import { t } from '../i18n';
 import styles from './styles/ui.module.css';
@@ -18,6 +14,7 @@ const TAM_LO_MINIMAP_BASE_PX = 180;
 /** 16ao hero marker radii (px): ~2x the old 3.6px dot, own hero a little bigger with a thick gold border. */
 export const TAM_LO_MINIMAP_HERO_RADIUS = 7.5;
 export const TAM_LO_MINIMAP_SELF_RADIUS = 8.6;
+export const TAM_LO_MINIMAP_ART_URL = '/tamlo/map-art.webp';
 
 export interface TamLoMinimapOptions {
   readonly sizePx?: number;
@@ -40,6 +37,15 @@ export interface TamLoMinimapHandle {
  */
 export function minimapViewAxes(viewTeam: TeamId): { readonly rightX: number; readonly rightZ: number; readonly upX: number; readonly upZ: number } {
   return viewTeam === 0 ? { rightX: 0, rightZ: 1, upX: 1, upZ: 0 } : { rightX: 0, rightZ: -1, upX: -1, upZ: 0 };
+}
+
+/**
+ * Rotation angle (radians) to draw the Blue-oriented map art (`right = +z`, `up = +x`)
+ * aligned to `minimapViewAxes(viewTeam)` (0 for Blue, PI for Red).
+ */
+export function minimapArtRotationRad(viewTeam: TeamId): number {
+  const ax = minimapViewAxes(viewTeam);
+  return Math.atan2(ax.rightX, ax.rightZ);
 }
 
 export function worldToMinimapPx(
@@ -80,9 +86,21 @@ export function minimapPxToWorld(
   };
 }
 
+let cachedMapArtImg: HTMLImageElement | null = null;
+function getTamLoMapArtImage(): HTMLImageElement | null {
+  if (typeof Image === 'undefined') return null;
+  if (!cachedMapArtImg) {
+    const img = new Image();
+    img.src = assetUrl(TAM_LO_MINIMAP_ART_URL);
+    cachedMapArtImg = img;
+  }
+  return cachedMapArtImg.complete && cachedMapArtImg.naturalWidth > 0 ? cachedMapArtImg : null;
+}
+
 /**
- * Bản đồ thu nhỏ 2D (~180px) góc phải trên cho Tam Lộ Tranh Hùng:
- * - Ranh giới, 3 đường, 34 cụm vật cản, công trình (màu đội, mờ khi bị phá), lính & tướng.
+ * Bản đồ thu nhỏ 2D (~270px) góc phải dưới cho Tam Lộ Tranh Hùng:
+ * - Nền ảnh `public/tamlo/map-art.webp` xoay theo hướng nhìn phe (đội Đỏ xoay 180°), lớp sương mù,
+ *   công trình (màu đội, mờ khi bị phá), lính & tướng.
  * - Click lên bản đồ thu nhỏ ra lệnh di chuyển tới toạ độ tương ứng.
  */
 export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimapHandle {
@@ -155,6 +173,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       fogImgData = null;
     }
   }
+
   // 16ao: hero portrait images (same URLs the top-right roster uses), loaded lazily and cached.
   const portraitImgs = new Map<string, HTMLImageElement>();
   const getPortraitImg = (url: string | null | undefined): HTMLImageElement | null => {
@@ -197,6 +216,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       canvas.dataset.minions = String(visibleMinions.length);
       canvas.dataset.visibleMinions = String(visibleMinions.length);
       canvas.dataset.visibleEnemies = String(visibleEnemyFighters.length);
+      canvas.dataset.viewTeam = String(localTeamId);
       if (!ctx) return;
 
       const fogBucket = Math.floor(world.tick / TAM_LO_VISION_INTERVAL_TICKS);
@@ -227,68 +247,38 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       }
       canvas.dataset.fogReady = '1';
 
-      const scale = sizePx / (half * 2);
-
-      // 1. Rừng nền tối + ranh giới bản đồ
+      // 1. Nền ảnh bản đồ (`public/tamlo/map-art.webp`) xoay đúng hướng theo `minimapViewAxes`
       ctx.clearRect(0, 0, sizePx, sizePx);
-      ctx.fillStyle = '#142419';
-      ctx.fillRect(0, 0, sizePx, sizePx);
-
-      // Nền góc nhà chính xanh (trái-dưới) và đỏ (phải-trên)
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.18)';
-      ctx.beginPath();
-      const blueBase = worldToMinimapPx(-67, -67, sizePx, half, localTeamId);
-      ctx.arc(blueBase.px, blueBase.py, 17 * scale, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = 'rgba(248, 113, 113, 0.18)';
-      ctx.beginPath();
-      const redBase = worldToMinimapPx(67, 67, sizePx, half, localTeamId);
-      ctx.arc(redBase.px, redBase.py, 17 * scale, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 2. 3 đường đất nện
-      ctx.strokeStyle = '#755c3e';
-      ctx.lineWidth = Math.max(4, TAM_LO_LANE_WIDTH * scale);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      for (const poly of [
-        TAM_LO_LANE_POLYLINES.top,
-        TAM_LO_LANE_POLYLINES.mid,
-        TAM_LO_LANE_POLYLINES.bot,
-      ]) {
-        if (poly.length < 2) continue;
-        ctx.beginPath();
-        poly.forEach((pt, idx) => {
-          const p = worldToMinimapPx(pt.x, pt.z, sizePx, half, localTeamId);
-          if (idx === 0) ctx.moveTo(p.px, p.py);
-          else ctx.lineTo(p.px, p.py);
-        });
-        ctx.stroke();
+      const artImg = getTamLoMapArtImage();
+      if (artImg) {
+        const rot = minimapArtRotationRad(localTeamId);
+        if (Math.abs(rot) < 1e-4) {
+          ctx.drawImage(artImg, 0, 0, sizePx, sizePx);
+        } else {
+          ctx.save();
+          ctx.translate(sizePx * 0.5, sizePx * 0.5);
+          ctx.rotate(rot);
+          ctx.drawImage(artImg, -sizePx * 0.5, -sizePx * 0.5, sizePx, sizePx);
+          ctx.restore();
+        }
+        canvas.dataset.artLoaded = '1';
+      } else {
+        ctx.fillStyle = '#142419';
+        ctx.fillRect(0, 0, sizePx, sizePx);
+        canvas.dataset.artLoaded = '0';
       }
 
-      // 3. 34 cụm vật cản rừng
-      const obstacles = world.config.obstacles.length > 0 ? world.config.obstacles : TAM_LO_OBSTACLES;
-      ctx.fillStyle = '#25442d';
-      for (const obs of obstacles) {
-        const p = worldToMinimapPx(obs.x, obs.z, sizePx, half, localTeamId);
-        ctx.beginPath();
-        ctx.arc(p.px, p.py, Math.max(1.8, obs.r * scale), 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // 4. Lớp sương tối trên bản đồ thu nhỏ (công trình vẫn hiện mờ, chỉ vẽ đơn vị thấy được)
+      // 2. Lớp sương tối trên bản đồ thu nhỏ (công trình vẫn hiện mờ, chỉ vẽ đơn vị thấy được)
       if (fogCanvas) {
         ctx.drawImage(fogCanvas, 0, 0, sizePx, sizePx);
       }
 
-      // 5. 14 công trình (màu đội, mờ khi bị phá)
+      // 3. Công trình (màu đội, mờ khi bị phá)
       for (const s of world.structures) {
         const p = worldToMinimapPx(s.x, s.z, sizePx, half, localTeamId);
         const alive = isStructureActive(s);
         const r = (s.structureKind === 'nexus' ? 5.2 : s.structureKind === 'barracks' ? 3.0 : 3.3) * ui;
         if (s.structureKind === 'barracks') {
-          // 16an: barracks icon = small diamond with a pale core.
           ctx.fillStyle = alive ? (s.teamId === 0 ? '#38bdf8' : '#f87171') : s.teamId === 0 ? 'rgba(56, 189, 248, 0.25)' : 'rgba(248, 113, 113, 0.25)';
           ctx.beginPath();
           ctx.moveTo(p.px, p.py - r - 1);
@@ -321,7 +311,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         }
       }
 
-      // 6. Lính thấy được bởi đội người chơi (chấm nhỏ)
+      // 4. Lính thấy được bởi đội người chơi (chấm nhỏ)
       for (const m of visibleMinions) {
         const p = worldToMinimapPx(m.x, m.z, sizePx, half, localTeamId);
         ctx.fillStyle = m.teamId === 0 ? '#93c5fd' : '#fca5a5';
@@ -330,7 +320,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         ctx.fill();
       }
 
-      // 7. 16ao: heroes visible to the local team = round portrait logo with a team-coloured border (own hero: thick gold border, drawn last).
+      // 5. Tướng thấy được: chân dung tròn có viền đội (bản thân viền vàng dày)
       const drawHero = (f: (typeof world.fighters)[number], isSelf: boolean): void => {
         const p = worldToMinimapPx(f.x, f.z, sizePx, half, localTeamId);
         const r = isSelf ? TAM_LO_MINIMAP_SELF_RADIUS : TAM_LO_MINIMAP_HERO_RADIUS;
