@@ -78,7 +78,7 @@ ai.ts:nextCommands()
 
 **Lợi thế** (`computeTamLoHardAdvantage`): tỉ lệ sức mạnh (HP+khiên hiện tại / maxHP, nhân √(sát thương/phòng thủ theo cấp+đồ)) − 1, +0,45×chênh số tướng, ±0,12 lính trong 10m, +0,5 nếu đối thủ đứng trong vòng trụ nhà (trụ thật sự bắn nó), −0,6 nếu dưới trụ địch không lặn được, +0,15 khởi xướng 1v1 khi mình ≥ 65% HP và tỉ lệ ≥ 0,88.
 
-**An toàn trụ — một hàm**: `getEnemyTowerSafeRadius` (mọi công trình địch còn bắn): vào = tầm bắn + 1,5m (`TAM_LO_TOWER_SAFE_MARGIN`), khi đã phải lui = tầm bắn + 4m (`towerExitRadius`) trong ≥ 120 tick (`TAM_LO_TOWER_HOLD_TICKS`, làm mới mỗi tick đối thủ còn trong vòng). `clampSafeTamLoPoint`, `collectAvoidCircles`, `steerTamLoDestination`, `findThreateningEnemyStructure` đều đọc qua hàm này. Lặn trụ hợp lệ (`canDiveEnemyTower`): ≥ 2 lính ta trong vòng trụ, hoặc đối thủ chết trong ≤ 1,2s bằng sát thương có sẵn (`estimateAvailableBurstDamageInWindow`) và bot > 50% HP. Đối thủ chạy vào vòng trụ mà không lặn được → bỏ khoá ngay, lui ra ≥ 4m ngoài vòng (`pullBackTower`), giữ ≥ 2s.
+**An toàn trụ — một hàm**: `getEnemyTowerSafeRadius` (mọi công trình địch còn bắn): vào = tầm bắn + 1,5m (`TAM_LO_TOWER_SAFE_MARGIN`), khi đã phải lui = tầm bắn + 4m (`towerExitRadius`) trong ≥ 120 tick (`TAM_LO_TOWER_HOLD_TICKS`, làm mới mỗi tick đối thủ còn trong vòng). `clampSafeTamLoPoint`, `collectAvoidCircles`, `steerTamLoDestination`, `findThreateningEnemyStructure` đều đọc qua hàm này. Lặn trụ hợp lệ (`canDiveEnemyTower`): ≥ 2 lính ta trong vòng trụ, hoặc đối thủ chết trong ≤ 1,2s bằng sát thương có sẵn (`estimateAvailableBurstDamageInWindow`) và bot > 50% HP. Đối thủ chạy vào vòng trụ mà không lặn được → bỏ khoá ngay, lui ra ≥ 4m ngoài vòng, giữ ≥ 2s. Từ 18d việc lui ra dùng **một đích chung** cho mọi vòng trụ đang đứng trong (`towerEscapeDest`, xem mục 7), không còn điểm lui riêng từng trụ.
 
 **GIAO TRANH**: bộ Lôi Đài `hardNextCommandsFromObs` chạy với `ManagedCombatPolicy` — chỉ chọn chiêu/đánh thường/kẹp; mọi lệnh đi bộ lấy từ `pickHardSpacingMoveDest`/`pickHardKepMoveDest`. Tắt trong chế độ này: đổi vị trí ngẫu nhiên (`repositionChance`), hủy đánh thường mồi, né ngang mù, áp sát góc ngẫu nhiên/vòng ra sau lưng, chờ phản xạ ngẫu nhiên. Chiêu chỉ tung khi đã trong tầm (không để sim tự "chase"); chiêu lướt (`luot`, `luotNinja`, `thienMa`) chỉ khi điểm đáp không vào vòng trụ cấm.
 - Đánh xa (tầm ≥ 5m) — `updateRangedSpacingMode` (một máy trạng thái dùng chung cho đi bộ, chặn ra chiêu, bỏ chiêu ở cửa sổ kẹp): bắn trong [0,80R; R]; lùi khi < 0,78R (hoặc < 0,85R mà địch đang áp sát), thôi lùi ở 0,92R; tiến khi > R − 0,2, thôi tiến ở 0,9R; bị áp sát < 0,45R mà không nhanh hơn → đứng bắn. Lúc đang bị áp sát chỉ kẹp tích tầng (bỏ cast trong cửa sổ kẹp, không "whiff"), ≥ 3 tầng mới đứng xả.
@@ -97,3 +97,59 @@ ai.ts:nextCommands()
 
 ## 6. Kiểm chứng
 `src/game/__tests__/tamLoAi18b.test.ts` — 5 tình huống dựng tay (≤ 12s thực mỗi cái, 1 bot vs 1 đối thủ theo kịch bản, không lính). Số đo ở báo cáo 18b.
+
+## 7. 18d — rời căn cứ địch, nhiều trụ, giới hạn truy đuổi, thủ nhà trước làn lính
+
+**Lỗi người chơi gặp**: bot đuổi vào căn cứ, đánh Tổng đàn rồi chạy ra theo lối có trụ còn sống, kẹt ở mép tầm 2 trụ đến chết.
+- **Nguyên nhân 1**: `pickHardRetreatDestination` chọn đường gần nhất theo khoảng cách tới đường. Sâu trong căn cứ ba đường gặp nhau nên có thể chọn đúng đường còn trụ.
+- **Nguyên nhân 2**: `mustEscapeTower`/`pullBackTower` mỗi tick tính điểm lui cho **một** trụ. Đứng giữa hai trụ thì điểm lui đổi qua lại giữa hai trụ, và ở mép vòng trụ thì cờ bật/tắt theo từng tick.
+- **Nguyên nhân 3**: không có giới hạn đuổi vào sâu căn cứ.
+
+**Rời căn cứ địch** (`TAM_LO_ENEMY_BASE_RADIUS` = 36m tính từ nhà địch; trụ trong cách nhà ~28–30m):
+- `planTamLoBaseExitRoutes` dựng 3 lối ra, mỗi lối là một đường. Mỗi lối đi qua các waypoint A* của sim (`tamLoNextWaypoint`) tới cổng lối cách nhà địch 46m. Lối được chấm điểm tới điểm cách nhà địch 85m, tức là qua cả vị trí trụ ngoài.
+- Độ phơi (`tamLoRouteTowerExposure`) là số mét đi trong vòng nguy hiểm (tầm bắn + 1,5m) của các trụ địch còn sống và không có lính đỡ:
+  - Vòng mà bot đang đứng trong tính hệ số 0,3.
+  - Vùng suối địch tính hệ số 3.
+  - Trụ có ≥ 2 lính ta đỡ tính 0.
+- `pickTamLoBaseExitRoute`: chọn lối ít phơi nhất (lối có trụ đã vỡ = 0), hoà thì chọn lối ngắn nhất. Nếu lối nào cũng có trụ thì chọn lối phơi ít nhất và vẫn cam kết.
+- Lối ra được **cam kết** (`baseExit`): đi tuần tự từng waypoint và không tính lại trong khi đang đi. Cam kết chỉ kết thúc khi bot cách nhà địch > 42m (`TAM_LO_ENEMY_BASE_LEAVE_RADIUS`, có trễ), hoặc khi bot bỏ lối quá 1s thực (ví dụ quay lại GIAO TRANH).
+- Lối sạch thì ra lệnh `move` thẳng theo waypoint, vì A* của sim đi đúng đường đó.
+
+**Dùng lối ra khi**:
+- SỐNG CÒN trong căn cứ địch, kể cả nhánh đi bộ khi không về thành được.
+- MỤC TIÊU trong căn cứ địch, trừ khi đủ cả 4 điều kiện sau thì được ở lại:
+  - HP ≥ 50%
+  - không vừa bỏ đuổi (4s)
+  - không phải lui trụ, không được giao thủ nhà
+  - đang có kế hoạch đẩy trụ hoặc có công trình đánh được ngay (chưa bất tử, an toàn)
+
+**Nhiều trụ ngoài căn cứ** (`towerEscapeDest`):
+- Chọn một điểm gần nhất ra khỏi **mọi** vòng trụ cùng lúc: dò 24 hướng × 3–21m, đi được, không cắt vòng trụ mới, ưu tiên hướng về nhà.
+- Giữ điểm đó tới khi tới nơi (≤ 1m) hoặc tối đa 3s thực (`isTowerEscapeActive`). Vì vậy khi đã ra khỏi mép vòng, cờ trụ tắt cũng không làm bot quay vào. Đây là một trạng thái giữ duy nhất cho cả SỐNG CÒN lẫn MỤC TIÊU.
+- `pickHardRetreatDestination` ngoài căn cứ: trong các đường gần (≤ 14m), chọn đích 18m về nhà có độ phơi ít nhất, rồi mới tới đường gần nhất.
+
+**Giới hạn truy đuổi** (trong `decideTamLoHardState`, trước bước GIAO TRANH):
+- Không đuổi mục tiêu ở trong vạch trụ trong (≤ 30m từ nhà địch, `TAM_LO_ENEMY_CORE_RADIUS`) hoặc trong vùng suối địch (≤ bán kính suối + 4m). Ngoại lệ: giết chắc ngay (đang trong tầm, combo sẵn ≥ HP+khiên, bot > 50% HP) **và** lối ra sạch trụ.
+- Bỏ đuổi thì ghi `chaseDropTick`, nhờ đó MỤC TIÊU rời căn cứ theo lối đã cam kết.
+
+**Tổng đàn bất tử** (luật mới: chỉ đánh được khi đã vỡ ít nhất 1 nhà lính cùng phe):
+- `findPushableEnemyStructure`, `pickNextPushStructure` và nhánh đẩy trong `executeObjectiveMode` đều đã lọc `isStructureInvulnerable`.
+- Test (b) xác nhận bot không bao giờ nhắm hay đánh Tổng đàn bất tử.
+
+**Thủ nhà trước làn lính lớn** (kế hoạch đội, `findDefendCandidate`):
+- `measureTamLoWaveThreat` đo làn lính địch đang đánh hoặc đứng trong tầm công trình:
+  - trọng số: xe 3, lính cận lớn 2,5, lính thường 1
+  - sát thương công trình/giây thực = dmg × hệ số công trình của lính × hệ số theo thời gian
+  - thời gian tới khi vỡ = HP / sát thương đó
+- **Kích hoạt**:
+  - Tổng đàn/nhà lính: trọng số ≥ 3.
+  - Trụ trong: trọng số ≥ 8.
+  - Trụ bất kỳ: vỡ trong < 25s với trọng số ≥ 4.
+- **Số người thủ** = max(tướng địch gần + 1, ⌈trọng số/5⌉ (+1 nếu gấp hoặc là nhà lính/Tổng đàn)). Trần theo loại công trình: Tổng đàn 5, nhà lính 4, trụ trong 3, trụ ngoài 2.
+- **Ưu tiên**: cộng tối đa 30 theo trọng số, +40 nếu vỡ trong < 25s. Thủ nhà nằm trên đẩy trụ / farm / đi rừng nhưng dưới SỐNG CÒN.
+- Làn lính lớn lên thì gọi thêm người ngay (major interrupt).
+- Kế hoạch thủ chỉ vì lính (`defend_wave`) kết thúc ngay khi hết lính trong 16m và không có tướng địch trong 22m, nên bot không đứng canh nhà.
+- Bot được giao thủ nhà lính/Tổng đàn/trụ trong mà đi bộ lâu hơn (về thành 6s + đi từ suối + 2s) sẽ về thành nếu chỗ đứng an toàn.
+
+**Kiểm chứng** `src/game/__tests__/tamLoAi18d.test.ts`: 6 tình huống dựng tay, mỗi tình huống ≤ 10s thực, không chạy AI-vs-AI. Chrome: `.agbridge/verify_18d.mjs` (ảnh `.agbridge/shots/18d-escape.png`).
+

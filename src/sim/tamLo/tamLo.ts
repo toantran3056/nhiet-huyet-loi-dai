@@ -199,16 +199,17 @@ export function isStructureInvulnerable(world: Pick<World, 'structures'>, s: Pic
     }
     return false;
   }
-  // Nexus: vulnerable once any inner tower of same team is destroyed (hp <= 0).
-  let hasInner = false;
+  // Nexus (18d): vulnerable only while at least one barracks of the same team is down (hp <= 0).
+  // A barracks itself needs its lane's inner tower down first, so this also implies a broken inner tower.
+  let hasBarracks = false;
   for (let i = 0; i < world.structures.length; i += 1) {
     const other = world.structures[i]!;
-    if (other.teamId === s.teamId && other.tier === 'inner') {
-      hasInner = true;
+    if (other.teamId === s.teamId && other.structureKind === 'barracks') {
+      hasBarracks = true;
       if (other.hp <= 0) return false;
     }
   }
-  return hasInner;
+  return hasBarracks;
 }
 
 /**

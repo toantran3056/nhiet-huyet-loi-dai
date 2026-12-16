@@ -78,7 +78,13 @@ import {
   tamLoTowerDamageVsFighter,
 } from '../sim/tamLo/levels';
 import { tamLoBuildFor } from '../sim/tamLo/itemBuilds';
-import { isTamLoBodyClearAt, isTamLoSegmentClear, nearestTamLoWalkablePoint } from '../sim/tamLo/nav';
+import {
+  isTamLoBodyClearAt,
+  isTamLoSegmentClear,
+  nearestTamLoWalkablePoint,
+  TAM_LO_BODY_RADIUS,
+  tamLoNextWaypoint,
+} from '../sim/tamLo/nav';
 import { getTamLoBushIndex, isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type {
   CombatTarget,
@@ -700,6 +706,169 @@ export function pickTamLoWeakestEnemyLane(world: Pick<World, 'structures'>, enem
     return bestTower.lane;
   }
   return 'mid';
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 18d: enemy-base bounds & exit routes
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Inside this distance of the enemy home a hero is "in the enemy base" (inner towers sit ~28-30 m out). */
+export const TAM_LO_ENEMY_BASE_RADIUS = 36;
+/** Hysteresis: a committed base exit ends only past this distance from the enemy home. */
+export const TAM_LO_ENEMY_BASE_LEAVE_RADIUS = 42;
+/** The enemy inner-tower line: a hero closer than this to its own home (or in its fountain zone) is not chased. */
+export const TAM_LO_ENEMY_CORE_RADIUS = 30;
+/** Exit gate on each lane (distance from the enemy home along the lane) and the far end used to score the route. */
+const TAM_LO_BASE_EXIT_GATE_DIST = 46;
+const TAM_LO_BASE_EXIT_SCORE_DIST = 85;
+
+function enemyTeamOf(teamId: TeamId): TeamId {
+  return teamId === 0 ? 1 : 0;
+}
+
+/** Distance from `(x, z)` to the home of `selfTeamId`'s enemy. */
+export function distToEnemyHome(x: number, z: number, selfTeamId: TeamId): number {
+  const h = TAM_LO_HOMES[enemyTeamOf(selfTeamId)];
+  return Math.hypot(x - h.x, z - h.z);
+}
+
+/** True when `(x, z)` is past the enemy inner-tower line or in the enemy fountain zone (seen from `selfTeamId`). */
+export function isInEnemyCore(x: number, z: number, selfTeamId: TeamId): boolean {
+  const f = TAM_LO_FOUNTAINS[enemyTeamOf(selfTeamId)];
+  return (
+    distToEnemyHome(x, z, selfTeamId) <= TAM_LO_ENEMY_CORE_RADIUS ||
+    Math.hypot(x - f.x, z - f.z) <= TAM_LO_FOUNTAIN_RADIUS + 4.0
+  );
+}
+
+/** Length of segment A->B inside the circle (c, r). */
+function segmentLenInsideCircle(ax: number, az: number, bx: number, bz: number, cx: number, cz: number, r: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-6) return 0;
+  const ux = dx / len;
+  const uz = dz / len;
+  const fx = ax - cx;
+  const fz = az - cz;
+  const b = fx * ux + fz * uz;
+  const c = fx * fx + fz * fz - r * r;
+  const disc = b * b - c;
+  if (disc <= 0) return 0;
+  const sq = Math.sqrt(disc);
+  const t0 = Math.max(0, -b - sq);
+  const t1 = Math.min(len, -b + sq);
+  return Math.max(0, t1 - t0);
+}
+
+/** Straight-line nav waypoints (same A* the sim walks) from `(fx, fz)` to `(tx, tz)`; excludes the start. */
+function tamLoNavPolyline(fx: number, fz: number, tx: number, tz: number): TamLoPoint[] {
+  const pts: TamLoPoint[] = [];
+  let cx = fx;
+  let cz = fz;
+  for (let i = 0; i < 14; i += 1) {
+    const w = tamLoNextWaypoint(cx, cz, tx, tz);
+    if (Math.hypot(w.x - cx, w.z - cz) < 0.05) break;
+    pts.push(w);
+    if (Math.hypot(w.x - tx, w.z - tz) < 0.5) break;
+    cx = w.x;
+    cz = w.z;
+  }
+  return pts;
+}
+
+/**
+ * Exposure of a walked polyline to the enemy's shooting structures: meters walked inside each living,
+ * uncovered enemy tower's danger ring (a ring the walker already stands in counts 0.3x: it has to be left
+ * anyway), plus 3x for the enemy fountain zone. Towers tanking >= 2 of our minions count 0 (dive-safe).
+ */
+export function tamLoRouteTowerExposure(
+  world: Pick<World, 'structures' | 'minions'>,
+  teamId: TeamId,
+  startX: number,
+  startZ: number,
+  pts: readonly TamLoPoint[],
+): number {
+  let exposure = 0;
+  const addCircle = (cx: number, cz: number, r: number, w: number): void => {
+    const inside = Math.hypot(startX - cx, startZ - cz) <= r;
+    const weight = inside ? w * 0.3 : w;
+    let px = startX;
+    let pz = startZ;
+    for (let i = 0; i < pts.length; i += 1) {
+      const p = pts[i]!;
+      exposure += segmentLenInsideCircle(px, pz, p.x, p.z, cx, cz, r) * weight;
+      px = p.x;
+      pz = p.z;
+    }
+  };
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (s.teamId === teamId || !isStructureActive(s) || s.structureKind !== 'tower') continue;
+    if (isEnemyTowerSafeToEnter(world, s, teamId)) continue;
+    addCircle(s.x, s.z, towerDangerRadius(s), 1);
+  }
+  const f = TAM_LO_FOUNTAINS[enemyTeamOf(teamId)];
+  addCircle(f.x, f.z, TAM_LO_FOUNTAIN_RADIUS + 2.0, 3);
+  return exposure;
+}
+
+export interface TamLoBaseExitRoute {
+  readonly lane: TamLoLaneId;
+  /** Nav waypoints from the start out through the lane gate (the gate is the last point). */
+  readonly points: readonly TamLoPoint[];
+  /** Tower/fountain exposure over the whole route out to `TAM_LO_BASE_EXIT_SCORE_DIST` from the enemy home. */
+  readonly exposure: number;
+  readonly length: number;
+}
+
+/**
+ * The three ways out of the enemy base (one per lane, walked with the sim's own A*), each scored by its exposure
+ * to living enemy towers out past the enemy outer tower, then picked: least exposure first (a lane whose towers
+ * are destroyed costs 0), shortest second.
+ */
+export function planTamLoBaseExitRoutes(
+  world: Pick<World, 'structures' | 'minions'>,
+  teamId: TeamId,
+  x: number,
+  z: number,
+): TamLoBaseExitRoute[] {
+  const routes: TamLoBaseExitRoute[] = [];
+  for (let li = 0; li < LANES.length; li += 1) {
+    const lane = LANES[li]!;
+    const total = TEAM_LANES[teamId][lane].totalLen;
+    const gate = pointAtLaneProgress(teamId, lane, total - TAM_LO_BASE_EXIT_GATE_DIST);
+    const far = pointAtLaneProgress(teamId, lane, total - TAM_LO_BASE_EXIT_SCORE_DIST);
+    const toGate = tamLoNavPolyline(x, z, gate.x, gate.z);
+    const last = toGate.length > 0 ? toGate[toGate.length - 1]! : { x, z };
+    const beyond = tamLoNavPolyline(last.x, last.z, far.x, far.z);
+    const all = [...toGate, ...beyond];
+    let length = 0;
+    let px = x;
+    let pz = z;
+    for (let i = 0; i < all.length; i += 1) {
+      length += Math.hypot(all[i]!.x - px, all[i]!.z - pz);
+      px = all[i]!.x;
+      pz = all[i]!.z;
+    }
+    routes.push({
+      lane,
+      points: toGate.length > 0 ? toGate : [gate],
+      exposure: tamLoRouteTowerExposure(world, teamId, x, z, all),
+      length,
+    });
+  }
+  return routes;
+}
+
+export function pickTamLoBaseExitRoute(routes: readonly TamLoBaseExitRoute[]): TamLoBaseExitRoute {
+  let best = routes[0]!;
+  for (let i = 1; i < routes.length; i += 1) {
+    const r = routes[i]!;
+    const dExp = r.exposure - best.exposure;
+    if (dExp < -0.5 || (Math.abs(dExp) <= 0.5 && r.length < best.length)) best = r;
+  }
+  return best;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -2274,6 +2443,45 @@ interface DefendThreatCandidate {
   readonly priority: number;
   readonly enemiesNear15: number;
   readonly assignedIds: readonly number[];
+  /** 18d: weighted enemy minion count on the structure (siege 3, brute 2.5, others 1). */
+  readonly waveWeight: number;
+  /** 18d: real seconds until the wave alone destroys the structure (Infinity when no wave). */
+  readonly waveTtdSec: number;
+}
+
+/** 18d: how heavily one enemy minion counts toward a siege on an allied structure. */
+export function tamLoMinionThreatWeight(kind: MinionState['minionKind']): number {
+  return kind === 'siege' ? 3 : kind === 'brute' ? 2.5 : 1;
+}
+
+/** Defenders a minion wave needs: one per ~5 weight (a normal wave = 1-2, a big wave with brutes/sieges = 4-6). */
+const TAM_LO_WAVE_WEIGHT_PER_DEFENDER = 5;
+/** A structure the wave alone would destroy within this many real seconds is defended urgently. */
+const TAM_LO_DEFEND_URGENT_TTD_SEC = 25;
+
+/**
+ * 18d: the enemy minion wave on structure `s`: weighted count of enemy minions hitting it or standing within
+ * reach of it, and the real seconds until their structure damage (1 hit / real second each, with the minion's
+ * structure multiplier and the time-based structure multiplier) destroys it.
+ */
+export function measureTamLoWaveThreat(
+  world: Pick<World, 'tamLo' | 'tick'>,
+  s: StructureState,
+  enemyMinions: readonly MinionState[],
+): { readonly weight: number; readonly count: number; readonly dpsPerSec: number; readonly ttdSec: number } {
+  const structMult = tamLoStructureDmgMult(world.tamLo?.elapsedTicks ?? world.tick);
+  let weight = 0;
+  let count = 0;
+  let dps = 0;
+  for (let i = 0; i < enemyMinions.length; i += 1) {
+    const m = enemyMinions[i]!;
+    const d = Math.hypot(m.x - s.x, m.z - s.z);
+    if (m.targetId !== s.id && d > Math.max(14.0, m.attackRange + s.radius + 3.0)) continue;
+    count += 1;
+    weight += tamLoMinionThreatWeight(m.minionKind);
+    dps += m.dmg * m.structureDmgMult * structMult; // TAM_LO_MINION_ATTACK_INTERVAL_TICKS = 1 real second
+  }
+  return { weight, count, dpsPerSec: dps, ttdSec: dps > 0 ? Math.max(0, s.hp) / dps : Infinity };
 }
 
 function findDefendCandidate(
@@ -2326,35 +2534,67 @@ function findDefendCandidate(
     const towerFiring = s.targetId !== null;
     const recentDmg = (structLastDamagedTick.get(s.id) ?? -1e9) >= now - 96;
     const isBeingHit = heroAttacking || minionAttacking || towerFiring || recentDmg;
+    const wave = measureTamLoWaveThreat(world, s, visibleEnemyMinions);
+    const waveUrgent = wave.count > 0 && wave.ttdSec < TAM_LO_DEFEND_URGENT_TTD_SEC;
 
     let triggered = false;
     let basePriority = 0;
+    // 18d: defenders a minion wave needs (heroes are counted separately below), capped per structure tier:
+    // nexus all 5 bots, barracks 4, inner tower 3, outer tower 2.
+    let waveCap = 2;
     if (s.structureKind === 'nexus') {
-      triggered = isBeingHit || enemiesNear15 >= 1;
+      triggered = isBeingHit || enemiesNear15 >= 1 || wave.weight >= 3;
       basePriority = 300;
+      waveCap = 5;
     } else if (s.structureKind === 'barracks') {
-      triggered = isBeingHit || enemiesNear15 >= 1;
+      triggered = isBeingHit || enemiesNear15 >= 1 || wave.weight >= 3;
       basePriority = 200;
+      waveCap = 4;
     } else {
-      triggered = enemiesNear15 >= 2 || (s.hp < s.maxHp * 0.4 && isBeingHit);
+      triggered =
+        enemiesNear15 >= 2 ||
+        (s.hp < s.maxHp * 0.4 && isBeingHit) ||
+        (s.tier === 'inner' && wave.weight >= 8) ||
+        (waveUrgent && wave.weight >= 4);
       basePriority = s.tier === 'inner' ? 100 : 50;
+      waveCap = s.tier === 'inner' ? 3 : 2;
     }
     if (!triggered) continue;
 
-    const priority = basePriority + enemiesNear15 * 10 + (1 - s.hp / Math.max(1, s.maxHp)) * 8;
+    const priority =
+      basePriority +
+      enemiesNear15 * 10 +
+      (1 - s.hp / Math.max(1, s.maxHp)) * 8 +
+      Math.min(30, wave.weight * 1.5) +
+      (waveUrgent ? 40 : 0);
+    let waveLane: TamLoLaneId | null = null;
+    let waveLaneD = Infinity;
+    for (let j = 0; j < visibleEnemyMinions.length; j += 1) {
+      const m = visibleEnemyMinions[j]!;
+      const d = Math.hypot(m.x - s.x, m.z - s.z);
+      if (d < waveLaneD) {
+        waveLaneD = d;
+        waveLane = m.lane;
+      }
+    }
     const lane: TamLoLaneId =
       s.lane !== 'base'
         ? s.lane
         : nearestAttacker
           ? nearestLaneFallback(nearestAttacker.x, nearestAttacker.z)
-          : 'mid';
+          : (waveLane ?? 'mid');
 
     if (
       best === null ||
       priority > best.priority + 1e-6 ||
       (Math.abs(priority - best.priority) <= 1e-6 && s.id < best.structure.id)
     ) {
-      const needed = Math.min(4, Math.max(1, enemiesNear15 + 1));
+      const heroNeed = Math.min(4, enemiesNear15 + 1);
+      const waveNeed = Math.min(
+        waveCap,
+        Math.ceil(wave.weight / TAM_LO_WAVE_WEIGHT_PER_DEFENDER) + (waveUrgent || s.structureKind !== 'tower' ? 1 : 0),
+      );
+      const needed = Math.max(1, heroNeed, wave.weight > 0 ? waveNeed : 0);
       const eligible = allyFighters
         .filter((f) => f.tier !== 'human' && isFighterActive(f) && f.hp / Math.max(1, f.maxHp) >= 0.4)
         .sort((a, b) => {
@@ -2365,7 +2605,7 @@ function findDefendCandidate(
         });
       const assignedIds = eligible.slice(0, needed).map((f) => f.id);
       if (assignedIds.length > 0) {
-        best = { structure: s, lane, priority, enemiesNear15, assignedIds };
+        best = { structure: s, lane, priority, enemiesNear15, assignedIds, waveWeight: wave.weight, waveTtdSec: wave.ttdSec };
       }
     }
   }
@@ -2765,6 +3005,17 @@ export function evaluateTamLoTeamPlan(params: {
       const defStruct = prevPlan.targetStructureId !== null ? world.structures.find((s) => s.id === prevPlan.targetStructureId) : undefined;
       if (!defStruct || !isStructureActive(defStruct)) {
         majorInterrupt = true;
+      } else if (
+        defendCandidate !== null &&
+        defendCandidate.structure.id === defStruct.id &&
+        defendCandidate.assignedIds.length > prevPlan.assignedIds.length
+      ) {
+        majorInterrupt = true; // 18d: the wave grew, call more defenders now
+      } else if (defendCandidate === null && prevPlan.reason === 'defend_wave') {
+        // 18d: a minion-only defense ends as soon as the wave is cleared (no camping at base)
+        const waveLeft = visibleEnemyMinions.some((m) => Math.hypot(m.x - defStruct.x, m.z - defStruct.z) <= 16.0);
+        const heroNear = visibleEnemyHeroes.some((e) => Math.hypot(e.x - defStruct.x, e.z - defStruct.z) <= 22.0);
+        if (!waveLeft && !heroNear) majorInterrupt = true;
       }
     }
     if (!majorInterrupt && prevPlan.mode === 'PUSH_TOWER') {
@@ -2863,7 +3114,7 @@ export function evaluateTamLoTeamPlan(params: {
     chosenLane = defendCandidate.lane;
     chosenStructId = defendCandidate.structure.id;
     chosenAssigned = defendCandidate.assignedIds;
-    chosenReason = 'defend';
+    chosenReason = defendCandidate.enemiesNear15 === 0 && defendCandidate.waveWeight > 0 ? 'defend_wave' : 'defend';
   } else {
     const pushCand = findPushCandidate({
       world,
@@ -3073,6 +3324,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   let surviveGoal: { x: number; z: number } | null = null;
   let surviveGoalTick = -1;
   let lastSurviveExitTick = -100000;
+  // 18d: one committed way out of the enemy base, and one combined escape goal out of every tower ring at once
+  let baseExit: { route: TamLoBaseExitRoute; idx: number; lastUsedTick: number } | null = null;
+  let towerEscapeGoal: { x: number; z: number; tick: number } | null = null;
+  let chaseDropTick = -100000;
 
   // Reusable scratch buffers
   const visibleEnemiesScratch: FighterState[] = [];
@@ -3131,6 +3386,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     hardEnemyVel.clear();
     surviveGoal = null;
     surviveGoalTick = -1;
+    baseExit = null;
+    towerEscapeGoal = null;
+    chaseDropTick = -100000;
     lastSurviveExitTick = -100000;
     if (fullReset) {
       teamPlannerState = null;
@@ -4645,15 +4903,19 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     void activeLane;
     const fnt = TAM_LO_FOUNTAINS[self.teamId];
     const enemyD = nearestEnemy ? Math.hypot(nearestEnemy.x - self.x, nearestEnemy.z - self.z) : Infinity;
-    // Home-ward along the nearest own lane (passes the own towers, never a cross-map detour): a point 18 m closer
-    // to base on that lane; near the base or off-lane, the fountain itself.
+    // Home-ward along an own lane (passes the own towers, never a cross-map detour): a point 18 m closer to base on
+    // the nearby lane whose way there crosses the fewest living enemy tower rings (then the nearest lane); near the
+    // base or off-lane, the fountain itself.
     let chosenDest: { x: number; z: number } = { x: fnt.x, z: fnt.z };
-    let bestLaneD = Infinity;
+    let bestLaneScore = Infinity;
     for (const lane of ['top', 'mid', 'bot'] as const) {
       const proj = projectOntoTeamLane(self.x, self.z, self.teamId, lane);
-      if (proj.distToLane < bestLaneD && proj.distToLane <= 14 && proj.progress > 14) {
-        bestLaneD = proj.distToLane;
-        chosenDest = pointAtLaneProgress(self.teamId, lane, proj.progress - 18);
+      if (proj.distToLane > 14 || proj.progress <= 14) continue;
+      const cand = pointAtLaneProgress(self.teamId, lane, proj.progress - 18);
+      const score = tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [cand]) * 10 + proj.distToLane;
+      if (score < bestLaneScore) {
+        bestLaneScore = score;
+        chosenDest = cand;
       }
     }
 
@@ -4682,6 +4944,130 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     surviveGoal = chosenDest;
     surviveGoalTick = now;
     return chosenDest;
+  };
+
+  /** Inside the enemy base (wider while a base exit is committed, so the exit never flickers at the edge). */
+  const isSelfInEnemyBase = (self: FighterState): boolean =>
+    distToEnemyHome(self.x, self.z, self.teamId) <= (baseExit !== null ? TAM_LO_ENEMY_BASE_LEAVE_RADIUS : TAM_LO_ENEMY_BASE_RADIUS);
+
+  /**
+   * The committed way out of the enemy base: planned once over the three lane exits (least tower exposure, then
+   * shortest), then followed waypoint by waypoint until the bot is out of the base. Never re-planned while it is
+   * being followed, so the bot cannot alternate between two exits.
+   */
+  const followBaseExit = (world: World, self: FighterState): { x: number; z: number; exposed: boolean } => {
+    const now = world.tick;
+    if (baseExit === null || now - baseExit.lastUsedTick > TAM_LO_TICKS_PER_REAL_SEC) {
+      const route = pickTamLoBaseExitRoute(planTamLoBaseExitRoutes(world, self.teamId, self.x, self.z));
+      baseExit = { route, idx: 0, lastUsedTick: now };
+    }
+    baseExit.lastUsedTick = now;
+    const pts = baseExit.route.points;
+    // advance past reached waypoints (also skip ahead when a later one is already close)
+    for (let j = pts.length - 1; j > baseExit.idx; j -= 1) {
+      if (Math.hypot(pts[j]!.x - self.x, pts[j]!.z - self.z) < 3.0) {
+        baseExit.idx = Math.min(pts.length - 1, j + 1);
+        break;
+      }
+    }
+    while (baseExit.idx < pts.length - 1 && Math.hypot(pts[baseExit.idx]!.x - self.x, pts[baseExit.idx]!.z - self.z) < 3.0) {
+      baseExit.idx += 1;
+    }
+    const p = pts[baseExit.idx]!;
+    return { x: p.x, z: p.z, exposed: baseExit.route.exposure > 0.5 };
+  };
+
+  /** Walks the committed base exit: a plain move along the sim's own nav waypoints (the route was chosen safe). */
+  const issueBaseExitMove = (world: World, self: FighterState, cmds: Command[]): void => {
+    const dest = followBaseExit(world, self);
+    cachedDest = { x: dest.x, z: dest.z };
+    cachedTargetId = null;
+    recordHeading(self, dest.x, dest.z);
+    const needNewMove =
+      self.state !== 'move' ||
+      self.moveTarget === null ||
+      Math.hypot(self.moveTarget.x - dest.x, self.moveTarget.z - dest.z) > 0.5 ||
+      world.tick - lastMoveIssuedTick >= 12;
+    if (needNewMove && Math.hypot(dest.x - self.x, dest.z - self.z) > 0.4) {
+      lastMoveIssuedTick = world.tick;
+      cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
+    }
+  };
+
+  /**
+   * One combined way out of every enemy tower ring the bot stands in (outside the enemy base): the nearest
+   * reachable point that clears all of those rings at once, biased toward home, held until reached. Replaces the
+   * old per-tower pull-back points that alternated between two towers.
+   */
+  /** The combined tower escape stays in force until its goal is reached (no flip at a ring's edge). */
+  const isTowerEscapeActive = (world: World, self: FighterState): boolean => {
+    if (towerEscapeGoal === null) return false;
+    if (world.tick - towerEscapeGoal.tick >= 3 * TAM_LO_TICKS_PER_REAL_SEC || Math.hypot(towerEscapeGoal.x - self.x, towerEscapeGoal.z - self.z) <= 1.0) {
+      towerEscapeGoal = null;
+      return false;
+    }
+    return true;
+  };
+
+  const towerEscapeDest = (world: World, self: FighterState, exitTowerIds: ReadonlySet<number>): { x: number; z: number } => {
+    const now = world.tick;
+    const rings: StructureState[] = [];
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const s = world.structures[i]!;
+      if (s.teamId === self.teamId || !isStructureActive(s) || s.structureKind !== 'tower') continue;
+      if (isEnemyTowerSafeToEnter(world, s, self.teamId)) continue;
+      rings.push(s);
+    }
+    const penetration = (x: number, z: number): number => {
+      let pen = 0;
+      for (let i = 0; i < rings.length; i += 1) {
+        const s = rings[i]!;
+        const r = exitTowerIds.has(s.id) ? towerExitRadius(s) : towerDangerRadius(s);
+        pen += Math.max(0, r - Math.hypot(x - s.x, z - s.z));
+      }
+      return pen;
+    };
+    if (
+      towerEscapeGoal !== null &&
+      now - towerEscapeGoal.tick < 3 * TAM_LO_TICKS_PER_REAL_SEC &&
+      Math.hypot(towerEscapeGoal.x - self.x, towerEscapeGoal.z - self.z) > 1.0 &&
+      penetration(towerEscapeGoal.x, towerEscapeGoal.z) <= 0.05
+    ) {
+      return towerEscapeGoal;
+    }
+    const home = pickHardRetreatDestination(world, self, 'mid', {}, null);
+    const hd = Math.hypot(home.x - self.x, home.z - self.z) || 1;
+    const hx = (home.x - self.x) / hd;
+    const hz = (home.z - self.z) / hd;
+    let best: { x: number; z: number } | null = null;
+    let bestCost = Infinity;
+    for (let k = 0; k < 24; k += 1) {
+      const ang = (k / 24) * Math.PI * 2;
+      const dx = Math.cos(ang);
+      const dz = Math.sin(ang);
+      for (let rad = 3; rad <= 21; rad += 3) {
+        const px = self.x + dx * rad;
+        const pz = self.z + dz * rad;
+        if (!isTamLoBodyClearAt(px, pz, TAM_LO_BODY_RADIUS) || !isTamLoSegmentClear(self.x, self.z, px, pz)) break;
+        const pen = penetration(px, pz);
+        if (pen > 0.05 && rad < 21) continue;
+        let crossNew = 0;
+        for (let i = 0; i < rings.length; i += 1) {
+          const s = rings[i]!;
+          if (Math.hypot(self.x - s.x, self.z - s.z) <= towerDangerRadius(s)) continue;
+          crossNew += segmentLenInsideCircle(self.x, self.z, px, pz, s.x, s.z, towerDangerRadius(s));
+        }
+        const cost = pen * 10 + crossNew * 10 + rad * 0.25 - (dx * hx + dz * hz) * 3.0;
+        if (cost < bestCost) {
+          bestCost = cost;
+          best = { x: px, z: pz };
+        }
+        break; // the nearest clearing radius per direction
+      }
+    }
+    const goal = best ?? home;
+    towerEscapeGoal = { x: goal.x, z: goal.z, tick: now };
+    return towerEscapeGoal;
   };
 
   const pickHardKepMoveDest = (
@@ -5093,6 +5479,27 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       engageCandidate = defendInfo.attacker;
       defendBias = true;
     }
+    // Chase bound: a hero past its inner-tower line or in its fountain zone is not followed, unless the kill is
+    // guaranteed right now and the way back out of the base is clear of living towers. Dropping it leaves the bot
+    // in MỤC TIÊU, which walks the committed base exit.
+    if (engageCandidate !== null && isInEnemyCore(engageCandidate.x, engageCandidate.z, self.teamId)) {
+      const effHp = Math.max(0, engageCandidate.hp) + Math.max(0, engageCandidate.shield);
+      const dTarget = Math.hypot(engageCandidate.x - self.x, engageCandidate.z - self.z);
+      const selfR = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance);
+      const killNow =
+        selfHpFrac > 0.5 &&
+        dTarget <= selfR + 1.0 &&
+        estimateGuaranteedComboDamage(world, self, engageCandidate) >= effHp;
+      const exitClear =
+        killNow &&
+        pickTamLoBaseExitRoute(planTamLoBaseExitRoutes(world, self.teamId, self.x, self.z)).exposure <= 0.5;
+      if (!(killNow && exitClear)) {
+        chaseDropTick = now; // a hero hiding in its core nearby: no lone objective here either
+        lockedTargetId = null;
+        engageCandidate = null;
+        defendBias = false;
+      }
+    }
     if (engageCandidate !== null) {
       const targetAdv =
         engageCandidate === nearestVisEnemy || engageCandidate === (candTarget ?? null)
@@ -5152,6 +5559,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
 
     updateVisibilityMemory(world, self);
+    if (baseExit !== null && distToEnemyHome(self.x, self.z, self.teamId) > TAM_LO_ENEMY_BASE_LEAVE_RADIUS) baseExit = null;
     for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
       const e = visibleEnemiesScratch[i]!;
       const prev = hardEnemyVel.get(e.id);
@@ -5385,6 +5793,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         if (cfg.safeRecall && Math.hypot(self.x - retreatDest.x, self.z - retreatDest.z) <= 3.5) {
           retreatDest = { x: ownFountain.x, z: ownFountain.z };
         }
+        if (isSelfInEnemyBase(self)) {
+          const cmds: Command[] = [];
+          issueBaseExitMove(world, self, cmds);
+          return cmds;
+        }
         const cmds: Command[] = [];
         issueSafeMove(self, world, retreatDest.x, retreatDest.z, cmds, {
           exitTowerIds: towers.exitTowerIds,
@@ -5396,22 +5809,15 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
 
       macroMode = selfHpFrac < cfg.retreatHpFrac || healingToFull ? 'retreat_recall' : 'disengage';
-      const escDest = towers.mustEscapeTower !== null
-        ? (() => {
-            const st = towers.mustEscapeTower;
-            const home = TAM_LO_HOMES[self.teamId];
-            const ax = self.x - st.x;
-            const az = self.z - st.z;
-            const alen = Math.hypot(ax, az);
-            const hdx = home.x - st.x;
-            const hdz = home.z - st.z;
-            const hlen = Math.hypot(hdx, hdz) || 1;
-            const safeDist = towerExitRadius(st) + 1.0;
-            return {
-              x: st.x + (alen > 0.2 ? ax / alen : hdx / hlen) * safeDist,
-              z: st.z + (alen > 0.2 ? az / alen : hdz / hlen) * safeDist,
-            };
-          })()
+      if (isSelfInEnemyBase(self)) {
+        // Deep in the enemy base the lanes converge: leave by the committed exit route (least tower exposure).
+        const cmds: Command[] = [];
+        issueBaseExitMove(world, self, cmds);
+        maybeAddKinhCong(self, world, cmds, true, 0);
+        return cmds;
+      }
+      const escDest = towers.mustEscapeTower !== null || isTowerEscapeActive(world, self)
+        ? towerEscapeDest(world, self, towers.exitTowerIds)
         : pickHardRetreatDestination(
             world,
             self,
@@ -5518,21 +5924,46 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
 
     // Execute 3: MỤC TIÊU ('objective')
-    // Complete pullback out of any held enemy tower (>= 4m) before lane/push actions
-    if (towers.pullBackTower !== null) {
-      const s = towers.pullBackTower;
-      const home = TAM_LO_HOMES[self.teamId];
-      const ax = self.x - s.x;
-      const az = self.z - s.z;
-      const alen = Math.hypot(ax, az);
-      const hdx = home.x - s.x;
-      const hdz = home.z - s.z;
-      const hlen = Math.hypot(hdx, hdz) || 1;
-      const pullR = towerExitRadius(s) + 0.8;
-      const pullDest = {
-        x: s.x + (alen > 0.2 ? ax / alen : hdx / hlen) * pullR,
-        z: s.z + (alen > 0.2 ? az / alen : hdz / hlen) * pullR,
-      };
+    // 18d: called back to defend the own base (barracks / nexus / inner tower): when walking there would take longer
+    // than a recall plus the walk from the fountain, recall now (if the spot is safe). Outranks push/farm/jungle.
+    if (teamPlan !== null && inAssignedPlan && teamPlan.mode === 'DEFEND_LANE' && teamPlan.targetStructureId !== null && self.cast === null) {
+      const defStruct = world.structures.find((s) => s.id === teamPlan.targetStructureId && isStructureActive(s));
+      if (defStruct && (defStruct.structureKind !== 'tower' || defStruct.tier === 'inner')) {
+        const speedPerRealSec =
+          ((self.moveSpeed * tamLoItemSpeedMult(world, self)) / Math.max(1, world.config.tickRate)) * TAM_LO_TICKS_PER_REAL_SEC;
+        const walkSec = Math.hypot(defStruct.x - self.x, defStruct.z - self.z) / Math.max(0.1, speedPerRealSec);
+        const viaRecallSec =
+          TAM_LO_RECALL_REAL_SEC + Math.hypot(defStruct.x - ownFountain.x, defStruct.z - ownFountain.z) / Math.max(0.1, speedPerRealSec);
+        if (
+          walkSec > viaRecallSec + 2.0 &&
+          isSafeRecallSpot(world, self, cfg, nearestVisEnemyDist, findNearestVisibleEnemyMinionDist(self), null)
+        ) {
+          macroMode = 'defend';
+          lastRecallWasForShop = false;
+          return [{ actor: self.id, type: 'recall' }];
+        }
+      }
+    }
+    // In the enemy base a bot stays only to hit a structure it may hit right now (vulnerable, minion-covered),
+    // healthy and not just after dropping a chase; otherwise it leaves by the committed exit route.
+    if (isSelfInEnemyBase(self)) {
+      const pushPlanned = teamPlan !== null && inAssignedPlan && teamPlan.mode === 'PUSH_TOWER';
+      const mayStay =
+        selfHpFrac >= 0.5 &&
+        now - chaseDropTick > 4 * TAM_LO_TICKS_PER_REAL_SEC &&
+        towers.pullBackTower === null &&
+        !(inAssignedPlan && teamPlan?.mode === 'DEFEND_LANE') &&
+        (pushPlanned || findPushableEnemyStructure(world, self, activeLane) !== null);
+      if (!mayStay) {
+        macroMode = 'lane';
+        const cmds: Command[] = [];
+        issueBaseExitMove(world, self, cmds);
+        return cmds;
+      }
+    }
+    // Complete pullback out of every held enemy tower ring (>= 4m) before lane/push actions: one combined goal
+    if (towers.pullBackTower !== null || isTowerEscapeActive(world, self)) {
+      const pullDest = towerEscapeDest(world, self, towers.exitTowerIds);
       macroMode = 'lane';
       cachedTargetId = null;
       cachedDest = null;

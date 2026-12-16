@@ -124,8 +124,10 @@ describe('16an barracks (nhà lính)', () => {
     expect(isStructureInvulnerable(world, b)).toBe(false);
     applyDamageToStructure(world, b, 0, 5000, ev);
     expect(b.hp).toBe(b.maxHp - 5000);
-    // The Tổng đàn rule is unchanged: it opens once ANY inner tower is down.
+    // 18d: the Tổng đàn opens only while at least one of its team's barracks is down.
     const nexus = world.structures.find((s) => s.structureKind === 'nexus' && s.teamId === 1)!;
+    expect(isStructureInvulnerable(world, nexus)).toBe(true);
+    b.hp = 0;
     expect(isStructureInvulnerable(world, nexus)).toBe(false);
   });
 

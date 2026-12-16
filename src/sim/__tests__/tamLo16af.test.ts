@@ -660,6 +660,9 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     step(world, [{ actor: f0.id, type: 'target', targetId: t1MidInner.id }]);
     runTicks(world, 120);
     expect(t1MidInner.hp).toBe(0);
+    // 18d: a broken inner tower is not enough; the Tổng đàn opens only once a barracks is down.
+    expect(isStructureInvulnerable(world, t1Nexus)).toBe(true);
+    world.structures.find((s) => s.structureKind === 'barracks' && s.teamId === 1 && s.lane === 'mid')!.hp = 0;
     expect(isStructureInvulnerable(world, t1Nexus)).toBe(false);
 
     // Destroy Nexus -> ends match with team 0 winning via tlcEnd
