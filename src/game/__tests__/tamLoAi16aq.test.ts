@@ -204,8 +204,10 @@ describe('16aq skills on everything (hard)', () => {
     addMinion(world, 0, 'mid', 26, 26);
     addMinion(world, 0, 'mid', 24, 24);
     tower.targetId = m1.id;
-    // standing in melee reach of the tower body
-    place(bot, tower.x - 3.2, tower.z - 3.2);
+    // standing in melee reach of the tower body, on the minion side (22b: the old spot 4.5 m off the centre is out of
+    // reach, the bot only passed by sprinting away from the tower)
+    const tl = Math.hypot(25 - tower.x, 25 - tower.z);
+    place(bot, tower.x + ((25 - tower.x) / tl) * 1.8, tower.z + ((25 - tower.z) / tl) * 1.8);
     const cmds = forActor(run(world, makeBot('hard', 3), 30), 3).filter((c) => c.type === 'skill');
     expect(cmds.length).toBeGreaterThan(0);
     expect(cmds.some((c) => c.type === 'skill' && c.skillId === 'luot')).toBe(false);
@@ -375,9 +377,14 @@ describe('16aq safe recall', () => {
     const mid = forActor(run(world, bot, 30), 1);
     expect(mid.some((c) => c.type === 'recall')).toBe(false);
 
-    // 20 m clear: recall
+    // 20 m is still inside the 22b safe-recall radius (22 m): no recall yet
     place(enemy, -20 + 20 / Math.SQRT2, -20 + 20 / Math.SQRT2);
-    const clear = forActor(run(world, bot, 30), 1);
+    const twenty = forActor(run(world, bot, 30), 1);
+    expect(twenty.some((c) => c.type === 'recall')).toBe(false);
+
+    // the enemy leaves for good: once its 4 s memory near us expires, the bot (inside its own tower ring) recalls
+    place(enemy, 60, 60);
+    const clear = forActor(run(world, bot, 5 * 48), 1);
     expect(clear.some((c) => c.type === 'recall')).toBe(true);
   });
 

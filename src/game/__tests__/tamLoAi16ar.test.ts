@@ -315,10 +315,12 @@ describe('16ar Scenario 4: Walk home when close instead of Recall', () => {
     const cmdsNorm = runBots(worldNormal, [botNorm], 20).get(1)!;
     expect(cmdsNorm.some((c) => c.type === 'recall')).toBe(true);
 
-    // Hard bot at center of map (0, 0), safe, low HP -> recalls as before
+    // Hard bot far from home but inside its own outer mid tower ring, safe, low HP -> recalls (22b: the open map
+    // centre is no longer a safe recall spot, see tamLoAi22b (d))
     const worldMid = makeWorld();
     const meMid = findFighter(worldMid, 1)!;
-    place(meMid, 0, 0, 0.2);
+    const midTower = worldMid.structures.find((s) => s.id === 202)!;
+    place(meMid, midTower.x + 2.5, midTower.z + 2.5, 0.2);
     expect(estimateWalkHomeSeconds(worldMid, meMid)).toBeGreaterThan(7);
     const botMid = makeBot('hard', 1);
     const cmdsMid = runBots(worldMid, [botMid], 20).get(1)!;
@@ -342,11 +344,12 @@ describe('16ar Scenario 4: Walk home when close instead of Recall', () => {
       Math.hypot(-52 - fnt.x, -52 - fnt.z),
     );
 
-    // Interrupted recall channel: bot starts recall far away (mid), gets interrupted while now near fountain -> walks home
+    // Interrupted recall channel: bot starts recall far away (own outer mid tower), gets interrupted while now near fountain -> walks home
     const worldInt = makeWorld();
     const meInt = findFighter(worldInt, 1)!;
     meInt.inv.gold = 1200;
-    place(meInt, 0, 0, 1.0);
+    const intTower = worldInt.structures.find((s) => s.id === 202)!; // own outer mid tower: far from home, safe (22b)
+    place(meInt, intTower.x + 2.5, intTower.z + 2.5, 1.0);
     const botInt = makeBot('hard', 1);
     const startCmds = runBots(worldInt, [botInt], 5).get(1)!;
     expect(startCmds.some((c) => c.type === 'recall')).toBe(true);

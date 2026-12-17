@@ -186,6 +186,21 @@ export const TAM_LO_SCORE_FOCUS_KILL = 260; // 20b target score bonus: killable 
 export const TAM_LO_SCORE_ALLY_TARGET = 90; // ... an ally within 10m of it is already hitting it
 export const TAM_LO_SCORE_TOWER_DIVER = 150; // ... it stands in our tower ring
 export const TAM_LO_HOP_DEADBAND_M = 1.6; // hard objective moves: an idle bot ignores a destination closer than this
+// 22b: hitting an enemy tower while our minions tank it; safe recall
+export const TAM_LO_SIEGE_ENTER_HP = 0.4; // enter at >= 40% HP ...
+export const TAM_LO_SIEGE_LEAVE_HP = 0.35; // ... leave below 35%
+export const TAM_LO_SIEGE_HERO_RADIUS_M = 12.0; // no enemy hero (seen, or remembered <= 3s) within 12m of the tower
+export const TAM_LO_SIEGE_HERO_MEMORY_TICKS = 3 * TAM_LO_TICKS_PER_REAL_SEC;
+export const TAM_LO_SIEGE_ENTER_SCAN_M = 22.0; // towers this close are considered
+export const TAM_LO_SIEGE_HOLD_TICKS = 36; // an enter / leave decision is held >= 36 ticks (danger exits are immediate)
+export const TAM_LO_SIEGE_LAST_MINION_HP = 0.25; // <= 1 minion left under 25% HP -> the tower turns to us next: leave
+export const TAM_LO_SAFE_RECALL_VIS_M = 22.0; // recall: no visible enemy hero within 22m ...
+export const TAM_LO_SAFE_RECALL_MEM_M = 18.0; // ... no remembered / hidden attacker within 18m in the last 4s ...
+export const TAM_LO_SAFE_RECALL_MEM_TICKS = 4 * TAM_LO_TICKS_PER_REAL_SEC;
+export const TAM_LO_SAFE_RECALL_MARGIN_M = 4.0; // ... nearest enemy >= its speed x recall time left + 4m
+export const TAM_LO_SAFE_RECALL_BACK_M = 4.0; // safe point: own tower centre moved 4m toward home
+export const TAM_LO_RECALL_CANCEL_ENEMY_M = 18.0; // channel: an enemy hero within 18m cancels it
+export const TAM_LO_RECALL_RETRY_MOVE_M = 8.0; // after a cancel: walk >= 8m (or into an own tower ring) first
 export const TAM_LO_PUSH_MAX_TICKS = 45 * TAM_LO_TICKS_PER_REAL_SEC; // >= 2 bots this close to an enemy = already fighting it (no ambush) // 1 / 0.78 = 1.282 <= 1.30 (+30% detour limit)
 export const TAM_LO_AMBUSH_MAX_DIST_M = 35.0;
 export const TAM_LO_AMBUSH_MAX_ETA_SEC = 8.0;
@@ -1029,6 +1044,51 @@ export function countAllyMinionsInStructureRange(
  * - structure is targeting an active allied minion, AND
  * - at least 2 active allied minions are inside its attack range.
  */
+/**
+ * 22b: may `self` walk into enemy tower `s` and hit it while our minions tank it? (a) not invulnerable, (b) the tower
+ * aims at one of our minions, (c) >= 2 of our minions in its ring or one at >= 50% HP, (d) no visible enemy hero within
+ * 12m of the tower (the brain adds its 3s memory), (e) HP >= `minHpFrac`.
+ */
+export function isTamLoTowerSiegeOpen(world: World, self: FighterState, s: StructureState, minHpFrac: number): boolean {
+  if (s.teamId === self.teamId || !isStructureActive(s) || s.structureKind !== 'tower') return false;
+  if (isStructureInvulnerable(world, s)) return false;
+  if (self.hp < minHpFrac * self.maxHp) return false;
+  if (s.targetId === null) return false;
+  const ring = effectiveStructureAttackRadius(s);
+  let aimedAtOurs = false;
+  let n = 0;
+  let healthy = false;
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (m.teamId !== self.teamId || !isMinionActive(m)) continue;
+    if (m.id === s.targetId) aimedAtOurs = true;
+    if (Math.hypot(m.x - s.x, m.z - s.z) > ring) continue;
+    n += 1;
+    if (m.hp >= 0.5 * m.maxHp) healthy = true;
+  }
+  if (!aimedAtOurs || !(n >= 2 || healthy)) return false;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const e = world.fighters[i]!;
+    if (e.teamId === self.teamId || !isFighterActive(e) || !isActorVisibleToTeam(world, e, self.teamId)) continue;
+    if (Math.hypot(e.x - s.x, e.z - s.z) <= TAM_LO_SIEGE_HERO_RADIUS_M) return false;
+  }
+  return true;
+}
+
+/** 22b: the tower is about to turn on us: <= 1 of our minions left in its ring and that one (if any) under 25% HP. */
+export function isTamLoTowerAboutToSwitch(world: Pick<World, 'minions'>, s: StructureState, teamId: TeamId): boolean {
+  const ring = effectiveStructureAttackRadius(s);
+  let n = 0;
+  let healthy = false;
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (m.teamId !== teamId || !isMinionActive(m) || Math.hypot(m.x - s.x, m.z - s.z) > ring) continue;
+    n += 1;
+    if (m.hp >= TAM_LO_SIEGE_LAST_MINION_HP * m.maxHp) healthy = true;
+  }
+  return n === 0 || (n === 1 && !healthy);
+}
+
 export function isEnemyTowerSafeToEnter(
   world: Pick<World, 'minions'>,
   s: StructureState,
@@ -2604,6 +2664,8 @@ export interface TamLoHardDebug {
   readonly awarenessReason: string;
   /** 21d: post-fight push reason while pushing, else null. */
   readonly pushMode?: string | null;
+  /** 22b: tower siege state (`siege_hit:<id>` while hitting, else the last exit reason). */
+  readonly siege?: string | null;
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -5290,6 +5352,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   const recentHeroDeaths: { id: number; killerId: number | null; assists: readonly number[]; tick: number }[] = [];
   let pushModeSince = -1;
   let pushReason = '';
+  // 22b: tower siege under minion cover + safe recall memory
+  let siegeStructId: number | null = null;
+  let siegeSince = -1;
+  let siegeExitTick = -1000;
+  let siegeExitStructId: number | null = null;
+  let siegeReason = '';
+  let recallCancelPos: { x: number; z: number } | null = null;
+  let prevRecallTicks = 0;
   let ghostAvoidUntil = -1;
   let shopTripUntil = -1;
   let idleRescueUntil = -1;
@@ -5297,7 +5367,6 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   let teamPlannerState: TamLoTeamPlannerState | null = null;
   let prevPlanKey = '';
   let walkingHomeToShop = false;
-  let prevRecallTicks = 0;
   let lastRecallWasForShop = false;
 
   // Movement & anti-stuck state
@@ -6648,6 +6717,106 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
   };
 
+  /** 22b: inside a living own tower ring, or behind the own tower line (nearer home than the nearest own tower). */
+  const inOwnSafeZone = (world: World, self: FighterState, x: number, z: number): boolean => {
+    const home = TAM_LO_HOMES[self.teamId];
+    if (Math.hypot(x - home.x, z - home.z) <= TAM_LO_FOUNTAIN_RADIUS + 6) return true;
+    let nearest: StructureState | null = null;
+    let nearestD = Infinity;
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const st = world.structures[i]!;
+      if (st.teamId !== self.teamId || st.structureKind !== 'tower' || !isStructureActive(st)) continue;
+      const d = Math.hypot(x - st.x, z - st.z);
+      if (d <= effectiveStructureAttackRadius(st)) return true;
+      if (d < nearestD) {
+        nearestD = d;
+        nearest = st;
+      }
+    }
+    if (nearest === null) return false;
+    return Math.hypot(x - home.x, z - home.z) <= Math.hypot(nearest.x - home.x, nearest.z - home.z) - 2.0;
+  };
+
+  /**
+   * 22b safe recall (hard): (a) no visible enemy hero within 22m, (b) no remembered / hidden-attacker enemy within 18m
+   * seen in the last 4s, (c) standing in the own safe zone, (d) the nearest such enemy is farther than its run speed x
+   * the recall time + 4m, and after a cancelled recall we moved >= 8m or stand in an own tower ring.
+   */
+  const isHardRecallSafe = (world: World, self: FighterState): boolean => {
+    const now = world.tick;
+    let nearestThreat = Infinity;
+    let threatSpeed = 0;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (!isFighterActive(e)) continue;
+      const d = Math.hypot(e.x - self.x, e.z - self.z);
+      if (d <= TAM_LO_SAFE_RECALL_VIS_M) return false;
+      if (d < nearestThreat) {
+        nearestThreat = d;
+        threatSpeed = estimateBotTravelSpeedPerRealSec(world, e);
+      }
+    }
+    for (const [id, rec] of lastSeenEnemies) {
+      if (now - rec.tick > TAM_LO_SAFE_RECALL_MEM_TICKS) continue;
+      const f = findFighterFast(world.fighters, id);
+      if (!f || !isFighterActive(f) || f.teamId === self.teamId) continue;
+      const d = Math.hypot(rec.x - self.x, rec.z - self.z);
+      if (d <= TAM_LO_SAFE_RECALL_MEM_M) return false;
+      if (d < nearestThreat) {
+        nearestThreat = d;
+        threatSpeed = estimateBotTravelSpeedPerRealSec(world, f);
+      }
+    }
+    for (const [aid, h] of recentHitSources) {
+      if (now - h.tick <= TAM_LO_SAFE_RECALL_MEM_TICKS && !isVisibleNow(aid)) {
+        const rec = lastSeenEnemies.get(aid);
+        if (rec === undefined || Math.hypot(rec.x - self.x, rec.z - self.z) <= TAM_LO_SAFE_RECALL_MEM_M) return false;
+      }
+    }
+    if (!inOwnSafeZone(world, self, self.x, self.z)) return false;
+    if (nearestThreat < Infinity && nearestThreat < threatSpeed * TAM_LO_RECALL_REAL_SEC + TAM_LO_SAFE_RECALL_MARGIN_M) return false;
+    if (recallCancelPos !== null) {
+      let inRing = false;
+      for (let i = 0; i < world.structures.length; i += 1) {
+        const st = world.structures[i]!;
+        if (st.teamId !== self.teamId || st.structureKind !== 'tower' || !isStructureActive(st)) continue;
+        if (Math.hypot(self.x - st.x, self.z - st.z) <= effectiveStructureAttackRadius(st)) inRing = true;
+      }
+      if (!inRing && Math.hypot(self.x - recallCancelPos.x, self.z - recallCancelPos.z) < TAM_LO_RECALL_RETRY_MOVE_M) return false;
+      recallCancelPos = null;
+    }
+    return true;
+  };
+
+  /** 22b: the safe recall point: behind the own tower nearest to us (4m toward home), or the fountain. */
+  const hardSafeRecallPoint = (world: World, self: FighterState): TamLoPoint => {
+    const home = TAM_LO_HOMES[self.teamId];
+    const selfHomeD = Math.hypot(self.x - home.x, self.z - home.z);
+    let best: StructureState | null = null;
+    let bestD = Infinity;
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const st = world.structures[i]!;
+      if (st.teamId !== self.teamId || st.structureKind !== 'tower' || !isStructureActive(st)) continue;
+      // only towers between us and home (or the one we stand at): never walk forward to recall
+      if (Math.hypot(st.x - home.x, st.z - home.z) > selfHomeD + 4.0) continue;
+      const d = Math.hypot(st.x - self.x, st.z - self.z);
+      if (d < bestD) {
+        bestD = d;
+        best = st;
+      }
+    }
+    if (best === null) return { x: TAM_LO_FOUNTAINS[self.teamId].x, z: TAM_LO_FOUNTAINS[self.teamId].z };
+    const hx = home.x - best.x;
+    const hz = home.z - best.z;
+    const hl = Math.hypot(hx, hz) || 1;
+    const p = nearestTamLoWalkablePoint(
+      best.x + (hx / hl) * TAM_LO_SAFE_RECALL_BACK_M,
+      best.z + (hz / hl) * TAM_LO_SAFE_RECALL_BACK_M,
+      TAM_LO_BODY_RADIUS,
+    );
+    return { x: p.x, z: p.z };
+  };
+
   /**
    * Sec 5: a recall spot is safe when no visible enemy hero is close (>= recallSafeEnemyRadius, or >= 10.5 m behind /
    * at our tower), no enemy tower reaches it, no enemy minion is next to us and we were not hit in the last ~0.75 s.
@@ -6661,6 +6830,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     arrivedAt: { x: number; z: number } | null,
   ): boolean => {
     if (self.cast !== null) return false;
+    if (hardBrain && !isHardRecallSafe(world, self)) return false;
     if (!cfg.safeRecall) {
       return enemyDist > TAM_LO_RECALL_SAFE_ENEMY_RADIUS && minionDist > TAM_LO_RECALL_SAFE_MINION_RADIUS;
     }
@@ -7959,6 +8129,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const s = world.structures[i]!;
       if (s.teamId === self.teamId || !isStructureActive(s) || s.structureKind !== 'tower') continue;
       if (isEnemyTowerSafeToEnter(world, s, self.teamId)) continue;
+      if (siegeStructId === s.id && s.targetId !== self.id) continue; // 22b
       rings.push(s);
     }
     const penetration = (x: number, z: number): number => {
@@ -8288,6 +8459,13 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         continue;
       }
 
+      if (siegeStructId === s.id && s.targetId !== self.id) {
+        // 22b: hitting this tower under minion cover is a planned entry
+        diveStructId = s.id;
+        avoidTowerHoldUntil.delete(s.id);
+        exitTowerIds.delete(s.id);
+        continue;
+      }
       const dSelf = Math.hypot(self.x - s.x, self.z - s.z);
       const dTarget = candTarget ? Math.hypot(candTarget.x - s.x, candTarget.z - s.z) : Infinity;
       const targetInTower = dTarget <= towerDangerRadius(s);
@@ -8965,6 +9143,179 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return { adv, defendInfo, surviveThreat: null };
   };
 
+  /** 22b: an enemy hero seen now, or remembered in the last 3s, within 12m of `s`. */
+  const enemyHeroNearTower = (world: World, self: FighterState, s: StructureState): boolean => {
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (isFighterActive(e) && Math.hypot(e.x - s.x, e.z - s.z) <= TAM_LO_SIEGE_HERO_RADIUS_M) return true;
+    }
+    for (const [id, rec] of lastSeenEnemies) {
+      if (world.tick - rec.tick > TAM_LO_SIEGE_HERO_MEMORY_TICKS) continue;
+      const f = findFighterFast(world.fighters, id);
+      if (!f || !isFighterActive(f) || f.teamId === self.teamId) continue;
+      if (Math.hypot(rec.x - s.x, rec.z - s.z) <= TAM_LO_SIEGE_HERO_RADIUS_M) return true;
+    }
+    return false;
+  };
+
+  /**
+   * 22b siege: walk in and hit an enemy tower while our minions tank it (`isTamLoTowerSiegeOpen` + 3s hero memory).
+   * Danger exits are immediate (tower aims at us / is about to, an enemy hero within 12m of it, HP < 35%); any other
+   * enter / leave decision is held >= 36 ticks so the bot does not flicker at the ring edge.
+   */
+  const updateTowerSiege = (
+    world: World,
+    self: FighterState,
+  ): { readonly mode: 'hit' | 'leave'; readonly s: StructureState } | null => {
+    const now = world.tick;
+    if (siegeStructId !== null) {
+      const s = world.structures.find((st) => st.id === siegeStructId);
+      if (!s || !isStructureActive(s)) {
+        siegeStructId = null;
+        siegeReason = 'siege_done';
+        return null;
+      }
+      let danger = '';
+      if (s.targetId === self.id) danger = 'siege_tower_on_me';
+      else if (isTamLoTowerAboutToSwitch(world, s, self.teamId)) danger = 'siege_last_minion';
+      else if (enemyHeroNearTower(world, self, s)) danger = 'siege_enemy_hero';
+      else if (self.hp < TAM_LO_SIEGE_LEAVE_HP * self.maxHp) danger = 'siege_low_hp';
+      else if (!isTamLoTowerSiegeOpen(world, self, s, TAM_LO_SIEGE_LEAVE_HP) && now - siegeSince >= TAM_LO_SIEGE_HOLD_TICKS) {
+        danger = 'siege_cover_gone';
+      }
+      if (danger === '') return { mode: 'hit', s };
+      siegeReason = danger;
+      siegeStructId = null;
+      siegeExitTick = now;
+      siegeExitStructId = s.id;
+      return { mode: 'leave', s };
+    }
+    // just left: walk out of that ring and stay out for the hold
+    if (siegeExitStructId !== null && now - siegeExitTick < TAM_LO_SIEGE_HOLD_TICKS) {
+      const s = world.structures.find((st) => st.id === siegeExitStructId);
+      if (s && isStructureActive(s) && Math.hypot(self.x - s.x, self.z - s.z) <= towerDangerRadius(s) + 1.0) {
+        return { mode: 'leave', s };
+      }
+      return null;
+    }
+    let best: StructureState | null = null;
+    let bestD = TAM_LO_SIEGE_ENTER_SCAN_M;
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const st = world.structures[i]!;
+      if (st.teamId === self.teamId || st.structureKind !== 'tower' || !isStructureActive(st)) continue;
+      const d = Math.hypot(st.x - self.x, st.z - self.z);
+      if (d >= bestD) continue;
+      if (isInEnemyCore(st.x, st.z, self.teamId) && st.tier === 'inner') {
+        // inner towers are fine too; the base guard elsewhere still applies
+      }
+      if (!isTamLoTowerSiegeOpen(world, self, st, TAM_LO_SIEGE_ENTER_HP)) continue;
+      if (isTamLoTowerAboutToSwitch(world, st, self.teamId) || enemyHeroNearTower(world, self, st)) continue;
+      bestD = d;
+      best = st;
+    }
+    if (best === null) return null;
+    siegeStructId = best.id;
+    siegeSince = now;
+    siegeReason = 'siege_hit';
+    return { mode: 'hit', s: best };
+  };
+
+  /** 22b: where to stand while hitting `s`: on our minions' side, never nearer the tower than our nearest minion. */
+  const siegeStandPoint = (world: World, self: FighterState, s: StructureState, reach: number): TamLoPoint => {
+    const ring = effectiveStructureAttackRadius(s);
+    let cx = 0;
+    let cz = 0;
+    let n = 0;
+    let nearest = Infinity;
+    for (let i = 0; i < world.minions.length; i += 1) {
+      const m = world.minions[i]!;
+      if (m.teamId !== self.teamId || !isMinionActive(m)) continue;
+      const d = Math.hypot(m.x - s.x, m.z - s.z);
+      if (d > ring) continue;
+      cx += m.x;
+      cz += m.z;
+      n += 1;
+      nearest = Math.min(nearest, d);
+    }
+    let ux = self.x - s.x;
+    let uz = self.z - s.z;
+    if (n > 0) {
+      ux = cx / n - s.x;
+      uz = cz / n - s.z;
+    }
+    const ul = Math.hypot(ux, uz) || 1;
+    const dist = Math.max(Math.min(reach - 0.3, Math.max(nearest, 0)), s.radius + TAM_LO_BODY_RADIUS + 0.3);
+    const p = nearestTamLoWalkablePoint(s.x + (ux / ul) * dist, s.z + (uz / ul) * dist, TAM_LO_BODY_RADIUS);
+    return { x: p.x, z: p.z };
+  };
+
+  const executeTowerSiege = (
+    world: World,
+    self: FighterState,
+    cfg: TamLoLevelConfig,
+    siege: { readonly mode: 'hit' | 'leave'; readonly s: StructureState },
+  ): Command[] => {
+    const s = siege.s;
+    const cmds: Command[] = [];
+    if (siege.mode === 'leave') {
+      macroMode = 'lane';
+      cachedTargetId = null;
+      cachedDest = null;
+      const home = TAM_LO_HOMES[self.teamId];
+      let ux = self.x - s.x;
+      let uz = self.z - s.z;
+      if (Math.hypot(ux, uz) < 0.5) {
+        ux = home.x - s.x;
+        uz = home.z - s.z;
+      }
+      const ul = Math.hypot(ux, uz) || 1;
+      const r = towerDangerRadius(s) + 2.0;
+      const p = nearestTamLoWalkablePoint(s.x + (ux / ul) * r, s.z + (uz / ul) * r, TAM_LO_BODY_RADIUS);
+      if (self.targetId === s.id) cmds.push({ actor: self.id, type: 'move', x: p.x, z: p.z });
+      issueSafeMove(self, world, p.x, p.z, cmds, { suspectedBushes, avoidSuspectedBushes: true }, false, { bypassSafeNav: true });
+      if (!cmds.some((c) => c.type === 'move')) cmds.push({ actor: self.id, type: 'move', x: p.x, z: p.z });
+      return cmds;
+    }
+    macroMode = 'push';
+    macroModeEnteredTick = world.tick;
+    cachedTargetId = s.id;
+    cachedAllowDiveStructId = s.id;
+    cachedDest = { x: s.x, z: s.z };
+    const dist = Math.hypot(s.x - self.x, s.z - self.z);
+    let skillId: string;
+    let effRange: number;
+    if (cfg.skillOnAll) {
+      const pick = pickTamLoDamageSkill(self, world, dist, { extraRadius: bossExtraRadius(s) });
+      skillId = pick.skillId;
+      effRange = pick.range;
+    } else {
+      skillId = pickStructureAttackSkill(self, dist, world);
+      const sk = getSkillFor(self, skillId);
+      effRange = (sk ? effectiveRange(self, sk, world.config.balance, world.config.mode) : 2.2) + bossExtraRadius(s);
+    }
+    const normalSk = getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL;
+    const reach = effectiveRange(self, normalSk, world.config.balance, world.config.mode) + bossExtraRadius(s);
+    const stand = siegeStandPoint(world, self, s, Math.max(reach, effRange));
+    if (self.cast !== null) return cmds;
+    if (dist <= effRange + 0.05) {
+      if (self.targetId !== s.id) cmds.push({ actor: self.id, type: 'target', targetId: s.id, autoAttack: true });
+      cmds.push({ actor: self.id, type: 'skill', skillId });
+      return cmds;
+    }
+    if (Math.hypot(stand.x - self.x, stand.z - self.z) <= 1.2 || dist <= reach + 1.5) {
+      // last step: let the sim's own chase close the gap to attack range (it walks around the tower body)
+      if (self.targetId !== s.id || self.state !== 'chase') {
+        cmds.push({ actor: self.id, type: 'target', targetId: s.id, autoAttack: true });
+      }
+      return cmds;
+    }
+    if (self.targetId !== s.id) cmds.push({ actor: self.id, type: 'target', targetId: s.id, autoAttack: false });
+    const opts: TamLoClampOpts = { allowDiveStructureId: s.id, suspectedBushes, avoidSuspectedBushes: true };
+    issueSafeMove(self, world, stand.x, stand.z, cmds, opts, false, { bypassSafeNav: true });
+    maybeAddKinhCong(self, world, cmds, false, Math.hypot(stand.x - self.x, stand.z - self.z));
+    return cmds;
+  };
+
   /**
    * 21d post-fight push. Starts when >= 2 enemy heroes died within 12s (killed by our team) while >= 3 of us are alive
    * within 20m; runs until a dead enemy hero respawns within 8s, the group (allies within 20m) drops below 40% HP, or
@@ -9200,6 +9551,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       shopper.resetRecallCooldown?.();
       lastRecallWasForShop = false;
     }
+    // 22b: a recall that ended away from the fountain was cancelled here: no new recall until we moved >= 8m
+    if (prevRecallTicks > 0 && self.recallTicks === 0 && Math.hypot(self.x - ownFountain.x, self.z - ownFountain.z) > TAM_LO_FOUNTAIN_RADIUS) {
+      recallCancelPos = { x: self.x, z: self.z };
+    }
     prevRecallTicks = self.recallTicks;
 
     if (prevSelfHp >= 0 && self.hp < prevSelfHp - 0.5) lastDamagedTick = now;
@@ -9377,7 +9732,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (self.recallTicks > 0) {
       const threatClose =
         nearestVisEnemy !== null &&
-        (nearestVisEnemyDist <= 8.5 || (nearestVisEnemyDist <= 14.0 && enemyClosingSpeedVsSelf(self, nearestVisEnemy) > 0.01));
+        (nearestVisEnemyDist <= TAM_LO_RECALL_CANCEL_ENEMY_M || // 22b: an enemy within 18m cancels the channel
+          (nearestVisEnemyDist <= 14.0 && enemyClosingSpeedVsSelf(self, nearestVisEnemy) > 0.01));
       const towerThreat = towers.mustEscapeTower !== null;
       const hitWhileChanneling =
         cfg.safeRecall && now - lastDamagedTick < 12 && nearestVisEnemy !== null && nearestVisEnemyDist <= cfg.recallSafeEnemyRadius;
@@ -9385,9 +9741,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         hardRegime = 'survive';
         macroMode = 'disengage';
         surviveCommitUntil = Math.max(surviveCommitUntil, now + TAM_LO_SURVIVE_COMMIT_TICKS);
+        recallCancelPos = { x: self.x, z: self.z };
         const abortDest = shouldWalkHomeInsteadOfRecall(world, self, cfg)
           ? ownFountain
-          : pickHardRetreatDestination(world, self, activeLane, { exitTowerIds: towers.exitTowerIds, suspectedBushes, avoidSuspectedBushes: true }, nearestVisEnemy);
+          : nearestVisEnemyDist > 10.0
+            ? hardSafeRecallPoint(world, self) // 22b: on to the next safe point
+            : pickHardRetreatDestination(world, self, activeLane, { exitTowerIds: towers.exitTowerIds, suspectedBushes, avoidSuspectedBushes: true }, nearestVisEnemy);
         const cmds: Command[] = [];
         issueSafeMove(self, world, abortDest.x, abortDest.z, cmds, {
           exitTowerIds: towers.exitTowerIds,
@@ -9493,7 +9852,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       if (!inCommitOrThreat && (selfHpFrac < cfg.retreatHpFrac || healingToFull)) {
         macroMode = 'retreat_recall';
         const nearestEnemyMinionDist = findNearestVisibleEnemyMinionDist(self);
-        let retreatDest = pickRetreatDestination(world, self, cfg, activeLane, true);
+        // 22b: walk to the safe point behind the nearest own tower, recall there
+        let retreatDest = hardSafeRecallPoint(world, self);
         const surviveOpts: TamLoClampOpts = {
           exitTowerIds: towers.exitTowerIds,
           suspectedBushes,
@@ -9916,6 +10276,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         return cmds;
       }
     }
+    // 22b: hit the enemy tower while our minions tank it (before the generic pull-back out of held rings). A critical
+    // team plan (DEFEND_LANE / PUSH_TOWER with its rally wait / AMBUSH) keeps the lead.
+    if (!inCriticalTeamPlan) {
+      const siege = updateTowerSiege(world, self);
+      if (siege !== null) return executeTowerSiege(world, self, cfg, siege);
+    } else if (siegeStructId !== null) {
+      siegeStructId = null;
+    }
     // Complete pullback out of every held enemy tower ring (>= 4m) before lane/push actions: one combined goal
     if (towers.pullBackTower !== null || isTowerEscapeActive(world, self)) {
       const pullDest = towerEscapeDest(world, self, towers.exitTowerIds);
@@ -9938,7 +10306,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           issueSafeMove(self, world, ownFountain.x, ownFountain.z, cmds, clampOpts);
           return cmds;
         }
-        const softDest = pickRetreatDestination(world, self, cfg, activeLane, nearestVisEnemyDist > cfg.enemyAwarenessRadiusM);
+        const softDest = hardSafeRecallPoint(world, self); // 22b
         if (isSafeRecallSpot(world, self, cfg, nearestVisEnemyDist, findNearestVisibleEnemyMinionDist(self), softDest)) {
           healingToFull = true;
           lastRecallWasForShop = false;
@@ -10939,6 +11307,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       surviveGoal: surviveGoal === null ? null : { x: surviveGoal.x, z: surviveGoal.z },
       awarenessReason,
       pushMode: pushModeSince >= 0 ? pushReason : null,
+      siege: siegeStructId !== null ? `${siegeReason}:${siegeStructId}` : siegeReason || null,
     }),
     getIntent: () => {
       if (world0Tick < shopTripUntil && (macroMode === 'retreat_recall' || macroMode === 'fountain_heal')) return 'SHOP_AND_RETURN';

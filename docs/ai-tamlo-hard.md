@@ -330,3 +330,56 @@ Dò 10 bot khó, 3 phút sim, seed 17/23/31; mẫu đếm là đi 1–6 nhịp �
 - `tamLoNavPolyline` truyền `world.structures` vào `tamLoNextWaypoint`. Liên quan: lộ trình thoát căn cứ, `pointAlongNavRoute`.
 - Các kiểm tra đường đi của chính bot (`isTamLoSegmentClear(self…)`) đổi sang `isTamLoNavSegmentClear`, có tính vòng công trình và đống đổ nát.
 - `collectAvoidCircles` thêm một vòng quanh công trình đã sập: `tamLoStructureBlockRadius` + bán kính thân + 0,25 m.
+
+## 12. 22b: Đánh trụ khi lính ta đỡ đòn, Về thành (B) an toàn
+
+### 12.1 Đánh trụ địch dưới che chắn của lính (`updateTowerSiege` / `executeTowerSiege`)
+Chạy trong MỤC TIÊU (đi đường, đẩy 21d), trước bước rút khỏi vòng trụ đang giữ. Kế hoạch đội quan trọng (DEFEND_LANE, PUSH_TOWER có chờ tập hợp, AMBUSH) vẫn đứng trước. Debug: `getHardDebug().siege`.
+- **Vào** trụ gần nhất trong 22 m khi đủ cả năm điều kiện (`isTamLoTowerSiegeOpen`):
+  - trụ không bất tử;
+  - trụ đang bắn lính ta;
+  - trong vòng có ≥ 2 lính ta, hoặc 1 lính ≥ 50% HP;
+  - không tướng địch nhìn thấy, hoặc nhớ trong 3 s, trong 12 m quanh trụ (`TAM_LO_SIEGE_HERO_RADIUS_M`, `TAM_LO_SIEGE_HERO_MEMORY_TICKS`);
+  - HP bot ≥ 40% (`TAM_LO_SIEGE_ENTER_HP`).
+- **Rời ngay** khi một trong các điều kiện sau xảy ra:
+  - trụ chuyển sang bắn bot;
+  - trụ sắp chuyển (`isTamLoTowerAboutToSwitch`: không còn lính, hoặc lính cuối < 25% HP);
+  - có tướng địch trong 12 m quanh trụ;
+  - HP < 35% (`TAM_LO_SIEGE_LEAVE_HP`).
+- **Chống chập chờn**: các quyết định khác (vào, hoặc rời vì hết điều kiện che chắn) giữ ít nhất 36 nhịp (`TAM_LO_SIEGE_HOLD_TICKS`). Sau khi rời, bot tiếp tục đi ra khỏi vòng nguy hiểm + 1 m của trụ đó trong 36 nhịp.
+  - Lý do: ở mép vòng, các điều kiện bật tắt liên tục làm bot đi ra đi vào.
+- **Chỗ đứng**: phía lính ta (theo trọng tâm lính), không gần trụ hơn lính ta gần nhất. Đến tầm thì phát đòn: kỹ năng sát thương với cấu hình khó, đòn thường/kỹ năng đánh công trình với cấp khác. Bước cuối để sim tự áp sát quanh thân trụ.
+- **Rời đi**: chạy tới vòng nguy hiểm + 2 m, theo hướng ra xa trụ.
+- **Lý do ngưỡng**:
+  - 40% vào / 35% ra tạo khoảng trễ;
+  - 12 m và 3 s là tầm một tướng địch tới kịp để chặn trong lúc trụ đổi mục tiêu;
+  - "lính cuối < 25% HP" là khoảng một phát trụ, nên bot ra trước khi trụ quay sang.
+
+### 12.2 Về thành an toàn (`isHardRecallSafe`, `hardSafeRecallPoint`)
+Bot khó chỉ bấm B khi đủ cả bốn điều kiện:
+- không tướng địch nhìn thấy trong 22 m (`TAM_LO_SAFE_RECALL_VIS_M`);
+- không địch nhớ được (mất dấu hoặc kẻ đánh ẩn) trong 18 m trong 4 s gần nhất (`TAM_LO_SAFE_RECALL_MEM_M`, `TAM_LO_SAFE_RECALL_MEM_TICKS`);
+- đứng trong vùng an toàn (`inOwnSafeZone`), là một trong các chỗ sau:
+  - gần bệ hồi sinh;
+  - trong vòng một trụ ta còn sống;
+  - sau tuyến trụ ta, tức gần nhà hơn trụ ta gần nhất 2 m;
+- khoảng cách tới địch gần nhất (thấy hoặc nhớ) ≥ tốc độ chạy của nó (tính cả Khinh công) × 6 s về thành + 4 m (`TAM_LO_SAFE_RECALL_MARGIN_M`).
+  - Lý do: địch không kịp chạy tới cắt B.
+
+Nếu chưa đủ điều kiện, bot đi tới điểm an toàn trước: trụ ta còn sống gần nhất không xa nhà hơn bot, lùi 4 m về phía nhà (`TAM_LO_SAFE_RECALL_BACK_M`); không có thì về bệ. Quy tắc này dùng cho cả rút SỐNG CÒN lẫn về mua đồ.
+
+**Trong lúc đang vận B**: tướng địch xuất hiện trong 18 m (`TAM_LO_RECALL_CANCEL_ENEMY_M`) thì bot hủy B.
+- Địch > 10 m: đi tiếp tới điểm an toàn kế tiếp. Gần hơn: chạy theo đường rút khó cũ.
+- Sau một lần B bị hủy, bot không B lại tại chỗ; phải đi ≥ 8 m (`TAM_LO_RECALL_RETRY_MOVE_M`) hoặc vào vòng trụ ta trước.
+
+Bot dễ và thường không đổi.
+
+### 12.3 Kiểm chứng (`src/game/__tests__/tamLoAi22b.test.ts`, mỗi kịch bản ≤ 15 s sim)
+- (a) 3 lính ta trong vòng trụ đỏ, trụ đang bắn lính, không tướng địch: bot đánh trụ trúng ở nhịp 93 (< 2 s), trụ mất máu, trụ không bắn bot lần nào.
+- (b) như (a) nhưng có tướng địch đứng cách trụ 6 m: bot không vào vòng (gần nhất 14,4 m so với vòng 12,2 m).
+- (c) đang đánh trụ, đợt lính sập (lính cuối 10% HP): bot ra khỏi vòng, trúng tối đa 1 phát trụ.
+- (d) bot 20% HP ở giữa bản đồ, địch thấy được ở 15 m: không B tại chỗ, đi về qua trụ ta. Không có lần B nào khi địch trong 22 m hoặc ngoài vùng an toàn.
+- (e) bot 20% HP trong vòng trụ ta, không địch trong 22 m: B ngay nhịp đầu.
+- Test cũ chỉnh theo luật mới (không nới ngưỡng):
+  - 16aq: địch 20 m chưa được B; B khi địch rời đi hẳn và hết trí nhớ 4 s. Bot đánh trụ được đặt thật sự trong tầm đánh (chỗ cũ cách tâm 4,5 m nằm ngoài tầm, trước đây test chỉ qua nhờ bot bật Khinh công chạy khỏi trụ).
+  - 16ar: điểm "giữa bản đồ vẫn B" đổi thành "trong vòng trụ ngoài giữa của ta".

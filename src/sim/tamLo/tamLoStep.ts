@@ -767,7 +767,8 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
         if (rec.tick !== world.tick || rec.attackerTeam === s.teamId) continue;
         const attacker = findFighter(world, rec.attackerId);
         const victim = findFighter(world, rec.victimId);
-        if (!attacker || !victim || !isFighterActive(attacker) || !isFighterActive(victim)) continue;
+        // 22a: a killing blow still calls for help (the victim may already be dead this tick).
+        if (!attacker || !victim || !isFighterActive(attacker)) continue;
         if (victim.teamId !== s.teamId) continue;
         if (!isActorVisibleToTeam(world, attacker, s.teamId)) continue;
         if (!isInStructureRange(s, attacker)) continue;
