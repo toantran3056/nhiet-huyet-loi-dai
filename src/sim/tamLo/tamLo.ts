@@ -2,8 +2,10 @@ import { DEFAULT_GAME_SPEED, SIM_TICK_RATE } from '../config';
 import type {
   AnyCombatTarget,
   FighterState,
+  JungleCampState,
   MinionKind,
   MinionState,
+  MonsterState,
   SimEvent,
   StructureState,
   TamLoLaneId,
@@ -25,6 +27,7 @@ import {
   TAM_LO_SIEGE_STRUCT_DMG_MULT,
 } from './balance';
 import { awardTamLoStructureGold } from './economy';
+import { JUNGLE_MONSTER_ID_BASE, TAM_LO_JUNGLE_CAMPS } from './jungle';
 import { awardTamLoStructureXp, recordTamLoAssist } from './levels';
 import {
   TAM_LO_FOUNTAINS,
@@ -65,8 +68,28 @@ export function isMinionActor(actor: AnyCombatTarget): actor is MinionState {
   return 'minionKind' in actor;
 }
 
+/** 23b: a neutral jungle monster. */
+export function isMonsterActor(actor: AnyCombatTarget): actor is MonsterState {
+  return 'monsterKind' in actor;
+}
+
 export function isFighterActor(actor: AnyCombatTarget): actor is FighterState {
-  return !('kind' in actor) && !('structureKind' in actor) && !('minionKind' in actor);
+  return !('kind' in actor) && !('structureKind' in actor) && !('minionKind' in actor) && !('monsterKind' in actor);
+}
+
+export function isMonsterActive(m: Pick<MonsterState, 'hp'>): boolean {
+  return m.hp > 0;
+}
+
+/** 23b: jungle monster by id (Tam Lộ only; null-safe for other modes). */
+export function findMonster(world: World, id: number): MonsterState | undefined {
+  const list = world.tamLo?.monsters;
+  if (!list) return undefined;
+  for (let i = 0; i < list.length; i += 1) {
+    const m = list[i]!;
+    if (m.id === id) return m;
+  }
+  return undefined;
 }
 
 export function isStructureActive(s: Pick<StructureState, 'hp'>): boolean {
@@ -138,6 +161,9 @@ export function createInitialTamLoState(): TamLoWorldState {
     heroAggro: [],
     assistLog: [],
     firstBlood: 0,
+    camps: TAM_LO_JUNGLE_CAMPS.map((c): JungleCampState => ({ respawnTicks: c.spawnTicks, mode: 0, lastHitTick: 0 })),
+    monsters: [],
+    nextMonsterId: JUNGLE_MONSTER_ID_BASE,
   };
 }
 
@@ -171,6 +197,21 @@ export function cloneTamLoState(tl: TamLoWorldState | null): TamLoWorldState | n
     heroAggro: tl.heroAggro.map((r) => ({ ...r })),
     assistLog: tl.assistLog.map((r) => ({ ...r })),
     firstBlood: tl.firstBlood,
+    camps: tl.camps.map((c) => ({ ...c })),
+    monsters: tl.monsters.map(cloneMonster),
+    nextMonsterId: tl.nextMonsterId,
+  };
+}
+
+export function cloneMonster(m: MonsterState): MonsterState {
+  return {
+    ...m,
+    x: normZero(m.x),
+    z: normZero(m.z),
+    facing: normZero(m.facing),
+    fleeX: normZero(m.fleeX),
+    fleeZ: normZero(m.fleeZ),
+    damagers: m.damagers.map((d) => ({ id: d.id, tick: d.tick })),
   };
 }
 
@@ -423,6 +464,12 @@ export function clearTamLoReferencesToTarget(world: World, targetId: number): vo
   for (const m of world.minions) {
     if (m.targetId === targetId) {
       m.targetId = null;
+    }
+  }
+  const monsters = world.tamLo?.monsters;
+  if (monsters) {
+    for (const m of monsters) {
+      if (m.targetId === targetId) m.targetId = null;
     }
   }
 }

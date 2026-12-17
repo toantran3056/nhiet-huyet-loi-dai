@@ -13,6 +13,9 @@ import { TAM_LO_AUTO_TARGET_RANGE, TAM_LO_STRUCTURES } from './tamLo/mapConfig';
 import {
   computeTamLoSpawn,
   findMinion,
+  findMonster,
+  isMonsterActive,
+  isMonsterActor,
   findStructure,
   isMinionActive,
   isMinionActor,
@@ -889,7 +892,9 @@ export function findCombatTarget(world: World, id: number): FighterState | BossS
 
 /** Find any combat target (fighter, boss, structure, or minion) by numeric id. */
 export function findAnyCombatTarget(world: World, id: number): AnyCombatTarget | undefined {
-  return findFighter(world, id) ?? findBoss(world, id) ?? findStructure(world, id) ?? findMinion(world, id);
+  return (
+    findFighter(world, id) ?? findBoss(world, id) ?? findStructure(world, id) ?? findMinion(world, id) ?? findMonster(world, id)
+  );
 }
 
 /** True when a combat actor is alive and active in combat. */
@@ -897,12 +902,13 @@ export function isActorActive(actor: AnyCombatTarget): boolean {
   if (isBossActor(actor)) return isBossActive(actor);
   if (isStructureActor(actor)) return isStructureActive(actor);
   if (isMinionActor(actor)) return isMinionActive(actor);
+  if (isMonsterActor(actor)) return isMonsterActive(actor);
   return isFighterActive(actor);
 }
 
 /** Extra body radius above standard TLC fighter radius for bosses and structures. */
 export function bossExtraRadius(target: AnyCombatTarget): number {
-  if (isBossActor(target) || isStructureActor(target)) {
+  if (isBossActor(target) || isStructureActor(target) || isMonsterActor(target)) {
     return Math.max(0, target.radius - TLC_FIGHTER_RADIUS);
   }
   return 0;

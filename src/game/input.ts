@@ -3,8 +3,16 @@ import type { NametagHitRect } from '../render/vfx/combatOverlay';
 import type { AnyCombatTarget, Command, World } from '../sim/types';
 import { isBossActive, isBossActor } from '../sim/boss';
 import { findAnyCombatTarget, isActorActive, isFighterActive } from '../sim/entity';
-import { isMinionActive, isMinionActor, isStructureActive, isStructureActor, isStructureInvulnerable } from '../sim/tamLo/tamLo';
-import { isActorVisibleToTeam } from '../sim/tamLo/vision';
+import {
+  isMinionActive,
+  isMinionActor,
+  isMonsterActive,
+  isMonsterActor,
+  isStructureActive,
+  isStructureActor,
+  isStructureInvulnerable,
+} from '../sim/tamLo/tamLo';
+import { isActorVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
 import { TAM_LO_AUTO_TARGET_RANGE } from '../sim/tamLo/mapConfig';
 import { TLC_FIGHTER_RADIUS } from '../sim/config';
 import { getCharacter } from '../sim/characters';
@@ -335,6 +343,8 @@ export function isPointInScreenRect(x: number, y: number, rect: ScreenRect): boo
 export function pickPriorityClass(actor: AnyCombatTarget): number {
   if (isStructureActor(actor)) return 3;
   if (isMinionActor(actor)) return actor.minionKind === 'brute' ? 1 : 2;
+  // 23b jungle monsters: like the lane minions (big ones like brutes).
+  if (isMonsterActor(actor)) return actor.radius >= 0.8 ? 1 : 2;
   return 0;
 }
 
@@ -409,11 +419,19 @@ export function selectNextEnemyTarget(world: World, playerId: number): AnyCombat
         enemies.push(s);
       }
     }
+    for (const m of world.tamLo?.monsters ?? []) {
+      // 23d: monsters hidden in the fog cannot be cycled to.
+      if (isMonsterActive(m) && isTamLoPointVisibleToTeam(world, m.x, m.z, player.teamId)) enemies.push(m);
+    }
   }
   if (world.config.mode === 'tamLo') {
     for (let i = enemies.length - 1; i >= 0; i -= 1) {
       const e = enemies[i]!;
-      const edge = Math.max(0, Math.hypot(e.x - player.x, e.z - player.z) - (isStructureActor(e) ? Math.max(0, e.radius - TLC_FIGHTER_RADIUS) : 0));
+      const edge = Math.max(
+        0,
+        Math.hypot(e.x - player.x, e.z - player.z) -
+          (isStructureActor(e) || isMonsterActor(e) ? Math.max(0, e.radius - TLC_FIGHTER_RADIUS) : 0),
+      );
       if (edge > TAM_LO_AUTO_TARGET_RANGE) enemies.splice(i, 1);
     }
   }
@@ -606,10 +624,33 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         }
       }
 
-      const bounds = resolvePickBounds(f.id);
-      const yMin = isBossActor(f) || isStruct ? bounds.minY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MIN_Y;
-      const yMax = isBossActor(f) || isStruct ? bounds.maxY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MAX_Y;
-      const capRadius = isStruct ? f.radius : PICK_CAPSULE_RADIUS * capScale;
+      // 23d: jungle monsters use the drawn model box (render pick bounds); the sim body is the fallback while unloaded.
+      const monster = isMonsterActor(f) ? f : null;
+      const renderBounds = monster ? resolvePickBounds(f.id) : null;
+      const monsterRenderOk =
+        renderBounds !== null && monster !== null && Math.hypot(renderBounds.x - monster.x, renderBounds.z - monster.z) < 3;
+      const bounds: FighterPickBounds = monster
+        ? monsterRenderOk
+          ? renderBounds!
+          : {
+              x: monster.x,
+              z: monster.z,
+              yOffset: tamLoGroundHeight(monster.x, monster.z),
+              minX: monster.x - monster.radius,
+              maxX: monster.x + monster.radius,
+              minY: tamLoGroundHeight(monster.x, monster.z),
+              maxY: tamLoGroundHeight(monster.x, monster.z) + 0.6 + monster.radius * 1.6,
+              minZ: monster.z - monster.radius,
+              maxZ: monster.z + monster.radius,
+            }
+        : resolvePickBounds(f.id);
+      const yMin = isBossActor(f) || isStruct || monster ? bounds.minY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MIN_Y;
+      const yMax = isBossActor(f) || isStruct || monster ? bounds.maxY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MAX_Y;
+      const capRadius = isStruct
+        ? f.radius
+        : monster
+          ? Math.max(monster.radius, (bounds.maxX - bounds.minX) * 0.5) + 0.15
+          : PICK_CAPSULE_RADIUS * capScale;
 
       const capsuleHit = rayHitsVerticalCapsule(
         ray,
@@ -684,6 +725,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
           continue;
         }
         evaluateCandidate(s);
+      }
+      for (const m of world.tamLo?.monsters ?? []) {
+        // 23d: like minions, a monster in the fog (not drawn) cannot be clicked / hovered.
+        if (isMonsterActive(m) && isTamLoPointVisibleToTeam(world, m.x, m.z, localTeamId)) evaluateCandidate(m);
       }
     }
 
@@ -842,6 +887,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
             autoAttack:
               getCharacter(meChar).normalIsF1 === true ||
               isMinionActor(hitOpponent) ||
+              isMonsterActor(hitOpponent) ||
               isStructureActor(hitOpponent),
           });
         } else if (pickRes.forbidden) {

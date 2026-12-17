@@ -58,6 +58,7 @@ import {
   TAM_LO_WAVE_INTERVAL_TICKS,
 } from './mapConfig';
 import { healTamLoFighter } from './items';
+import { tamLoMinionStructDmgMult, tamLoMinionTakenDamage, tamLoRecallTicksFor } from './jungleStep';
 import { pruneTamLoAssistLog, tamLoTowerDamageVsFighter } from './levels';
 import {
   applyDamageToStructure,
@@ -93,7 +94,7 @@ function slotInTeamOf(world: World, fighter: FighterState): number {
 }
 
 function isFighterActor(actor: { id: number } & object): actor is FighterState {
-  return !('kind' in actor) && !('structureKind' in actor) && !('minionKind' in actor);
+  return !('kind' in actor) && !('structureKind' in actor) && !('minionKind' in actor) && !('monsterKind' in actor);
 }
 
 /** Advance Tam Lộ death -> respawn at team fountain after (5 + fullMinutesPlayed)s real (max 15s). */
@@ -182,7 +183,7 @@ export function handleRecallCommand(world: World, fighter: FighterState, events:
   fighter.queuedSkillId = null;
   fighter.autoAttack = false;
   fighter.state = 'idle';
-  fighter.recallTicks = TAM_LO_RECALL_TICKS;
+  fighter.recallTicks = tamLoRecallTicksFor(fighter, TAM_LO_RECALL_TICKS);
 }
 
 /** Advance Recall channel and teleport to team fountain on completion. */
@@ -322,9 +323,10 @@ export function stepTamLoWaveSpawn(world: World): void {
   }
 }
 
-function stepMinionToward(
+/** Walk a lane minion (or, 23b, a jungle monster) one step toward a point (optional A* waypoint), sliding around obstacles. */
+export function stepMinionToward(
   world: World,
-  m: MinionState,
+  m: Pick<MinionState, 'x' | 'z' | 'facing'>,
   targetX: number,
   targetZ: number,
   maxStep: number,
@@ -617,7 +619,9 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
             let dmg = m.dmg;
             if (m.suyNhuocTicks > 0) dmg *= SUY_NHUOC_DMG_MULT;
             if (isStructureActor(target)) {
-              dmg = Math.round(dmg * m.structureDmgMult * tamLoStructureDmgMult(world.tamLo?.elapsedTicks ?? 0));
+              dmg = Math.round(
+                dmg * m.structureDmgMult * tamLoStructureDmgMult(world.tamLo?.elapsedTicks ?? 0) * tamLoMinionStructDmgMult(world, m),
+              );
             } else {
               if (target.suyNhuocTicks > 0) dmg *= SUY_NHUOC_VULN_MULT;
               if (world.config.balance === 'v2' && target.poisonTicks > 0) dmg *= BAO_DOC_V2_VULN_MULT;
@@ -676,18 +680,19 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
         revealActorToTeam(world, qa.attacker, target.teamId);
       }
     } else if (isMinionActor(target)) {
+      const mdmg = tamLoMinionTakenDamage(world, target, qa.dmg); // 23b Hàn Băng aura
       events.push({
         type: 'hit',
         tick: world.tick,
         actor: qa.attacker.id,
         targetId: target.id,
         skillId: qa.skillId,
-        dmg: qa.dmg,
+        dmg: mdmg,
         evaded: false,
         hitIndex: 0,
         multiplier: 1,
       });
-      applyDamageToMinion(world, target, qa.attacker.id, qa.dmg, events);
+      applyDamageToMinion(world, target, qa.attacker.id, mdmg, events);
     } else if (isFighterActor(target)) {
       dealNonFighterDamageToFighter(world, qa.attacker.id, target, qa.dmg, qa.skillId, events);
       if (qa.dmg > 0 && qa.attacker.hp > 0) {
@@ -846,6 +851,7 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
     s.attackCooldown = TAM_LO_TOWER_ATTACK_INTERVAL_TICKS;
 
     if (isMinionActor(cur)) {
+      dmg = tamLoMinionTakenDamage(world, cur, dmg); // 23b Hàn Băng aura
       events.push({
         type: 'hit',
         tick: world.tick,

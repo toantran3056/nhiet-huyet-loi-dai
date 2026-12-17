@@ -1,6 +1,7 @@
 import { getCharacter } from '../characters';
 import type { FighterItemState, FighterState, World } from '../types';
 import { TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
+import { BUFF_ICE_DMG, BUFF_VIKING_DMG, BUFF_EYE_RADIUS, BUFF_EYE_SPEED, BUFF_RED_SLOW, JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from './jungle';
 
 /**
  * 16am Tam Lộ items (ids are ASCII, Vietnamese names live in src/i18n/vi.ts as `item.<id>` / `item.<id>.desc`).
@@ -161,6 +162,18 @@ export function createFighterItems(tamLo: boolean): FighterItemState {
     healCutTicks: 0,
     healCarry: 0,
     streak: 0,
+    buffBlue: 0,
+    buffRed: 0,
+    buffIce: 0,
+    buffViking: 0,
+    vikingHp: 0,
+    eye1: 0,
+    eye2: 0,
+    burnTicks: 0,
+    burnTotal: 0,
+    burnSrc: 0,
+    burnIcd: 0,
+    slowTicks: 0,
   };
 }
 
@@ -181,6 +194,14 @@ export function clearTamLoItemTimers(f: Pick<FighterState, 'inv'>): void {
   it.venomSrc = 0;
   it.healCutTicks = 0;
   it.healCarry = 0;
+  // 23b: Buff Xanh / Buff Đỏ and the Buff Đỏ burn / slow end on death (Hàn Băng, Viking and Mắt soi sáng stay).
+  it.buffBlue = 0;
+  it.buffRed = 0;
+  it.burnTicks = 0;
+  it.burnTotal = 0;
+  it.burnSrc = 0;
+  it.burnIcd = 0;
+  it.slowTicks = 0;
 }
 
 export function cloneFighterItems(it: FighterItemState): FighterItemState {
@@ -208,6 +229,19 @@ export const INV_NUM_KEYS = [
   'healCutTicks',
   'healCarry',
   'streak',
+  // 23b jungle buffs (appended: older wire tails decode with 0).
+  'buffBlue',
+  'buffRed',
+  'buffIce',
+  'buffViking',
+  'vikingHp',
+  'eye1',
+  'eye2',
+  'burnTicks',
+  'burnTotal',
+  'burnSrc',
+  'burnIcd',
+  'slowTicks',
 ] as const;
 
 export type TamLoInvWire = readonly [gold: number, goldEarned: number, slots: readonly string[], potions: number, ...rest: number[]];
@@ -270,7 +304,9 @@ export function hasTamLoItem(f: Pick<FighterState, 'inv'>, id: string): boolean 
 
 /** Damage multiplier from % damage items (applies after the level multiplier). */
 export function tamLoItemDamageMult(f: FighterState): number {
-  return 1 + tamLoItemAgg(f).dmg;
+  // 23b: Buff Hàn Băng (+10%) and Buff Viking (+5%) multiply on top of the item damage.
+  const jungle = (f.inv.buffIce > 0 ? 1 + BUFF_ICE_DMG : 1) * (f.inv.buffViking > 0 ? 1 + BUFF_VIKING_DMG : 1);
+  return (1 + tamLoItemAgg(f).dmg) * jungle;
 }
 
 export function tamLoItemDefenseMult(f: FighterState): number {
@@ -285,9 +321,33 @@ export function tamLoItemCooldown(world: World, f: FighterState, cooldown: numbe
 
 /** Move speed multiplier of items (Phong Hành Hài bonus when out of combat >= 5s). */
 export function tamLoItemSpeedMult(world: World, f: FighterState): number {
-  if (world.config.mode !== 'tamLo' || f.inv.slots.length === 0) return 1;
+  if (world.config.mode !== 'tamLo') return 1;
+  const jungle = tamLoJungleSpeedMult(f);
+  if (f.inv.slots.length === 0) return jungle;
   let m = 1 + tamLoItemAgg(f).speed;
   if (hasTamLoItem(f, 'phongHanhHai') && f.inv.idleTicks >= ITEM_WIND_IDLE_TICKS) m += ITEM_WIND_BONUS;
+  return m * jungle;
+}
+
+/** 23b: Buff Đỏ slow (x0.8) and Mắt soi sáng (+15% inside 18m of a lit Dã miêu camp). 1 when neither applies. */
+export function tamLoJungleSpeedMult(f: Pick<FighterState, 'inv' | 'x' | 'z'>): number {
+  const inv = f.inv;
+  let m = 1;
+  if (inv.slowTicks > 0) m *= 1 - BUFF_RED_SLOW;
+  if (inv.eye1 > 0 || inv.eye2 > 0) {
+    const r2 = BUFF_EYE_RADIUS * BUFF_EYE_RADIUS + 1e-9;
+    for (const [ticks, idx] of [
+      [inv.eye1, JUNGLE_CAMP_I1],
+      [inv.eye2, JUNGLE_CAMP_I2],
+    ] as const) {
+      if (ticks <= 0) continue;
+      const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+      if ((f.x - c.x) * (f.x - c.x) + (f.z - c.z) * (f.z - c.z) <= r2) {
+        m *= 1 + BUFF_EYE_SPEED;
+        break;
+      }
+    }
+  }
   return m;
 }
 

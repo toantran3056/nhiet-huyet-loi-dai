@@ -1,7 +1,8 @@
 import { TAM_LO_ARENA_HALF_SIZE } from '../sim/tamLo/mapConfig';
 import { isMinionActive, isStructureActive } from '../sim/tamLo/tamLo';
-import { TAM_LO_VISION_INTERVAL_TICKS } from '../sim/tamLo/mapConfig';
-import { isActorVisibleToTeam } from '../sim/tamLo/vision';
+import { TAM_LO_TICKS_PER_REAL_SEC, TAM_LO_VISION_INTERVAL_TICKS } from '../sim/tamLo/mapConfig';
+import { isActorVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
+import { TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
 import { TAM_LO_FOG_GRID_SIZE, fillTamLoFogField } from '../render/arena/tamLoFog';
 import { assetUrl } from '../assetUrl';
 import type { TeamId, World } from '../sim/types';
@@ -187,6 +188,12 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
     return img.complete && img.naturalWidth > 0 ? img : null;
   };
   const ui = sizePx / TAM_LO_MINIMAP_BASE_PX;
+  /**
+   * 23d: what the local team knows about each jungle camp: 'pending' before its first spawn (public timers), 'alive',
+   * or 'dead' once the team saw the camp empty (then its respawn countdown is shown). A camp cleared unseen keeps
+   * its 'alive' icon; a known-dead camp turns 'alive' again when its timer runs out.
+   */
+  const campKnown: ('pending' | 'alive' | 'dead')[] = TAM_LO_JUNGLE_CAMPS.map(() => 'pending');
   let lastFogBucket = -1;
   let lastFogTeam: TeamId | -1 = -1;
 
@@ -309,6 +316,67 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
           ctx.lineWidth = 1;
           ctx.strokeRect(p.px - r, p.py - r, r * 2, r * 2);
         }
+      }
+
+      // 3b. 23d: bãi quái rừng (chấm trung lập; G/H lớn hơn) + số giây hồi sinh nếu phe mình thấy bãi bị dọn
+      const camps = world.tamLo?.camps;
+      if (camps && camps.length === TAM_LO_JUNGLE_CAMPS.length) {
+        const monsters = world.tamLo!.monsters;
+        let campIcons = 0;
+        let campTimers = 0;
+        for (let ci = 0; ci < TAM_LO_JUNGLE_CAMPS.length; ci += 1) {
+          const def = TAM_LO_JUNGLE_CAMPS[ci]!;
+          const st = camps[ci]!;
+          const alive = st.respawnTicks === 0 && monsters.some((m) => m.camp === ci && m.hp > 0);
+          const seen = isTamLoPointVisibleToTeam(world, def.x, def.z, localTeamId);
+          const prev = campKnown[ci]!;
+          if (alive && (seen || prev !== 'alive')) campKnown[ci] = 'alive';
+          else if (!alive && seen && prev !== 'pending') campKnown[ci] = 'dead';
+          else if (!alive && prev === 'alive' && seen) campKnown[ci] = 'dead';
+          const known = campKnown[ci]!;
+          const boss = def.letter === 'G' || def.letter === 'H';
+          const p = worldToMinimapPx(def.x, def.z, sizePx, half, localTeamId);
+          if (known === 'alive') {
+            campIcons += 1;
+            const r = (boss ? 4.3 : def.letter === 'I' ? 2.0 : 2.6) * ui;
+            ctx.beginPath();
+            ctx.arc(p.px, p.py, r, 0, Math.PI * 2);
+            ctx.fillStyle = boss ? '#fbbf24' : '#f5c451';
+            ctx.fill();
+            ctx.lineWidth = boss ? 2 : 1.2;
+            ctx.strokeStyle = '#3b2306';
+            ctx.stroke();
+            if (boss) {
+              ctx.beginPath();
+              ctx.arc(p.px, p.py, r * 0.45, 0, Math.PI * 2);
+              ctx.fillStyle = def.letter === 'G' ? '#7dd3fc' : '#b45309';
+              ctx.fill();
+            }
+          } else {
+            const showTimer = known === 'dead' || boss;
+            const r = (boss ? 3.6 : 2.1) * ui;
+            ctx.beginPath();
+            ctx.arc(p.px, p.py, r, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(245, 196, 81, 0.55)';
+            ctx.lineWidth = 1;
+            ctx.stroke();
+            if (showTimer && st.respawnTicks > 0) {
+              campTimers += 1;
+              const sec = Math.ceil(st.respawnTicks / TAM_LO_TICKS_PER_REAL_SEC);
+              const label = sec >= 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}` : String(sec);
+              ctx.font = `bold ${Math.round((boss ? 7.5 : 6.5) * ui)}px sans-serif`;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.lineWidth = 2.5;
+              ctx.strokeStyle = 'rgba(15, 10, 4, 0.9)';
+              if (typeof ctx.strokeText === 'function') ctx.strokeText(label, p.px, p.py + 0.5);
+              ctx.fillStyle = '#fde68a';
+              ctx.fillText(label, p.px, p.py + 0.5);
+            }
+          }
+        }
+        canvas.dataset.campIcons = String(campIcons);
+        canvas.dataset.campTimers = String(campTimers);
       }
 
       // 4. Lính thấy được bởi đội người chơi (chấm nhỏ)

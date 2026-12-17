@@ -47,6 +47,7 @@ import { handleBuyCommand, handleSellCommand, stepTamLoPassiveIncome } from './t
 import { setTamLoNavStructures } from './tamLo/nav';
 import { cloneFighterItems, encodeFighterItems } from './tamLo/items';
 import { handleUseItemCommand, tickTamLoItems } from './tamLo/itemsStep';
+import { pruneDeadTamLoMonsters, stepTamLoJungle } from './tamLo/jungleStep';
 import {
   clearInvisibleTamLoTargets,
   recomputeTamLoVision,
@@ -631,6 +632,7 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
     if (world.phase === 'fighting') stepTamLoPassiveIncome(world);
     stepTamLoWaveSpawn(world);
     stepTamLoMinions(world, events);
+    stepTamLoJungle(world, events);
   }
 
   resolvePendingHits(world, events);
@@ -638,6 +640,7 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
   if (world.config.mode === 'tamLo') {
     if (world.phase === 'fighting') {
       pruneDeadTamLoMinions(world);
+      pruneDeadTamLoMonsters(world);
       stepTamLoStructures(world, events);
       pruneTamLoHeroAggro(world);
       stepTamLoVisionTimers(world);
@@ -1454,6 +1457,44 @@ export function hashWorld(world: World): number {
         h = fnvMixU32(h, a.tick);
       }
       h = fnvMixU32(h, world.tamLo.firstBlood);
+      // 23b jungle camps + monsters.
+      h = fnvMixU32(h, world.tamLo.nextMonsterId);
+      h = fnvMixU32(h, world.tamLo.camps.length);
+      for (const c of world.tamLo.camps) {
+        h = fnvMixU32(h, c.respawnTicks);
+        h = fnvMixU32(h, c.mode);
+        h = fnvMixU32(h, c.lastHitTick);
+      }
+      h = fnvMixU32(h, world.tamLo.monsters.length);
+      for (const m of world.tamLo.monsters) {
+        h = fnvMixU32(h, m.id);
+        h = fnvMixStr(h, m.monsterKind);
+        h = fnvMixU32(h, m.camp);
+        h = fnvMixU32(h, m.slot);
+        h = fnvMixF64(h, m.x);
+        h = fnvMixF64(h, m.z);
+        h = fnvMixF64(h, m.facing);
+        h = fnvMixF64(h, m.hp);
+        h = fnvMixF64(h, m.maxHp);
+        h = fnvMixStr(h, m.state);
+        h = fnvMixNullableF64(h, m.targetId);
+        h = fnvMixU32(h, m.attackCooldown);
+        h = fnvMixF64(h, m.attackTick);
+        h = fnvMixU32(h, m.slamCooldown);
+        h = fnvMixF64(h, m.slamTick);
+        h = fnvMixF64(h, m.fleeX);
+        h = fnvMixF64(h, m.fleeZ);
+        h = fnvMixU32(h, m.damagers.length);
+        for (const d of m.damagers) {
+          h = fnvMixU32(h, d.id);
+          h = fnvMixU32(h, d.tick);
+        }
+        h = fnvMixU32(h, m.hitReactTicks);
+        h = fnvMixU32(h, m.rootTicks);
+        h = fnvMixU32(h, m.poisonTicks);
+        h = fnvMixU32(h, m.suyNhuocTicks);
+        h = fnvMixF64(h, m.suyNhuocHpCut);
+      }
     }
   }
 

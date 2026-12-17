@@ -98,6 +98,14 @@ export * from './tamLo/levels';
 export * from './tamLo/items';
 export * from './tamLo/economy';
 export { handleUseItemCommand, tickTamLoItems } from './tamLo/itemsStep';
+export * from './tamLo/jungle';
+export {
+  applyDamageToMonster,
+  isMinionInIceAura,
+  isMonsterInvulnerable,
+  pruneDeadTamLoMonsters,
+  stepTamLoJungle,
+} from './tamLo/jungleStep';
 export {
   findStructure,
   findMinion,
@@ -105,6 +113,10 @@ export {
   isStructureActor,
   isMinionActive,
   isMinionActor,
+  findMonster,
+  isMonsterActive,
+  isMonsterActor,
+  cloneMonster,
   isStructureInvulnerable,
   tamLoPressureStacks,
   tamLoMinionPressureMult,
@@ -231,6 +243,12 @@ export type {
   MatchPhase,
   MinionKind,
   MinionState,
+  JungleCampState,
+  JungleMonsterKind,
+  JungleMonsterPhase,
+  JungleTeamId,
+  MonsterDamagerRecord,
+  MonsterState,
   PendingHit,
   ProcDef,
   SimConfig,

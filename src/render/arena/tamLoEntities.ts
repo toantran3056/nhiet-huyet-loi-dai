@@ -4,7 +4,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { assetUrl } from '../../assetUrl';
 import { SIM_TICK_RATE } from '../../sim/config';
 import { bossExtraRadius, findAnyCombatTarget, isFighterActive } from '../../sim/entity';
-import { TAM_LO_BRUTE_SCALE, TAM_LO_RECALL_TICKS } from '../../sim/tamLo/mapConfig';
+import { TAM_LO_BRUTE_SCALE } from '../../sim/tamLo/mapConfig';
 import {
   TAM_LO_MINION_ATTACK_INTERVAL_TICKS,
 } from '../../sim/tamLo/balance';
@@ -27,6 +27,9 @@ import {
   type CharacterModelHandle,
 } from '../character/model';
 import { getCharacterEnvMap } from '../character/textures';
+import { isMinionInIceAura } from '../../sim/tamLo/jungleStep';
+import { tamLoRecallProgress } from '../tamLoRecallChannel';
+import { createTamLoJungle, preloadTamLoJungleModels } from './tamLoJungle';
 
 export interface TamLoPickBounds {
   readonly x: number;
@@ -135,6 +138,8 @@ export function preloadTamLoModels(): Promise<void> {
       loadStaticGlb('siege'),
       preloadCharacterAssets('minionMelee'),
       preloadCharacterAssets('minionRanged'),
+      // 23d: jungle monsters (static GLBs + rigged bodies / clips) load with the rest of the Tam Lộ models.
+      preloadTamLoJungleModels(),
     ])
       .then(() => undefined)
       .catch(() => {
@@ -246,6 +251,8 @@ interface MinionVisual {
   visFacing: number;
   /** Seconds the minion still counts as 'moving' after its last sim step (keeps run from flickering to idle). */
   moveHold: number;
+  /** 23d: faint frost ring while an allied Hàn Băng holder stands within 10m (created on first use). */
+  iceRing: THREE.Mesh | null;
 }
 
 interface TowerProjectile {
@@ -403,6 +410,16 @@ export function createTamLoEntities(
   });
   const minionRingGeo = new THREE.RingGeometry(0.42, 0.53, 16);
   minionRingGeo.rotateX(-Math.PI / 2);
+  // 23d: Hàn Băng aura marker under lane minions (soft icy ring).
+  const iceRingGeo = new THREE.RingGeometry(0.5, 0.72, 24);
+  iceRingGeo.rotateX(-Math.PI / 2);
+  const iceRingMat = new THREE.MeshBasicMaterial({
+    color: 0x9be7ff,
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
   const shadowDiscGeo = new THREE.CircleGeometry(0.45, 12);
   shadowDiscGeo.rotateX(-Math.PI / 2);
   const shadowDiscMat = new THREE.MeshBasicMaterial({
@@ -467,6 +484,8 @@ export function createTamLoEntities(
     blueCrystalMat,
     redCrystalMat,
     minionRingGeo,
+    iceRingGeo,
+    iceRingMat,
     shadowDiscGeo,
     shadowDiscMat,
     fallbackTowerGeo,
@@ -746,6 +765,7 @@ export function createTamLoEntities(
       visZ: m.z,
       visFacing: m.facing,
       moveHold: 0,
+      iceRing: null,
     };
 
     if (m.minionKind === 'siege') {
@@ -889,6 +909,7 @@ export function createTamLoEntities(
     slot.hpGroup.visible = false;
     slot.ringMesh.visible = false;
     slot.shadowDisc.visible = false;
+    if (slot.iceRing) slot.iceRing.visible = false;
     if (slot.anim) {
       slot.anim.play('death', 0);
     }
@@ -1131,7 +1152,8 @@ export function createTamLoEntities(
         fx = createRecallFx(f.teamId, f.id);
         recallFx.set(f.id, fx);
       }
-      const prog = Math.min(1, Math.max(0, 1 - f.recallTicks / TAM_LO_RECALL_TICKS));
+      // 23d: Hàn Băng shortens the channel; progress uses the channel's own length.
+      const prog = tamLoRecallProgress(f);
       const inAllyBush = f.teamId === localTeamId && getTamLoBushIndex(f.x, f.z) >= 0;
       const bushScale = inAllyBush ? 0.45 : 1;
       const fade = (0.28 + 0.72 * prog) * bushScale;
@@ -1186,6 +1208,8 @@ export function createTamLoEntities(
 
   const seenAliveIds = new Set<number>();
   let disposed = false;
+  // 23d: jungle monsters (models, anims, HP bars, slam / burn effects).
+  const jungle = createTamLoJungle(group, { skipAssetFetch });
 
   return {
     sync(
@@ -1386,6 +1410,19 @@ export function createTamLoEntities(
         _invRootQuat.setFromAxisAngle(_beamUp, -mv.visFacing);
         mv.hpGroup.quaternion.copy(_invRootQuat).multiply(camera.quaternion);
 
+        // 23d: Hàn Băng aura (allied holder within 10m): faint pulsing frost ring under the minion.
+        const iced = isMinionInIceAura(w, m);
+        if (iced && !mv.iceRing) {
+          mv.iceRing = new THREE.Mesh(iceRingGeo, iceRingMat);
+          mv.iceRing.position.y = 0.03;
+          mv.iceRing.renderOrder = 1;
+          mv.root.add(mv.iceRing);
+        }
+        if (mv.iceRing) {
+          mv.iceRing.visible = iced;
+          if (iced) mv.iceRing.scale.setScalar((mv.kind === 'brute' ? TAM_LO_BRUTE_SCALE : mv.kind === 'siege' ? 1.4 : 1) * (1 + 0.06 * Math.sin(elapsedSeconds * 4 + mv.id)));
+        }
+
         const isAttacking = m.attackCooldown > TAM_LO_MINION_ATTACK_INTERVAL_TICKS - 18;
         if (mv.kind === 'siege') {
           if (moved) {
@@ -1417,6 +1454,8 @@ export function createTamLoEntities(
           enterMinionDeath(mv);
         }
       }
+
+      jungle.sync(w, dt, elapsedSeconds, camera, _frustum, focus, localTeamId);
 
       // 5. Cập nhật lính đang chạy clip chết rồi mờ dần
       for (let i = dyingMinions.length - 1; i >= 0; i -= 1) {
@@ -1459,6 +1498,7 @@ export function createTamLoEntities(
 
     onTickEvents(events: readonly SimEvent[], w: World): void {
       if (disposed) return;
+      jungle.onTickEvents(events, w);
       for (const ev of events) {
         if (ev.type === 'hit' && ev.skillId === 'towerShot') {
           const sv = structureVisuals.get(ev.actor);
@@ -1517,7 +1557,7 @@ export function createTamLoEntities(
           topY: mv.root.position.y + (mv.kind === 'siege' ? 2.0 : mv.kind === 'brute' ? 2.1 : 1.65),
         };
       }
-      return null;
+      return jungle.getActorPos(actorId);
     },
 
     getActorPickBounds(actorId: number): TamLoPickBounds | null {
@@ -1558,7 +1598,7 @@ export function createTamLoEntities(
           maxZ: z + r,
         };
       }
-      return null;
+      return jungle.getActorPickBounds(actorId);
     },
 
     getStats(): TamLoEntitiesStats {
@@ -1604,6 +1644,7 @@ export function createTamLoEntities(
           list.length = 0;
         }
       }
+      jungle.dispose();
       for (const d of ownedDisposables) d.dispose();
       scene.remove(group);
     },

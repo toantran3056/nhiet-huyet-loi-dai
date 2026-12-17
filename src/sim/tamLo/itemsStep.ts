@@ -17,6 +17,7 @@ import {
   healTamLoFighter,
 } from './items';
 import { TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
+import { tickTamLoJungleBuffs } from './jungleStep';
 
 function gridAmount(perSec: number, n: number): number {
   return Math.floor((perSec * (n + 1)) / TAM_LO_TICKS_PER_REAL_SEC) - Math.floor((perSec * n) / TAM_LO_TICKS_PER_REAL_SEC);
@@ -71,6 +72,8 @@ export function tickTamLoItems(world: World, f: FighterState, events: SimEvent[]
   }
   if (inv.calmTicks < INV_CALM_CAP) inv.calmTicks += 1;
   if (inv.idleTicks < INV_CALM_CAP) inv.idleTicks += 1;
+  // 23b jungle buffs (timers run while dead; burn / regen only while alive).
+  tickTamLoJungleBuffs(world, f, events);
   if (!isFighterActive(f)) return;
   const n = world.tamLo.elapsedTicks;
 

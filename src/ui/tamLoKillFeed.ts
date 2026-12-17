@@ -1,11 +1,12 @@
 import { TAM_LO_MINION_ID_BASE } from '../sim/tamLo/mapConfig';
 import { minionPortraitKey, structurePortraitKey } from '../render/portraits/objectPortraitKeys';
-import type { SimEvent, TamLoLaneId, TamLoStructureTier, TeamId, World } from '../sim/types';
+import { JUNGLE_MONSTER_ID_BASE } from '../sim/tamLo/jungle';
+import type { JungleMonsterKind, SimEvent, TamLoLaneId, TamLoStructureTier, TeamId, World } from '../sim/types';
 
 /** Consecutive hero kills by the same hero within this many ticks (10s real at 48 ticks/s) chain into Song/Tam/Tứ/Ngũ Sát. */
 export const TAM_LO_MULTIKILL_WINDOW_TICKS = 10 * 48;
 
-export type TamLoFeedKillerIcon = 'hero' | 'tower' | 'minion';
+export type TamLoFeedKillerIcon = 'hero' | 'tower' | 'minion' | 'monster';
 
 export type TamLoFeedRow =
   | {
@@ -29,6 +30,14 @@ export type TamLoFeedRow =
       readonly lane: TamLoLaneId | 'base';
       /** 18c: object-portrait key of the destroyed structure (it belongs to the other team). */
       readonly structureKey?: string;
+    }
+  | {
+      /** 23d: a jungle boss (G Bắc hải cung chủ / H Viking) was slain. */
+      readonly kind: 'monster';
+      readonly teamId: TeamId;
+      readonly killerId: number;
+      readonly killerName: string;
+      readonly monsterKind: JungleMonsterKind;
     };
 
 /** An i18n key (+ optional params) for the big centre-screen announcement. */
@@ -59,13 +68,31 @@ export function createTamLoFeedTracker(): TamLoFeedTracker {
   const streak = new Map<number, number>();
   const lastKillTick = new Map<number, number>();
   const multiCount = new Map<number, number>();
+  /** 23d: kinds of the jungle bosses seen alive (a slain monster may already be pruned from the world). */
+  const bossKinds = new Map<number, JungleMonsterKind>();
+  const refreshBossKinds = (world: World): void => {
+    for (const m of world.tamLo?.monsters ?? []) {
+      if (m.monsterKind === 'bacHai' || m.monsterKind === 'viking') bossKinds.set(m.id, m.monsterKind);
+    }
+  };
 
   return {
     process(events, world, localTeamId): TamLoFeedUpdate {
       const rows: TamLoFeedRow[] = [];
       const announcements: TamLoAnnouncement[] = [];
+      refreshBossKinds(world);
       for (const ev of events) {
         if (ev.type !== 'death') continue;
+
+        if (ev.actor >= JUNGLE_MONSTER_ID_BASE) {
+          const kind = bossKinds.get(ev.actor);
+          bossKinds.delete(ev.actor);
+          const killer = ev.killerId !== null ? world.fighters.find((f) => f.id === ev.killerId) : undefined;
+          if (kind && killer) {
+            rows.push({ kind: 'monster', teamId: killer.teamId, killerId: killer.id, killerName: killer.name, monsterKind: kind });
+          }
+          continue;
+        }
 
         const st = world.structures.find((s) => s.id === ev.actor);
         if (st) {
@@ -132,7 +159,8 @@ export function createTamLoFeedTracker(): TamLoFeedTracker {
           if (victimStreak >= 3) announcements.push({ key: 'tamLo.announce.shutdown' });
         } else {
           // Killed by a tower / the fountain laser / a minion: the dead hero loses their streak, no hero gets credit.
-          const byMinion = ev.killerId !== null && ev.killerId >= TAM_LO_MINION_ID_BASE;
+          const byMonster = ev.killerId !== null && ev.killerId >= JUNGLE_MONSTER_ID_BASE;
+          const byMinion = !byMonster && ev.killerId !== null && ev.killerId >= TAM_LO_MINION_ID_BASE;
           const killerStruct = ev.killerId !== null ? world.structures.find((s) => s.id === ev.killerId) : undefined;
           const killerTeam: TeamId = killerStruct ? killerStruct.teamId : victim.teamId === 0 ? 1 : 0;
           const killerMinion = byMinion ? world.minions.find((m) => m.id === ev.killerId) : undefined;
@@ -144,7 +172,7 @@ export function createTamLoFeedTracker(): TamLoFeedTracker {
           rows.push({
             kind: 'kill',
             killerId: ev.killerId ?? -1,
-            killerIcon: byMinion ? 'minion' : 'tower',
+            killerIcon: byMonster ? 'monster' : byMinion ? 'minion' : 'tower',
             killerObjectKey,
             killerName: '',
             killerTeam,

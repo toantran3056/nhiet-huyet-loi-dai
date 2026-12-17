@@ -481,10 +481,89 @@ export interface TamLoWorldState {
   assistLog: TamLoHeroAggroRecord[];
   /** 16am: 1 once the first hero kill ("Khai Huyết", +100 gold) has been paid. */
   firstBlood: number;
+  /** 23b jungle: camp timers/modes and the living monsters. */
+  camps: JungleCampState[];
+  monsters: MonsterState[];
+  nextMonsterId: number;
+}
+
+/** 23b Tam Lộ jungle: team id of neutral monsters (enemy of both teams, never an index into per-team arrays). */
+export type JungleTeamId = 2;
+
+/** 23b jungle monster kinds (camp letters: A coc, B sonTac, C huyetLang(+Nho), D ung(+Nho), E thucNhanHoa, F diNhan(+Nho), G bacHai, H viking, I daMieu). */
+export type JungleMonsterKind =
+  | 'coc'
+  | 'sonTac'
+  | 'huyetLang'
+  | 'huyetLangNho'
+  | 'ung'
+  | 'ungNho'
+  | 'thucNhanHoa'
+  | 'diNhan'
+  | 'diNhanNho'
+  | 'bacHai'
+  | 'viking'
+  | 'daMieu';
+
+/** 23b monster behaviour: idle at its slot, fighting, walking home after a leash reset (invulnerable), Dã miêu running. */
+export type JungleMonsterPhase = 'idle' | 'fight' | 'return' | 'flee';
+
+export interface MonsterDamagerRecord {
+  id: number;
+  tick: number;
+}
+
+/** 23b Tam Lộ neutral jungle monster (lives in `world.tamLo.monsters`). Static numbers come from `tamLo/jungle.ts`. */
+export interface MonsterState {
+  id: number;
+  monsterKind: JungleMonsterKind;
+  /** Index into TAM_LO_JUNGLE_CAMPS. */
+  camp: number;
+  /** Slot index inside the camp (home = camp centre + slot offset). */
+  slot: number;
+  teamId: JungleTeamId;
+  characterId: 'monster';
+  x: number;
+  z: number;
+  facing: number;
+  hp: number;
+  maxHp: number;
+  radius: number;
+  attackRange: number;
+  moveSpeed: number;
+  state: JungleMonsterPhase;
+  targetId: number | null;
+  /** Ticks until the next swing may start. */
+  attackCooldown: number;
+  /** world.tick of the last swing (-1 = never): renderer attack-anim trigger. */
+  attackTick: number;
+  /** Bắc hải cung chủ: ticks until the next 4m slam; world.tick of the last slam (-1 = never). */
+  slamCooldown: number;
+  slamTick: number;
+  /** Dã miêu: current run-to point while fleeing. */
+  fleeX: number;
+  fleeZ: number;
+  /** Heroes that damaged it, with the tick of their last damage (sorted by id). */
+  damagers: MonsterDamagerRecord[];
+  hitReactTicks: number;
+  rootTicks: number;
+  poisonTicks: number;
+  suyNhuocTicks: number;
+  suyNhuocHpCut: number;
+}
+
+/** 23b per-camp state (index = TAM_LO_JUNGLE_CAMPS index). */
+export interface JungleCampState {
+  /** Ticks (fighting time) until the camp (re)spawns; 0 while its monsters are up. */
+  respawnTicks: number;
+  /** 0 = idle, 1 = fighting, 2 = walking home. */
+  mode: 0 | 1 | 2;
+  /** world.tick when a monster of the camp last took hero damage. */
+  lastHitTick: number;
 }
 
 export type CombatTarget = FighterState | BossState;
-export type AnyCombatTarget = CombatTarget | StructureState | MinionState;
+export type AnyCombatTarget = CombatTarget | StructureState | MinionState | MonsterState;
 
 export type FighterPhaseState = 'idle' | 'move' | 'chase' | 'startup' | 'recovery' | 'dead' | 'respawnHidden';
 
@@ -660,6 +739,21 @@ export interface FighterItemState {
   healCarry: number;
   /** Consecutive hero kills since the last death. */
   streak: number;
+  /** 23b jungle buffs (ticks left): Xanh (cooldowns +25% speed), Đỏ (burn/slow/regen), Hàn Băng, Viking, Mắt soi sáng (I1 / I2 camp). */
+  buffBlue: number;
+  buffRed: number;
+  buffIce: number;
+  buffViking: number;
+  /** Max-HP bonus currently applied by Buff Viking. */
+  vikingHp: number;
+  eye1: number;
+  eye2: number;
+  /** Buff Đỏ effects ON this hero: burn ticks left / total / source hero, per-target re-apply cooldown, slow ticks. */
+  burnTicks: number;
+  burnTotal: number;
+  burnSrc: number;
+  burnIcd: number;
+  slowTicks: number;
 }
 
 export interface FighterStats {

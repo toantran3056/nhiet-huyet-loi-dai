@@ -13,8 +13,10 @@ import {
   swapSlots,
 } from '../game/hotbar';
 import type { Command, FighterState, SimEvent, World } from '../sim/types';
-import { TAM_LO_RECALL_TICKS, TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
+import { TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
 import { createTamLoMinimap, type TamLoMinimapHandle } from './TamLoMinimap';
+import { createTamLoBuffBar, type TamLoBuffBarHandle } from './tamLoBuffBar';
+import { tamLoRecallProgress } from '../render/tamLoRecallChannel';
 import { createTamLoRoster, type TamLoRosterHandle } from './TamLoRoster';
 import { createTamLoShop, type TamLoShopHandle } from './TamLoShop';
 import { createTamLoFeedTracker, type TamLoFeedRow } from './tamLoKillFeed';
@@ -333,6 +335,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let tlcRespawnEl: HTMLDivElement | null = null;
   let tlcKillFeedEl: HTMLDivElement | null = null;
   let tamLoMinimap: TamLoMinimapHandle | null = null;
+  /** 23d: jungle buff icons under the player card. */
+  let tamLoBuffBar: TamLoBuffBarHandle | null = null;
   let tamLoShop: TamLoShopHandle | null = null;
   let tamLoRoster: TamLoRosterHandle | null = null;
   let tamLoDeathEl: HTMLDivElement | null = null;
@@ -1380,6 +1384,11 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         root.appendChild(tamLoMinimap.element);
       }
       if (isTamLo) {
+        if (!tamLoBuffBar && p1Hud) {
+          tamLoBuffBar = createTamLoBuffBar();
+          p1Hud.root.appendChild(tamLoBuffBar.element);
+        }
+        tamLoBuffBar?.update(p0.inv, p0.state !== 'dead' && p0.state !== 'respawnHidden');
         tamLoMinimap?.update(world, fighterPortraits);
         tamLoRoster?.update(world, localId, fighterPortraits);
         tamLoShop?.update(world);
@@ -1409,7 +1418,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         if (tamLoRecallEl && tamLoRecallTextEl && tamLoRecallFillEl) {
           if (p0.recallTicks > 0 && p0.state !== 'dead' && world.phase === 'fighting') {
             const sec = (p0.recallTicks / TAM_LO_TICKS_PER_REAL_SEC).toFixed(1);
-            const pct = Math.max(0, Math.min(100, ((TAM_LO_RECALL_TICKS - p0.recallTicks) / TAM_LO_RECALL_TICKS) * 100));
+            // 23d: Hàn Băng halves the channel; the bar follows the channel's own length.
+            const pct = tamLoRecallProgress(p0) * 100;
             setStyle(tamLoRecallEl, 'display', 'block');
             setText(tamLoRecallTextEl, t('tamLo.recallBar', { sec }));
             setStyle(tamLoRecallFillEl, 'width', `${pct.toFixed(1)}%`);
@@ -1455,6 +1465,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       const selectedStructure =
         isTamLo && !selectedTarget && !selectedBoss && !selectedMinion && p0.targetId !== null
           ? world.structures.find((s) => s.id === p0.targetId)
+          : undefined;
+      const selectedMonster =
+        isTamLo && !selectedTarget && !selectedBoss && !selectedMinion && !selectedStructure && p0.targetId !== null
+          ? world.tamLo?.monsters.find((m) => m.id === p0.targetId)
           : undefined;
       // Target card: only while an alive enemy fighter, boss, minion, or structure is selected.
       const targetCardFighter =
@@ -1504,7 +1518,18 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
                 maxHp: selectedStructure.maxHp,
                 portrait: { kind: 'structure', tier: selectedStructure.tier, teamId: selectedStructure.teamId },
               }
-            : undefined;
+            : selectedMonster && selectedMonster.hp > 0
+              ? {
+                  // 23d: neutral jungle monster (team colour: the enemy frame of the local player).
+                  id: selectedMonster.id,
+                  name: t(`tamLo.monster.${selectedMonster.monsterKind}`),
+                  sub: t('tamLo.monster.sub'),
+                  teamId: p0.teamId === 0 ? 1 : 0,
+                  hp: selectedMonster.hp,
+                  maxHp: selectedMonster.maxHp,
+                  portrait: { kind: 'monster', monsterKind: selectedMonster.monsterKind },
+                }
+              : undefined;
 
       updateFighterCard(p1Hud, p0, world, dt);
       if (p1Hud.xpRow && p1Hud.levelBadge && p1Hud.xpFill) {
@@ -1814,6 +1839,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tlcKillFeedEl = null;
       tamLoMinimap?.dispose();
       tamLoMinimap = null;
+      tamLoBuffBar?.dispose();
+      tamLoBuffBar = null;
       tamLoRoster?.dispose();
       tamLoRoster = null;
       tamLoDeathEl = null;

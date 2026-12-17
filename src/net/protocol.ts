@@ -11,6 +11,14 @@ import {
 } from '../sim/tamLo/items';
 import { TAM_LO_ARENA_HALF_SIZE, TAM_LO_BRUTE_SCALE, TAM_LO_OBSTACLES } from '../sim/tamLo/mapConfig';
 import { createInitialTamLoState, createTamLoStructures, minionStatsForKind } from '../sim/tamLo/tamLo';
+import {
+  JUNGLE_KIND_ORDER,
+  JUNGLE_MONSTERS,
+  JUNGLE_TEAM,
+  TAM_LO_JUNGLE_CAMPS,
+  monsterStaticOf,
+  slotHome,
+} from '../sim/tamLo/jungle';
 import type {
   ActiveCast,
   ArenaBounds,
@@ -23,10 +31,13 @@ import type {
   FighterPhaseState,
   FighterState,
   FighterTier,
+  JungleMonsterKind,
+  JungleMonsterPhase,
   KepBank,
   MatchPhase,
   MinionKind,
   MinionState,
+  MonsterState,
   PendingHit,
   SimConfig,
   SimMatchMode,
@@ -372,7 +383,146 @@ export type WireTamLoState = readonly [
   heroAggro: readonly (readonly [number, number, TeamId, number])[],
   assistLog?: readonly (readonly [number, number, TeamId, number])[],
   firstBlood?: number,
+  /** 23b jungle (omitted = initial jungle state). */
+  jungle?: WireJungleState,
 ];
+
+/** 23b jungle monster: dynamic fields only (radius / reach / speed / home come from the kind + camp slot). */
+export interface WireMonsterSparse {
+  /** maxHp when not the kind default. */
+  readonly mh?: number;
+  readonly cd?: number;
+  /** attackTick / slamTick when not -1. */
+  readonly at?: number;
+  readonly sc?: number;
+  readonly sl?: number;
+  /** Dã miêu run point when not the slot home. */
+  readonly fx?: number;
+  readonly fz?: number;
+  /** damagers flat [id, tick, id, tick, ...]. */
+  readonly dm?: readonly number[];
+  readonly hr?: number;
+  readonly rt?: number;
+  readonly pt?: number;
+  readonly sn?: number;
+  readonly sh?: number;
+}
+
+export type WireMonsterEntry =
+  | readonly [id: number, kind: number, camp: number, slot: number, x: number, z: number, facing: number, hp: number, state: number, targetId: number | null]
+  | readonly [
+      id: number,
+      kind: number,
+      camp: number,
+      slot: number,
+      x: number,
+      z: number,
+      facing: number,
+      hp: number,
+      state: number,
+      targetId: number | null,
+      sparse: WireMonsterSparse,
+    ];
+
+/** [nextMonsterId, camps flat [respawnTicks, mode, lastHitTick] x camp count, monsters]. */
+export type WireJungleState = readonly [nextMonsterId: number, camps: readonly number[], monsters: readonly WireMonsterEntry[]];
+
+const MONSTER_STATES: readonly JungleMonsterPhase[] = ['idle', 'fight', 'return', 'flee'];
+
+function encodeJungle(tl: TamLoWorldState): WireJungleState {
+  const camps: number[] = [];
+  for (const c of tl.camps) camps.push(c.respawnTicks, c.mode, c.lastHitTick);
+  const monsters = tl.monsters.map((m): WireMonsterEntry => {
+    const sp: { -readonly [K in keyof WireMonsterSparse]: WireMonsterSparse[K] } = {};
+    const def = JUNGLE_MONSTERS[m.monsterKind];
+    const home = slotHome(TAM_LO_JUNGLE_CAMPS[m.camp]!, m.slot);
+    if (m.maxHp !== def.hp) sp.mh = m.maxHp;
+    if (m.attackCooldown !== 0) sp.cd = m.attackCooldown;
+    if (m.attackTick !== -1) sp.at = m.attackTick;
+    if (m.slamCooldown !== 0) sp.sc = m.slamCooldown;
+    if (m.slamTick !== -1) sp.sl = m.slamTick;
+    if (m.fleeX !== home.x || m.fleeZ !== home.z) {
+      sp.fx = normNum(m.fleeX);
+      sp.fz = normNum(m.fleeZ);
+    }
+    if (m.damagers.length > 0) sp.dm = m.damagers.flatMap((d) => [d.id, d.tick]);
+    if (m.hitReactTicks !== 0) sp.hr = m.hitReactTicks;
+    if (m.rootTicks !== 0) sp.rt = m.rootTicks;
+    if (m.poisonTicks !== 0) sp.pt = m.poisonTicks;
+    if (m.suyNhuocTicks !== 0) sp.sn = m.suyNhuocTicks;
+    if (m.suyNhuocHpCut !== 0) sp.sh = m.suyNhuocHpCut;
+    const base = [
+      m.id,
+      JUNGLE_KIND_ORDER.indexOf(m.monsterKind),
+      m.camp,
+      m.slot,
+      normNum(m.x),
+      normNum(m.z),
+      normNum(m.facing),
+      m.hp,
+      MONSTER_STATES.indexOf(m.state),
+      m.targetId,
+    ] as const;
+    return Object.keys(sp).length > 0 ? [...base, sp] : base;
+  });
+  return [tl.nextMonsterId, camps, monsters];
+}
+
+function decodeJungle(w: WireJungleState | undefined, into: TamLoWorldState): void {
+  if (!w) return;
+  into.nextMonsterId = w[0];
+  const flat = w[1];
+  for (let i = 0; i < into.camps.length; i += 1) {
+    const c = into.camps[i]!;
+    if (3 * i + 2 >= flat.length) break;
+    c.respawnTicks = flat[3 * i]!;
+    c.mode = (flat[3 * i + 1]! === 1 ? 1 : flat[3 * i + 1]! === 2 ? 2 : 0);
+    c.lastHitTick = flat[3 * i + 2]!;
+  }
+  into.monsters = [];
+  for (const e of w[2]) {
+    const kind: JungleMonsterKind = JUNGLE_KIND_ORDER[e[1]] ?? 'coc';
+    const camp = TAM_LO_JUNGLE_CAMPS[e[2]];
+    if (!camp || !camp.slots[e[3]]) continue;
+    const sp: WireMonsterSparse = e.length > 10 ? (e[10] as WireMonsterSparse) : {};
+    const home = slotHome(camp, e[3]);
+    const st = monsterStaticOf(kind);
+    const dm = sp.dm ?? [];
+    const damagers: { id: number; tick: number }[] = [];
+    for (let i = 0; i + 1 < dm.length; i += 2) damagers.push({ id: dm[i]!, tick: dm[i + 1]! });
+    const monster: MonsterState = {
+      id: e[0],
+      monsterKind: kind,
+      camp: e[2],
+      slot: e[3],
+      teamId: JUNGLE_TEAM,
+      characterId: 'monster',
+      x: normNum(e[4]),
+      z: normNum(e[5]),
+      facing: normNum(e[6]),
+      hp: e[7],
+      maxHp: sp.mh ?? JUNGLE_MONSTERS[kind].hp,
+      radius: st.radius,
+      attackRange: st.attackRange,
+      moveSpeed: st.moveSpeed,
+      state: MONSTER_STATES[e[8]] ?? 'idle',
+      targetId: e[9],
+      attackCooldown: sp.cd ?? 0,
+      attackTick: sp.at ?? -1,
+      slamCooldown: sp.sc ?? 0,
+      slamTick: sp.sl ?? -1,
+      fleeX: sp.fx ?? home.x,
+      fleeZ: sp.fz ?? home.z,
+      damagers,
+      hitReactTicks: sp.hr ?? 0,
+      rootTicks: sp.rt ?? 0,
+      poisonTicks: sp.pt ?? 0,
+      suyNhuocTicks: sp.sn ?? 0,
+      suyNhuocHpCut: sp.sh ?? 0,
+    };
+    into.monsters.push(monster);
+  }
+}
 
 export interface CompactWorldSnapshot {
   readonly t: number;
@@ -859,6 +1009,7 @@ export function compressSnapshot(
       snap.tamLo.heroAggro.map((a) => [a.attackerId, a.victimId, a.attackerTeam, a.tick] as const),
       snap.tamLo.assistLog.map((a) => [a.attackerId, a.victimId, a.attackerTeam, a.tick] as const),
       snap.tamLo.firstBlood,
+      encodeJungle(snap.tamLo),
     ];
   }
   if (snap.pendingHits.length > 0) {
@@ -1180,6 +1331,7 @@ export function decompressSnapshot(
 
   const tamLoState: TamLoWorldState | null = wire.tl
     ? {
+        ...createInitialTamLoState(),
         elapsedTicks: wire.tl[0],
         waveCount: wire.tl[1],
         nextMinionId: wire.tl[2],
@@ -1200,6 +1352,7 @@ export function decompressSnapshot(
     : config.mode === 'tamLo'
       ? createInitialTamLoState()
       : null;
+  if (tamLoState && wire.tl) decodeJungle(wire.tl[6], tamLoState);
 
   return {
     tick: wire.t,

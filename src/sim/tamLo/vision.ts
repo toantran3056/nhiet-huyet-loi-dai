@@ -9,6 +9,7 @@ import {
   TAM_LO_REVEAL_TICKS,
   TAM_LO_TOWER_VISION_RADIUS,
 } from './mapConfig';
+import { BUFF_EYE_RADIUS, JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from './jungle';
 
 export type TamLoVisionUnit = FighterState | MinionState;
 
@@ -53,6 +54,8 @@ export function isActorVisibleToTeam(
 ): boolean {
   if (world.config?.mode !== 'tamLo') return true;
   if ('structureKind' in actor) return true;
+  // 23b: neutral jungle monsters are always visible (like structures).
+  if ('monsterKind' in actor) return true;
   const mask = (actor as { readonly visibleMask?: number }).visibleMask ?? 3;
   return (mask & (1 << teamId)) !== 0;
 }
@@ -105,6 +108,26 @@ function teamHasUnitInBush(
 }
 
 function isPointInTeamOpenVision(world: World, x: number, z: number, viewerTeam: TeamId): boolean {
+  // 23b Mắt soi sáng: the team sees the river within 18m of a Dã miêu camp it lit (any team hero holds the timer).
+  let eye1 = false;
+  let eye2 = false;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId !== viewerTeam) continue;
+    if (f.inv.eye1 > 0) eye1 = true;
+    if (f.inv.eye2 > 0) eye2 = true;
+  }
+  if (eye1 || eye2) {
+    const r2 = BUFF_EYE_RADIUS * BUFF_EYE_RADIUS + VISION_EPS;
+    for (const [lit, idx] of [
+      [eye1, JUNGLE_CAMP_I1],
+      [eye2, JUNGLE_CAMP_I2],
+    ] as const) {
+      if (!lit) continue;
+      const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+      if ((x - c.x) * (x - c.x) + (z - c.z) * (z - c.z) <= r2) return true;
+    }
+  }
   const fnt = TAM_LO_FOUNTAINS[viewerTeam];
   {
     const dx = x - fnt.x;
@@ -264,7 +287,7 @@ export function recomputeTamLoVision(world: World): void {
 export function clearInvisibleTamLoTargets(world: World): void {
   if (world.config.mode !== 'tamLo') return;
 
-  const findUnitOrStruct = (id: number): { readonly teamId: TeamId; readonly visibleMask?: number } | undefined => {
+  const findUnitOrStruct = (id: number): { readonly teamId: number; readonly visibleMask?: number } | undefined => {
     for (let i = 0; i < world.fighters.length; i += 1) {
       if (world.fighters[i]!.id === id) return world.fighters[i]!;
     }
@@ -273,6 +296,12 @@ export function clearInvisibleTamLoTargets(world: World): void {
     }
     for (let i = 0; i < world.structures.length; i += 1) {
       if (world.structures[i]!.id === id) return world.structures[i]!;
+    }
+    const monsters = world.tamLo?.monsters;
+    if (monsters) {
+      for (let i = 0; i < monsters.length; i += 1) {
+        if (monsters[i]!.id === id) return monsters[i]!;
+      }
     }
     return undefined;
   };

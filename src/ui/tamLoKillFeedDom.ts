@@ -38,7 +38,7 @@ function portraitEl(
   id: number,
   name: string,
   team: 0 | 1,
-  icon: 'hero' | 'tower' | 'minion',
+  icon: 'hero' | 'tower' | 'minion' | 'monster',
   objectKey?: string | null,
 ): HTMLElement {
   const url = icon === 'hero' ? ctx.portraits.get(id) : objectKey ? ctx.objectPortraits?.get(objectKey) : null;
@@ -85,10 +85,29 @@ export function buildTamLoFeedRowEl(row: TamLoFeedRow, ctx: TamLoFeedDomContext)
     return el;
   }
 
+  if (row.kind === 'monster') {
+    // 23d: "[portrait] Name ⚔ Bắc Hải Cung Chủ" for a G / H kill.
+    el.className = cls(ctx.styles, 'tamLoFeedRow', row.teamId === 1 && 'tamLoFeedRowRed');
+    el.dataset.testid = 'tamlo-feed-monster';
+    const boss = document.createElement('span');
+    boss.className = cls(ctx.styles, 'tamLoFeedName');
+    boss.style.color = '#fbbf24';
+    boss.textContent = t(`tamLo.monster.${row.monsterKind}`);
+    el.append(
+      portraitEl(ctx, row.killerId, row.killerName, row.teamId, 'hero'),
+      nameEl(ctx, row.killerName, row.teamId),
+      swordIcon(ctx.styles),
+      boss,
+    );
+    return el;
+  }
+
   el.className = cls(ctx.styles, 'tamLoFeedRow', row.killerTeam === 1 && 'tamLoFeedRowRed');
   el.dataset.testid = 'tamlo-feed-kill';
   const killerName =
-    row.killerIcon === 'hero' ? row.killerName : t(row.killerIcon === 'tower' ? 'tamLo.feed.tower' : 'tamLo.feed.minion');
+    row.killerIcon === 'hero'
+      ? row.killerName
+      : t(row.killerIcon === 'tower' ? 'tamLo.feed.tower' : row.killerIcon === 'monster' ? 'tamLo.feed.monster' : 'tamLo.feed.minion');
   el.append(
     portraitEl(ctx, row.killerId, killerName, row.killerTeam, row.killerIcon, row.killerObjectKey),
     nameEl(ctx, killerName, row.killerTeam),

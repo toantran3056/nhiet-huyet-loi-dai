@@ -9,9 +9,12 @@ import {
   applyDamageToStructure,
   clearTamLoReferencesToTarget,
   findMinion,
+  findMonster,
   findStructure,
   isMinionActive,
   isMinionActor,
+  isMonsterActive,
+  isMonsterActor,
   isStructureActive,
   isStructureActor,
   isStructureInvulnerable,
@@ -66,6 +69,7 @@ import {
   tamLoItemSpeedMult,
 } from './tamLo/items';
 import { getTamLoBushIndex, isActorVisibleToTeam, revealActorToTeam } from './tamLo/vision';
+import { applyDamageToMonster, applyTamLoRedBuffOnHit, isMonsterInvulnerable, tamLoMinionTakenDamage } from './tamLo/jungleStep';
 import {
   AN_SAT_BURST_PER_MARK,
   AN_SAT_MAX,
@@ -692,7 +696,7 @@ function resolveBaoDoc(
   }
 
   for (const victim of victims) {
-    const victimIsFighter = !isBossActor(victim) && !isMinionActor(victim) && !isStructureActor(victim);
+    const victimIsFighter = !isBossActor(victim) && !isMinionActor(victim) && !isMonsterActor(victim) && !isStructureActor(victim);
     if (victimIsFighter && rollReflect(world, victim)) {
       applyPoisonEffect(caster, effect);
       events.push({ type: 'status', tick: world.tick, actor: victim.id, targetId: caster.id, status: 'poison' });
@@ -783,7 +787,7 @@ export function tickKepBanks(world: World, events: SimEvent[]): void {
   }
 }
 
-function clearKepBanksOnDeath(world: World, deadFighterId: number, events: SimEvent[]): void {
+export function clearKepBanksOnDeath(world: World, deadFighterId: number, events: SimEvent[]): void {
   for (const fighter of world.fighters) {
     if (fighter.kepBank === null) continue;
     if (fighter.id === deadFighterId || fighter.kepBank.targetId === deadFighterId) {
@@ -922,7 +926,7 @@ export function revealBushAttackerOnAction(
   if (world.config.mode !== 'tamLo') return;
   if (getTamLoBushIndex(attacker.x, attacker.z) < 0) return;
   const enemyTeam: TeamId = attacker.teamId === 0 ? 1 : 0;
-  if (target !== null && target.id !== attacker.id && target.teamId !== attacker.teamId) {
+  if (target !== null && target.id !== attacker.id && target.teamId !== attacker.teamId && !isMonsterActor(target)) {
     revealActorToTeam(world, attacker, target.teamId);
     return;
   }
@@ -1189,7 +1193,7 @@ export function triggerCommit(
   }
   const targetIsStructure = isStructureActor(target);
   const targetFighter: FighterState | null =
-    !isBossActor(target) && !targetIsStructure && !isMinionActor(target) ? target : null;
+    !isBossActor(target) && !targetIsStructure && !isMinionActor(target) && !isMonsterActor(target) ? target : null;
 
   // 16l Bách Phong: base damage depends on the HP lost at commit (never on structures).
   let bachBase: number | undefined;
@@ -1798,7 +1802,7 @@ export function handleMoveCommand(
       const castTargetId = fighter.cast.targetId;
       const target = findAnyCombatTarget(world, castTargetId);
       const targetFighter =
-        target && !isBossActor(target) && !isStructureActor(target) && !isMinionActor(target) ? target : null;
+        target && !isBossActor(target) && !isStructureActor(target) && !isMinionActor(target) && !isMonsterActor(target) ? target : null;
       if (target && isStructureActor(target)) {
         events.push({
           type: 'cancel',
@@ -2281,7 +2285,7 @@ export function dealNonFighterDamageToFighter(
   attackerId: number,
   victim: FighterState,
   dmg: number,
-  skillId: 'towerShot' | 'minionMelee' | 'minionRanged' | 'minionSiege' | 'fountain',
+  skillId: 'towerShot' | 'minionMelee' | 'minionRanged' | 'minionSiege' | 'fountain' | 'monsterHit' | 'monsterSlam',
   events: SimEvent[],
 ): void {
   if (!isFighterActive(victim) || dmg <= 0) return;
@@ -2523,7 +2527,7 @@ function onCastLanded(
   if (!defs) return;
   const forced = getForcedProcs();
   const victim =
-    !isBossActor(target) && !isStructureActor(target) && !isMinionActor(target) && isFighterActive(target)
+    !isBossActor(target) && !isStructureActor(target) && !isMinionActor(target) && !isMonsterActor(target) && isFighterActive(target)
       ? target
       : null;
   for (const d of defs) {
@@ -2616,8 +2620,10 @@ function applyTamLoItemHitEffects(
   events: SimEvent[],
 ): void {
   attacker.inv.idleTicks = 0;
-  const isHeroTarget = !isBossActor(target) && !isStructureActor(target) && !isMinionActor(target);
-  const isMinionTarget = isMinionActor(target);
+  const isHeroTarget = !isBossActor(target) && !isStructureActor(target) && !isMinionActor(target) && !isMonsterActor(target);
+  const isMinionTarget = isMinionActor(target) || isMonsterActor(target);
+  // 23b Buff Đỏ: burn + slow on heroes hit.
+  if (isHeroTarget && attacker.inv.buffRed > 0 && isFighterActive(attacker)) applyTamLoRedBuffOnHit(world, attacker, target);
   if (attacker.inv.slots.length === 0 && !(isHeroTarget && target.inv.slots.length > 0)) return;
   if (isFighterActive(attacker)) {
     if (hasTamLoItem(attacker, 'huyetAmKiem') && (isHeroTarget || isMinionTarget)) {
@@ -2731,6 +2737,8 @@ function tryTriggerHutMau(
       applyDamageToBoss(world, opponent, kiem.id, dealtDmg, events);
     } else if (isMinionActor(opponent)) {
       applyDamageToMinion(world, opponent, kiem.id, dealtDmg, events);
+    } else if (isMonsterActor(opponent)) {
+      applyDamageToMonster(world, opponent, kiem.id, dealtDmg, events);
     } else if (!isStructureActor(opponent)) {
       applyDamageAndCheckDeath(world, opponent, kiem.id, dealtDmg, events);
     }
@@ -2756,7 +2764,7 @@ function resolveHutMauOnHit(
   if (proc === undefined) {
     tryTriggerHutMau(world, attacker, target, hit.targetId, events);
   }
-  if (target && !isBossActor(target) && !isStructureActor(target) && !isMinionActor(target)) {
+  if (target && !isBossActor(target) && !isStructureActor(target) && !isMinionActor(target) && !isMonsterActor(target)) {
     tryTriggerHutMau(world, target, attacker, hit.attackerId, events);
   }
 }
@@ -2777,7 +2785,7 @@ function computeIncomingDamage(
     // 16am Công Thành Chùy: +40% against structures (structures otherwise take base damage only).
     return Math.round(hit.baseDamage * (attacker && hasTamLoItem(attacker, 'congThanhChuy') ? 1 + ITEM_SIEGE_BONUS : 1));
   }
-  const targetIsFighter = !isBossActor(target) && !isMinionActor(target);
+  const targetIsFighter = !isBossActor(target) && !isMinionActor(target) && !isMonsterActor(target);
   let baseDamage = hit.baseDamage;
   if (!isReflected) {
     if (attacker && world.config.mode === 'theLucChien') {
@@ -2856,7 +2864,9 @@ function isNonFighterSkillId(skillId: string): boolean {
     skillId === 'towerShot' ||
     skillId === 'minionMelee' ||
     skillId === 'minionRanged' ||
-    skillId === 'minionSiege'
+    skillId === 'minionSiege' ||
+    skillId === 'monsterHit' ||
+    skillId === 'monsterSlam'
   );
 }
 
@@ -2877,8 +2887,13 @@ export function dealHitOutcome(
   const targetIsBoss = isBossActor(target);
   const targetIsStructure = isStructureActor(target);
   const targetIsMinion = isMinionActor(target);
-  const targetIsFighter = !targetIsBoss && !targetIsStructure && !targetIsMinion;
+  const targetIsMonster = isMonsterActor(target);
+  const targetIsFighter = !targetIsBoss && !targetIsStructure && !targetIsMinion && !targetIsMonster;
   const fromNonFighter = isNonFighterSkillId(hit.skillId);
+  // 23b: a jungle monster walking home after a leash reset takes nothing.
+  if (targetIsMonster && isMonsterInvulnerable(target)) {
+    return { landed: false, evaded: false, targetActive: true };
+  }
 
   if (targetIsStructure && isStructureInvulnerable(world, target)) {
     return { landed: false, evaded: false, targetActive: false };
@@ -3059,7 +3074,9 @@ export function dealHitOutcome(
 
   const dmg = targetIsStructure
     ? Math.round(rawDmg * tamLoStructureDmgMult(world.tamLo?.elapsedTicks ?? 0))
-    : rawDmg;
+    : targetIsMinion
+      ? tamLoMinionTakenDamage(world, target, rawDmg) // 23b Hàn Băng aura: allied minions take -30%
+      : rawDmg;
 
   if (!isReflected) {
     events.push({
@@ -3094,6 +3111,12 @@ export function dealHitOutcome(
         revealActorToTeam(world, attacker, target.teamId);
       }
       if (!isReflected && !hit.noDodge && target.hp > 0 && isMinionActive(target) && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
+        recordNinjaTocKichStrike(world, attacker, target, events);
+      }
+    } else if (targetIsMonster) {
+      // 23b jungle monster: the minion damage formula, no dodge/reflect passives; bush reveal follows the action rule.
+      applyDamageToMonster(world, target, hit.attackerId, dmg, events);
+      if (!isReflected && !hit.noDodge && target.hp > 0 && isMonsterActive(target) && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
         recordNinjaTocKichStrike(world, attacker, target, events);
       }
     } else {
@@ -3187,6 +3210,16 @@ function collectSplashCandidates(
     const d = distanceBetween(attacker, m);
     if (d <= radius + RANGE_EPSILON) candidates.push({ f: m, d });
   }
+  // 23b: splash reaches jungle monsters only when the main target is a monster or the caster is a human player
+  // (bots never pull a camp by accident).
+  const monsters = world.tamLo?.monsters;
+  if (monsters && monsters.length > 0 && (attacker.tier === 'human' || findMonster(world, excludeTargetId) !== undefined)) {
+    for (const m of monsters) {
+      if (m.id === excludeTargetId || !isMonsterActive(m) || isMonsterInvulnerable(m)) continue;
+      const d = Math.max(0, distanceBetween(attacker, m) - bossExtraRadius(m));
+      if (d <= radius + RANGE_EPSILON) candidates.push({ f: m, d });
+    }
+  }
   candidates.sort((a, b) => (Math.abs(a.d - b.d) > 1e-9 ? a.d - b.d : a.f.id - b.f.id));
   return candidates.map((c) => c.f);
 }
@@ -3209,7 +3242,7 @@ function resolveSplashCastDodge(
   proc: string,
   events: SimEvent[],
 ): SplashCastDodgeResult {
-  if (isBossActor(target) || isStructureActor(target) || isMinionActor(target)) {
+  if (isBossActor(target) || isStructureActor(target) || isMinionActor(target) || isMonsterActor(target)) {
     return { skip: false, multiplier: sideHitMult, bonus: sideHitBonus, noDodge: hit.noDodge };
   }
   const sideDodge = getCharacter(target.characterId, world.config.balance, world.config.mode).dodge;
@@ -3264,7 +3297,7 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
     const sideNeedsHutMau =
       !isBossActor(f) &&
       !isStructureActor(f) &&
-      !isMinionActor(f) &&
+      !isMinionActor(f) && !isMonsterActor(f) &&
       getCharacter(f.characterId, world.config.balance, world.config.mode).lifesteal !== undefined &&
       !(hit.hutMauSideExcluded?.includes(f.id));
     const dodgeRes = resolveSplashCastDodge(
@@ -3328,7 +3361,7 @@ function resolveDaoPhapSplash(world: World, hit: PendingHit, events: SimEvent[])
     const sideNeedsHutMau =
       !isBossActor(f) &&
       !isStructureActor(f) &&
-      !isMinionActor(f) &&
+      !isMinionActor(f) && !isMonsterActor(f) &&
       getCharacter(f.characterId, world.config.balance, world.config.mode).lifesteal !== undefined &&
       !(hit.hutMauSideExcluded?.includes(f.id));
     const rawSideMult = isKepRelease && idx < DAO_PHAP_SPLASH_KEP_MAX_TARGETS ? hit.multiplier : 1;

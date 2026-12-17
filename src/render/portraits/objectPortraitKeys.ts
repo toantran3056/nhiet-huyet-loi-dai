@@ -3,7 +3,7 @@
  * and the tests can share them. Every key maps to an image rendered from that object's OWN in-game model; a missing image is
  * never replaced by another object's (e.g. a hero's) portrait.
  */
-import type { MinionKind, TamLoStructureTier, TeamId } from '../../sim/types';
+import type { JungleMonsterKind, MinionKind, TamLoStructureTier, TeamId } from '../../sim/types';
 
 export type ObjectPortraitMap = ReadonlyMap<string, string>;
 
@@ -22,7 +22,9 @@ export type TargetPortraitRef =
   | { readonly kind: 'hero'; readonly id: number }
   | { readonly kind: 'boss'; readonly id: number }
   | { readonly kind: 'minion'; readonly minionKind: MinionKind; readonly teamId: TeamId }
-  | { readonly kind: 'structure'; readonly tier: TamLoStructureTier; readonly teamId: TeamId };
+  | { readonly kind: 'structure'; readonly tier: TamLoStructureTier; readonly teamId: TeamId }
+  /** 23d jungle monster (no portrait images yet: the card stays an empty frame). */
+  | { readonly kind: 'monster'; readonly monsterKind: JungleMonsterKind };
 
 /** Key of the portrait a target card must show: fighter id (heroes + bosses) or an object key. */
 export function targetPortraitKey(ref: TargetPortraitRef): string {
@@ -34,6 +36,8 @@ export function targetPortraitKey(ref: TargetPortraitRef): string {
       return minionPortraitKey(ref.minionKind, ref.teamId);
     case 'structure':
       return structurePortraitKey(ref.tier, ref.teamId);
+    case 'monster':
+      return `monster:${ref.monsterKind}`;
   }
 }
 
