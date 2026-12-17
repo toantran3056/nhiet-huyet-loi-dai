@@ -31,8 +31,14 @@ import {
 } from './tamLoOcclusion';
 import {
   TAM_LO_MASK_TEX_SIZE,
+  TAM_LO_AUTUMN_CROWN_RADIUS,
   TAM_LO_MAX_ARENA_INSTANCES,
+  TAM_LO_PINE_CROWN_RADIUS,
+  buildTamLoAutumnCrownGeometry,
+  buildTamLoBoulderGeometry,
+  buildTamLoShoreDecor,
   buildTamLoGridProps,
+  buildTamLoPineGeometry,
   createTamLoTerrainMasks,
   makeTamLoRng,
 } from './tamLoTerrainData';
@@ -173,53 +179,6 @@ function buildBambooStalkGeometry(): THREE.BufferGeometry {
   const merged = mergeNormalized(parts);
   for (const p of parts) p.dispose();
   return merged;
-}
-
-function buildAutumnCrownGeometry(): THREE.BufferGeometry {
-  // Clustered round autumn canopy normalized to horizontal radius ~1.0m, resting above trunk at y=2.2..4.1m
-  const lobes: Array<{ x: number; y: number; z: number; r: number }> = [
-    { x: 0, y: 3.15, z: 0, r: 0.78 },
-    { x: 0.48, y: 2.75, z: 0.28, r: 0.54 },
-    { x: -0.46, y: 2.82, z: 0.24, r: 0.52 },
-    { x: 0.05, y: 2.78, z: -0.48, r: 0.54 },
-  ];
-  const parts: THREE.BufferGeometry[] = [];
-  for (const lb of lobes) {
-    const g = new THREE.IcosahedronGeometry(lb.r, 1);
-    transformGeometry(g, { x: lb.x, y: lb.y, z: lb.z, sy: 0.88 });
-    parts.push(g);
-  }
-  const merged = mergeNormalized(parts);
-  for (const p of parts) p.dispose();
-  applyVertexAO(merged, (_x, y, _z, _nx, ny) => {
-    const heightNorm = Math.max(0, Math.min(1, (y - 2.2) / 1.8));
-    return 0.66 + 0.24 * heightNorm + 0.10 * Math.max(0, ny);
-  });
-  return merged;
-}
-
-function buildBoulderGeometry(): THREE.BufferGeometry {
-  // Angular faceted granite boulder normalized to y in [0, 1.0] and horizontal radius ~1.0.
-  const geo = new THREE.IcosahedronGeometry(1.0, 1);
-  const pos = geo.getAttribute('position');
-  for (let i = 0; i < pos.count; i += 1) {
-    const x = pos.getX(i);
-    const y = pos.getY(i);
-    const z = pos.getZ(i);
-    // Deterministic vertex perturbation keyed strictly by original position so shared vertices stay watertight.
-    const h1 = Math.sin(x * 5.3 + y * 3.1 + z * 4.7);
-    const h2 = Math.cos(x * 2.9 - y * 6.1 + z * 3.7);
-    const taper = y > 0 ? 1.0 - y * 0.24 : 1.0;
-    const facXZ = (0.86 + 0.24 * h1 + 0.10 * h2) * taper;
-    const ny = y < -0.08 ? -0.08 + (y + 0.08) * 0.14 : y * (0.94 + 0.14 * h2);
-    pos.setXYZ(i, x * facXZ, (ny + 0.20) / 1.24, z * facXZ);
-  }
-  geo.computeVertexNormals();
-  applyVertexAO(
-    geo,
-    (_x, y, _z, _nx, ny) => 0.56 + 0.28 * Math.min(1, Math.max(0, y)) + 0.16 * Math.max(0, ny)
-  );
-  return geo;
 }
 
 function buildBaseWallBlockGeometry(): THREE.BufferGeometry {
@@ -375,6 +334,14 @@ uniform float uHasDirt;
 uniform float uHasPlaza;
 uniform float uHasRiverbed;
 uniform float uHasForest;
+
+float tlHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float tlNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(tlHash(i), tlHash(i + vec2(1.0, 0.0)), u.x), mix(tlHash(i + vec2(0.0, 1.0)), tlHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
 `
       )
       .replace(
@@ -435,19 +402,29 @@ uniform float uHasForest;
                  + riverCol * wWater
                  + plazaCol * wPlaza;
 
-  // Thin ~0.3m pale sandy bank hugging river shoreline (rawMask.b in 0.15..0.58)
-  float sandBank = smoothstep(0.15, 0.35, rawMask.b) * (1.0 - smoothstep(0.38, 0.62, rawMask.b));
-  vec3 sandCol = vec3(0.54, 0.48, 0.36) * mix(0.86, 1.14, dirtL);
-  detailCol = mix(detailCol, sandCol, sandBank * 0.75);
+  // 21a natural river bank: subW.a = shore field (0.502 = shoreline, 40/255 per metre). A wet sand / mud band
+  // 0.6-1.2m wide (noise-varied) fades softly into the grass, with a faint damp halo; under the water the bed
+  // stays muddy near the edge. The painted macro river is toned down there so its old outline does not show.
+  float shoreM = (0.502 - subW.a) * 6.375; // metres from the shoreline, + = dry bank, - = in the water
+  float bankN = tlNoise(p * 0.55) * 0.65 + tlNoise(p * 1.9) * 0.35;
+  float bandW = mix(0.6, 1.2, bankN);
+  float wetBand = 1.0 - smoothstep(bandW * 0.35, bandW, shoreM);
+  float damp = 1.0 - smoothstep(bandW, bandW + 1.4, shoreM);
+  float underWater = 1.0 - smoothstep(-0.2, 0.2, shoreM);
+  float mudSpeck = tlNoise(p * 4.3);
+  vec3 mudCol = mix(vec3(0.235, 0.200, 0.140), vec3(0.330, 0.285, 0.200), mudSpeck) * mix(0.88, 1.08, dirtL);
+  detailCol = mix(detailCol, detailCol * vec3(0.80, 0.84, 0.80), damp * 0.55);
+  detailCol = mix(detailCol, mudCol, wetBand * 0.85);
+  detailCol = mix(detailCol, mudCol * 0.78, underWater * (0.55 - 0.3 * smoothstep(0.3, 2.0, -shoreM)));
 
   vec3 macroCol = texture2D(uMacroMap, artUv).rgb;
-  diffuseColor.rgb = mix(detailCol, macroCol, 0.42 * uMacroReady);
-  diffuseColor.rgb = mix(diffuseColor.rgb, sandCol * 0.94, sandBank * 0.38);
+  float macroW = 0.42 * uMacroReady * (1.0 - 0.8 * max(damp, underWater));
+  diffuseColor.rgb = mix(detailCol, macroCol, macroW);
 }
 `
       );
   };
-  groundMat.customProgramCacheKey = () => 'tam-lo-ground-v4';
+  groundMat.customProgramCacheKey = () => 'tam-lo-ground-v5';
   attachTamLoFogToMaterial(groundMat, fog.uniforms, 'ground');
 
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
@@ -799,15 +776,18 @@ uniform float uMacroReady;
   waterMat.depthWrite = false;
   waterMat.userData.waterUniforms = {
     uTerrainMaskTex: { value: terrainMasks.maskTex },
+    uTerrainSubTex: { value: terrainMasks.subMaskTex },
     uTamLoWaterTime: waterTimeUniform,
   };
   waterMat.onBeforeCompile = (shader) => {
     patchSurfaceToonShader(shader, waterMat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
     const wu = waterMat.userData.waterUniforms as {
       uTerrainMaskTex: { value: THREE.DataTexture };
+      uTerrainSubTex: { value: THREE.DataTexture };
       uTamLoWaterTime: { value: number };
     };
     shader.uniforms.uTerrainMaskTex = wu.uTerrainMaskTex;
+    shader.uniforms.uTerrainSubTex = wu.uTerrainSubTex;
     shader.uniforms.uTamLoWaterTime = wu.uTamLoWaterTime;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vWaterXZ;')
@@ -819,7 +799,16 @@ uniform float uMacroReady;
 #include <common>
 varying vec2 vWaterXZ;
 uniform sampler2D uTerrainMaskTex;
+uniform sampler2D uTerrainSubTex;
 uniform float uTamLoWaterTime;
+
+float tlHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float tlNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(tlHash(i), tlHash(i + vec2(1.0, 0.0)), u.x), mix(tlHash(i + vec2(0.0, 1.0)), tlHash(i + vec2(1.0, 1.0)), u.x), u.y);
+}
 `
       )
       .replace(
@@ -829,31 +818,48 @@ uniform float uTamLoWaterTime;
 {
   vec2 gridUv = clamp((vWaterXZ.yx + 80.0) / 160.0, vec2(${halfCellUv}), vec2(${maxCellUv}));
   float waterMask = texture2D(uTerrainMaskTex, gridUv).b;
-  float edgeAlpha = smoothstep(0.35, 0.65, waterMask);
+  float edgeAlpha = smoothstep(0.28, 0.62, waterMask);
   if (edgeAlpha < 0.01) discard;
 
-  float flow = (vWaterXZ.x - vWaterXZ.y) * 0.55 - uTamLoWaterTime * 1.45;
-  float w1 = sin(flow * 2.2 + sin(vWaterXZ.x * 0.8 + vWaterXZ.y * 0.9) * 1.8);
-  float w2 = cos((vWaterXZ.x * 1.9 + vWaterXZ.y * 2.3) + uTamLoWaterTime * 1.9);
-  float ripple = 0.5 + 0.28 * w1 + 0.22 * w2;
-  float glint = smoothstep(0.76, 0.98, ripple);
-  float shoreFoam = smoothstep(0.35, 0.48, waterMask) * (1.0 - smoothstep(0.52, 0.72, waterMask));
+  // 21a natural water: depth from the shore field (shallow, light and clear at the edge -> darker mid-river),
+  // flowing value-noise ripples scrolled along the river (no repeating oval pattern), sparse varied glints and a
+  // broken foam line along the shore.
+  float shoreA = texture2D(uTerrainSubTex, gridUv).a;
+  float depthM = max(0.0, (shoreA - 0.502) * 6.375);
+  float deep = smoothstep(0.15, 2.6, depthM);
+  vec2 q = vec2(vWaterXZ.y - vWaterXZ.x, vWaterXZ.x + vWaterXZ.y) * 0.70710678;
+  float tt = uTamLoWaterTime;
+  float n1 = tlNoise(vec2(q.x * 0.30 - tt * 0.45, q.y * 0.75));
+  float n2 = tlNoise(vec2(q.x * 0.85 - tt * 0.95, q.y * 1.60 + 3.1));
+  float n3 = tlNoise(vec2(q.x * 2.40 - tt * 1.70, q.y * 3.30 + 7.7));
+  float ripple = n1 * 0.5 + n2 * 0.33 + n3 * 0.17;
+  float glint = smoothstep(0.72, 0.9, n2 * 0.55 + n3 * 0.45) * smoothstep(0.5, 0.8, n1) * (0.4 + 0.6 * deep);
+  float foamBand = smoothstep(0.0, 0.12, depthM) * (1.0 - smoothstep(0.3, 0.75, depthM));
+  float foamBreak = smoothstep(0.52, 0.68, tlNoise(vec2(q.x * 0.9 - tt * 0.35, q.y * 0.9)) * 0.7 + n3 * 0.3);
+  float foam = foamBand * foamBreak;
 
-  vec3 deepCol = vec3(0.055, 0.215, 0.220);
-  vec3 midCol = vec3(0.115, 0.340, 0.330);
-  vec3 crestCol = vec3(0.42, 0.70, 0.67);
-  vec3 foamCol = vec3(0.68, 0.84, 0.80);
-  vec3 waterCol = mix(deepCol, midCol, ripple);
-  waterCol = mix(waterCol, crestCol, glint * 0.55);
-  waterCol = mix(waterCol, foamCol, shoreFoam * 0.58);
+  vec3 shallowCol = vec3(0.235, 0.420, 0.370);
+  vec3 midCol = vec3(0.120, 0.330, 0.320);
+  vec3 deepCol = vec3(0.050, 0.190, 0.205);
+  vec3 crestCol = vec3(0.50, 0.74, 0.70);
+  vec3 foamCol = vec3(0.70, 0.84, 0.80);
+  vec3 waterCol = mix(shallowCol, mix(midCol, deepCol, smoothstep(0.3, 0.8, ripple)), deep);
+  waterCol *= 0.92 + 0.16 * ripple;
+  waterCol = mix(waterCol, crestCol, glint * 0.5);
+  waterCol = mix(waterCol, foamCol, foam * 0.35);
+
+  // The river runs on across the mid lane as a walkable shallow ford: lighter, more see-through water that
+  // fades smoothly in/out over ~3m (no hard edge).
+  float ford = 1.0 - smoothstep(4.5, 7.5, abs(vWaterXZ.x - vWaterXZ.y) * 0.70710678);
+  waterCol = mix(waterCol, shallowCol * 1.08, ford * 0.5);
 
   diffuseColor.rgb = waterCol;
-  diffuseColor.a = clamp(0.64 * edgeAlpha + (glint * 0.16 + shoreFoam * 0.18) * edgeAlpha, 0.0, 0.84);
+  diffuseColor.a = clamp((mix(0.34, 0.80, deep) + glint * 0.12 + foam * 0.22) * edgeAlpha, 0.0, 0.86) * (1.0 - 0.3 * ford);
 }
 `
       );
   };
-  waterMat.customProgramCacheKey = () => 'tam-lo-water-v2';
+  waterMat.customProgramCacheKey = () => 'tam-lo-water-v4';
   attachTamLoFogToMaterial(waterMat, fog.uniforms, 'water');
 
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
@@ -947,17 +953,7 @@ uniform float uTamLoWaterTime;
   attachTamLoFogToMaterial(trunkMat, fog.uniforms, 'trunk');
   attachTamLoOcclusionToMaterial(trunkMat, occlusion.uniforms, 'trunk');
 
-  const cone1 = new THREE.ConeGeometry(1.45, 2.3, 8);
-  transformGeometry(cone1, { y: 2.65 });
-  const cone2 = new THREE.ConeGeometry(1.12, 1.9, 8);
-  transformGeometry(cone2, { y: 3.85 });
-  const cone3 = new THREE.ConeGeometry(0.74, 1.45, 8);
-  transformGeometry(cone3, { y: 4.85 });
-  const pineGeo = mergeNormalized([cone1, cone2, cone3]);
-  cone1.dispose();
-  cone2.dispose();
-  cone3.dispose();
-  applyVertexAO(pineGeo, (_x, y) => 0.72 + 0.28 * Math.min(1, Math.max(0, (y - 1.5) / 3.8)));
+  const pineGeo = buildTamLoPineGeometry();
 
   const pineMat = createSurfaceMaterial('generic', {
     map: textures.pine.map,
@@ -971,7 +967,7 @@ uniform float uTamLoWaterTime;
   attachTamLoFogToMaterial(pineMat, fog.uniforms, 'pine');
   attachTamLoOcclusionToMaterial(pineMat, occlusion.uniforms, 'pine');
 
-  const autumnGeo = buildAutumnCrownGeometry();
+  const autumnGeo = buildTamLoAutumnCrownGeometry();
   const autumnMat = createSurfaceMaterial('generic', {
     map: textures.snow.map,
     normalMap: textures.pine.normalMap,
@@ -1006,7 +1002,7 @@ uniform float uTamLoWaterTime;
   let autumnIdx = 0;
   for (let i = 0; i < gridProps.trees.length; i += 1) {
     const tr = gridProps.trees[i]!;
-    const trunkScale = Math.max(0.72, tr.canopyRadius / 1.4);
+    const trunkScale = Math.max(0.5, tr.canopyRadius / 1.4);
     dummy.position.set(tr.x, tamLoGroundHeight(tr.x, tr.z), tr.z);
     dummy.rotation.set(0, tr.ry, 0);
     dummy.scale.set(trunkScale, tr.heightScale, trunkScale);
@@ -1014,14 +1010,16 @@ uniform float uTamLoWaterTime;
     trunkInst.setMatrixAt(i, dummy.matrix);
 
     if (!tr.isAutumn) {
-      const pineSx = tr.canopyRadius / 1.45;
+      // canopyRadius is the real horizontal radius of the mesh (21a: canopy overhang over walkable ground <= 0.3m)
+      const pineSx = tr.canopyRadius / TAM_LO_PINE_CROWN_RADIUS;
       dummy.scale.set(pineSx, tr.heightScale, pineSx);
       dummy.updateMatrix();
       pineInst.setMatrixAt(pineIdx, dummy.matrix);
       pineInst.setColorAt(pineIdx, tempCol.setHex(tr.tintHex));
       pineIdx += 1;
     } else {
-      dummy.scale.set(tr.canopyRadius, tr.heightScale, tr.canopyRadius);
+      const autumnSx = tr.canopyRadius / TAM_LO_AUTUMN_CROWN_RADIUS;
+      dummy.scale.set(autumnSx, tr.heightScale, autumnSx);
       dummy.updateMatrix();
       autumnInst.setMatrixAt(autumnIdx, dummy.matrix);
       autumnInst.setColorAt(autumnIdx, tempCol.setHex(tr.tintHex));
@@ -1040,7 +1038,7 @@ uniform float uTamLoWaterTime;
   totalInstances += trunkInst.count + pineInst.count + autumnInst.count;
 
   // 4b. Đá góc cạnh xám (class 2 + vách núi viền ngoài): triplanar thế giới + trung hoà sắc xám đá
-  const rockGeo = buildBoulderGeometry();
+  const rockGeo = buildTamLoBoulderGeometry();
   const rockMat = createSurfaceMaterial('generic', {
     map: textures.carvedStone.map,
     color: 0xffffff,
@@ -1753,6 +1751,41 @@ varying float vFlamePhase;
   geometries.push(bushTuftGeo, bambooGeo);
   materials.push(bushSolidMat, bushFadedMat, bambooSolidMat, bambooFadedMat);
   totalInstances += totalTufts + totalBamboo;
+
+  // 21a: river-bank decor: small pebbles and short reed tufts (< 0.4m) along both shores. Decor only, no collision.
+  const shoreDecor = buildTamLoShoreDecor();
+  const reedMat = makeFoliageMaterial(false, 'reed', 0.4);
+  const reedInst = new THREE.InstancedMesh(bushTuftGeo, reedMat, Math.max(1, shoreDecor.reeds.length));
+  reedInst.name = 'tam-lo-shore-reeds';
+  reedInst.count = shoreDecor.reeds.length;
+  for (let i = 0; i < shoreDecor.reeds.length; i += 1) {
+    const d = shoreDecor.reeds[i]!;
+    dummy.position.set(d.x, tamLoGroundHeight(d.x, d.z) - 0.02, d.z);
+    dummy.rotation.set(0, d.ry, 0);
+    dummy.scale.set(d.scale * 1.2, d.scale, d.scale * 1.2);
+    dummy.updateMatrix();
+    reedInst.setMatrixAt(i, dummy.matrix);
+    reedInst.setColorAt(i, tempCol.setHex(d.tintHex));
+  }
+  reedInst.instanceMatrix.needsUpdate = true;
+  if (reedInst.instanceColor) reedInst.instanceColor.needsUpdate = true;
+  const pebbleInst = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, shoreDecor.pebbles.length));
+  pebbleInst.name = 'tam-lo-shore-pebbles';
+  pebbleInst.count = shoreDecor.pebbles.length;
+  for (let i = 0; i < shoreDecor.pebbles.length; i += 1) {
+    const d = shoreDecor.pebbles[i]!;
+    dummy.position.set(d.x, tamLoGroundHeight(d.x, d.z) - 0.03, d.z);
+    dummy.rotation.set(0, d.ry, 0);
+    dummy.scale.set(d.scale, d.scale * 0.55, d.scale * 0.8);
+    dummy.updateMatrix();
+    pebbleInst.setMatrixAt(i, dummy.matrix);
+    pebbleInst.setColorAt(i, tempCol.setHex(d.tintHex));
+  }
+  pebbleInst.instanceMatrix.needsUpdate = true;
+  if (pebbleInst.instanceColor) pebbleInst.instanceColor.needsUpdate = true;
+  group.add(reedInst, pebbleInst);
+  materials.push(reedMat);
+  totalInstances += reedInst.count + pebbleInst.count;
 
   // Freeze static arena matrices for rendering performance (faded bush meshes use count/matrix updates)
   group.traverse((obj) => {

@@ -50,6 +50,8 @@ import {
   TAM_LO_RECALL_REAL_SEC,
   TAM_LO_STRUCTURES,
   TAM_LO_TICKS_PER_REAL_SEC,
+  TAM_LO_TOWER_HEAT_MAX_STACKS,
+  TAM_LO_TOWER_HEAT_STEP,
   type TamLoPoint,
 } from '../sim/tamLo/mapConfig';
 import {
@@ -72,7 +74,7 @@ import {
   tamLoItemDefenseMult,
   tamLoItemSpeedMult,
 } from '../sim/tamLo/items';
-import { computeCharacterBaseDpsV2 } from '../sim/tamLo/balance';
+import { TAM_LO_MELEE_DMG, TAM_LO_RANGED_DMG, computeCharacterBaseDpsV2 } from '../sim/tamLo/balance';
 import {
   tamLoLevelDamageMult,
   tamLoLevelDefenseMult,
@@ -91,10 +93,13 @@ import {
 } from '../sim/tamLo/mapGrid';
 import {
   isTamLoBodyClearAt,
+  isTamLoNavSegmentClear,
   isTamLoSegmentClear,
   nearestTamLoWalkablePoint,
   TAM_LO_BODY_RADIUS,
   tamLoNextWaypoint,
+  tamLoStructureBlockRadius,
+  type TamLoNavStructure,
 } from '../sim/tamLo/nav';
 import { getTamLoBushIndex, isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type {
@@ -150,7 +155,38 @@ export const TAM_LO_ENEMY_AWARENESS_RADIUS = 12.0;
 export const TAM_LO_ENEMY_NAV_MEMORY_TICKS = 4 * TAM_LO_TICKS_PER_REAL_SEC; // 192 ticks = 4s real
 export const TAM_LO_VANISH_MEMORY_TICKS = Math.round(4.5 * TAM_LO_TICKS_PER_REAL_SEC); // 216 ticks = 4.5s real (>= 4s)
 export const TAM_LO_RECENT_ATTACKER_TICKS = 4 * TAM_LO_TICKS_PER_REAL_SEC; // 192 ticks = 4s real
-export const TAM_LO_STEALTH_COST_MULT = 0.78; // 1 / 0.78 = 1.282 <= 1.30 (+30% detour limit)
+// 21b: step INTO the bush a close enemy just vanished into (hard only)
+export const TAM_LO_BUSH_CHASE_RADIUS_M = 8.0; // vanish point within 8m of the bot
+export const TAM_LO_BUSH_CHASE_TICKS = Math.round(1.5 * TAM_LO_TICKS_PER_REAL_SEC); // 72 ticks = 1.5s real inside-search window
+export const TAM_LO_BUSH_CHASE_INSIDE_TICKS = 20; // > one 15-tick vision refresh spent inside without sight -> enemy left
+export const TAM_LO_BUSH_EDGE_IDLE_TICKS = 18; // < 24 ticks (0.5s real): never stand still at a bush rim with a hidden enemy
+export const TAM_LO_STEALTH_COST_MULT = 0.78;
+// 21d: decisive group play (hard only)
+export const TAM_LO_GROUP_CONTACT_RADIUS_M = 9.0;
+export const TAM_LO_TEAM_FOCUS_RADIUS_M = 10.0; // bots this close to an enemy add their burst to "can we kill it now"
+export const TAM_LO_TEAM_FOCUS_KILL_SEC = 2.5; // focus fire: killable by the group within 2.5s
+export const TAM_LO_TEAM_DIVE_KILL_SEC = 2.0; // tower dive: killable by the group within 2s
+export const TAM_LO_GROUP_FIGHT_RADIUS_M = 14.0; // heroes this close to the fight point count in the group strength
+export const TAM_LO_GROUP_ARRIVE_SEC = 3.0; // ... plus heroes that can walk in within 3s
+export const TAM_LO_OUTNUMBER_RATIO = 1.6; // group strength ratio that counts as outnumbering
+export const TAM_LO_OUTNUMBER_SURVIVE_HP = 0.2; // outnumbering: survive only at <= 20% HP with no ally within 6m
+export const TAM_LO_OUTNUMBER_ALONE_M = 6.0;
+export const TAM_LO_HOME_TOWER_HOLD_MARGIN_M = 4.0; // "inside own tower ring" = within ring + 4m (one step back in)
+export const TAM_LO_HOME_TOWER_LEASH_M = 3.0; // holding the tower: engage heroes within ring + 3m (or hitting us)
+export const TAM_LO_HOME_TOWER_THREAT_M = 9.0; // ... when the threat is within ring + 9m (it has to come under the tower)
+export const TAM_LO_HOME_TOWER_RETREAT_HP = 0.25;
+export const TAM_LO_HOME_TOWER_BREAK_RETREAT_HP = 0.4; // a retreat already running ends at the own tower only >= 40% HP // inside own tower ring: retreat only at <= 25% HP (or adv <= -0.25)
+export const TAM_LO_PUSH_MIN_KILLS = 2; // push after >= 2 enemy hero kills in one fight ...
+export const TAM_LO_PUSH_KILL_WINDOW_TICKS = 12 * TAM_LO_TICKS_PER_REAL_SEC; // ... within 12s ...
+export const TAM_LO_PUSH_MIN_ALLIES = 3; // ... with >= 3 allies alive within 20m
+export const TAM_LO_PUSH_ALLY_RADIUS_M = 20.0;
+export const TAM_LO_PUSH_STOP_RESPAWN_TICKS = 8 * TAM_LO_TICKS_PER_REAL_SEC; // stop when an enemy respawns in <= 8s
+export const TAM_LO_PUSH_STOP_GROUP_HP = 0.4; // ... or group HP < 40%
+export const TAM_LO_SCORE_FOCUS_KILL = 260; // 20b target score bonus: killable by the group within 2.5s
+export const TAM_LO_SCORE_ALLY_TARGET = 90; // ... an ally within 10m of it is already hitting it
+export const TAM_LO_SCORE_TOWER_DIVER = 150; // ... it stands in our tower ring
+export const TAM_LO_HOP_DEADBAND_M = 1.6; // hard objective moves: an idle bot ignores a destination closer than this
+export const TAM_LO_PUSH_MAX_TICKS = 45 * TAM_LO_TICKS_PER_REAL_SEC; // >= 2 bots this close to an enemy = already fighting it (no ambush) // 1 / 0.78 = 1.282 <= 1.30 (+30% detour limit)
 export const TAM_LO_AMBUSH_MAX_DIST_M = 35.0;
 export const TAM_LO_AMBUSH_MAX_ETA_SEC = 8.0;
 export const TAM_LO_AMBUSH_SETUP_TIMEOUT_TICKS = 12 * TAM_LO_TICKS_PER_REAL_SEC; // 576 ticks = 12s real
@@ -1213,12 +1249,18 @@ function segmentLenInsideCircle(ax: number, az: number, bx: number, bz: number, 
 }
 
 /** Straight-line nav waypoints (same A* the sim walks) from `(fx, fz)` to `(tx, tz)`; excludes the start. */
-function tamLoNavPolyline(fx: number, fz: number, tx: number, tz: number): TamLoPoint[] {
+function tamLoNavPolyline(
+  fx: number,
+  fz: number,
+  tx: number,
+  tz: number,
+  structures: readonly TamLoNavStructure[],
+): TamLoPoint[] {
   const pts: TamLoPoint[] = [];
   let cx = fx;
   let cz = fz;
   for (let i = 0; i < 14; i += 1) {
-    const w = tamLoNextWaypoint(cx, cz, tx, tz);
+    const w = tamLoNextWaypoint(cx, cz, tx, tz, structures);
     if (Math.hypot(w.x - cx, w.z - cz) < 0.05) break;
     pts.push(w);
     if (Math.hypot(w.x - tx, w.z - tz) < 0.5) break;
@@ -1290,9 +1332,9 @@ export function planTamLoBaseExitRoutes(
     const total = TEAM_LANES[teamId][lane].totalLen;
     const gate = pointAtLaneProgress(teamId, lane, total - TAM_LO_BASE_EXIT_GATE_DIST);
     const far = pointAtLaneProgress(teamId, lane, total - TAM_LO_BASE_EXIT_SCORE_DIST);
-    const toGate = tamLoNavPolyline(x, z, gate.x, gate.z);
+    const toGate = tamLoNavPolyline(x, z, gate.x, gate.z, world.structures);
     const last = toGate.length > 0 ? toGate[toGate.length - 1]! : { x, z };
-    const beyond = tamLoNavPolyline(last.x, last.z, far.x, far.z);
+    const beyond = tamLoNavPolyline(last.x, last.z, far.x, far.z, world.structures);
     const all = [...toGate, ...beyond];
     let length = 0;
     let px = x;
@@ -1476,7 +1518,12 @@ function collectAvoidCircles(
   }
   for (let i = 0; i < world.structures.length; i += 1) {
     const s = world.structures[i]!;
-    if (!isStructureActive(s)) continue;
+    if (!isStructureActive(s)) {
+      // 21c: a destroyed structure leaves rubble that still blocks bodies
+      const rubbleR = tamLoStructureBlockRadius(s);
+      if (rubbleR > 0) circles.push({ x: s.x, z: s.z, r: rubbleR + TAM_LO_BODY_RADIUS + 0.25 });
+      continue;
+    }
     circles.push({ x: s.x, z: s.z, r: s.radius + 0.9 });
     if (s.teamId !== selfTeamId) {
       const safeTowerR = getEnemyTowerSafeRadius(world, s, selfTeamId, opts);
@@ -2555,6 +2602,8 @@ export interface TamLoHardDebug {
   readonly lastSwitchReason: string;
   readonly surviveGoal: TamLoPoint | null;
   readonly awarenessReason: string;
+  /** 21d: post-fight push reason while pushing, else null. */
+  readonly pushMode?: string | null;
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -2919,6 +2968,10 @@ export function canDiveEnemyTower(
   if (!target || !isFighterActive(target)) {
     return { safe: false, byMinions: false, byBurst: false };
   }
+  // 21d: short GROUP dive - the bots around the target finish it in <= 2s and can soak the tower meanwhile.
+  if (world.config.mode === 'tamLo' && estimateTeamFinishUnderTower(world, self, target).ok) {
+    return { safe: true, byMinions: false, byBurst: true };
+  }
   const selfHpFrac = self.hp / Math.max(1, self.maxHp);
   if (selfHpFrac <= 0.5) {
     return { safe: false, byMinions: false, byBurst: false };
@@ -2935,6 +2988,82 @@ export function canDiveEnemyTower(
   return { safe: byBurst, byMinions: false, byBurst };
 }
 
+/**
+ * 21d: can our heroes within `TAM_LO_TEAM_FOCUS_RADIUS_M` of `target` (self included, >= 2 of them) kill it inside an
+ * enemy tower ring in <= `TAM_LO_TEAM_DIVE_KILL_SEC` with damage available now (ready skills included), while their
+ * summed HP is >= 2x what the tower deals in that time (1 shot per second, first shot at once) and `self` survives 2
+ * shots? Then the dive is short and worth it; the bots leave the ring as soon as the target is down.
+ */
+/** 21d: an enemy minion is a threat to our heroes only when it targets one of them and no own tower is shooting it. */
+export function isEnemyMinionThreatToTeam(world: World, m: MinionState, teamId: TeamId): boolean {
+  if (m.teamId === teamId || m.targetId === null || m.targetId >= 200) return false;
+  const tgt = findFighterFast(world.fighters, m.targetId);
+  if (!tgt || tgt.teamId !== teamId) return false;
+  for (let j = 0; j < world.structures.length; j += 1) {
+    const st = world.structures[j]!;
+    if (st.teamId === teamId && st.targetId === m.id && isStructureActive(st)) return false;
+  }
+  return true;
+}
+
+/** 21d: is `e` inside the ring of a living own tower of `teamId` (being shot, or about to be)? */
+export function isEnemyUnderOwnTower(world: World, e: FighterState, teamId: TeamId): boolean {
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const st = world.structures[i]!;
+    if (st.teamId !== teamId || st.structureKind !== 'tower' || !isStructureActive(st) || st.attackRange <= 0) continue;
+    if (st.targetId === e.id || Math.hypot(e.x - st.x, e.z - st.z) <= effectiveStructureAttackRadius(st)) return true;
+  }
+  return false;
+}
+
+/**
+ * 21d focus fire: the heroes of `self`'s team within `TAM_LO_TEAM_FOCUS_RADIUS_M` of `e` (self included) kill it within
+ * `TAM_LO_TEAM_FOCUS_KILL_SEC` with the damage they have available now (ready skills included).
+ */
+export function isTeamFocusKill(world: World, self: FighterState, e: FighterState): boolean {
+  if (!isFighterActive(e) || Math.hypot(e.x - self.x, e.z - self.z) > TAM_LO_TEAM_FOCUS_RADIUS_M) return false;
+  const effHp = Math.max(0, e.hp) + Math.max(0, e.shield);
+  let burst = 0;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId !== self.teamId || !isFighterActive(f)) continue;
+    if (Math.hypot(f.x - e.x, f.z - e.z) > TAM_LO_TEAM_FOCUS_RADIUS_M) continue;
+    burst += estimateAvailableBurstDamageInWindow(world, f, e, TAM_LO_TEAM_FOCUS_KILL_SEC);
+    if (burst >= effHp) return true;
+  }
+  return false;
+}
+
+export function estimateTeamFinishUnderTower(
+  world: World,
+  self: FighterState,
+  target: FighterState,
+): { readonly ok: boolean; readonly burst: number; readonly allies: number } {
+  const effHp = Math.max(0, target.hp) + Math.max(0, target.shield);
+  const targetDmg = heroDpsPerSecNow(world, target) * TAM_LO_TEAM_DIVE_KILL_SEC;
+  // a diver must survive the tower focusing it for the whole kill window (3 shots with heat) plus the target's damage
+  const diverSafe = (f: FighterState): boolean =>
+    f.hp > towerDamageOverSec(f.maxHp, f.level, TAM_LO_TEAM_DIVE_KILL_SEC) + targetDmg;
+  let burst = 0;
+  let allies = 0;
+  let teamHp = 0;
+  let towerDmg = 0;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId !== self.teamId || !isFighterActive(f)) continue;
+    if (Math.hypot(f.x - target.x, f.z - target.z) > TAM_LO_TEAM_FOCUS_RADIUS_M || !diverSafe(f)) continue;
+    allies += 1;
+    teamHp += f.hp;
+    towerDmg = Math.max(towerDmg, towerDamageOverSec(f.maxHp, f.level, TAM_LO_TEAM_DIVE_KILL_SEC));
+    burst += estimateAvailableBurstDamageInWindow(world, f, target, TAM_LO_TEAM_DIVE_KILL_SEC);
+  }
+  if (allies < 2 || !diverSafe(self)) return { ok: false, burst, allies };
+  // already on it (targeting it within 6m): keep the dive while the burst covers 80% (no flapping per tick)
+  const committed = self.targetId === target.id && Math.hypot(self.x - target.x, self.z - target.z) <= 6.0;
+  const ok = burst >= effHp * (committed ? 0.8 : 1.0) && teamHp >= 2 * towerDmg;
+  return { ok, burst, allies };
+}
+
 function normalizedHeroCombatPower(world: World, f: FighterState): number {
   // Current effective HP relative to max HP: a shield is a bonus on top, never a penalty when it is down
   // (Cung thủ's Khiên Khí starts / regenerates separately; dividing by maxHp + maxShield made a full-HP archer
@@ -2944,6 +3073,158 @@ function normalizedHeroCombatPower(world: World, f: FighterState): number {
   const dmgFactor = tamLoLevelDamageMult(f.level) * tamLoItemDamageMult(f);
   const defFactor = Math.max(0.25, tamLoLevelDefenseMult(f.level) * tamLoItemDefenseMult(f));
   return effHpFrac * Math.sqrt(dmgFactor / defFactor);
+}
+
+/** 21d: one side's view of a local fight (see computeTamLoGroupStrength). */
+export interface TamLoGroupStrength {
+  readonly allyStr: number;
+  readonly enemyStr: number;
+  /** allyStr / enemyStr (9 when no enemy counts). */
+  readonly ratio: number;
+  /** ratio mapped to an advantage: ratio - 1 when >= 1, else 1 - 1/ratio; clamped to [-2, 2]. */
+  readonly groupAdv: number;
+  readonly allyN: number;
+  readonly enemyN: number;
+  /** Expected damage our own tower deals to the enemy it focuses during the fight (0 when no own tower is in play). */
+  readonly ownTowerDmg: number;
+  /** >= 2 healthy allies vs exactly 1 enemy hero, or ratio >= 1.6. */
+  readonly outnumber: boolean;
+}
+
+function heroDpsPerSecNow(world: World, f: FighterState): number {
+  const base = heroDpsPerTick(f.characterId) * TAM_LO_TICKS_PER_REAL_SEC;
+  if (world.config.mode !== 'tamLo') return base;
+  return base * tamLoLevelDamageMult(f.level) * tamLoItemDamageMult(f);
+}
+
+function heroEffHpNow(world: World, f: Pick<FighterState, 'hp' | 'shield' | 'level' | 'inv'>): number {
+  const raw = Math.max(0, f.hp) + Math.max(0, f.shield);
+  if (world.config.mode !== 'tamLo') return raw;
+  const def = Math.max(0.25, tamLoLevelDefenseMult(f.level) * tamLoItemDefenseMult(f as FighterState));
+  return raw / def;
+}
+
+/** Sum of consecutive tower shots (first shot + heat ramp) a hero takes in `sec` real seconds. */
+function towerDamageOverSec(maxHp: number, level: number, sec: number, heatStacks = 0): number {
+  const shot = tamLoTowerDamageVsFighter(maxHp, level);
+  const shots = Math.floor(Math.max(0, sec)) + 1;
+  let sum = 0;
+  for (let k = 0; k < shots; k += 1) sum += shot * (1 + Math.min(TAM_LO_TOWER_HEAT_MAX_STACKS, heatStacks + k) * TAM_LO_TOWER_HEAT_STEP);
+  return sum;
+}
+
+/**
+ * 21d: group strength of both sides around a fight point (fx, fz).
+ * - Heroes: Σ effHp × DPS (effHp = (hp + shield) / defence mult, DPS = base rotation DPS × level / item damage mult) of
+ *   living heroes within `TAM_LO_GROUP_FIGHT_RADIUS_M` of the fight point, plus allies (and enemies) that can walk in
+ *   within `TAM_LO_GROUP_ARRIVE_SEC` (hp >= 30%, not recalling).
+ * - Minions: only real damage on heroes - an enemy minion counts (hp × dps) only when it targets one of our counted
+ *   heroes and no own tower is shooting it; same for our minions on enemy heroes.
+ * - Own tower: when the fight point (or `self`) is inside an own tower's ring, the tower shoots the enemy hero
+ *   closest to it for the expected fight time T = clamp(enemy effHp / ally DPS, 2, 4) s (first shot at once, +25% heat
+ *   per shot); that damage is taken off that enemy's effHp before multiplying.
+ */
+export function computeTamLoGroupStrength(
+  world: World,
+  self: FighterState,
+  enemies: readonly FighterState[],
+  fx: number,
+  fz: number,
+): TamLoGroupStrength {
+  const R = TAM_LO_GROUP_FIGHT_RADIUS_M;
+  const allyIds: number[] = [];
+  let allyStr = 0;
+  let allyDps = 0;
+  let allyN = 0;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId !== self.teamId || !isFighterActive(f)) continue;
+    const d = Math.hypot(f.x - fx, f.z - fz);
+    if (f.id !== self.id && d > R) {
+      if (f.recallTicks > 0 || f.hp < 0.3 * f.maxHp) continue;
+      if (d > R + estimateBotTravelSpeedPerRealSec(world, f) * TAM_LO_GROUP_ARRIVE_SEC) continue;
+    }
+    const dps = heroDpsPerSecNow(world, f);
+    allyIds.push(f.id);
+    allyStr += heroEffHpNow(world, f) * dps;
+    allyDps += dps;
+    if (f.hp >= 0.2 * f.maxHp) allyN += 1;
+  }
+  const enemyList: FighterState[] = [];
+  for (let i = 0; i < enemies.length; i += 1) {
+    const e = enemies[i]!;
+    if (!isFighterActive(e)) continue;
+    const d = Math.hypot(e.x - fx, e.z - fz);
+    if (d > R + estimateBotTravelSpeedPerRealSec(world, e) * TAM_LO_GROUP_ARRIVE_SEC) continue;
+    if (d > R && e.hp < 0.3 * e.maxHp) continue;
+    enemyList.push(e);
+  }
+  const enemyIds = enemyList.map((e) => e.id);
+  // own tower in play
+  let ownTowerDmg = 0;
+  let towerTargetId = -1;
+  let enemyEffTotal = 0;
+  for (let i = 0; i < enemyList.length; i += 1) enemyEffTotal += heroEffHpNow(world, enemyList[i]!);
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (s.teamId !== self.teamId || s.structureKind !== 'tower' || !isStructureActive(s) || s.attackRange <= 0) continue;
+    const ring = effectiveStructureAttackRadius(s);
+    const fightInRing = Math.hypot(fx - s.x, fz - s.z) <= ring + 0.5;
+    const holdingRing =
+      Math.hypot(self.x - s.x, self.z - s.z) <= ring + TAM_LO_HOME_TOWER_HOLD_MARGIN_M &&
+      Math.hypot(fx - s.x, fz - s.z) <= ring + TAM_LO_HOME_TOWER_THREAT_M;
+    if (!fightInRing && !holdingRing) continue;
+    let best: FighterState | null = null;
+    let bestD = Infinity;
+    for (let j = 0; j < enemyList.length; j += 1) {
+      const e = enemyList[j]!;
+      const eIn = Math.hypot(e.x - s.x, e.z - s.z) <= ring;
+      // an enemy hidden outside the ring (bush / fog shooter) never walks into the tower for us
+      if (!eIn && !isActorVisibleToTeam(world, e, self.teamId)) continue;
+      const d = s.targetId === e.id ? -1 : Math.hypot(e.x - s.x, e.z - s.z);
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    if (best === null) continue;
+    const T = Math.max(2, Math.min(4, enemyEffTotal / Math.max(1, allyDps)));
+    ownTowerDmg = towerDamageOverSec(best.maxHp, best.level, T, s.targetId === best.id ? s.heatStacks : 0);
+    towerTargetId = best.id;
+    break;
+  }
+  let enemyStr = 0;
+  let enemyN = 0;
+  for (let i = 0; i < enemyList.length; i += 1) {
+    const e = enemyList[i]!;
+    let eff = heroEffHpNow(world, e);
+    if (e.id === towerTargetId) eff = Math.max(0, eff - ownTowerDmg);
+    enemyStr += eff * heroDpsPerSecNow(world, e);
+    enemyN += 1;
+  }
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (!isMinionActive(m) || m.targetId === null) continue;
+    if (Math.hypot(m.x - fx, m.z - fz) > R) continue;
+    const mdps = m.minionKind === 'ranged' ? TAM_LO_RANGED_DMG : TAM_LO_MELEE_DMG;
+    if (m.teamId === self.teamId) {
+      if (enemyIds.includes(m.targetId)) allyStr += m.hp * mdps;
+    } else if (allyIds.includes(m.targetId)) {
+      let shotByOwnTower = false;
+      for (let j = 0; j < world.structures.length; j += 1) {
+        const st = world.structures[j]!;
+        if (st.teamId === self.teamId && st.targetId === m.id && isStructureActive(st)) {
+          shotByOwnTower = true;
+          break;
+        }
+      }
+      if (!shotByOwnTower) enemyStr += m.hp * mdps;
+    }
+  }
+  const ratio = enemyStr > 1e-6 ? allyStr / enemyStr : 9;
+  const groupAdv = Math.max(-2, Math.min(2, ratio >= 1 ? ratio - 1 : 1 - 1 / Math.max(1e-3, ratio)));
+  const outnumber = enemyN >= 1 && ((allyN >= 2 && enemyN === 1) || ratio >= TAM_LO_OUTNUMBER_RATIO);
+  return { allyStr, enemyStr, ratio, groupAdv, allyN, enemyN, ownTowerDmg, outnumber };
 }
 
 /**
@@ -2962,6 +3243,7 @@ export function computeTamLoHardAdvantage(params: {
   readonly enemyCount: number;
   readonly nearAllyTower: boolean;
   readonly nearUnsafeEnemyTower: boolean;
+  readonly group: TamLoGroupStrength;
 } {
   const { self, world, visibleEnemies, target, allowDiveStructureId } = params;
   const rSq = TAM_LO_ADVANTAGE_SCAN_RADIUS * TAM_LO_ADVANTAGE_SCAN_RADIUS;
@@ -3001,7 +3283,7 @@ export function computeTamLoHardAdvantage(params: {
     const dz = m.z - self.z;
     if (dx * dx + dz * dz > minionSq) continue;
     if (m.teamId === self.teamId) allyMinions += 1;
-    else enemyMinions += 1;
+    else if (isEnemyMinionThreatToTeam(world, m, self.teamId)) enemyMinions += 1; // 21d: only real threats
   }
   const minionBias = Math.max(-0.12, Math.min(0.12, (allyMinions - enemyMinions) * 0.04));
 
@@ -3042,7 +3324,7 @@ export function computeTamLoHardAdvantage(params: {
       ? TAM_LO_DUEL_INITIATIVE_BONUS
       : 0;
 
-  const advantage =
+  const legacyAdvantage =
     powerRatio -
     1.0 +
     countDiff * 0.45 +
@@ -3051,12 +3333,24 @@ export function computeTamLoHardAdvantage(params: {
     (nearUnsafeEnemyTower ? 0.6 : 0) +
     duelBonus;
 
+  // 21d: the group strength (heroes + arriving allies + own tower + real minion damage) is a floor under the legacy
+  // score: it can only make the bot braver, never more cautious. The enemy-tower penalty still applies on top.
+  const fightAtTarget = target !== null && Math.hypot(target.x - self.x, target.z - self.z) <= TAM_LO_GROUP_FIGHT_RADIUS_M;
+  const group = computeTamLoGroupStrength(world, self, visibleEnemies, fightAtTarget ? target!.x : self.x, fightAtTarget ? target!.z : self.z);
+  // (only where the group matters: >= 2 of us in the fight or our tower in play; a plain 1v1 keeps the legacy score)
+  const groupFloor =
+    group.enemyN > 0 && (group.allyN >= 2 || group.ownTowerDmg > 0)
+      ? group.groupAdv - (nearUnsafeEnemyTower ? 0.6 : 0)
+      : -Infinity;
+  const advantage = Math.max(legacyAdvantage, groupFloor);
+
   return {
     advantage,
     allyCount,
     enemyCount,
     nearAllyTower,
     nearUnsafeEnemyTower,
+    group,
   };
 }
 
@@ -3278,6 +3572,70 @@ export function pickTamLoDamageSkill(
     }
   }
   return best ?? fallback;
+}
+
+/** Nearest walkable point that lies inside bush `bi`, pulled from (x, z) toward the closest lobe centre. */
+function pointInsideBush(bi: number, x: number, z: number): TamLoPoint {
+  const bush = TAM_LO_BUSHES[bi];
+  if (!bush || bush.circles.length === 0) return { x, z };
+  if (getTamLoBushIndex(x, z) === bi && isTamLoBodyClearAt(x, z, TAM_LO_BODY_RADIUS)) return { x, z };
+  let best: TamLoPoint | null = null;
+  let bestD = Infinity;
+  for (const c of bush.circles) {
+    const dx = x - c.x;
+    const dz = z - c.z;
+    const d = Math.hypot(dx, dz);
+    const inner = Math.max(0, c.r - 0.9);
+    for (const k of [1, 0.6, 0.3, 0]) {
+      const rr = Math.min(d, inner * k);
+      const px = d > 1e-6 ? c.x + (dx / d) * rr : c.x;
+      const pz = d > 1e-6 ? c.z + (dz / d) * rr : c.z;
+      if (getTamLoBushIndex(px, pz) !== bi || !isTamLoBodyClearAt(px, pz, TAM_LO_BODY_RADIUS)) continue;
+      const dd = Math.hypot(px - x, pz - z);
+      if (dd < bestD) {
+        bestD = dd;
+        best = { x: px, z: pz };
+      }
+      break;
+    }
+  }
+  return best ?? { x: bush.circles[0]!.x, z: bush.circles[0]!.z };
+}
+
+/**
+ * 21b: where a hard bot steps to when it chases an enemy into bush `bi`: first the last seen point (or, when the enemy
+ * vanished on the rim, the first inside point along its heading); once there, small steps around it (`sweepIdx`) so the
+ * bot keeps moving inside until the next vision refresh shows the enemy (a unit in a bush sees that whole bush).
+ */
+export function pickBushChaseEntryPoint(
+  bi: number,
+  rec: { readonly x: number; readonly z: number; readonly vx: number; readonly vz: number },
+  pred: { readonly x: number; readonly z: number },
+  selfInBush: boolean,
+  sweepIdx: number,
+): TamLoPoint {
+  let first: TamLoPoint | null = null;
+  if (getTamLoBushIndex(rec.x, rec.z) === bi) {
+    first = { x: rec.x, z: rec.z };
+  } else {
+    const sp = Math.hypot(rec.vx, rec.vz);
+    if (sp > 0.005) {
+      for (let k = 1; k <= 16; k += 1) {
+        const px = rec.x + (rec.vx / sp) * 0.25 * k;
+        const pz = rec.z + (rec.vz / sp) * 0.25 * k;
+        if (getTamLoBushIndex(px, pz) === bi) {
+          first = { x: px + (rec.vx / sp) * 0.6, z: pz + (rec.vz / sp) * 0.6 };
+          break;
+        }
+      }
+    }
+  }
+  const entry = pointInsideBush(bi, first?.x ?? rec.x, first?.z ?? rec.z);
+  if (sweepIdx <= 0 || !selfInBush) return entry;
+  // Inside, the whole bush is in sight: just keep moving in small steps around the entry (never stand still) until
+  // the next vision refresh decides whether the enemy is still in here.
+  const a = (sweepIdx % 4) * (Math.PI / 2) + (pred.x - entry.x !== 0 || pred.z - entry.z !== 0 ? Math.atan2(pred.z - entry.z, pred.x - entry.x) : 0);
+  return pointInsideBush(bi, entry.x + Math.cos(a) * 1.1, entry.z + Math.sin(a) * 1.1);
 }
 
 /**
@@ -4126,7 +4484,17 @@ function evaluateActiveAmbushPlan(params: {
   const baitDist = Math.hypot(bait!.x - targetPos.x, bait!.z - targetPos.z);
   const setupElapsed = now - enteredTick;
 
-  const allReadyStrike = allAtSpot && baitDist <= 14.0 && dTargetSpot <= (setupElapsed >= 96 ? 12.5 : 10.5);
+  // 21d: the target already on top of the group (>= 2 participants within 9m) or hitting one of them -> strike now.
+  let inContact = 0;
+  for (let i = 0; i < participants.length; i += 1) {
+    const p = participants[i]!;
+    if (Math.hypot(p.x - targetPos.x, p.z - targetPos.z) <= TAM_LO_GROUP_CONTACT_RADIUS_M) inContact += 1;
+  }
+  const targetHitsParticipant =
+    visTarget !== undefined &&
+    participants.some((p) => (visTarget.targetId === p.id || visTarget.cast?.targetId === p.id) && Math.hypot(p.x - visTarget.x, p.z - visTarget.z) <= 9.0);
+  const allReadyStrike =
+    (allAtSpot && baitDist <= 14.0 && dTargetSpot <= (setupElapsed >= 96 ? 12.5 : 10.5)) || inContact >= 2 || targetHitsParticipant;
   const walkedIntoZone = dTargetSpot <= 7.2 && maxAmbTargetDist <= 10.5 && baitDist <= 14.0;
   void minAmbTargetDist;
 
@@ -4210,6 +4578,12 @@ function findAmbushCandidate(params: {
       if (Math.hypot(o.x - e.x, o.z - e.z) <= 24.0) enemiesNearTarget += 1;
     }
     if (enemiesNearTarget > 1) continue;
+    // 21d: two or more of our bots already in contact (<= 9m) -> just fight it now, no sneaking off to a bush.
+    let botsInContact = 0;
+    for (let bj = 0; bj < freeBots.length; bj += 1) {
+      if (Math.hypot(freeBots[bj]!.x - e.x, freeBots[bj]!.z - e.z) <= TAM_LO_GROUP_CONTACT_RADIUS_M) botsInContact += 1;
+    }
+    if (botsInContact >= 2) continue;
 
     const eLane = nearestLaneFallback(e.x, e.z);
     const eProj = projectOntoTeamLane(e.x, e.z, teamId, eLane);
@@ -4898,6 +5272,24 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   let searchEnemyId: number | null = null;
   let searchBushIdx = -1;
   let searchInsideSince = -1;
+  // 21b: bush chase window (enter the vanish bush <= 72 ticks), then a moving exit guard
+  let bushChaseKey = -1;
+  let bushChaseStart = -1;
+  let bushChaseDone = false;
+  let bushChaseLastHitTick = -1;
+  let bushChaseInsideSince = -1;
+  let bushGuardFlip = 0;
+  let bushGuardFlipTick = -1;
+  let bushIdleSince = -1;
+  let bushIdleX = 0;
+  let bushIdleZ = 0;
+  let lastHardAdvantage = 0;
+  // 21d: decisive group play
+  let lastOutnumberHold = false;
+  let lastHomeTowerHold = false;
+  const recentHeroDeaths: { id: number; killerId: number | null; assists: readonly number[]; tick: number }[] = [];
+  let pushModeSince = -1;
+  let pushReason = '';
   let ghostAvoidUntil = -1;
   let shopTripUntil = -1;
   let idleRescueUntil = -1;
@@ -5061,6 +5453,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       if (ev.type === 'death') {
         lastSeenEnemies.delete(ev.actor);
         recentHitSources.delete(ev.actor);
+        if (ev.actor < 200) {
+          recentHeroDeaths.push({ id: ev.actor, killerId: ev.killerId, assists: ev.assists ?? [], tick: ev.tick });
+          if (recentHeroDeaths.length > 16) recentHeroDeaths.shift();
+        }
       } else if (ev.type === 'hit' && ev.targetId >= 200 && ev.targetId < 300) {
         recentStructHits.set(ev.targetId, { attackerId: ev.actor, tick: ev.tick });
       } else if (ev.type === 'hit' && ev.targetId === actorId && ev.actor > 0 && ev.actor < 200 && ev.actor !== actorId) {
@@ -5699,6 +6095,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (Math.hypot(wp.x - self.x, wp.z - self.z) <= 0.4) {
       return;
     }
+    // 21d anti-hop (hard, MỤC TIÊU): standing still and the point creeps ahead slowly (e.g. behind the minion wave) ->
+    // wait until it is >= 1.6m away, then walk it in one go, instead of a 1-6 tick step + 1-2 tick stop every 8 ticks.
+    if (
+      hardBrain &&
+      hardRegime === 'objective' &&
+      self.state === 'idle' &&
+      Math.hypot(wp.x - self.x, wp.z - self.z) < TAM_LO_HOP_DEADBAND_M &&
+      Math.hypot(destX - self.x, destZ - self.z) < TAM_LO_HOP_DEADBAND_M + 1.0
+    ) {
+      return;
+    }
     const needNewMove =
       self.state !== 'move' ||
       self.moveTarget === null ||
@@ -5845,6 +6252,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const dmg = recentDamageTaken(now, e.id);
     score += Math.min(180, (dmg / Math.max(1, self.maxHp)) * 600);
     if (e.targetId === self.id || e.cast?.targetId === self.id) score += 25;
+    // 21d: focus fire - killable now by the bots around it, an ally's current target, a hero diving our tower
+    if (isTeamFocusKill(world, self, e)) score += TAM_LO_SCORE_FOCUS_KILL;
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      const a = world.fighters[i]!;
+      if (a.id === self.id || a.teamId !== self.teamId || !isFighterActive(a)) continue;
+      if (a.targetId !== e.id && a.cast?.targetId !== e.id) continue;
+      if (Math.hypot(a.x - e.x, a.z - e.z) > TAM_LO_TEAM_FOCUS_RADIUS_M) continue;
+      score += TAM_LO_SCORE_ALLY_TARGET;
+      break;
+    }
+    if (isEnemyUnderOwnTower(world, e, self.teamId)) score += TAM_LO_SCORE_TOWER_DIVER;
     if (d <= selfRange + 0.5) score += 30;
     else score -= (d - selfRange) * 4;
     for (let i = 0; i < world.structures.length; i += 1) {
@@ -5929,6 +6347,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return { target: bestHitter, switched: true, dropLock: false };
     }
     if (current === null) return { target: null, switched: false, dropLock: false };
+    // 21d (d) focus: a group-killable enemy (<= 2.5s) is taken at once when the current one is not
+    if (
+      best !== null &&
+      best.id !== current.id &&
+      isTeamFocusKill(world, self, best) &&
+      !isTeamFocusKill(world, self, current) &&
+      Math.hypot(best.x - self.x, best.z - self.z) <= selfRange + 4.0
+    ) {
+      lastTargetSwitchReason = 'focus_kill';
+      return { target: best, switched: true, dropLock: false };
+    }
     // (a) clearly better target after the minimum hold
     if (best !== null && best.id !== current.id && now - lockTrackSince >= TAM_LO_TARGET_MIN_HOLD_TICKS) {
       const curScore = scoreHardTarget(world, self, current, selfRange, now);
@@ -7153,7 +7582,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const homeDot = mx * hx + mz * hz;
       const inertiaDot =
         lastMoveDirX !== 0 || lastMoveDirZ !== 0 ? mx * lastMoveDirX + mz * lastMoveDirZ : awayDot;
-      const segClear = isTamLoSegmentClear(self.x, self.z, cand.x, cand.z);
+      const segClear = isTamLoNavSegmentClear(self.x, self.z, cand.x, cand.z);
       const newOppDist = Math.hypot(cand.x - opp.x, cand.z - opp.z);
       const score =
         awayDot * 3.0 +
@@ -7219,8 +7648,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   };
 
   /** 20b: a point `maxLen` m along the sim's nav route from `self` to `(tx, tz)` (the route's end if shorter). */
-  const pointAlongNavRoute = (self: FighterState, tx: number, tz: number, maxLen: number): TamLoPoint | null => {
-    const pts = tamLoNavPolyline(self.x, self.z, tx, tz);
+  const pointAlongNavRoute = (
+    world: Pick<World, 'structures'>,
+    self: FighterState,
+    tx: number,
+    tz: number,
+    maxLen: number,
+  ): TamLoPoint | null => {
+    const pts = tamLoNavPolyline(self.x, self.z, tx, tz, world.structures);
     // waypoint ping-pong (a gap the body cannot pass): no usable route
     for (let i = 2; i < pts.length; i += 1) {
       for (let j = 0; j < i - 1; j += 1) {
@@ -7304,7 +7739,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     // The walk to a candidate follows the sim's own nav route: its first leg must point >= 100 deg away from the
     // chaser, and the route must really get there (no waypoint ping-pong in a gap the body cannot pass).
     const routeCheck = (tx: number, tz: number): { readonly awayOk: boolean; readonly reachable: boolean } => {
-      const pts = tamLoNavPolyline(self.x, self.z, tx, tz);
+      const pts = tamLoNavPolyline(self.x, self.z, tx, tz, world.structures);
       let reachable = pts.length > 0 || Math.hypot(tx - self.x, tz - self.z) < 0.5;
       for (let i = 2; i < pts.length && reachable; i += 1) {
         for (let j = 0; j < i - 1; j += 1) {
@@ -7374,12 +7809,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
     // The fountain (off-lane / near base) and the nearest own tower anchor: the goal is the point <= 18 m along the
     // sim's own nav route there (short hops are walked by that route, so the first-leg check matches the walk).
-    const fntStep = pointAlongNavRoute(self, fnt.x, fnt.z, 18);
+    const fntStep = pointAlongNavRoute(world, self, fnt.x, fnt.z, 18);
     if (fntStep !== null) {
       addCand(fntStep.x, fntStep.z, 20 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [fntStep]) * 10);
     }
     const anchor = findNearestOwnSafeAnchor(world, self, activeLane);
-    const anchorStep = pointAlongNavRoute(self, anchor.x, anchor.z, 18);
+    const anchorStep = pointAlongNavRoute(world, self, anchor.x, anchor.z, 18);
     if (anchorStep !== null) {
       addCand(anchorStep.x, anchorStep.z, 22 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [anchorStep]) * 10);
     }
@@ -7556,7 +7991,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       for (let rad = 3; rad <= 21; rad += 3) {
         const px = self.x + dx * rad;
         const pz = self.z + dz * rad;
-        if (!isTamLoBodyClearAt(px, pz, TAM_LO_BODY_RADIUS) || !isTamLoSegmentClear(self.x, self.z, px, pz)) break;
+        if (!isTamLoBodyClearAt(px, pz, TAM_LO_BODY_RADIUS) || !isTamLoNavSegmentClear(self.x, self.z, px, pz)) break;
         const pen = penetration(px, pz);
         if (pen > 0.05 && rad < 21) continue;
         let crossNew = 0;
@@ -7619,7 +8054,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           ? target.z + ((rawStepZ - target.z) / rawStepDist) * maxKepDist
           : rawStepZ;
       const cand = clampSafeTamLoPoint(clampedX, clampedZ, world, self.teamId, opts);
-      if (isTamLoSegmentClear(self.x, self.z, cand.x, cand.z) && Math.hypot(cand.x - target.x, cand.z - target.z) >= idealFloor - 0.1) {
+      if (isTamLoNavSegmentClear(self.x, self.z, cand.x, cand.z) && Math.hypot(cand.x - target.x, cand.z - target.z) >= idealFloor - 0.1) {
         recordHeading(self, cand.x, cand.z);
         return cand;
       }
@@ -7640,13 +8075,13 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     };
 
     const primary = tryOrbit(orbitSign);
-    if (Math.hypot(primary.x - self.x, primary.z - self.z) >= 0.35 && isTamLoSegmentClear(self.x, self.z, primary.x, primary.z)) {
+    if (Math.hypot(primary.x - self.x, primary.z - self.z) >= 0.35 && isTamLoNavSegmentClear(self.x, self.z, primary.x, primary.z)) {
       recordHeading(self, primary.x, primary.z);
       return primary;
     }
     const flipped: 1 | -1 = orbitSign === 1 ? -1 : 1;
     const alt = tryOrbit(flipped);
-    if (Math.hypot(alt.x - self.x, alt.z - self.z) >= 0.35 && isTamLoSegmentClear(self.x, self.z, alt.x, alt.z)) {
+    if (Math.hypot(alt.x - self.x, alt.z - self.z) >= 0.35 && isTamLoNavSegmentClear(self.x, self.z, alt.x, alt.z)) {
       orbitSign = flipped;
       recordHeading(self, alt.x, alt.z);
       return alt;
@@ -7749,7 +8184,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             self.teamId,
             opts,
           );
-          if (isTamLoSegmentClear(self.x, self.z, perp.x, perp.z)) {
+          if (isTamLoNavSegmentClear(self.x, self.z, perp.x, perp.z)) {
             return smoothReturn(perp);
           }
         }
@@ -7912,6 +8347,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     selfNormalRange: number,
     selfHpFrac: number,
     activeLane: TamLoLaneId,
+    forceOutside = false,
+    orbitStepRad = 0,
   ): { readonly x: number; readonly z: number; readonly canEnter: boolean } => {
     const bush = TAM_LO_BUSHES[bushIdx];
     if (!bush) return { x: pred.x, z: pred.z, canEnter: false };
@@ -7941,10 +8378,19 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const edx = escTarget.x - bestC.x;
     const edz = escTarget.z - bestC.z;
     const el = Math.hypot(edx, edz) || 1;
-    const ux = edx / el;
-    const uz = edz / el;
+    let ux = edx / el;
+    let uz = edz / el;
+    if (orbitStepRad !== 0) {
+      // 21b: moving guard - swing around the rim on both sides of the escape exit
+      const ca = Math.cos(orbitStepRad);
+      const sa = Math.sin(orbitStepRad);
+      const rx0 = ux * ca - uz * sa;
+      const rz0 = ux * sa + uz * ca;
+      ux = rx0;
+      uz = rz0;
+    }
 
-    const canEnter = selfNormalRange < 5.0 && selfHpFrac >= 0.5 && !enemyIn12m;
+    const canEnter = !forceOutside && selfNormalRange < 5.0 && selfHpFrac >= 0.5 && !enemyIn12m;
     const rawOffset = canEnter ? Math.min(0.75, bestC.r * 0.42) : bestC.r + 0.55;
     const rx = bestC.x + ux * rawOffset;
     const rz = bestC.z + uz * rawOffset;
@@ -8224,15 +8670,69 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       activeSurviveThreat === null ||
       Math.hypot(activeSurviveThreat.x - self.x, activeSurviveThreat.z - self.z) > activeSurviveThreat.threatR + 2.5;
 
+    // 21d: group / home-tower guards. Outnumbering (>= 2 healthy allies vs 1 enemy, or group strength >= 1.6x around
+    // the attacker / nearest enemy) never flees from a single chaser unless we are at <= 20% HP with no ally within 6m.
+    // Inside our own tower ring the tower counts, and we only leave at adv <= -0.25 (tower included) or HP <= 25%.
+    const groupRef = attacker ?? engageCandidate ?? nearestVisEnemy;
+    const groupAdvInfo =
+      groupRef === null
+        ? adv
+        : attackerAdv !== null && groupRef === attacker
+          ? attackerAdv
+          : adv;
+    let allyWithin6 = false;
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      const f = world.fighters[i]!;
+      if (f.id === self.id || f.teamId !== self.teamId || !isFighterActive(f)) continue;
+      if (Math.hypot(f.x - self.x, f.z - self.z) <= TAM_LO_OUTNUMBER_ALONE_M) {
+        allyWithin6 = true;
+        break;
+      }
+    }
+    const outnumberHold =
+      groupRef !== null &&
+      groupAdvInfo.group.outnumber &&
+      !(selfHpFrac <= TAM_LO_OUTNUMBER_SURVIVE_HP && !allyWithin6) &&
+      !isEmergencyTower &&
+      !attackerBehindUnsafeTower;
+    let homeTowerHold = false;
+    // (the fight must be AT the tower: the visible threat within ring + 6m; a hidden bush / fog shooter never counts)
+    const towerThreat = attacker ?? nearestVisEnemy;
+    if (
+      !isEmergencyTower &&
+      selfHpFrac > TAM_LO_HOME_TOWER_RETREAT_HP &&
+      hasNearbyEnemy &&
+      towerThreat !== null &&
+      hiddenAttacker === null
+    ) {
+      for (let i = 0; i < world.structures.length; i += 1) {
+        const st = world.structures[i]!;
+        if (st.teamId !== self.teamId || st.structureKind !== 'tower' || !isStructureActive(st) || st.attackRange <= 0) continue;
+        const ring = effectiveStructureAttackRadius(st);
+        if (
+          Math.hypot(self.x - st.x, self.z - st.z) <= ring + TAM_LO_HOME_TOWER_HOLD_MARGIN_M &&
+          Math.hypot(towerThreat.x - st.x, towerThreat.z - st.z) <= ring + TAM_LO_HOME_TOWER_THREAT_M
+        ) {
+          homeTowerHold = true;
+          break;
+        }
+      }
+    }
+    lastOutnumberHold = outnumberHold;
+    lastHomeTowerHold = homeTowerHold;
+
     // 1. Priority: SỐNG CÒN ('survive')
-    const urgentSurviveTrigger =
-      isEmergencyTower ||
-      adv.advantage <= -0.25 ||
-      (selfHpFrac <= 0.30 && hasNearbyEnemy) ||
-      (attackerAdv !== null && attackerAdv.advantage <= -0.1) ||
-      attackerBehindUnsafeTower ||
-      hiddenUrgentRetreat ||
-      vanishedDisadvRetreat;
+    const urgentSurviveTrigger = outnumberHold
+      ? false
+      : homeTowerHold
+        ? adv.advantage <= -0.25 && (attackerAdv === null || attackerAdv.advantage <= -0.25)
+        : isEmergencyTower ||
+          adv.advantage <= -0.25 ||
+          (selfHpFrac <= 0.30 && hasNearbyEnemy) ||
+          (attackerAdv !== null && attackerAdv.advantage <= -0.1) ||
+          attackerBehindUnsafeTower ||
+          hiddenUrgentRetreat ||
+          vanishedDisadvRetreat;
 
     if (urgentSurviveTrigger) {
       hardRegime = 'survive';
@@ -8256,7 +8756,13 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return { adv, defendInfo, surviveThreat: activeSurviveThreat };
     }
 
-    if (hardRegime === 'survive') {
+    // (a running retreat is only broken by the group, or by the own tower when still >= 40% HP)
+    const breakSurvive = outnumberHold || (homeTowerHold && selfHpFrac >= TAM_LO_HOME_TOWER_BREAK_RETREAT_HP);
+    if (hardRegime === 'survive' && breakSurvive) {
+      // 21d: a sticky retreat ends at once when the group / own tower makes the fight winnable
+      surviveCommitUntil = now;
+      healingToFull = false;
+    } else if (hardRegime === 'survive') {
       const commitActive = now < surviveCommitUntil;
       if (commitActive || !safeOutsideEnemies || !safeOutsideMemoryThreat || !safeOutsideTowers || peacefulHealNeed) {
         if (selfHpFrac < cfg.retreatHpFrac) healingToFull = true;
@@ -8264,7 +8770,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         awarenessReason = 'survive_hold';
         return { adv, defendInfo, surviveThreat: activeSurviveThreat };
       }
-    } else if (peacefulHealNeed) {
+    } else if (peacefulHealNeed && !(breakSurvive && hasNearbyEnemy)) {
       if (selfHpFrac < cfg.retreatHpFrac) healingToFull = true;
       hardRegime = 'survive';
       lockedTargetId = null;
@@ -8367,6 +8873,29 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         defendBias = false;
       }
     }
+    // 21d: holding our tower we do not walk out after a hero standing beyond the ring (+3m) that is not hitting us;
+    // the wave under the tower is the job until it steps in.
+    if (
+      homeTowerHold &&
+      engageCandidate !== null &&
+      !isEnemyHittingSelf(engageCandidate, self, now) &&
+      !isTeamFocusKill(world, self, engageCandidate)
+    ) {
+      let nearRing = false;
+      for (let i = 0; i < world.structures.length; i += 1) {
+        const st = world.structures[i]!;
+        if (st.teamId !== self.teamId || st.structureKind !== 'tower' || !isStructureActive(st) || st.attackRange <= 0) continue;
+        if (Math.hypot(engageCandidate.x - st.x, engageCandidate.z - st.z) <= effectiveStructureAttackRadius(st) + TAM_LO_HOME_TOWER_LEASH_M) {
+          nearRing = true;
+          break;
+        }
+      }
+      if (!nearRing) {
+        if (lockedTargetId === engageCandidate.id) lockedTargetId = null;
+        engageCandidate = null;
+        defendBias = false;
+      }
+    }
     const ambushSpringMatch = ambushCtx?.springTargetId != null && engageCandidate?.id === ambushCtx.springTargetId;
     if (engageCandidate !== null) {
       const targetAdv =
@@ -8382,7 +8911,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const alreadyLockedThis = hardRegime === 'engage' && lockedTargetId === engageCandidate.id;
       const canDive = towers.diveStructId !== null;
       if (alreadyLockedThis) {
-        if (targetAdv.advantage > -0.10 || (now < engageCommitUntil && canDive) || ambushSpringMatch) {
+        if (
+          targetAdv.advantage > -0.10 ||
+          (now < engageCommitUntil && canDive) ||
+          ambushSpringMatch ||
+          outnumberHold ||
+          (homeTowerHold && isEnemyUnderOwnTower(world, engageCandidate, self.teamId)) ||
+          isTeamFocusKill(world, self, engageCandidate)
+        ) {
           awarenessDecision = 'fight';
           awarenessReason = ambushSpringMatch ? 'ambush_spring' : defendBias ? 'defend_structure' : 'engage_hold';
           return { adv: targetAdv, defendInfo, surviveThreat: null };
@@ -8392,8 +8928,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       } else if (
         ambushSpringMatch ||
         targetAdv.advantage >=
-          (defendBias ? -0.1 : now - lastSurviveExitTick < TAM_LO_REENGAGE_COOLDOWN_TICKS ? 0.25 : 0.1) ||
-        canDive
+          (defendBias || outnumberHold ? -0.1 : now - lastSurviveExitTick < TAM_LO_REENGAGE_COOLDOWN_TICKS ? 0.25 : 0.1) ||
+        canDive ||
+        // 21d: an enemy hero under our tower is the priority target while we hold the tower
+        (homeTowerHold && isEnemyUnderOwnTower(world, engageCandidate, self.teamId)) ||
+        // 21d: focus - the bots around it kill it within 2.5s
+        isTeamFocusKill(world, self, engageCandidate)
       ) {
         hardRegime = 'engage';
         lockedTargetId = engageCandidate.id;
@@ -8423,6 +8963,158 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       awarenessReason = 'clear';
     }
     return { adv, defendInfo, surviveThreat: null };
+  };
+
+  /**
+   * 21d post-fight push. Starts when >= 2 enemy heroes died within 12s (killed by our team) while >= 3 of us are alive
+   * within 20m; runs until a dead enemy hero respawns within 8s, the group (allies within 20m) drops below 40% HP, or
+   * 45s pass. Target: the nearest active enemy tower / nexus with >= 1 of our minions within its ring + 3m.
+   */
+  const updatePostFightPush = (world: World, self: FighterState): StructureState | null => {
+    const now = world.tick;
+    const enemyTeam: TeamId = self.teamId === 0 ? 1 : 0;
+    let allies = 0;
+    let groupHp = 0;
+    let groupMax = 0;
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      const f = world.fighters[i]!;
+      if (f.teamId !== self.teamId || !isFighterActive(f)) continue;
+      if (Math.hypot(f.x - self.x, f.z - self.z) > TAM_LO_PUSH_ALLY_RADIUS_M) continue;
+      allies += 1;
+      groupHp += f.hp;
+      groupMax += f.maxHp;
+    }
+    if (pushModeSince < 0) {
+      let kills = 0;
+      for (let i = 0; i < recentHeroDeaths.length; i += 1) {
+        const d = recentHeroDeaths[i]!;
+        if (now - d.tick > TAM_LO_PUSH_KILL_WINDOW_TICKS) continue;
+        const dead = findFighterFast(world.fighters, d.id);
+        if (!dead || dead.teamId !== enemyTeam) continue;
+        const killer = d.killerId !== null ? findFighterFast(world.fighters, d.killerId) : undefined;
+        const ours =
+          (killer !== undefined && killer.teamId === self.teamId) ||
+          d.assists.some((a) => findFighterFast(world.fighters, a)?.teamId === self.teamId);
+        if (ours) kills += 1;
+      }
+      if (kills >= TAM_LO_PUSH_MIN_KILLS && allies >= TAM_LO_PUSH_MIN_ALLIES) {
+        pushModeSince = now;
+        pushReason = 'push_after_kills';
+        recentHeroDeaths.length = 0; // these kills are spent
+      }
+    }
+    if (pushModeSince < 0) return null;
+    let stop = '';
+    if (now - pushModeSince > TAM_LO_PUSH_MAX_TICKS) stop = 'push_timeout';
+    else if (groupMax > 0 && groupHp / groupMax < TAM_LO_PUSH_STOP_GROUP_HP) stop = 'push_group_hp';
+    else {
+      for (let i = 0; i < world.fighters.length; i += 1) {
+        const f = world.fighters[i]!;
+        if (f.teamId !== enemyTeam) continue;
+        if ((f.state === 'dead' || f.state === 'respawnHidden') && f.respawnTicks <= TAM_LO_PUSH_STOP_RESPAWN_TICKS) {
+          stop = 'push_enemy_respawn';
+          break;
+        }
+      }
+    }
+    let best: StructureState | null = null;
+    if (stop === '') {
+      let bestD = Infinity;
+      for (let i = 0; i < world.structures.length; i += 1) {
+        const st = world.structures[i]!;
+        if (st.teamId !== enemyTeam || !isStructureActive(st) || isStructureInvulnerable(world, st)) continue;
+        if (st.structureKind !== 'tower' && st.structureKind !== 'nexus') continue;
+        const reach = (st.attackRange > 0 ? effectiveStructureAttackRadius(st) : st.radius + 6) + 3.0;
+        let mine = false;
+        for (let j = 0; j < world.minions.length; j += 1) {
+          const m = world.minions[j]!;
+          if (m.teamId === self.teamId && isMinionActive(m) && Math.hypot(m.x - st.x, m.z - st.z) <= reach) {
+            mine = true;
+            break;
+          }
+        }
+        if (!mine) continue;
+        const d = Math.hypot(st.x - self.x, st.z - self.z);
+        if (d < bestD) {
+          bestD = d;
+          best = st;
+        }
+      }
+      if (best === null) return null; // keep the mode: the next wave may reach a structure
+    }
+    if (stop !== '') {
+      pushModeSince = -1;
+      pushReason = stop;
+      return null;
+    }
+    return best;
+  };
+
+  /**
+   * 21d: holding the home tower (enemy hero within 20m) the wave is farmed from inside the ring: moves past the ring
+   * (- 0.5m) are pulled back onto it, and minion targets beyond ring + 1.5m are dropped.
+   */
+  const leashToOwnTower = (world: World, self: FighterState, cmds: Command[]): void => {
+    let heroNear = false;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (isFighterActive(e) && Math.hypot(e.x - self.x, e.z - self.z) <= 20) {
+        heroNear = true;
+        break;
+      }
+    }
+    if (!heroNear) return;
+    let tower: StructureState | null = null;
+    let bestD = Infinity;
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const st = world.structures[i]!;
+      if (st.teamId !== self.teamId || st.structureKind !== 'tower' || !isStructureActive(st) || st.attackRange <= 0) continue;
+      const d = Math.hypot(self.x - st.x, self.z - st.z);
+      if (d <= effectiveStructureAttackRadius(st) + TAM_LO_HOME_TOWER_HOLD_MARGIN_M && d < bestD) {
+        bestD = d;
+        tower = st;
+      }
+    }
+    if (tower === null) return;
+    const ring = effectiveStructureAttackRadius(tower);
+    const t = tower;
+    const pull = (x: number, z: number, inset: number): { x: number; z: number } => {
+      const d = Math.hypot(x - t.x, z - t.z);
+      if (d <= ring - 0.5) return { x, z };
+      const k = (ring - inset) / Math.max(1e-6, d);
+      const p = nearestTamLoWalkablePoint(t.x + (x - t.x) * k, t.z + (z - t.z) * k, TAM_LO_BODY_RADIUS);
+      return { x: p.x, z: p.z };
+    };
+    // no micro-moves: a pulled move that lands within 0.6m of us is dropped (no stop / go flicker)
+    for (let i = cmds.length - 1; i >= 0; i -= 1) {
+      const c = cmds[i]!;
+      if (c.type === 'move') {
+        const p = pull(c.x, c.z, 1.0);
+        if (Math.hypot(p.x - self.x, p.z - self.z) < 0.6) cmds.splice(i, 1);
+        else cmds[i] = { ...c, x: p.x, z: p.z };
+      } else if (c.type === 'target' && c.targetId !== null && c.targetId >= 200) {
+        const m = world.minions.find((mm) => mm.id === c.targetId);
+        if (m && Math.hypot(m.x - t.x, m.z - t.z) > ring + 1.5) cmds.splice(i, 1);
+      }
+    }
+    if (cmds.some((c) => c.type === 'move' || c.type === 'skill' || c.type === 'recall')) return;
+    if (bestD > ring + 0.5) {
+      const p = pull(self.x, self.z, 1.5);
+      cmds.push({ actor: self.id, type: 'move', x: p.x, z: p.z });
+      return;
+    }
+    // still walking / chasing out of the ring on an older order -> one stop (then idle stays idle)
+    const mt = self.moveTarget;
+    const chasingOut =
+      self.state === 'chase' &&
+      self.targetId !== null &&
+      (() => {
+        const m = world.minions.find((mm) => mm.id === self.targetId);
+        return m !== undefined && Math.hypot(m.x - t.x, m.z - t.z) > ring + 1.5;
+      })();
+    if ((self.state === 'move' && mt !== null && Math.hypot(mt.x - t.x, mt.z - t.z) > ring - 0.5) || chasingOut) {
+      cmds.push({ actor: self.id, type: 'move', x: self.x, z: self.z });
+    }
   };
 
   const nextCommandsHard = (world: World, self: FighterState, tier: TamLoDifficultyTier, cfg: TamLoLevelConfig): Command[] => {
@@ -8715,7 +9407,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       ambushPlan.spotBushId >= 0 &&
       getTamLoBushIndex(self.x, self.z) === ambushPlan.spotBushId;
 
-    const clampOpts: TamLoClampOpts = {
+    let clampOpts: TamLoClampOpts = {
       allowDiveStructureId: towers.diveStructId,
       allowDiveByBurst: towers.diveByBurst,
       exitTowerIds: towers.exitTowerIds.size > 0 ? towers.exitTowerIds : undefined,
@@ -8724,11 +9416,18 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       forbidAllBushes: enemyIn12m,
       allowedBushId: isAmbushSeatedSetup ? ambushPlan!.spotBushId : null,
     };
-    const clampPointFn = (x: number, z: number): { x: number; z: number } =>
-      clampSafeTamLoPoint(x, z, world, self.teamId, clampOpts);
+    // 21b: while fighting an enemy we can only see because we share its bush, combat moves stay inside that bush.
+    let stayInBushIdx = -1;
+    const clampPointFn = (x: number, z: number): { x: number; z: number } => {
+      const p = clampSafeTamLoPoint(x, z, world, self.teamId, clampOpts);
+      if (stayInBushIdx >= 0 && getTamLoBushIndex(p.x, p.z) !== stayInBushIdx) {
+        return pointInsideBush(stayInBushIdx, p.x, p.z);
+      }
+      return p;
+    };
 
     // Unified regime selection (Priority: SỐNG CÒN -> GIAO TRANH -> MỤC TIÊU)
-    const { defendInfo, surviveThreat } = decideTamLoHardState(
+    const { adv: hardDecisionAdv, defendInfo, surviveThreat } = decideTamLoHardState(
       world,
       self,
       cfg,
@@ -8750,6 +9449,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         vanishedTarget,
       },
     );
+    lastHardAdvantage = hardDecisionAdv.advantage;
 
     const distToOwnFountain = Math.hypot(self.x - ownFountain.x, self.z - ownFountain.z);
 
@@ -8868,6 +9568,16 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         searchEnemyId = null;
         searchBushIdx = -1;
         searchInsideSince = -1;
+        bushIdleSince = -1;
+        // 21b: a target seen inside a bush (revealed, or we stepped in) may be fought in THAT bush - do not let the
+        // 12m no-bush rule push us back out of the bush and lose sight again.
+        const targetBush = getTamLoBushIndex(target.x, target.z);
+        if (targetBush >= 0) {
+          clampOpts = { ...clampOpts, allowedBushId: targetBush };
+          if (getTamLoBushIndex(self.x, self.z) === targetBush && (target.revealTicks?.[self.teamId] ?? 0) <= 12) {
+            stayInBushIdx = targetBush;
+          }
+        }
         cachedTargetId = target.id;
         cachedDest = null;
         const obs = buildTamLoCombatObs(self, target, world);
@@ -8901,10 +9611,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
                 return false;
               }
             }
-            return isTamLoSegmentClear(self.x, self.z, clampedEnd.x, clampedEnd.z);
+            return isTamLoNavSegmentClear(self.x, self.z, clampedEnd.x, clampedEnd.z);
           },
           pickSpacingMoveDest: (curObs) => pickHardSpacingMoveDest(curObs, world, self, target, clampOpts, activeLane),
           shouldHoldCastForSpacing: (curObs) => {
+            if (stayInBushIdx >= 0) return false; // 21b: shoot while the shared bush gives sight
             const selfR = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance, world.config.mode);
             if (selfR < 5.0) return false;
             const oppHpFrac = curObs.opponent.hp / Math.max(1, curObs.opponent.maxHp);
@@ -8995,54 +9706,145 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           cachedTargetId = vanishedTarget.id;
           searchEnemyId = vanishedTarget.id;
           searchBushIdx = vanishedTarget.bushIdx;
+          const bi = vanishedTarget.bushIdx;
+          const rec = vanishedTarget.rec;
+          // 21b: one chase window per vanish (a re-seen / re-vanished enemy gets a fresh record tick).
+          const chaseKey = vanishedTarget.id * 1_000_000 + rec.tick;
+          if (chaseKey !== bushChaseKey) {
+            bushChaseKey = chaseKey;
+            bushChaseStart = -1;
+            bushChaseDone = false;
+            bushIdleSince = -1;
+          }
+          const vanishAge = now - rec.tick;
+          const dLastSeen = Math.hypot(rec.x - self.x, rec.z - self.z);
+          const hitRec = recentHitSources.get(vanishedTarget.id);
+          const hitFromBush = hitRec !== undefined && now - hitRec.tick <= TAM_LO_RECENT_ATTACKER_TICKS;
+          // GIAO TRANH with an edge: healthy and not behind on the (memory-inclusive) advantage.
+          const advantaged = selfHpFrac >= 0.45 && lastHardAdvantage >= 0;
+          // A fresh hit from inside the bush re-opens the window (hit from the bush with the edge -> go in and answer).
+          if (hitFromBush && hitRec !== undefined && hitRec.tick > bushChaseLastHitTick) {
+            bushChaseLastHitTick = hitRec.tick;
+            if (bushChaseDone || bushChaseStart >= 0) {
+              bushChaseDone = false;
+              bushChaseStart = -1;
+            }
+          }
+          if (
+            bushChaseStart < 0 &&
+            !bushChaseDone &&
+            advantaged &&
+            ((dLastSeen <= TAM_LO_BUSH_CHASE_RADIUS_M && vanishAge <= TAM_LO_BUSH_CHASE_TICKS) || hitFromBush)
+          ) {
+            bushChaseStart = now;
+            bushChaseInsideSince = -1;
+            bushGuardFlip = 0;
+          }
+          if (bushChaseStart >= 0 && (now - bushChaseStart >= TAM_LO_BUSH_CHASE_TICKS || !advantaged)) {
+            bushChaseStart = -1;
+            bushChaseDone = true;
+          }
+          const inTargetBush = getTamLoBushIndex(self.x, self.z) === bi;
+          // Inside the bush the whole bush is visible: after one vision refresh (15 ticks) with no sight of it, the enemy
+          // has left this bush -> stop searching inside, guard the exit / move on.
+          if (bushChaseStart >= 0 && inTargetBush) {
+            if (bushChaseInsideSince < 0) bushChaseInsideSince = now;
+            if (now - bushChaseInsideSince >= TAM_LO_BUSH_CHASE_INSIDE_TICKS) {
+              bushChaseStart = -1;
+              bushChaseDone = true;
+            }
+          } else {
+            bushChaseInsideSince = -1;
+          }
+          const entering = bushChaseStart >= 0;
+
+          // Never stand still at the rim: no progress for 18 ticks -> entering gives up (stuck) / the guard swings on.
+          if (self.cast === null) {
+            if (bushIdleSince < 0 || Math.hypot(self.x - bushIdleX, self.z - bushIdleZ) > 0.35) {
+              bushIdleSince = now;
+              bushIdleX = self.x;
+              bushIdleZ = self.z;
+            } else if (now - bushIdleSince >= TAM_LO_BUSH_EDGE_IDLE_TICKS) {
+              if (entering) {
+                bushChaseStart = -1;
+                bushChaseDone = true;
+              } else {
+                bushGuardFlip += 1;
+                bushGuardFlipTick = now;
+              }
+              bushIdleSince = now;
+            }
+          } else {
+            bushIdleSince = -1;
+          }
+
+          const cmds: Command[] = [];
+          if (bushChaseStart >= 0) {
+            // ENTER: last seen point inside the bush (or the nearest inside point along the enemy's heading),
+            // then sweep toward the predicted spot / the other bush lobes until the vision refresh shows it.
+            const entry = pickBushChaseEntryPoint(bi, rec, vanishedTarget.pred, inTargetBush, bushGuardFlip);
+            if (inTargetBush && Math.hypot(entry.x - self.x, entry.z - self.z) <= 0.8) {
+              bushGuardFlip += 1;
+            }
+            cachedDest = entry;
+            issueSafeMove(
+              self,
+              world,
+              entry.x,
+              entry.z,
+              cmds,
+              { ...clampOpts, allowedBushId: bi, forbidAllBushes: true, avoidSuspectedBushes: false },
+              true,
+              { cfg, bypassSafeNav: true },
+            );
+            awarenessReason = 'bush_chase_enter';
+            return cmds;
+          }
+
+          // GUARD (window used up / not advantaged enough to step in): watch the escape exit while moving along the rim.
+          if (bushGuardFlipTick < 0 || now - bushGuardFlipTick >= 40) {
+            bushGuardFlip += 1;
+            bushGuardFlipTick = now;
+          }
+          const swing = [0, 0.7, 0, -0.7][bushGuardFlip & 3]!;
           const guard = pickBushExitGuardDest(
             world,
             self,
-            vanishedTarget.bushIdx,
+            bi,
             vanishedTarget.pred,
             enemyIn12m,
             selfNormalRange,
             selfHpFrac,
             activeLane,
+            true,
+            swing,
           );
           cachedDest = { x: guard.x, z: guard.z };
-          const inTargetBush = getTamLoBushIndex(self.x, self.z) === vanishedTarget.bushIdx;
-          if (inTargetBush) {
-            if (searchInsideSince < 0) searchInsideSince = now;
-            if (now - searchInsideSince >= 144 || now - vanishedTarget.rec.tick > cfg.vanishPredictTicks) {
-              vanishedTarget.rec.searched = true;
-              lockedTargetId = null;
-              searchEnemyId = null;
-              searchBushIdx = -1;
-              searchInsideSince = -1;
-            }
-          }
-          const cmds: Command[] = [];
           const dGuard = Math.hypot(guard.x - self.x, guard.z - self.z);
+          if (dGuard <= 0.75) {
+            bushGuardFlip += 1;
+            bushGuardFlipTick = now;
+          }
+          awarenessReason = 'bush_chase_guard';
           if (self.cast === null && dGuard <= 5.5) {
             const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
             for (const sid of def.skills) {
               if (!sid || (self.cooldowns[sid] ?? 0) > 0) continue;
               const sk = getSkillFor(self, sid);
-              if (sk && sk.selfAoE && self.mp >= sk.mpCost && dGuard <= sk.range) {
+              if (sk && sk.selfAoE && self.mp >= sk.mpCost && Math.hypot(rec.x - self.x, rec.z - self.z) <= sk.range) {
                 cmds.push({ actor: self.id, type: 'skill', skillId: sid });
                 return cmds;
               }
             }
           }
-          if (dGuard > 0.75) {
+          if (dGuard > 0.3) {
             issueSafeMove(
               self,
               world,
               guard.x,
               guard.z,
               cmds,
-              {
-                ...clampOpts,
-                allowedBushId: guard.canEnter ? vanishedTarget.bushIdx : null,
-                forbidAllBushes: !guard.canEnter || enemyIn12m,
-                avoidSuspectedBushes: false,
-              },
+              { ...clampOpts, allowedBushId: null, forbidAllBushes: true, avoidSuspectedBushes: false },
               true,
               { cfg, bypassSafeNav: dGuard <= 22.0 },
             );
@@ -9361,6 +10163,32 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
     }
 
+    // 21d: won a fight (>= 2 enemy heroes down) with >= 3 of us around -> push the nearest structure our minions hit
+    const pushStruct21d = updatePostFightPush(world, self);
+    if (pushStruct21d !== null) {
+      const safe =
+        !isStructureInvulnerable(world, pushStruct21d) && isEnemyTowerSafeToEnter(world, pushStruct21d, self.teamId);
+      macroMode = 'push';
+      macroModeEnteredTick = now;
+      if (safe) {
+        cachedTargetId = pushStruct21d.id;
+        cachedAllowDiveStructId = pushStruct21d.id;
+        cachedDest = { x: pushStruct21d.x, z: pushStruct21d.z };
+      } else {
+        // wait right outside the ring until the wave tanks the tower
+        const d = Math.hypot(self.x - pushStruct21d.x, self.z - pushStruct21d.z) || 1;
+        const r = towerDangerRadius(pushStruct21d) + 1.0;
+        const w = nearestTamLoWalkablePoint(
+          pushStruct21d.x + ((self.x - pushStruct21d.x) / d) * r,
+          pushStruct21d.z + ((self.z - pushStruct21d.z) / d) * r,
+          TAM_LO_BODY_RADIUS,
+        );
+        cachedTargetId = null;
+        cachedDest = { x: w.x, z: w.z };
+      }
+      return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, towers.exitTowerIds.size > 0);
+    }
+
     if (teamPlan !== null && inAssignedPlan && teamPlan.mode === 'DEFEND_LANE' && teamPlan.targetStructureId !== null) {
       const defStruct = world.structures.find((s) => s.id === teamPlan.targetStructureId && isStructureActive(s));
       if (defStruct && Math.hypot(defStruct.x - self.x, defStruct.z - self.z) > 10.5) {
@@ -9481,6 +10309,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
 
     if (tier === 'hard' || tier === 'superHard') {
       const cmds = nextCommandsHard(world, self, tier, cfg);
+      if (hardRegime === 'objective' && lastHomeTowerHold) leashToOwnTower(world, self, cmds);
       // Outside GIAO TRANH nobody may keep the sim's auto-chase of an enemy hero running (it would walk the bot
       // after the hero, e.g. into its tower): stop it unless this tick already gave a new order.
       if (
@@ -10109,6 +10938,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       lastSwitchReason: lastTargetSwitchReason,
       surviveGoal: surviveGoal === null ? null : { x: surviveGoal.x, z: surviveGoal.z },
       awarenessReason,
+      pushMode: pushModeSince >= 0 ? pushReason : null,
     }),
     getIntent: () => {
       if (world0Tick < shopTripUntil && (macroMode === 'retreat_recall' || macroMode === 'fountain_heal')) return 'SHOP_AND_RETURN';

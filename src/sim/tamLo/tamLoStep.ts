@@ -22,7 +22,13 @@ import {
   isFighterActive,
   resolvePositionWithObstacles,
 } from '../entity';
-import { isTamLoSegmentClear, isTamLoSightClear, stepTamLoWalk, tamLoNextWaypoint } from './nav';
+import {
+  isTamLoNavSegmentClear,
+  isTamLoSightClear,
+  stepTamLoWalk,
+  tamLoNextWaypoint,
+  tamLoStructureBlockRadius,
+} from './nav';
 import { getSkillFor, SUY_NHUOC_DMG_MULT, SUY_NHUOC_VULN_MULT } from '../skills';
 import type { FighterState, MinionState, SimEvent, StructureState, TamLoLaneId, TeamId, World } from '../types';
 import { TAM_LO_MINION_ATTACK_INTERVAL_TICKS, TAM_LO_TOWER_DMG } from './balance';
@@ -331,7 +337,7 @@ function stepMinionToward(
   const clamped = clampToArena(targetX, targetZ, halfSize);
   const tamLo = world.config.mode === 'tamLo';
   const navGoal =
-    usePathfinding && tamLo && !isTamLoSegmentClear(startX, startZ, clamped.x, clamped.z)
+    usePathfinding && tamLo && !isTamLoNavSegmentClear(startX, startZ, clamped.x, clamped.z)
       ? tamLoNextWaypoint(startX, startZ, clamped.x, clamped.z)
       : clamped;
   const dx = navGoal.x - startX;
@@ -374,9 +380,8 @@ function stepMinionToward(
       }
     }
     for (const st of world.structures) {
-      if (st.hp <= 0) continue;
       const d = Math.hypot(candX - st.x, candZ - st.z);
-      if (d < st.radius + 0.05 && d < blockerDist) {
+      if (d < tamLoStructureBlockRadius(st) + 0.05 && d < blockerDist) {
         blockerDist = d;
         blockerX = st.x;
         blockerZ = st.z;

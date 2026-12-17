@@ -31,6 +31,7 @@ import {
 } from '../render/character';
 import { createVfxSystem, type VfxStatsSnapshot, type VfxSystemHandle } from '../render/vfx';
 import { createSkillFx } from '../render/vfx/skillFx';
+import { createLocomotionState, pickLocomotionClip, type LocomotionState } from '../render/character/locomotion';
 
 export interface ActorPos2D {
   readonly x: number;
@@ -155,6 +156,10 @@ interface FighterVisualState {
   prevFootRY: number;
   prevFootRDy: number;
   footRCd: number;
+  /** 21b: run/idle hysteresis (keeps the run clip through short idle gaps of hopping bots). */
+  readonly loco: LocomotionState;
+  /** 21b: rendered body speed this frame (m/s). */
+  renderSpeed: number;
 }
 
 export interface MatchPresenterHandle {
@@ -175,6 +180,8 @@ export interface MatchPresenterHandle {
   getFighterPickBounds(fighterId: number): FighterPickBounds;
   getHeadTopY(fighterId: number): number;
   getCurrentAnim(fighterId: number): CharacterAnimName;
+  /** Debug: current clip, its tick and the left-thigh local rotation (a moving leg proves the clip really plays). */
+  getAnimDebug(fighterId: number): { readonly anim: CharacterAnimName; readonly tick: number; readonly thighL: readonly number[] } | null;
   isKepWindowActive(fighterId: number): boolean;
   setHoveredTarget(fighterId: number | null): void;
   applyPositionCorrection(fighterId: number, dx: number, dz: number, durationSec?: number): void;
@@ -612,6 +619,8 @@ export function createMatchPresenter(
       prevFootRY: 0,
       prevFootRDy: 0,
       footRCd: 0,
+      loco: createLocomotionState(),
+      renderSpeed: 0,
     };
   };
 
@@ -1618,6 +1627,7 @@ export function createMatchPresenter(
         }
 
         const stepDist = Math.hypot(smoothedX - v.renderX, smoothedZ - v.renderZ);
+        v.renderSpeed = stepDist <= 1.5 && dt > 1e-4 ? stepDist / dt : 0;
         v.renderX = smoothedX;
         v.renderZ = smoothedZ;
         const targetGroundY = isTamLoMode ? tamLoGroundHeight(smoothedX + kbOffsetX, smoothedZ + kbOffsetZ) : 0;
@@ -1767,6 +1777,7 @@ export function createMatchPresenter(
           }
           v.controller.update(animDt);
         } else if (f.cast !== null) {
+          v.loco.runLinger = 0;
           const skillAnim = skillToAnim(f, f.cast.skillId, f.cast.variant);
           const skillTick = visualClock.update(
             f.id,
@@ -1792,7 +1803,10 @@ export function createMatchPresenter(
           } else {
             v.controller.setTick(animTick);
           }
-        } else if (f.state === 'move' || f.state === 'chase') {
+        } else if (
+          pickLocomotionClip(v.loco, f.state === 'move' || f.state === 'chase', v.renderSpeed, v.controller.currentAnim, animDt) === 'run'
+        ) {
+          // 21b: also through short idle gaps (hopping bots) so the run clip keeps its phase instead of restarting.
           // 16f: Kinh Công swaps the run clip for the sprint clip (same 'run' state, so arms/weapon handling is unchanged).
           v.controller.setKinhCongRun(f.kinhCongTicks > 0);
           if (v.controller.currentAnim !== 'run') {
@@ -2416,6 +2430,18 @@ export function createMatchPresenter(
     getCurrentAnim(fighterId: number): CharacterAnimName {
       const v = findVisual(fighterId);
       return v ? v.controller.currentAnim : 'idle';
+    },
+
+    getAnimDebug(fighterId: number) {
+      const v = findVisual(fighterId);
+      if (!v) return null;
+      const bone = (v.model.rig.boneMap as Record<string, THREE.Object3D | undefined>).thigh_L;
+      const q = bone ? bone.quaternion : null;
+      return {
+        anim: v.controller.currentAnim,
+        tick: v.controller.currentTick,
+        thighL: q ? [q.x, q.y, q.z, q.w] : [],
+      };
     },
 
     isKepWindowActive(fighterId: number): boolean {

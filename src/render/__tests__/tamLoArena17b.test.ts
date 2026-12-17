@@ -147,15 +147,17 @@ describe('17b Tam Lo terrain masks, grid props & arena', () => {
     expect(autumnRatio).toBeGreaterThan(0.18);
     expect(autumnRatio).toBeLessThan(0.32);
 
+    // 21a: a crown may overhang walkable ground by <= 0.3m, so trees on a one-cell (0.5m) tree row are small
+    // (radius >= 0.25 + 0.3 = 0.55m); the 1.0m floor of 17b contradicts that rule.
     for (const t of interiorTrees) {
-      expect(t.canopyRadius).toBeGreaterThanOrEqual(1.0);
+      expect(t.canopyRadius).toBeGreaterThanOrEqual(0.55 - 1e-6);
       expect(t.canopyRadius).toBeLessThanOrEqual(1.8);
       expect(distToWalkableCellEdge(t.x, t.z)).toBeGreaterThanOrEqual(0.25 - 1e-6);
     }
     for (const r of interiorRocks) {
       expect(r.height).toBeGreaterThanOrEqual(0.6);
       expect(r.height).toBeLessThanOrEqual(1.8);
-      expect(r.radiusXZ).toBeGreaterThanOrEqual(0.5);
+      expect(r.radiusXZ).toBeGreaterThanOrEqual(0.3); // 21a: boulders on thin rock lines shrink to the 0.3m overhang rule
       expect(r.radiusXZ).toBeLessThanOrEqual(1.4);
       expect(distToWalkableCellEdge(r.x, r.z)).toBeGreaterThanOrEqual(0.25 - 1e-6);
     }

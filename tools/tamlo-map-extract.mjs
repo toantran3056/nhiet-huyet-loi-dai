@@ -72,12 +72,106 @@ const CAMPS_BLUE = [
 const BOSS_BLUE = { x: -33.1, z: 26.9 };
 const BOSS_RED = { x: 33.1, z: -26.9 };
 
-// Painted river centerline curving past the boss pits (straight across mid crossroads).
-const RIVER_SPINE = [
-  { x: -46, z: 46 }, { x: -35, z: 40 }, { x: -27, z: 33 }, { x: -21, z: 24 },
-  { x: -16, z: 16 }, { x: 0, z: 0 },
-  { x: 16, z: -16 }, { x: 21, z: -24 }, { x: 27, z: -33 }, { x: 35, z: -40 }, { x: 46, z: -46 },
+// 21a: the river is ONE smooth ribbon (no puddles, no islands) traced from the painted water: control points
+// [x, z, halfWidth] from the Blue-side river head (near the top-left lane corner) to the map centre. The Red half
+// is the 180° mirror. The ribbon runs on across the mid lane as a walkable shallow ford (water has no speed
+// penalty), so the river is ONE water body from head to head.
+const RIVER_CTRL_BLUE = [
+  [-53.5, 52.5, 2.6], [-50, 49.5, 3.2], [-45, 45.6, 3.6], [-40, 42.8, 3.8], [-35, 40.4, 3.8], [-30, 37, 3.8],
+  [-25, 32, 4.1], [-20, 24.8, 4.3], [-15, 17.8, 4.2], [-10, 11.6, 3.8], [-5, 5.6, 3.8], [0, 0, 3.8],
 ];
+const RIVER_FORD_HALF_WIDTH = M.TAM_LO_LANE_HALF_WIDTH; // ford = river cells within 6m of the mid-lane centre
+const RIVER_WALL_CLEARANCE = 5; // no ROCK / TREE within 5m of river water (except the far half of the boss rim)
+function catmullRom(ctrl, stepM) {
+  const out = [];
+  const P = (i) => ctrl[Math.max(0, Math.min(ctrl.length - 1, i))];
+  for (let i = 0; i + 1 < ctrl.length; i += 1) {
+    const p0 = P(i - 1);
+    const p1 = P(i);
+    const p2 = P(i + 1);
+    const p3 = P(i + 2);
+    const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+    const n = Math.max(1, Math.ceil(len / stepM));
+    for (let k = 0; k < n; k += 1) {
+      const t = k / n;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      const v = [0, 1, 2].map((j) => 0.5 * (2 * p1[j] + (-p0[j] + p2[j]) * t + (2 * p0[j] - 5 * p1[j] + 4 * p2[j] - p3[j]) * t2 + (-p0[j] + 3 * p1[j] - 3 * p2[j] + p3[j]) * t3));
+      out.push(v.map((q) => Number(q.toFixed(3))));
+    }
+  }
+  out.push([...ctrl[ctrl.length - 1]]);
+  return out;
+}
+/**
+ * Natural banks: each side's half-width wanders with deterministic low-frequency noise (about ±20%) plus small
+ * coves / bulges every ~4-5m. Sides use different phases, so the two banks are not parallel. The noise fades out
+ * over the last 15-25m before the map centre (ford and the two river bushes), where the Blue and Red halves meet (both sides equal there), and each
+ * side keeps >= 2.6m (water >= 5.2m wide).
+ */
+function riverBankNoise(spine) {
+  let seed = 21012026 >>> 0;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  const ph = Array.from({ length: 6 }, () => rnd() * Math.PI * 2);
+  const total = spine.reduce((acc, p, i) => (i === 0 ? 0 : acc + Math.hypot(p[0] - spine[i - 1][0], p[1] - spine[i - 1][1])), 0);
+  let s = 0;
+  return spine.map((p, i) => {
+    if (i > 0) s += Math.hypot(p[0] - spine[i - 1][0], p[1] - spine[i - 1][1]);
+    const toEnd = total - s;
+    const env = Math.min(1, Math.max(0, (toEnd - 15) / 10)); // calm near the mid crossroads (ford + river bushes)
+    const envS = env * env * (3 - 2 * env);
+    const side = (o) =>
+      0.13 * Math.sin((2 * Math.PI * s) / 23 + ph[o]) +
+      0.07 * Math.sin((2 * Math.PI * s) / 9.7 + ph[o + 1]) +
+      0.08 * Math.sin((2 * Math.PI * s) / 4.4 + ph[o + 2]);
+    const hwL = Math.max(2.6, p[2] * (1 + envS * side(0)));
+    const hwR = Math.max(2.6, p[2] * (1 + envS * side(3)));
+    return [p[0], p[1], Number(hwL.toFixed(3)), Number(hwR.toFixed(3))];
+  });
+}
+const RIVER_SPINE_BLUE = riverBankNoise(catmullRom(RIVER_CTRL_BLUE, 1.0));
+const RIVER_SPINE_RED = RIVER_SPINE_BLUE.map(([x, z, l, r]) => [-x, -z, l, r]);
+const RIVER_SPINE = [...RIVER_SPINE_BLUE.map(([x, z]) => ({ x, z })), ...RIVER_SPINE_RED.slice(0, -1).reverse().map(([x, z]) => ({ x, z }))];
+/** Signed distance to the river ribbon (negative inside). Points are [x, z, halfWidthLeft, halfWidthRight]. */
+function riverRibbonSd(x, z) {
+  let best = Infinity;
+  for (const sp of [RIVER_SPINE_BLUE, RIVER_SPINE_RED]) {
+    for (let i = 0; i + 1 < sp.length; i += 1) {
+      const a = sp[i];
+      const b = sp[i + 1];
+      const dx = b[0] - a[0];
+      const dz = b[1] - a[1];
+      const len2 = dx * dx + dz * dz;
+      const t = len2 <= 1e-12 ? 0 : Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / len2));
+      const left = dx * (z - a[1]) - dz * (x - a[0]) > 0;
+      const hw = left ? a[2] + (b[2] - a[2]) * t : a[3] + (b[3] - a[3]) * t;
+      const d = Math.hypot(x - (a[0] + t * dx), z - (a[1] + t * dz)) - hw;
+      if (d < best) best = d;
+    }
+  }
+  return best;
+}
+const isRiverWaterAt = (x, z) => riverRibbonSd(x, z) <= 0;
+/** Unit direction from a boss pit to the nearest river centreline point (the pit opens that way). */
+function riverwardDir(b) {
+  let best = { d: Infinity, x: 0, z: 0 };
+  for (const p of RIVER_SPINE) {
+    const d = Math.hypot(p.x - b.x, p.z - b.z);
+    if (d < best.d) best = { d, x: p.x - b.x, z: p.z - b.z };
+  }
+  return { x: best.x / best.d, z: best.z / best.d, deg: (Math.atan2(best.z, best.x) * 180) / Math.PI };
+}
+/** Boss rim kept as stone only on the half facing AWAY from the river (>= 90° from the river direction). */
+function isBossFarSide(b, x, z) {
+  const rw = riverwardDir(b);
+  const dx = x - b.x;
+  const dz = z - b.z;
+  const d = Math.hypot(dx, dz);
+  return d > 1e-6 && (dx * rw.x + dz * rw.z) / d <= 0;
+}
 
 const cellX = (r) => -HALF + (r + 0.5) * CELL;
 const cellZ = (c) => -HALF + (c + 0.5) * CELL;
@@ -460,47 +554,120 @@ for (const camp of CAMPS_BLUE) {
 console.log('CAMP_MOUTHS:', JSON.stringify(CAMP_MOUTHS));
 for (const b of allBosses) clearDisc(b.x, b.z, 4.3, C.DIRT);
 
-// Boss pit stone horseshoe rim (Req 2: exclude boss stone rims; >= 5m wide river mouth toward main river channel).
-for (const [b, mouthDeg] of [[BOSS_BLUE, 70], [BOSS_RED, -110]]) {
+// ---- 3b. River (21a): one continuous ribbon of WATER from each river head to the mid-lane edge, no islands and
+//          no puddles; no ROCK / TREE within 5m of the water; boss pits keep a stone rim only on their far half,
+//          so the pit opens >= 8m wide onto the river.
+/** Euclidean distance (m) from every cell centre to the nearest cell with mask = 1 (exact EDT). */
+function distToMask(mask) {
+  const INF = 1e9;
+  const dt = new Float64Array(G * G);
+  for (let p = 0; p < G * G; p += 1) dt[p] = mask[p] ? 0 : INF;
+  for (let c = 0; c < G; c += 1) {
+    for (let r = 1; r < G; r += 1) if (dt[idx(r - 1, c)] + 1 < dt[idx(r, c)]) dt[idx(r, c)] = dt[idx(r - 1, c)] + 1;
+    for (let r = G - 2; r >= 0; r -= 1) if (dt[idx(r + 1, c)] + 1 < dt[idx(r, c)]) dt[idx(r, c)] = dt[idx(r + 1, c)] + 1;
+  }
+  const out = new Float64Array(G * G);
+  const v = new Int32Array(G);
+  const zz = new Float64Array(G + 1);
+  const f = new Float64Array(G);
+  for (let r = 0; r < G; r += 1) {
+    for (let c = 0; c < G; c += 1) f[c] = dt[idx(r, c)] >= INF ? INF : dt[idx(r, c)] ** 2;
+    let k = 0;
+    v[0] = 0;
+    zz[0] = -INF;
+    zz[1] = INF;
+    for (let q = 1; q < G; q += 1) {
+      let sv;
+      while (true) {
+        const r0 = v[k];
+        sv = ((f[q] + q * q) - (f[r0] + r0 * r0)) / (2 * q - 2 * r0);
+        if (sv > zz[k]) break;
+        k -= 1;
+      }
+      k += 1;
+      v[k] = q;
+      zz[k] = sv;
+      zz[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < G; q += 1) {
+      while (zz[k + 1] < q) k += 1;
+      out[idx(r, q)] = Math.sqrt(f[v[k]] + (q - v[k]) ** 2) * CELL;
+    }
+  }
+  return out;
+}
+const riverMask = new Uint8Array(G * G);
+for (let r = 3; r < G - 3; r += 1) {
+  for (let c = 3; c < G - 3; c += 1) {
+    const x = cellX(r);
+    const z = cellZ(c);
+    if (inBasePlaza(x, z)) continue;
+    if (isRiverWaterAt(x, z)) riverMask[idx(r, c)] = 1;
+  }
+}
+const riverDist = distToMask(riverMask);
+const BOSS_RIM_IN = 4.5;
+const BOSS_RIM_OUT = 5.6;
+/** True for cells that may stay ROCK / TREE although they are near the river: the far-half boss rim. */
+function isBossRimException(x, z) {
+  for (const b of allBosses) {
+    const d = Math.hypot(x - b.x, z - b.z);
+    if (d >= BOSS_RIM_IN && d <= BOSS_RIM_OUT && isBossFarSide(b, x, z)) return true;
+  }
+  return false;
+}
+function isRiverClearZone(p) {
+  return riverDist[p] <= RIVER_WALL_CLEARANCE + 1e-9;
+}
+/** Paint the river ribbon, drop every other puddle, and clear walls within 5m of the water. */
+function enforceRiver() {
+  for (let r = 3; r < G - 3; r += 1) {
+    for (let c = 3; c < G - 3; c += 1) {
+      const p = idx(r, c);
+      const k = grid[p];
+      if (k === C.BASEWALL || k === C.PLAZA) continue;
+      if (riverMask[p]) {
+        if (k !== C.BUSH) grid[p] = C.WATER;
+        continue;
+      }
+      if (k === C.WATER) grid[p] = rawDirt[p] ? C.DIRT : C.GRASS;
+      else if ((k === C.ROCK || k === C.TREE) && isRiverClearZone(p) && !isBossRimException(cellX(r), cellZ(c))) {
+        grid[p] = rawDirt[p] ? C.DIRT : C.GRASS;
+      }
+    }
+  }
+}
+for (const b of allBosses) {
   for (let r = 3; r < G - 3; r += 1) {
     for (let c = 3; c < G - 3; c += 1) {
       const x = cellX(r);
       const z = cellZ(c);
       const d = Math.hypot(x - b.x, z - b.z);
-      if (d < 4.5 || d > 5.6) continue;
-      const deg = (Math.atan2(z - b.z, x - b.x) * 180) / Math.PI;
-      const diff = Math.abs((((deg - mouthDeg) % 360) + 540) % 360 - 180);
       const p = idx(r, c);
-      if (diff > 56 && !isWall(grid[p]) && grid[p] !== C.PLAZA && grid[p] !== C.BASEWALL) {
-        grid[p] = C.ROCK;
-      } else if (diff <= 56 && isWall(grid[p]) && grid[p] !== C.BASEWALL) {
-        grid[p] = rawWater[p] ? C.WATER : C.GRASS;
-      }
+      if (grid[p] === C.PLAZA || grid[p] === C.BASEWALL) continue;
+      if (d >= BOSS_RIM_IN && d <= BOSS_RIM_OUT && isBossFarSide(b, x, z)) grid[p] = C.ROCK;
+      else if (d < BOSS_RIM_IN + 3 && !isBossFarSide(b, x, z) && isWall(grid[p])) grid[p] = rawDirt[p] ? C.DIRT : C.GRASS;
     }
   }
 }
+console.log('BOSS_RIVERWARD:', JSON.stringify(allBosses.map((b) => Number(riverwardDir(b).deg.toFixed(1)))));
 
-// Boss pit mouth: >= 5m wide channel from the pit toward the river (the art opens there).
-carveChannel(BOSS_BLUE.x, BOSS_BLUE.z, 70, 10, 2.6);
-carveChannel(BOSS_RED.x, BOSS_RED.z, -110, 10, 2.6);
-
-// River & center crossroads (10m wall-free around (0,0), >= 6m wide river everywhere except boss stone rims).
+// Centre crossroads: 10m wall-free around (0,0).
 clearDisc(0, 0, 10.2, C.GRASS);
+// Keep the old >= 6m walkable corridor between the two boss pits (walkable width test).
 for (let r = 3; r < G - 3; r += 1) {
   for (let c = 3; c < G - 3; c += 1) {
     const x = cellX(r);
     const z = cellZ(c);
     const p = idx(r, c);
     const dBoss = Math.min(Math.hypot(x - BOSS_BLUE.x, z - BOSS_BLUE.z), Math.hypot(x - BOSS_RED.x, z - BOSS_RED.z));
-    const dSpine = distToPolyline(x, z, RIVER_SPINE);
-    const dBossLine = segDist(x, z, BOSS_BLUE, BOSS_RED);
-    if ((dSpine <= 3.5 && dBoss > 6.5) || (dBossLine <= 3.5 && dBoss > 8.0) || (rawWater[p] && dBoss > 6.5)) {
-      if (isWall(grid[p]) && grid[p] !== C.BASEWALL) {
-        grid[p] = rawWater[p] ? C.WATER : C.GRASS;
-      }
+    if (segDist(x, z, BOSS_BLUE, BOSS_RED) <= 3.5 && dBoss > 8.0 && isWall(grid[p]) && grid[p] !== C.BASEWALL) {
+      grid[p] = rawDirt[p] ? C.DIRT : C.GRASS;
     }
   }
 }
+enforceRiver();
 
 // Base walls / gate posts win over lane carving (exits are exactly the gaps between the posts).
 for (let r = 0; r < G; r += 1) {
@@ -667,16 +834,7 @@ const dirtMask = new Uint8Array(G * G);
           }
         }
         if (!nearStructOrWall) {
-          for (const [b, mDeg] of [[BOSS_BLUE, 70], [BOSS_RED, -110]]) {
-            const d = Math.hypot(x - b.x, z - b.z);
-            if (d >= 4.4 && d <= 5.8) {
-              const diff = Math.abs(((((Math.atan2(z - b.z, x - b.x) * 180) / Math.PI - mDeg) % 360) + 540) % 360 - 180);
-              if (diff > 56) {
-                nearStructOrWall = true;
-                break;
-              }
-            }
-          }
+          if (isBossRimException(x, z)) nearStructOrWall = true;
         }
         if (!nearStructOrWall) dirtMask[p] = 1;
       }
@@ -724,12 +882,15 @@ for (let r = 5; r < G - 5; r += 1) {
     if (!dirtSkel[idx(r, c)]) continue;
     const sx = cellX(r);
     const sz = cellZ(c);
-    for (let dr = -4; dr <= 4; dr += 1) {
-      for (let dc = -4; dc <= 4; dc += 1) {
+    // 21a: where a trail runs out onto the river bank (within 4m beyond the 5m wall-free bank), it flares to
+    // >= 5.2m so every trail mouth on the river is >= 5m wide.
+    const rad = riverDist[idx(r, c)] <= RIVER_WALL_CLEARANCE + 4 ? 2.6 : 1.65;
+    for (let dr = -6; dr <= 6; dr += 1) {
+      for (let dc = -6; dc <= 6; dc += 1) {
         const rr = r + dr;
         const cc = c + dc;
         if (rr < 3 || cc < 3 || rr >= G - 3 || cc >= G - 3) continue;
-        if (Math.hypot(cellX(rr) - sx, cellZ(cc) - sz) <= 1.65) {
+        if (Math.hypot(cellX(rr) - sx, cellZ(cc) - sz) <= rad) {
           // Carve the cell and its 180° mirror: the skeleton is not exactly symmetric, and step 5 copies the
           // Blue half over the Red half, so a Red-only carve would be lost.
           for (const p of [idx(rr, cc), idx(G - 1 - rr, G - 1 - cc)]) {
@@ -1107,7 +1268,7 @@ for (let pass = 0; pass < 10; pass += 1) {
         const cc = cp % G;
         for (const [ar, ac] of [[rr, cc], [G - 1 - rr, G - 1 - cc]]) {
           const ap = idx(ar, ac);
-          if (ar >= 3 && ac >= 3 && ar < G - 3 && ac < G - 3 && !isExemptCell(ar, ac) && !dirtCorridor[ap] && grid[ap] !== C.BUSH && grid[ap] !== C.BASEWALL) {
+          if (ar >= 3 && ac >= 3 && ar < G - 3 && ac < G - 3 && !isExemptCell(ar, ac) && !dirtCorridor[ap] && !isRiverClearZone(ap) && grid[ap] !== C.BUSH && grid[ap] !== C.BASEWALL) {
             grid[ap] = C.TREE;
           }
         }
@@ -1182,6 +1343,83 @@ for (let pass = 0; pass < 4; pass += 1) {
 }
 mirrorBlueToRed();
 
+enforceRiver();
+mirrorBlueToRed();
+
+// ---- 7a. River bank mouths (21a): every opening from the 5m wall-free bank into the jungle is >= 5m wide.
+//          An opening = a connected run of walkable cells 5.5-6.5m from the water that leads on (walkable ground
+//          >= 8m from the water right behind it). Narrow ones get the wall cells within 1m of them cleared (only
+//          5-9.5m from the water), repeated until every opening is wide enough.
+const bankMouthOpen = new Uint8Array(G * G);
+function findNarrowBankMouths() {
+  const ring = new Uint8Array(G * G);
+  for (let p = 0; p < G * G; p += 1) if (riverDist[p] > 5.5 && riverDist[p] <= 6.5 && !isWall(grid[p])) ring[p] = 1;
+  const seen = new Uint8Array(G * G);
+  const narrow = [];
+  for (let p0 = 0; p0 < G * G; p0 += 1) {
+    if (!ring[p0] || seen[p0]) continue;
+    const cells = [p0];
+    seen[p0] = 1;
+    for (let h = 0; h < cells.length; h += 1) {
+      const pr = Math.floor(cells[h] / G);
+      const pc = cells[h] % G;
+      for (let dr = -1; dr <= 1; dr += 1) {
+        for (let dc = -1; dc <= 1; dc += 1) {
+          const q = idx(pr + dr, pc + dc);
+          if (ring[q] && !seen[q]) {
+            seen[q] = 1;
+            cells.push(q);
+          }
+        }
+      }
+    }
+    let leads = false;
+    for (const p of cells) {
+      const pr = Math.floor(p / G);
+      const pc = p % G;
+      for (let dr = -5; dr <= 5 && !leads; dr += 1) {
+        for (let dc = -5; dc <= 5 && !leads; dc += 1) {
+          const q = idx(pr + dr, pc + dc);
+          if (riverDist[q] >= 8 && !isWall(grid[q])) leads = true;
+        }
+      }
+      if (leads) break;
+    }
+    if (!leads) continue;
+    let span = 0;
+    for (const a of cells) for (const b of cells) span = Math.max(span, Math.hypot(Math.floor(a / G) - Math.floor(b / G), (a % G) - (b % G)) * CELL);
+    if (span + CELL < 5.0) narrow.push(cells);
+  }
+  return narrow;
+}
+let bankMouthsWidened = 0;
+for (let pass = 0; pass < 8; pass += 1) {
+  const narrow = findNarrowBankMouths();
+  if (narrow.length === 0) break;
+  for (const cells of narrow) {
+    bankMouthsWidened += 1;
+    for (const p of cells) {
+      const pr = Math.floor(p / G);
+      const pc = p % G;
+      for (let dr = -2; dr <= 2; dr += 1) {
+        for (let dc = -2; dc <= 2; dc += 1) {
+          if (Math.hypot(dr, dc) * CELL > 1.0) continue;
+          for (const [rr, cc] of [[pr + dr, pc + dc], [G - 1 - (pr + dr), G - 1 - (pc + dc)]]) {
+            if (rr < 3 || cc < 3 || rr >= G - 3 || cc >= G - 3) continue;
+            const q = idx(rr, cc);
+            if (riverDist[q] > 9.5 || grid[q] === C.BASEWALL || grid[q] === C.PLAZA) continue;
+            if (isBossRimException(cellX(rr), cellZ(cc))) continue;
+            bankMouthOpen[q] = 1;
+            if (isWall(grid[q])) grid[q] = rawDirt[q] ? C.DIRT : C.GRASS;
+          }
+        }
+      }
+    }
+  }
+  mirrorBlueToRed();
+}
+console.log(`BANK_MOUTHS: widened ${bankMouthsWidened}, still narrow ${findNarrowBankMouths().length}`);
+
 // ---- 7b. Enforce minimum interior wall cluster >= 36 cells (>= 3m x 3m, Req 2):
 //          merge smaller slivers < 1.5m into adjacent wall blocks when safe, otherwise drop -> GRASS.
 {
@@ -1191,7 +1429,7 @@ mirrorBlueToRed();
       const x = cellX(r);
       const z = cellZ(c);
       const p = idx(r, c);
-      if (dirtCorridor[p] || grid[p] === C.BUSH || grid[p] === C.PLAZA || rawWater[p] || inBasePlaza(x, z)) {
+      if (dirtCorridor[p] || bankMouthOpen[p] || grid[p] === C.BUSH || grid[p] === C.PLAZA || riverMask[p] || inBasePlaza(x, z)) {
         protectOpen[p] = 1;
         continue;
       }
@@ -1200,7 +1438,7 @@ mirrorBlueToRed();
         continue;
       }
       const dBoss = Math.min(Math.hypot(x - BOSS_BLUE.x, z - BOSS_BLUE.z), Math.hypot(x - BOSS_RED.x, z - BOSS_RED.z));
-      if ((distToPolyline(x, z, RIVER_SPINE) <= 3.5 && dBoss > 6.5) || (segDist(x, z, BOSS_BLUE, BOSS_RED) <= 3.5 && dBoss > 8.0)) {
+      if ((isRiverClearZone(p) && !isBossRimException(x, z)) || (segDist(x, z, BOSS_BLUE, BOSS_RED) <= 3.5 && dBoss > 8.0)) {
         protectOpen[p] = 1;
         continue;
       }
@@ -1446,6 +1684,14 @@ export const TAM_LO_ART_BUSHES: readonly (readonly (readonly [number, number, nu
 export const TAM_LO_CAMPS: readonly { readonly x: number; readonly z: number }[] = ${JSON.stringify([...CAMPS_BLUE, ...CAMPS_BLUE.map(mirrorPt)].map((p) => ({ x: p.x, z: p.z })))};
 /** Boss pits (stone rings in the river). */
 export const TAM_LO_BOSS_PITS: readonly { readonly x: number; readonly z: number }[] = ${JSON.stringify([BOSS_BLUE, mirrorPt(BOSS_BLUE)])};
+/** Unit direction from each boss pit toward the river: the pit is open on that half, stone rim (r ${BOSS_RIM_IN}-${BOSS_RIM_OUT}m) on the far half. */
+export const TAM_LO_BOSS_RIVERWARD: readonly { readonly x: number; readonly z: number }[] = ${JSON.stringify(allBosses.map((b) => { const d = riverwardDir(b); return { x: Number(d.x.toFixed(4)), z: Number(d.z.toFixed(4)) }; }))};
+/** River centreline [x, z, halfWidthLeft, halfWidthRight] (left/right of the head -> centre direction) from the Blue-side river head to (0, 0); the Red half is the 180° mirror. */
+export const TAM_LO_RIVER_SPINE_BLUE: readonly (readonly [number, number, number, number])[] = ${JSON.stringify(RIVER_SPINE_BLUE)};
+/** River cells within this distance of the mid-lane centreline are the shallow ford (walkable, drawn lighter). */
+export const TAM_LO_RIVER_FORD_HALF_WIDTH = ${RIVER_FORD_HALF_WIDTH};
+/** No rock / tree cell within this many metres of river water (except the far-half boss rim). */
+export const TAM_LO_RIVER_WALL_CLEARANCE = ${RIVER_WALL_CLEARANCE};
 `;
 fs.writeFileSync(path.join(root, 'src/sim/tamLo/mapGrid.generated.ts'), out);
 
@@ -1488,4 +1734,5 @@ console.log(`WALLS interior(no-border,no-basewall): old=${OLD_INTERIOR_WALL_COUN
 console.log(`WALL_CLUSTERS: count=${clusterCount}, smallest=${smallestCluster}, largest=${largestCluster}`);
 console.log(`DEAD_ENDS: opened=${pocketsOpened} filled=${pocketsFilled} remaining=${findDeadEnds().length}`);
 console.log(`MIN_WIDTHS: dirtTrail>=${(minDirtHalfWidth * 2).toFixed(2)}m (half=${minDirtHalfWidth.toFixed(2)}m), river>=${minRiverWidth.toFixed(2)}m`);
+console.log(`BANK_MOUTHS_FINAL: still narrow ${findNarrowBankMouths().length}`);
 console.log(`grid ${G}x${G}, runs ${runs.length}, walkable ${((open / (G * G)) * 100).toFixed(1)}%`);

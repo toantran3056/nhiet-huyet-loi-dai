@@ -300,6 +300,10 @@ describe('16ah Tam Lộ deterministic vision, stealth bushes & targeting rules',
     step(world, [{ actor: chaser.id, type: 'target', targetId: runner.id, autoAttack: true }]);
     expect(chaser.targetId).toBe(runner.id);
     expect(chaser.state).toBe('chase');
+    // 21c: the first chase tick routes around the rock between them and can graze bush 0's far edge; keep the
+    // chaser outside the bush for the vision check below.
+    chaser.x = bush.circles[0]!.x - 10;
+    chaser.z = bush.circles[0]!.z;
 
     // Runner steps into bush -> after vision interval, chaser stops chasing & clears target!
     runner.x = bush.circles[0]!.x;

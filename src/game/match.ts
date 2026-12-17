@@ -1876,6 +1876,14 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       getWorld(): unknown {
         return getWorld();
       },
+      /** Debug: queue a local-player command exactly like the HUD / keyboard does. */
+      pushCommand(cmd: Command): void {
+        input.pushCommand(cmd);
+      },
+      /** Debug: what the fighter's anim controller is playing right now. */
+      getAnimDebug(id: number): unknown {
+        return presenter ? presenter.getAnimDebug(id) : null;
+      },
     };
   }
 

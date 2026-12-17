@@ -20,7 +20,13 @@ import {
   isStructureActor,
   isStructureInvulnerable,
 } from './tamLo/tamLo';
-import { isTamLoBodyClearAt, nearestTamLoWalkablePoint, stepTamLoWalk, traceTamLoSegment } from './tamLo/nav';
+import {
+  isTamLoBodyClearAt,
+  nearestTamLoWalkablePoint,
+  stepTamLoWalk,
+  tamLoStructureBlockRadius,
+  traceTamLoSegment,
+} from './tamLo/nav';
 import { isActorVisibleToTeam } from './tamLo/vision';
 import type {
   AnyCombatTarget,
@@ -421,8 +427,8 @@ export function resolvePositionInBounds(
     }
     if (hasExtra) {
       for (const st of extraStructures!) {
-        if (st.hp <= 0) continue;
-        const cand = pushOutOfCircle(pos.x, pos.z, st.x, st.z, st.radius, fallbackFromX, fallbackFromZ);
+        // 21c: destroyed structures keep blocking with their rubble footprint (see tamLoStructureBlockRadius).
+        const cand = pushOutOfCircle(pos.x, pos.z, st.x, st.z, tamLoStructureBlockRadius(st), fallbackFromX, fallbackFromZ);
         if (cand) {
           adjusted = true;
           applyPush(cand);
@@ -541,8 +547,8 @@ export function resolvePositionWithObstacles(
     }
     if (hasExtra) {
       for (const st of extraStructures!) {
-        if (st.hp <= 0) continue;
-        const cand = pushOutOfCircle(pos.x, pos.z, st.x, st.z, st.radius, fallbackFromX, fallbackFromZ);
+        // 21c: destroyed structures keep blocking with their rubble footprint (see tamLoStructureBlockRadius).
+        const cand = pushOutOfCircle(pos.x, pos.z, st.x, st.z, tamLoStructureBlockRadius(st), fallbackFromX, fallbackFromZ);
         if (cand) {
           adjusted = true;
           applyCirclePos(cand.x, cand.z);

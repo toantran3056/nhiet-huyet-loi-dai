@@ -163,6 +163,36 @@ export const TAM_LO_LANE_POLYLINES: Readonly<Record<TamLoLaneId, readonly TamLoP
   ],
 };
 
+/**
+ * 21a: side-lane minions round the 90° map corner on a circular arc instead of walking out to the corner point.
+ * Arc radius 14m, tangent to both lane legs; deepest point is R(1 - 1/sqrt2) = 4.1m inside the corner, well
+ * within the 6m lane half width. Points every ~2.4m (sim waypoints are switched at 1.5m).
+ */
+export const TAM_LO_CORNER_ARC_RADIUS = 14;
+
+/**
+ * Arc around the top-left corner (-66, 66) for a Blue top-lane minion: tangent point (-66, 52) on the x = -66 leg,
+ * 9 steps of 10° on the circle centred (-52, 52), to the tangent point (-52, 66) on the z = 66 leg. Literal
+ * values (= centre + 14 * (-cos t, sin t), rounded to 1mm) so every JS engine gets bit-identical waypoints.
+ */
+const TOP_CORNER_ARC: readonly (readonly [number, number])[] = [
+  [-66, 52], [-65.787, 54.431], [-65.156, 56.788], [-64.124, 59], [-62.725, 60.999],
+  [-60.999, 62.725], [-59, 64.124], [-56.788, 65.156], [-54.431, 65.787], [-52, 66],
+];
+/** Arc points in walking order for each side lane / team (Red = 180° mirror, bot = top mirrored through x = z). */
+function cornerArc(team: TeamId, lane: 'top' | 'bot'): TamLoPoint[] {
+  const blueTop = TOP_CORNER_ARC.map(([x, z]) => ({ x, z }));
+  const pts = team === 0 && lane === 'top'
+    ? blueTop
+    : team === 1 && lane === 'bot'
+      ? blueTop.map((p) => ({ x: -p.x, z: -p.z }))
+      : team === 0 // Blue bot: reflect Blue top through the mid diagonal x = z: (x, z) -> (z, x)
+        ? blueTop.map((p) => ({ x: p.z, z: p.x }))
+        : blueTop.map((p) => ({ x: -p.z, z: -p.x })); // Red top: 180° mirror of Blue bot
+  return pts.map((p) => ({ x: p.x + 0, z: p.z + 0 }));
+}
+const P = (x: number, z: number): TamLoPoint => ({ x, z });
+
 /** Minion spawn anchor & ordered waypoints per team and lane (origin-symmetric across teams). */
 export const TAM_LO_LANE_ROUTES: Readonly<
   Record<TeamId, Readonly<Record<TamLoLaneId, { readonly spawn: TamLoPoint; readonly forward: TamLoPoint; readonly lateral: TamLoPoint; readonly waypoints: readonly TamLoPoint[] }>>>
@@ -172,10 +202,7 @@ export const TAM_LO_LANE_ROUTES: Readonly<
       spawn: { x: -66, z: -60.5 },
       forward: { x: 0, z: 1 },
       lateral: { x: 1, z: 0 },
-      waypoints: [
-        { x: -66, z: 66 },
-        { x: 66, z: 66 },
-      ],
+      waypoints: [...cornerArc(0, 'top'), P(66, 66)],
     },
     mid: {
       spawn: { x: -62, z: -62 },
@@ -187,10 +214,7 @@ export const TAM_LO_LANE_ROUTES: Readonly<
       spawn: { x: -60.5, z: -66 },
       forward: { x: 1, z: 0 },
       lateral: { x: 0, z: -1 },
-      waypoints: [
-        { x: 66, z: -66 },
-        { x: 66, z: 66 },
-      ],
+      waypoints: [...cornerArc(0, 'bot'), P(66, 66)],
     },
   },
   1: {
@@ -198,10 +222,7 @@ export const TAM_LO_LANE_ROUTES: Readonly<
       spawn: { x: 60.5, z: 66 },
       forward: { x: -1, z: 0 },
       lateral: { x: 0, z: 1 },
-      waypoints: [
-        { x: -66, z: 66 },
-        { x: -66, z: -66 },
-      ],
+      waypoints: [...cornerArc(1, 'top'), P(-66, -66)],
     },
     mid: {
       spawn: { x: 62, z: 62 },
@@ -213,10 +234,7 @@ export const TAM_LO_LANE_ROUTES: Readonly<
       spawn: { x: 66, z: 60.5 },
       forward: { x: 0, z: -1 },
       lateral: { x: -1, z: 0 },
-      waypoints: [
-        { x: 66, z: -66 },
-        { x: -66, z: -66 },
-      ],
+      waypoints: [...cornerArc(1, 'bot'), P(-66, -66)],
     },
   },
 };

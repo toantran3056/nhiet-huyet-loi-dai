@@ -22,6 +22,7 @@ import {
   type TamLoPoint,
 } from '../../sim/tamLo/mapConfig';
 import { getTamLoBushIndex } from '../../sim/tamLo/vision';
+import { isTamLoBodyClearAt, isTamLoSegmentClear, nearestTamLoWalkablePoint, TAM_LO_BODY_RADIUS } from '../../sim/tamLo/nav';
 import type { Command, FighterState, SimEvent, World } from '../../sim/types';
 
 // 19c: hand-built <= 15s scenarios for safe long navigation, 12m enemy awareness / no bush-jumping,
@@ -410,9 +411,25 @@ describe('19c Tam Lộ Hard AI: safe long nav, 12m awareness/no bush, >= 4s vani
       // Wait: pick target close enough to midBush (<= 14m) and phuc <= 28m from midBush so ETA <= 8s
       const tx = mbc.x + (mbc.x < 0 ? 9.0 : -9.0);
       const tz = mbc.z + (mbc.z < 0 ? -4.5 : 4.5);
-      place(target, tx, tz, 0.62);
-      place(bait, tx - 6.5, tz - 6.5, 0.95);
-      place(phuc, mbc.x - 11.0, mbc.z - 2.0, 0.95);
+      // 21d: snap the hand-placed spots onto walkable ground of the current map (walls move with map edits)
+      const onGround = (x: number, z: number) =>
+        isTamLoBodyClearAt(x, z, TAM_LO_BODY_RADIUS) ? { x, z } : nearestTamLoWalkablePoint(x, z, TAM_LO_BODY_RADIUS);
+      const tp = onGround(tx, tz);
+      const bp = onGround(tx - 6.5, tz - 6.5);
+      // Phục ~7-11m from the bush on the same bearing as before, with a straight walkable line into it
+      const pl = Math.hypot(11.0, 2.0);
+      let pp = onGround(mbc.x - 11.0, mbc.z - 2.0);
+      for (let d = 11.0; d >= 7.0; d -= 0.5) {
+        const px = mbc.x - (11.0 / pl) * d;
+        const pz = mbc.z - (2.0 / pl) * d;
+        if (isTamLoBodyClearAt(px, pz, TAM_LO_BODY_RADIUS) && isTamLoSegmentClear(px, pz, mbc.x, mbc.z)) {
+          pp = { x: px, z: pz };
+          break;
+        }
+      }
+      place(target, tp.x, tp.z, 0.62);
+      place(bait, bp.x, bp.z, 0.95);
+      place(phuc, pp.x, pp.z, 0.95);
       void ux;
       void uz;
       recomputeTamLoVision(world);

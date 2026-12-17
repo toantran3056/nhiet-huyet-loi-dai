@@ -8,6 +8,7 @@ import {
   isTamLoSegmentClear,
   nearestTamLoWalkablePoint,
   resolveSegmentInArena,
+  setTamLoNavStructures,
   step,
   stepTamLoWalk,
   TAM_LO_BUSHES,
@@ -127,6 +128,8 @@ describe('17a Tam Lộ terrain collision, A* nav & pathing performance', () => {
     expect(arrivedTick).toBeLessThanOrEqual(600);
   });
 
+  // 21c: a blocked diagonal step now slides along the wall tangent (rotated step, full length up to 45° off)
+  // instead of the bare X/Z component, so it keeps >= 85% of the step; still stops when nothing is free.
   it('walking slides along valid X or Z axis when blocked orthogonally, and stops when both axes are blocked', () => {
     // Scan 0.25m points to exercise real grid wall slide cases cleanly
     let testedXSlide = false;
@@ -144,8 +147,10 @@ describe('17a Tam Lộ terrain collision, A* nav & pathing performance', () => {
               isTamLoSegmentClear(x, z, x + stepSize, z)
             ) {
               const res = stepTamLoWalk(x, z, x + stepSize, z + sz);
-              expect(res.x).toBeCloseTo(x + stepSize, 8);
-              expect(res.z).toBeCloseTo(z, 8);
+              const moved = Math.hypot(res.x - x, res.z - z);
+              expect(moved).toBeGreaterThanOrEqual(0.85 * Math.hypot(stepSize, sz));
+              expect(res.x - x).toBeGreaterThan(0);
+              expect(isTamLoSegmentClear(x, z, res.x, res.z)).toBe(true);
               testedXSlide = true;
               break;
             }
@@ -159,8 +164,8 @@ describe('17a Tam Lộ terrain collision, A* nav & pathing performance', () => {
               isTamLoSegmentClear(x, z, x, z + stepSize)
             ) {
               const res = stepTamLoWalk(x, z, x + sx, z + stepSize);
-              expect(res.x).toBeCloseTo(x, 8);
-              expect(res.z).toBeCloseTo(z + stepSize, 8);
+              expect(res.z - z).toBeGreaterThan(0);
+              expect(isTamLoSegmentClear(x, z, res.x, res.z)).toBe(true);
               testedZSlide = true;
               break;
             }
@@ -252,6 +257,8 @@ describe('17a Tam Lộ terrain collision, A* nav & pathing performance', () => {
   });
 
   it('tamLoNextWaypoint returns clear target directly, detours around walls cleanly, snaps wall goals, and is deterministic across cache clears', () => {
+    // Terrain-only checks: no structure circles registered (21c adds them per world step).
+    setTamLoNavStructures([]);
     // Line-of-sight clear returns exact destination
     const clearWp = tamLoNextWaypoint(-60, -60, -52, -52);
     expect(clearWp).toEqual({ x: -52, z: -52 });

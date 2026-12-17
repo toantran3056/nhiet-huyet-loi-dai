@@ -44,6 +44,7 @@ import {
   createTamLoStructures,
 } from './tamLo/tamLo';
 import { handleBuyCommand, handleSellCommand, stepTamLoPassiveIncome } from './tamLo/economy';
+import { setTamLoNavStructures } from './tamLo/nav';
 import { cloneFighterItems, encodeFighterItems } from './tamLo/items';
 import { handleUseItemCommand, tickTamLoItems } from './tamLo/itemsStep';
 import {
@@ -544,6 +545,11 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
   if (!world.roundStartEmitted) {
     events.push({ type: 'roundStart', tick: world.tick, round: world.round });
     world.roundStartEmitted = true;
+  }
+
+  if (world.config.mode === 'tamLo') {
+    // 21c: pathfinding avoids this world's structures (rubble footprint once destroyed).
+    setTamLoNavStructures(world.structures);
   }
 
   if (world.config.mode === 'theLucChien') {

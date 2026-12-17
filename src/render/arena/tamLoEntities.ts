@@ -167,6 +167,31 @@ const MINION_DEATH_FADE_SEC = 0.42;
 
 /** 16ao: every tower / Tổng đàn / barracks is drawn and collides 25% smaller than in 16an. */
 const STRUCTURE_SCALE = 0.75;
+
+/** Rubble rock radius (DodecahedronGeometry) before the per-chunk and group scale. */
+export const TAM_LO_RUBBLE_ROCK_RADIUS = 0.55;
+/** Scale of the rubble group (same as the structure model scale). */
+export const TAM_LO_RUBBLE_GROUP_SCALE = STRUCTURE_SCALE;
+
+/**
+ * 21c: rubble chunk transforms (group-local, group scaled by TAM_LO_RUBBLE_GROUP_SCALE). Its ground footprint
+ * matches the sim collision of a destroyed structure, `tamLoStructureBlockRadius` (test: tamLo21c).
+ */
+export function tamLoRubbleChunkLayout(radiusM: number): {
+  x: number; y: number; z: number; sx: number; sy: number; sz: number; rx: number; ry: number; rz: number;
+}[] {
+  const out = [];
+  for (let k = 0; k < 5; k += 1) {
+    const ang = (k / 5) * Math.PI * 2;
+    const dist = k === 0 ? 0 : (radiusM / STRUCTURE_SCALE) * 0.52;
+    out.push({
+      x: Math.cos(ang) * dist, y: 0.25, z: Math.sin(ang) * dist,
+      sx: 1.1 - k * 0.08, sy: 0.65 + (k % 2) * 0.25, sz: 1.0,
+      rx: k * 0.4, ry: ang, rz: k * 0.2,
+    });
+  }
+  return out;
+}
 const STRUCTURE_TOP_LIFT = 0.55 * STRUCTURE_SCALE;
 
 interface StructureVisual {
@@ -406,7 +431,7 @@ export function createTamLoEntities(
   towerRingGeo.rotateX(-Math.PI / 2);
   const nexusRingGeo = new THREE.RingGeometry(2.65, 3.1, 36);
   nexusRingGeo.rotateX(-Math.PI / 2);
-  const rubbleRockGeo = new THREE.DodecahedronGeometry(0.55, 0);
+  const rubbleRockGeo = new THREE.DodecahedronGeometry(TAM_LO_RUBBLE_ROCK_RADIUS, 0);
   const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.9 });
   const projSphereGeo = new THREE.SphereGeometry(0.30, 10, 8);
   const dustGeo = new THREE.DodecahedronGeometry(0.35, 0);
@@ -581,13 +606,11 @@ export function createTamLoEntities(
     const rubbleGroup = new THREE.Group();
     rubbleGroup.scale.setScalar(STRUCTURE_SCALE);
     rubbleGroup.visible = s.hp <= 0;
-    for (let k = 0; k < 5; k += 1) {
-      const ang = (k / 5) * Math.PI * 2;
-      const dist = k === 0 ? 0 : (radiusM / STRUCTURE_SCALE) * 0.52;
+    for (const c of tamLoRubbleChunkLayout(radiusM)) {
       const chunk = new THREE.Mesh(rubbleRockGeo, rubbleMat);
-      chunk.position.set(Math.cos(ang) * dist, 0.25, Math.sin(ang) * dist);
-      chunk.scale.set(1.1 - k * 0.08, 0.65 + (k % 2) * 0.25, 1.0);
-      chunk.rotation.set(k * 0.4, ang, k * 0.2);
+      chunk.position.set(c.x, c.y, c.z);
+      chunk.scale.set(c.sx, c.sy, c.sz);
+      chunk.rotation.set(c.rx, c.ry, c.rz);
       rubbleGroup.add(chunk);
     }
 

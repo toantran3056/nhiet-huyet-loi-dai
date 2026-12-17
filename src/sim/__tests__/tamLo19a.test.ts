@@ -494,10 +494,10 @@ describe('19a Tam Lộ hero HP, Cung thủ 8.25m range, wall LOS/projectile bloc
     expect(isActorVisibleToTeam(world, heroA, 1)).toBe(false);
     expect(isActorVisibleToTeam(world, heroB, 0)).toBe(true);
 
-    // Non-damaging F5 Kinh Công inside bush does NOT reveal heroA.
+    // 21b: ANY skill from a bush (F5 Kinh Công self buff included) reveals heroA to a team with a unit within 12m.
     step(world, [{ actor: heroA.id, type: 'skill', skillId: 'kinhCong' }]);
-    expect(isActorVisibleToTeam(world, heroA, 1)).toBe(false);
-    expect(heroA.revealTicks[1]).toBe(0);
+    expect(isActorVisibleToTeam(world, heroA, 1)).toBe(true);
+    expect(heroA.revealTicks[1]).toBe(TAM_LO_REVEAL_TICKS - 1);
 
     // Single normal attack from bush reveals heroA to Team 1 IMMEDIATELY on that tick.
     const castEv = step(world, [

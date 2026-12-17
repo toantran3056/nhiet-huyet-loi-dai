@@ -8,7 +8,22 @@ import {
 } from './mapGrid';
 
 export const TAM_LO_BODY_RADIUS = 0.4;
-const TAM_LO_SMOOTH_RADIUS = 0.48; // 8cm buffer keeps string-pulled shortcuts clear of 0.25m corner grazing
+/** 21c: string-pulled / straight-line shortcuts keep this much centre clearance from walls & structures. */
+export const TAM_LO_NAV_SMOOTH_RADIUS = TAM_LO_BODY_RADIUS + 0.3;
+/** 21c: A* adds an extra cost to coarse cells whose anchor is closer than this to a wall (or structure). */
+export const TAM_LO_NAV_WALL_BAND = 1.0;
+/** 21c: A* extra cost per metre of missing clearance inside the wall band (one straight cell step = 1000). */
+export const TAM_LO_NAV_WALL_COST = 2500;
+/** 21c: flat A* extra cost for any cell inside the wall band (so a lane centre always beats its edge). */
+export const TAM_LO_NAV_WALL_BASE_COST = 500;
+/** 21c: past the wall band, a small extra cost up to this clearance keeps routes in the middle of trails. */
+export const TAM_LO_NAV_CENTER_BAND = 2.0;
+export const TAM_LO_NAV_CENTER_COST = 300;
+/** 21c: A* soft cost for a coarse cell whose anchor would overlap a structure's collision circle. */
+const TAM_LO_NAV_STRUCT_BLOCK_COST = 40000;
+/** 21c: a structure's rubble pile (render: tamLoEntities rubble chunks) spans 0.52 r + 0.40 m from its centre. */
+export const TAM_LO_RUBBLE_RING_FACTOR = 0.52;
+export const TAM_LO_RUBBLE_CHUNK_REACH = 0.4;
 export const TAM_LO_SEG_STEP = 0.25;
 export const TAM_LO_NAV_CACHE_LIMIT = 256;
 
@@ -28,6 +43,186 @@ const INV_FINE_CELL = 1 / TAM_LO_GRID_CELL; // 2
 const WALL_CELL = new Uint8Array(TAM_LO_GRID_SIZE * TAM_LO_GRID_SIZE);
 for (let i = 0; i < WALL_CELL.length; i++) {
   if (isTamLoWallClass(TAM_LO_GRID[i]!)) WALL_CELL[i] = 1;
+}
+
+// --- 21c: static wall clearance field (metres from each fine-cell centre to the nearest wall cell box) ---
+const WALL_DIST_CAP = 3.5;
+const WALL_DIST = new Float32Array(TAM_LO_GRID_SIZE * TAM_LO_GRID_SIZE);
+
+function initWallDistance(): void {
+  const G = TAM_LO_GRID_SIZE;
+  const SPAN = Math.ceil(WALL_DIST_CAP / TAM_LO_GRID_CELL) + 1;
+  for (let r = 0; r < G; r++) {
+    for (let c = 0; c < G; c++) {
+      const i = r * G + c;
+      if (WALL_CELL[i] === 1) {
+        WALL_DIST[i] = 0;
+        continue;
+      }
+      // Outside the map counts as wall: distance to the grid border.
+      const edgeCells = Math.min(r, c, G - 1 - r, G - 1 - c) + 0.5;
+      WALL_DIST[i] = Math.min(WALL_DIST_CAP, edgeCells * TAM_LO_GRID_CELL);
+    }
+  }
+  for (let r = 0; r < G; r++) {
+    for (let c = 0; c < G; c++) {
+      const i = r * G + c;
+      if (WALL_CELL[i] === 0) continue;
+      // Only wall cells touching open ground matter.
+      if (
+        (r === 0 || WALL_CELL[i - G] === 1) &&
+        (r === G - 1 || WALL_CELL[i + G] === 1) &&
+        (c === 0 || WALL_CELL[i - 1] === 1) &&
+        (c === G - 1 || WALL_CELL[i + 1] === 1)
+      ) {
+        continue;
+      }
+      const r0 = Math.max(0, r - SPAN);
+      const r1 = Math.min(G - 1, r + SPAN);
+      const c0 = Math.max(0, c - SPAN);
+      const c1 = Math.min(G - 1, c + SPAN);
+      for (let tr = r0; tr <= r1; tr++) {
+        const ar = Math.abs(tr - r) - 0.5;
+        const dr = ar > 0 ? ar : 0;
+        for (let tc = c0; tc <= c1; tc++) {
+          const t = tr * G + tc;
+          if (WALL_CELL[t] === 1) continue;
+          const ac = Math.abs(tc - c) - 0.5;
+          const dc = ac > 0 ? ac : 0;
+          const d = Math.sqrt(dr * dr + dc * dc) * TAM_LO_GRID_CELL;
+          if (d < WALL_DIST[t]!) WALL_DIST[t] = d;
+        }
+      }
+    }
+  }
+}
+
+initWallDistance();
+
+/**
+ * 21c: approximate distance (m) from `(x, z)` to the nearest terrain wall (bilinear over fine-cell centres,
+ * capped at 3.5m). Used for the A* wall band and the thick string-pull check; collision itself still
+ * uses `isTamLoBodyClearAt`.
+ */
+export function tamLoWallClearanceAt(x: number, z: number): number {
+  const gx = (x + GRID_HALF) * INV_FINE_CELL - 0.5;
+  const gz = (z + GRID_HALF) * INV_FINE_CELL - 0.5;
+  if (gx < 0 || gz < 0 || gx > TAM_LO_GRID_SIZE - 1 || gz > TAM_LO_GRID_SIZE - 1) return 0;
+  const r0 = Math.min(TAM_LO_GRID_SIZE - 2, gx | 0);
+  const c0 = Math.min(TAM_LO_GRID_SIZE - 2, gz | 0);
+  const fr = gx - r0;
+  const fc = gz - c0;
+  const i = r0 * TAM_LO_GRID_SIZE + c0;
+  const a = WALL_DIST[i]!;
+  const b = WALL_DIST[i + 1]!;
+  const c = WALL_DIST[i + TAM_LO_GRID_SIZE]!;
+  const d = WALL_DIST[i + TAM_LO_GRID_SIZE + 1]!;
+  return (a * (1 - fc) + b * fc) * (1 - fr) + (c * (1 - fc) + d * fc) * fr;
+}
+
+// --- 21c: structure collision circles (towers, barracks, nexus; destroyed ones keep a rubble footprint) ---
+
+/** Collision radius of a structure: full radius while standing, the rubble pile footprint once destroyed. */
+export function tamLoStructureBlockRadius(s: { readonly radius: number; readonly hp: number }): number {
+  if (s.radius <= 0) return 0;
+  return s.hp > 0 ? s.radius : s.radius * TAM_LO_RUBBLE_RING_FACTOR + TAM_LO_RUBBLE_CHUNK_REACH;
+}
+
+export interface TamLoNavStructure {
+  readonly x: number;
+  readonly z: number;
+  readonly radius: number;
+  readonly hp: number;
+}
+
+const DYN_MAX = 32;
+const DYN_X = new Float64Array(DYN_MAX);
+const DYN_Z = new Float64Array(DYN_MAX);
+const DYN_R = new Float64Array(DYN_MAX);
+let dynCount = 0;
+
+/** Smallest (centre distance - block radius) over all structure circles; Infinity when none. */
+function structClearanceAt(x: number, z: number): number {
+  let best = Infinity;
+  for (let i = 0; i < dynCount; i++) {
+    const d = Math.hypot(x - DYN_X[i]!, z - DYN_Z[i]!) - DYN_R[i]!;
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+/** 21c: wanted centre clearance for straight shortcuts in open ground (just inside the A* wall band). */
+export const TAM_LO_NAV_OPEN_RADIUS = TAM_LO_NAV_WALL_BAND;
+
+/**
+ * 21c nav segment check. Always: the real body (static walls, `isTamLoSegmentClear`) and structure circles
+ * with body clearance. `clearR` > body radius: additionally keeps that much centre clearance from walls and
+ * structures, ramping down to the body radius near either endpoint (slope 0.5) so start/goal points near a
+ * wall stay reachable. Moving away from a structure the unit already overlaps is always allowed.
+ */
+const SEG_DYN = new Int32Array(DYN_MAX);
+
+function navSegmentClear(ax: number, az: number, bx: number, bz: number, clearR: number): boolean {
+  const thick = clearR > TAM_LO_BODY_RADIUS + 1e-9;
+  // Thin checks: cheap static body check first (endpoint/mid/quarter early rejects). Thick checks run the
+  // (stricter, cheaper per sample) clearance field first and confirm with the body check only on success.
+  if (!thick && !isTamLoSegmentClear(ax, az, bx, bz, TAM_LO_BODY_RADIUS)) return false;
+  const dx = bx - ax;
+  const dz = bz - az;
+  const dist = Math.hypot(dx, dz);
+  // Only structure circles that come within reach of this segment.
+  let nDyn = 0;
+  const lenSq = dx * dx + dz * dz;
+  for (let i = 0; i < dynCount; i++) {
+    const cx = DYN_X[i]!;
+    const cz = DYN_Z[i]!;
+    let t = lenSq > 1e-12 ? ((cx - ax) * dx + (cz - az) * dz) / lenSq : 0;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const lim = DYN_R[i]! + clearR;
+    const qx = ax + dx * t - cx;
+    const qz = az + dz * t - cz;
+    if (qx * qx + qz * qz < lim * lim) SEG_DYN[nDyn++] = i;
+  }
+  if (!thick && nDyn === 0) return true;
+  const steps = Math.max(1, Math.ceil(dist / TAM_LO_SEG_STEP));
+  const extra = clearR - TAM_LO_BODY_RADIUS;
+  for (let s = 0; s <= steps; s++) {
+    const t = s / steps;
+    const px = ax + dx * t;
+    const pz = az + dz * t;
+    let req = TAM_LO_BODY_RADIUS;
+    if (thick) {
+      const dEnd = Math.min(t, 1 - t) * dist;
+      req += Math.min(extra, dEnd * 0.5);
+      // +0.05m: the bilinear clearance field can read a few cm high next to convex wall corners.
+      if (req > TAM_LO_BODY_RADIUS + 1e-9 && tamLoWallClearanceAt(px, pz) < req + 0.05) return false;
+    }
+    for (let k = 0; k < nDyn; k++) {
+      const i = SEG_DYN[k]!;
+      const ox = px - DYN_X[i]!;
+      const oz = pz - DYN_Z[i]!;
+      const lim = DYN_R[i]! + req;
+      if (ox * ox + oz * oz >= lim * lim) continue;
+      // Already inside the band and heading outward: distance only grows from here (convex along a line).
+      if (ox * dx + oz * dz >= 0) continue;
+      return false;
+    }
+  }
+  return !thick || isTamLoSegmentClear(ax, az, bx, bz, TAM_LO_BODY_RADIUS);
+}
+
+/**
+ * Like `isTamLoSegmentClear` for a walking body, but also respecting structure circles (destroyed ones by
+ * their rubble). `clearR` (default: body radius) asks for extra clearance from walls/structures.
+ */
+export function isTamLoNavSegmentClear(
+  ax: number,
+  az: number,
+  bx: number,
+  bz: number,
+  clearR = TAM_LO_BODY_RADIUS,
+): boolean {
+  return navSegmentClear(ax, az, bx, bz, clearR);
 }
 
 // Fixed 8-neighbor traversal order: 4 cardinals first, then 4 diagonals.
@@ -198,6 +393,16 @@ export function traceTamLoProjectile(
   return { hitWall: res.blocked, x: res.x, z: res.z };
 }
 
+const SLIDE_COS: number[] = [];
+const SLIDE_SIN: number[] = [];
+const SLIDE_SCALE: number[] = [];
+for (let deg = 15; deg <= 75; deg += 15) {
+  const a = (deg * Math.PI) / 180;
+  SLIDE_COS.push(Math.cos(a));
+  SLIDE_SIN.push(Math.sin(a));
+  SLIDE_SCALE.push(Math.min(1, Math.cos(a) * Math.SQRT2));
+}
+
 /**
  * Executes one walking step from `(fromX, fromZ)` toward `(candX, candZ)`.
  * If blocked by a terrain wall, tries sliding along X only, then along Z only; else stays put.
@@ -224,6 +429,29 @@ export function stepTamLoWalk(
   }
   if (isTamLoSegmentClear(fromX, fromZ, candX, candZ, radius)) {
     return { x: normZero(candX), z: normZero(candZ) };
+  }
+  // 21c: slide along the wall instead of stalling. Rotate the step toward the wall tangent in 15° steps
+  // (closest angle first, + side before - side); up to 45° off the wanted heading keeps the full step,
+  // steeper deflections shrink it (cos·√2), so pushing straight into a wall still stops.
+  const mx = candX - fromX;
+  const mz = candZ - fromZ;
+  const stepLen = Math.hypot(mx, mz);
+  if (stepLen > 1e-9) {
+    for (let k = 0; k < SLIDE_COS.length; k++) {
+      const cs = SLIDE_COS[k]!;
+      const sn = SLIDE_SIN[k]!;
+      const scale = SLIDE_SCALE[k]!;
+      for (let side = 0; side < 2; side++) {
+        const s = side === 0 ? sn : -sn;
+        const rx = (mx * cs - mz * s) * scale;
+        const rz = (mx * s + mz * cs) * scale;
+        const tx = fromX + rx;
+        const tz = fromZ + rz;
+        if (isTamLoSegmentClear(fromX, fromZ, tx, tz, radius)) {
+          return { x: normZero(tx), z: normZero(tz) };
+        }
+      }
+    }
   }
   if (
     Math.abs(candX - fromX) > 1e-9 &&
@@ -381,6 +609,83 @@ function initCoarseGrid(): void {
 }
 
 initCoarseGrid();
+
+// --- 21c: per-cell A* extra cost (wall band + structure circles) ---
+const STATIC_PEN = new Int32Array(COARSE_TOTAL);
+const NODE_PEN = new Int32Array(COARSE_TOTAL);
+
+function bandPenalty(clearance: number): number {
+  if (clearance >= TAM_LO_NAV_CENTER_BAND) return 0;
+  if (clearance >= TAM_LO_NAV_WALL_BAND) {
+    // Gentle pull toward the middle of lanes up to 4m wide (never more than a third of a cell step).
+    return Math.round((TAM_LO_NAV_CENTER_BAND - clearance) * TAM_LO_NAV_CENTER_COST);
+  }
+  if (clearance < TAM_LO_BODY_RADIUS) return TAM_LO_NAV_STRUCT_BLOCK_COST;
+  return TAM_LO_NAV_WALL_BASE_COST + Math.round((TAM_LO_NAV_WALL_BAND - clearance) * TAM_LO_NAV_WALL_COST);
+}
+
+for (let i = 0; i < COARSE_TOTAL; i++) {
+  if (ANCHOR_VALID[i] === 0) continue;
+  const clr = tamLoWallClearanceAt(ANCHOR_X[i]!, ANCHOR_Z[i]!);
+  // Static anchors are always body-clear; never price them as blocked.
+  const pen = clr >= TAM_LO_BODY_RADIUS ? bandPenalty(clr) : bandPenalty(TAM_LO_BODY_RADIUS);
+  STATIC_PEN[i] = pen;
+  NODE_PEN[i] = pen;
+}
+
+let dynTouched: number[] = [];
+let dynSignature = '';
+
+/**
+ * 21c: registers the structure circles (towers, barracks, nexus; rubble radius once destroyed) used by
+ * `tamLoNextWaypoint`. Called at the start of every Tam Lộ sim step (world.step). Pure function of the
+ * structures' positions/radius/alive flag, so the A* cache only resets when one of them changes state.
+ */
+export function setTamLoNavStructures(structures: readonly TamLoNavStructure[]): void {
+  let sig = '';
+  for (let i = 0; i < structures.length && i < DYN_MAX; i++) {
+    const s = structures[i]!;
+    sig += `${s.x},${s.z},${tamLoStructureBlockRadius(s)};`;
+  }
+  if (sig === dynSignature) return;
+  dynSignature = sig;
+  for (let k = 0; k < dynTouched.length; k++) {
+    const i = dynTouched[k]!;
+    NODE_PEN[i] = STATIC_PEN[i]!;
+  }
+  dynTouched = [];
+  dynCount = 0;
+  for (let i = 0; i < structures.length && i < DYN_MAX; i++) {
+    const s = structures[i]!;
+    const r = tamLoStructureBlockRadius(s);
+    if (r <= 0) continue;
+    DYN_X[dynCount] = s.x;
+    DYN_Z[dynCount] = s.z;
+    DYN_R[dynCount] = r;
+    dynCount++;
+  }
+  for (let j = 0; j < dynCount; j++) {
+    const reach = DYN_R[j]! + TAM_LO_NAV_WALL_BAND + 1;
+    const { cr: r0, cc: c0 } = worldToCoarseCell(DYN_X[j]! - reach, DYN_Z[j]! - reach);
+    const { cr: r1, cc: c1 } = worldToCoarseCell(DYN_X[j]! + reach, DYN_Z[j]! + reach);
+    for (let r = r0; r <= r1; r++) {
+      for (let c = c0; c <= c1; c++) {
+        const i = r * COARSE_SIZE + c;
+        if (ANCHOR_VALID[i] === 0) continue;
+        const clr = Math.min(
+          Math.max(TAM_LO_BODY_RADIUS, tamLoWallClearanceAt(ANCHOR_X[i]!, ANCHOR_Z[i]!)),
+          structClearanceAt(ANCHOR_X[i]!, ANCHOR_Z[i]!),
+        );
+        const pen = bandPenalty(clr);
+        if (pen > NODE_PEN[i]!) {
+          if (NODE_PEN[i] === STATIC_PEN[i]) dynTouched.push(i);
+          NODE_PEN[i] = pen;
+        }
+      }
+    }
+  }
+  navCache.clear();
+}
 
 function worldToCoarseCell(x: number, z: number): { cr: number; cc: number } {
   const cx = clampWorldCoord(x);
@@ -615,7 +920,8 @@ function initLandmarks(): void {
           if ((adjMask & (1 << k)) === 0) continue;
           const v = (ur + DR[k]!) * COARSE_SIZE + (uc + DC[k]!);
           if (CLOSED_STAMP[v] === stamp) continue;
-          const tentG = baseG + STEP_COST[k]!;
+          // Symmetric edge cost incl. the static wall-band cost, so ALT bounds stay admissible and tight.
+          const tentG = baseG + STEP_COST[k]! + ((STATIC_PEN[u]! + STATIC_PEN[v]!) >> 1);
           if (tentG < dists[v]!) {
             dists[v] = tentG;
             SEEN_STAMP[v] = stamp;
@@ -713,7 +1019,7 @@ function runCoarseAStar(startCell: number, goalCell: number, strictClear: boolea
       }
 
       const wPenalty = strictClear ? 0 : COARSE_WCNT[v]! * 120 + (clearEdge ? 0 : 4000);
-      const tentG = baseG + STEP_COST[k]! + wPenalty;
+      const tentG = baseG + STEP_COST[k]! + wPenalty + ((NODE_PEN[u]! + NODE_PEN[v]!) >> 1);
       if (SEEN_STAMP[v] !== stamp || tentG < G_SCORE[v]!) {
         SEEN_STAMP[v] = stamp;
         G_SCORE[v] = tentG;
@@ -736,6 +1042,15 @@ function runCoarseAStar(startCell: number, goalCell: number, strictClear: boolea
 
 function smoothCoarsePath(raw: readonly TamLoNavPoint[]): readonly TamLoNavPoint[] {
   if (raw.length <= 2) return raw;
+  // 21c: a shortcut over raw[i..j] must keep the clearance the A* route itself had there (minus 0.1m),
+  // capped to [TAM_LO_NAV_SMOOTH_RADIUS, TAM_LO_NAV_OPEN_RADIUS]: wide lanes stay centred, narrow ones
+  // still allow body + 0.3m.
+  const clr = new Float64Array(raw.length);
+  for (let i = 0; i < raw.length; i++) {
+    const p = raw[i]!;
+    clr[i] = Math.min(tamLoWallClearanceAt(p.x, p.z), structClearanceAt(p.x, p.z));
+  }
+  const prefMin = new Float64Array(raw.length);
   // Always keep raw[0] (start cell anchor) so heroes tucked near a wall corner still have a
   // nearby visible fallback point without triggering local fine BFS.
   const out: TamLoNavPoint[] = [raw[0]!];
@@ -743,13 +1058,23 @@ function smoothCoarsePath(raw: readonly TamLoNavPoint[]): readonly TamLoNavPoint
   const lastIdx = raw.length - 1;
   while (idx < lastIdx) {
     const anchor = raw[idx]!;
+    // Interior anchors only (the endpoints are covered by the ramp in navSegmentClear).
+    let m = Infinity;
+    for (let j = idx + 1; j <= lastIdx; j++) {
+      prefMin[j] = m;
+      if (clr[j]! < m) m = clr[j]!;
+    }
+    const clearFor = (j: number): boolean => {
+      const need = Math.max(TAM_LO_NAV_SMOOTH_RADIUS, Math.min(TAM_LO_NAV_OPEN_RADIUS, prefMin[j]! - 0.1));
+      const cand = raw[j]!;
+      return navSegmentClear(anchor.x, anchor.z, cand.x, cand.z, need);
+    };
     // Exponential jump + binary search finds furthest contiguous clear LOS in O(log step) checks.
     let step = 2;
     let lo = idx + 1;
     let hi = lastIdx;
     while (idx + step <= lastIdx) {
-      const cand = raw[idx + step]!;
-      if (isTamLoSegmentClear(anchor.x, anchor.z, cand.x, cand.z, TAM_LO_SMOOTH_RADIUS)) {
+      if (clearFor(idx + step)) {
         lo = idx + step;
         step <<= 1;
       } else {
@@ -759,8 +1084,7 @@ function smoothCoarsePath(raw: readonly TamLoNavPoint[]): readonly TamLoNavPoint
     }
     while (lo < hi) {
       const mid = (lo + hi + 1) >> 1;
-      const cand = raw[mid]!;
-      if (isTamLoSegmentClear(anchor.x, anchor.z, cand.x, cand.z, TAM_LO_SMOOTH_RADIUS)) {
+      if (clearFor(mid)) {
         lo = mid;
       } else {
         hi = mid - 1;
@@ -874,7 +1198,7 @@ function fineLocalBypass(
       u !== sIdx &&
       Math.abs(gx - goalIx) <= 1 &&
       Math.abs(gz - goalIz) <= 1 &&
-      isTamLoSegmentClear(ux, uz, targetX, targetZ, TAM_LO_BODY_RADIUS)
+      navSegmentClear(ux, uz, targetX, targetZ, TAM_LO_BODY_RADIUS)
     ) {
       bestIdx = u;
       break;
@@ -895,6 +1219,7 @@ function fineLocalBypass(
       const vx = (startIx + (nr - maxSpan)) * TAM_LO_SEG_STEP;
       const vz = (startIz + (nc - maxSpan)) * TAM_LO_SEG_STEP;
       if (!isTamLoBodyClearAt(vx, vz, TAM_LO_BODY_RADIUS)) continue;
+      if (dynCount > 0 && structClearanceAt(vx, vz) < TAM_LO_BODY_RADIUS && structClearanceAt(vx, vz) < structClearanceAt(ux, uz)) continue;
       if (k >= 4) {
         const ax = (startIx + (ur + DR[k]! - maxSpan)) * TAM_LO_SEG_STEP;
         const bz = (startIz + (uc + DC[k]! - maxSpan)) * TAM_LO_SEG_STEP;
@@ -922,31 +1247,148 @@ function fineLocalBypass(
     const idx = nodes[i]!;
     const wx = BFS_PX[idx]!;
     const wz = BFS_PZ[idx]!;
-    if (isTamLoSegmentClear(fromX, fromZ, wx, wz, TAM_LO_BODY_RADIUS)) {
+    if (navSegmentClear(fromX, fromZ, wx, wz, TAM_LO_BODY_RADIUS)) {
       return { x: normZero(wx), z: normZero(wz) };
     }
   }
   return { x: normZero(BFS_PX[nodes[1]!]!), z: normZero(BFS_PZ[nodes[1]!]!) };
 }
 
+function approachPointOutsideStructures(
+  x: number,
+  z: number,
+  fromX: number,
+  fromZ: number,
+): { x: number; z: number } {
+  if (dynCount === 0) return { x, z };
+  let px = x;
+  let pz = z;
+  let moved = false;
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 0; i < dynCount; i++) {
+      const cx = DYN_X[i]!;
+      const cz = DYN_Z[i]!;
+      const lim = DYN_R[i]! + TAM_LO_BODY_RADIUS + 0.05;
+      let ox = px - cx;
+      let oz = pz - cz;
+      let d = Math.hypot(ox, oz);
+      if (d >= lim) continue;
+      if (d < 1e-6) {
+        ox = fromX - cx;
+        oz = fromZ - cz;
+        d = Math.hypot(ox, oz);
+        if (d < 1e-6) {
+          ox = 0;
+          oz = 1;
+          d = 1;
+        }
+      }
+      px = cx + (ox / d) * lim;
+      pz = cz + (oz / d) * lim;
+      moved = true;
+    }
+  }
+  if (!moved) return { x, z };
+  if (!isTamLoBodyClearAt(px, pz, TAM_LO_BODY_RADIUS)) {
+    const w = nearestTamLoWalkablePoint(px, pz, TAM_LO_BODY_RADIUS);
+    px = w.x;
+    pz = w.z;
+  }
+  return { x: normZero(px), z: normZero(pz) };
+}
+
 /**
  * Returns the next deterministic straight-line waypoint `{ x, z }` from `(fromX, fromZ)` toward
  * `(toX, toZ)` on the Tam Lộ grid.
  * - Snaps `(toX, toZ)` to the nearest walkable point if inside a terrain wall.
- * - Returns that destination directly if straight-line movement (`0.4m` body) is unobstructed.
+ * - Goes straight when the line keeps `TAM_LO_NAV_SMOOTH_RADIUS` clearance from walls and structures;
+ *   otherwise follows the (cached) A* route, which avoids structure circles (rubble included) and prefers
+ *   cells at least `TAM_LO_NAV_WALL_BAND` from walls. Narrow passages fall back to the real body radius.
+ * - `structures`: optional explicit structure list (else the set registered by `setTamLoNavStructures`).
  */
+/**
+ * 21c: start cell for A* = the nearest coarse anchor the unit can actually walk to in a straight line
+ * (within 3 cells), so a unit tucked in a wall pocket does not start its route from an anchor behind the wall.
+ */
+function findVisibleStartCell(x: number, z: number): number {
+  const { cr, cc } = worldToCoarseCell(x, z);
+  const direct = cr * COARSE_SIZE + cc;
+  if (ANCHOR_VALID[direct] === 1 && navSegmentClear(x, z, ANCHOR_X[direct]!, ANCHOR_Z[direct]!, TAM_LO_BODY_RADIUS)) {
+    return direct;
+  }
+  let best = -1;
+  let bestD = Infinity;
+  for (let dr = -3; dr <= 3; dr++) {
+    for (let dc = -3; dc <= 3; dc++) {
+      const r = cr + dr;
+      const c = cc + dc;
+      if (r < 0 || c < 0 || r >= COARSE_SIZE || c >= COARSE_SIZE) continue;
+      const i = r * COARSE_SIZE + c;
+      if (ANCHOR_VALID[i] === 0) continue;
+      const d = Math.hypot(ANCHOR_X[i]! - x, ANCHOR_Z[i]! - z);
+      if (d >= bestD - 1e-12) continue;
+      if (!navSegmentClear(x, z, ANCHOR_X[i]!, ANCHOR_Z[i]!, TAM_LO_BODY_RADIUS)) continue;
+      best = i;
+      bestD = d;
+    }
+  }
+  return best >= 0 ? best : findNearestValidCoarseCell(x, z, false);
+}
+
+/**
+ * From a point inside the wall band whose route ahead has no open-ground line: a short (1m) step turned
+ * 30-75° off the heading to `(wx, wz)`, toward the side with more room, that gains >= 0.2m clearance.
+ * Null when not in the band, the target is close, or no such step is free.
+ */
+function veerOffWall(ox: number, oz: number, wx: number, wz: number): TamLoNavPoint | null {
+  const clr = tamLoWallClearanceAt(ox, oz);
+  if (clr >= TAM_LO_NAV_OPEN_RADIUS) return null;
+  const dx = wx - ox;
+  const dz = wz - oz;
+  const dl = Math.hypot(dx, dz);
+  if (dl < 1.5) return null;
+  const ux = dx / dl;
+  const uz = dz / dl;
+  // Left normal (-uz, ux) vs right normal (uz, -ux): probe which side has more room.
+  const left = tamLoWallClearanceAt(ox - uz * 0.5, oz + ux * 0.5);
+  const right = tamLoWallClearanceAt(ox + uz * 0.5, oz - ux * 0.5);
+  const firstSign = left >= right ? 1 : -1;
+  const want = Math.min(TAM_LO_NAV_OPEN_RADIUS, clr + 0.2);
+  for (let k = 1; k < VEER_COS.length; k++) {
+    for (let side = 0; side < 2; side++) {
+      const sg = side === 0 ? firstSign : -firstSign;
+      const cs = VEER_COS[k]!;
+      const sn = VEER_SIN[k]! * sg;
+      const px = ox + ux * cs - uz * sn;
+      const pz = oz + ux * sn + uz * cs;
+      if (tamLoWallClearanceAt(px, pz) < want) continue;
+      if (!navSegmentClear(ox, oz, px, pz, TAM_LO_BODY_RADIUS)) continue;
+      return { x: normZero(px), z: normZero(pz) };
+    }
+  }
+  return null;
+}
+
+// Veer angles 15°(unused, index 0), 30°, 45°, 60°, 75° (same table as the wall slide).
+const VEER_COS = SLIDE_COS;
+const VEER_SIN = SLIDE_SIN;
+
+const NAV_PASS_RADII: readonly number[] =[TAM_LO_NAV_OPEN_RADIUS, TAM_LO_NAV_SMOOTH_RADIUS, TAM_LO_BODY_RADIUS];
+
 export function tamLoNextWaypoint(
   fromX: number,
   fromZ: number,
   toX: number,
   toZ: number,
+  structures?: readonly TamLoNavStructure[],
 ): { x: number; z: number } {
-  const dest = isTamLoBodyClearAt(toX, toZ, TAM_LO_BODY_RADIUS)
+  if (structures !== undefined) setTamLoNavStructures(structures);
+  const rawDest = isTamLoBodyClearAt(toX, toZ, TAM_LO_BODY_RADIUS)
     ? { x: normZero(toX), z: normZero(toZ) }
     : nearestTamLoWalkablePoint(toX, toZ, TAM_LO_BODY_RADIUS);
 
-  if (Math.hypot(dest.x - fromX, dest.z - fromZ) <= 1e-6) {
-    return dest;
+  if (Math.hypot(rawDest.x - fromX, rawDest.z - fromZ) <= 1e-6) {
+    return rawDest;
   }
 
   const fromClear = isTamLoBodyClearAt(fromX, fromZ, TAM_LO_BODY_RADIUS);
@@ -954,19 +1396,30 @@ export function tamLoNextWaypoint(
     ? { x: normZero(fromX), z: normZero(fromZ) }
     : nearestTamLoWalkablePoint(fromX, fromZ, TAM_LO_BODY_RADIUS);
 
-  if (isTamLoSegmentClear(origin.x, origin.z, dest.x, dest.z, TAM_LO_BODY_RADIUS)) {
+  // A goal on/inside a structure (e.g. walking up to a tower): route to the near side of its circle, then
+  // finish with the raw goal so the collision push-out stops the unit there (arrival semantics unchanged).
+  const approach = approachPointOutsideStructures(rawDest.x, rawDest.z, origin.x, origin.z);
+  const snapped = approach.x !== rawDest.x || approach.z !== rawDest.z;
+  const dest = snapped ? approach : rawDest;
+  if (snapped && Math.hypot(dest.x - origin.x, dest.z - origin.z) <= 0.6) {
+    return rawDest;
+  }
+
+  if (navSegmentClear(origin.x, origin.z, dest.x, dest.z, TAM_LO_NAV_OPEN_RADIUS)) {
+    return dest;
+  }
+  // Short hops (under 1.5m) never need a detour when the body itself fits.
+  const directThin = navSegmentClear(origin.x, origin.z, dest.x, dest.z, TAM_LO_BODY_RADIUS);
+  if (directThin && Math.hypot(dest.x - origin.x, dest.z - origin.z) <= 1.5) {
     return dest;
   }
 
-  const startCell = findNearestValidCoarseCell(origin.x, origin.z, false);
+  const startCell = findVisibleStartCell(origin.x, origin.z);
   const goalCell = findNearestValidCoarseCell(dest.x, dest.z, false);
   const coarsePath = getCoarsePathCached(startCell, goalCell);
 
-  // Build candidate targets along the coarse route ending at `dest` and string-pull from the end
-  // to pick the furthest waypoint directly reachable in a straight line from `origin`.
   if (coarsePath.length > 0) {
-    // Advance past any waypoint we are already standing on, then scan forward along the
-    // smoothed corners so typical ticks make only 1-2 short raycasts instead of full tail checks.
+    // Skip waypoints we are standing on.
     let startIdx = 0;
     while (
       startIdx < coarsePath.length &&
@@ -974,29 +1427,47 @@ export function tamLoNextWaypoint(
     ) {
       startIdx++;
     }
-    if (startIdx + 1 < coarsePath.length) {
-      const wNext = coarsePath[startIdx + 1]!;
-      if (isTamLoSegmentClear(origin.x, origin.z, wNext.x, wNext.z, TAM_LO_BODY_RADIUS)) {
-        let best = wNext;
-        for (let i = startIdx + 2; i < coarsePath.length; i++) {
-          const wp = coarsePath[i]!;
-          if (!isTamLoSegmentClear(origin.x, origin.z, wp.x, wp.z, TAM_LO_BODY_RADIUS)) break;
-          best = wp;
+    // Pass 1 (open-ground clearance): furthest waypoint visible from `origin`, scanning forward along the
+    // smoothed corners (typical ticks: 1-2 short raycasts). Passes 2-3 (body + 0.3m, then body only, for
+    // narrow lanes) only take the next waypoint: the smoothed route already keeps the clearance that fits,
+    // a longer thin shortcut would hug the wall.
+    for (let pass = 0; pass < NAV_PASS_RADII.length; pass++) {
+      const thick = NAV_PASS_RADII[pass]!;
+      let best: TamLoNavPoint | null = null;
+      const first = Math.max(1, startIdx);
+      const last = pass === 0 ? coarsePath.length - 1 : Math.min(first, coarsePath.length - 1);
+      for (let i = first; i <= last; i++) {
+        const wp = coarsePath[i]!;
+        if (!navSegmentClear(origin.x, origin.z, wp.x, wp.z, thick)) break;
+        best = wp;
+      }
+      if (best !== null) {
+        const target =
+          best === coarsePath[coarsePath.length - 1] &&
+          (pass === 0 || Math.hypot(best.x - origin.x, best.z - origin.z) <= 0.75) &&
+          navSegmentClear(origin.x, origin.z, dest.x, dest.z, thick)
+            ? dest
+            : best;
+        if (pass > 0) {
+          // Hugging a wall with the route ahead along it: veer out of the wall band while advancing.
+          const veer = veerOffWall(origin.x, origin.z, target.x, target.z);
+          if (veer !== null) return veer;
         }
-        return best;
+        return target;
       }
     }
-    // Try downstream waypoints (indices >= 1) before falling back to coarsePath[0] (current cell anchor)
-    // so tiny corner grazing never pulls the unit backward into an oscillation loop.
+    // Downstream waypoints (indices >= 1) before coarsePath[0] (current cell anchor) so tiny corner grazing
+    // never pulls the unit backward into an oscillation loop.
     for (let i = coarsePath.length - 1; i >= 1; i--) {
       const wp = coarsePath[i]!;
       if (
         Math.hypot(wp.x - origin.x, wp.z - origin.z) > 0.05 &&
-        isTamLoSegmentClear(origin.x, origin.z, wp.x, wp.z, TAM_LO_BODY_RADIUS)
+        navSegmentClear(origin.x, origin.z, wp.x, wp.z, TAM_LO_BODY_RADIUS)
       ) {
         return wp;
       }
     }
+    if (directThin) return dest;
     // Thin corner or narrow bottleneck between `origin` and downstream coarse route: bypass locally forward.
     for (let i = 1; i < Math.min(coarsePath.length, 6); i++) {
       const wp = coarsePath[i]!;
@@ -1007,7 +1478,7 @@ export function tamLoNextWaypoint(
     }
     if (
       Math.hypot(coarsePath[0]!.x - origin.x, coarsePath[0]!.z - origin.z) > 0.05 &&
-      isTamLoSegmentClear(origin.x, origin.z, coarsePath[0]!.x, coarsePath[0]!.z, TAM_LO_BODY_RADIUS)
+      navSegmentClear(origin.x, origin.z, coarsePath[0]!.x, coarsePath[0]!.z, TAM_LO_BODY_RADIUS)
     ) {
       return coarsePath[0]!;
     }
@@ -1015,6 +1486,8 @@ export function tamLoNextWaypoint(
       const bypass = fineLocalBypass(origin.x, origin.z, coarsePath[0]!.x, coarsePath[0]!.z);
       if (bypass) return bypass;
     }
+  } else if (directThin) {
+    return dest;
   }
 
   const directBypass = fineLocalBypass(origin.x, origin.z, dest.x, dest.z);

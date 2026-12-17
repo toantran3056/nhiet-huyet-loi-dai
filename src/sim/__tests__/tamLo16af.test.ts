@@ -31,6 +31,7 @@ import {
   TAM_LO_INNER_TOWER_HP,
   TAM_LO_LANE_HALF_WIDTH,
   TAM_LO_LANE_POLYLINES,
+  TAM_LO_LANE_ROUTES,
   TAM_LO_MELEE_DMG,
   TAM_LO_MELEE_HP,
   TAM_LO_MINION_ID_BASE,
@@ -228,17 +229,19 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
 
     // Undefended wave (3 melee + 2 ranged) in front of enemy outer tower with no defenders:
     // Spawn minions on Team 0 top lane just outside Team 1 outer tower (-9, 66) at (-14, 66) and measure tower HP drop.
+    // 21a: the top lane rounds its corner on an arc; these minions are already past it (last waypoint = enemy base).
+    const TOP_FINAL_WP = TAM_LO_LANE_ROUTES[0].top.waypoints.length - 1;
     const waveWorld = createTamLoWorld({ seed: 77 });
     advanceCountdown(waveWorld);
     // Park all fighters far away inside fountains so they never aggro mid-map.
     const t1TopOuter = waveWorld.structures.find((s) => s.id === 207)!; // (-9, 61)
     const startHp = t1TopOuter.hp;
     waveWorld.minions = [
-      { id: TAM_LO_MINION_ID_BASE + 1, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 60, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
-      { id: TAM_LO_MINION_ID_BASE + 2, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 61, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
-      { id: TAM_LO_MINION_ID_BASE + 3, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 62, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
-      { id: TAM_LO_MINION_ID_BASE + 4, minionKind: 'ranged', characterId: 'minionRanged', teamId: 0, lane: 'top', x: -15, z: 60.2, facing: Math.PI / 2, hp: TAM_LO_RANGED_HP, maxHp: TAM_LO_RANGED_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 6.0, dmg: TAM_LO_RANGED_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
-      { id: TAM_LO_MINION_ID_BASE + 5, minionKind: 'ranged', characterId: 'minionRanged', teamId: 0, lane: 'top', x: -15, z: 61.8, facing: Math.PI / 2, hp: TAM_LO_RANGED_HP, maxHp: TAM_LO_RANGED_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 6.0, dmg: TAM_LO_RANGED_DMG, structureDmgMult: 1.85, waypointIndex: 1, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
+      { id: TAM_LO_MINION_ID_BASE + 1, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 60, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: TOP_FINAL_WP, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
+      { id: TAM_LO_MINION_ID_BASE + 2, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 61, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: TOP_FINAL_WP, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
+      { id: TAM_LO_MINION_ID_BASE + 3, minionKind: 'melee', characterId: 'minionMelee', teamId: 0, lane: 'top', x: -12, z: 62, facing: Math.PI / 2, hp: TAM_LO_MELEE_HP, maxHp: TAM_LO_MELEE_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 1.5, dmg: TAM_LO_MELEE_DMG, structureDmgMult: 1.85, waypointIndex: TOP_FINAL_WP, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
+      { id: TAM_LO_MINION_ID_BASE + 4, minionKind: 'ranged', characterId: 'minionRanged', teamId: 0, lane: 'top', x: -15, z: 60.2, facing: Math.PI / 2, hp: TAM_LO_RANGED_HP, maxHp: TAM_LO_RANGED_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 6.0, dmg: TAM_LO_RANGED_DMG, structureDmgMult: 1.85, waypointIndex: TOP_FINAL_WP, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
+      { id: TAM_LO_MINION_ID_BASE + 5, minionKind: 'ranged', characterId: 'minionRanged', teamId: 0, lane: 'top', x: -15, z: 61.8, facing: Math.PI / 2, hp: TAM_LO_RANGED_HP, maxHp: TAM_LO_RANGED_HP, radius: 0.38, moveSpeed: 4.5, attackRange: 6.0, dmg: TAM_LO_RANGED_DMG, structureDmgMult: 1.85, waypointIndex: TOP_FINAL_WP, targetId: null, attackCooldown: 0, retargetCooldown: 0, returning: false, hitReactTicks: 0, rootTicks: 0, poisonTicks: 0, suyNhuocTicks: 0, suyNhuocHpCut: 0 },
     ];
     // Prevent new wave spawn while observing this single wave
     waveWorld.tamLo!.elapsedTicks = 1;

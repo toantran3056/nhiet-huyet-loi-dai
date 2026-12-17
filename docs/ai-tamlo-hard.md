@@ -214,3 +214,119 @@ Mọi thứ nằm trong bộ quyết định sẵn có (`nextCommandsHard` → `
 - **Chi phí**: kết quả loang / lối bụi được cache theo toạ độ làm tròn 1m, theo khung `24` nhịp (tối đa 4096 mục); trường khoảng cách biên tính một lần. Đủ rẻ cho 10 bot ở 60Hz.
 
 **Kiểm chứng**: `src/game/__tests__/tamLoAi20b.test.ts` — unit cho đường vòng / loang ngõ cụt / biên / lối bụi; (a) đuổi A, B đánh từ bên cạnh → đổi sang B trong ≤ 72 nhịp, không quay lại A; (b) đi tới A giữ ≥ 3m với C chắn giữa đường; (c) bị đuổi về phía một túi cây thật → không chui vào; (d) bị đuổi ép về biên → mọi đích ≥ 6m tới biên; (e) hai địch ngang điểm → ≤ 1 lần đổi trong 3s. Các tình huống tự dò vị trí trên lưới hiện tại nên vẫn chạy khi lưới bản đồ đổi.
+
+
+## 10. 21b — vào bụi tìm địch, ra chiêu trong bụi bị lộ, Bách Phong trượt
+
+### 10.1 Lộ khi ra chiêu trong bụi (sim, `revealBushAttackerOnAction` trong `src/sim/combat.ts`)
+- Tướng đứng trong bụi mà ra **bất kỳ chiêu nào** (đánh thường, chiêu gây sát thương, chiêu vùng quanh mình, buff bản thân như Kinh Công) thì bị lộ **72 nhịp (1,5s)** qua `revealActorToTeam`.
+- Lộ cho đội địch nếu đội đó có tướng / lính / công trình còn sống trong **12m** (`TAM_LO_BUSH_ACTION_REVEAL_RADIUS`); chiêu có mục tiêu là địch thì luôn lộ cho đội của mục tiêu.
+- Gọi lúc bắt đầu ra chiêu (`startCast`), lúc ra đòn (`triggerCommit`) và với buff tức thời (`instantBuff`). Không thêm state mới (dùng `revealTicks` / `visibleMask` sẵn có trong clone/hash/wire). Uống bình máu không tính là chiêu.
+- **Lộ = chọn được**: trong lúc lộ, `isActorVisibleToTeam` đúng → hiện trên màn hình, click/Q chọn được (`handleTargetCommand`), đòn có mục tiêu khoá được, AI coi là "thấy". Hết lộ mà vẫn trong bụi thì khoá bị huỷ như luật bụi cũ (`clearInvisibleTamLoTargets` / `resolveTarget`).
+
+### 10.2 AI khó vào bụi tìm địch (`src/game/aiTamLo.ts`, nhánh `search_bush` của GIAO TRANH)
+- **Điều kiện vào**: địch vừa khuất vào bụi, điểm thấy cuối cách bot **≤ 8m** và khuất **≤ 72 nhịp** trước (`TAM_LO_BUSH_CHASE_RADIUS_M`), hoặc bot vừa bị địch đó đánh từ bụi (`recentHitSources`, 4s); và bot có lợi thế: máu ≥ 45% và lợi thế của lớp quyết định ≥ 0. Mỗi lần khuất (khoá theo `id + tick` ghi nhận cuối) mở **1 cửa sổ 72 nhịp** (`TAM_LO_BUSH_CHASE_TICKS`); mỗi đòn mới từ bụi mở lại cửa sổ.
+- **Vào**: tới điểm thấy cuối (nếu nằm trong bụi), hoặc điểm đầu tiên trong bụi theo hướng địch đang đi, hoặc điểm gần nhất bên trong bụi (`pickBushChaseEntryPoint`). Chỉ bụi đó được phép (`allowedBushId`), mọi bụi khác vẫn cấm. Tới nơi thì bước nhỏ quanh điểm vào (không đứng yên).
+- **Trong bụi**: bot đứng trong bụi thấy cả bụi (luật vision cũ: cùng chỉ số bụi). Đứng trong bụi **20 nhịp** (> 1 lần cập nhật vision 15 nhịp) mà không thấy → địch đã rời bụi → hết cửa sổ (`TAM_LO_BUSH_CHASE_INSIDE_TICKS`).
+- **Thấy lại** → đánh tiếp bình thường; mục tiêu đứng trong bụi thì bụi đó được phép trong lúc đánh (không bị luật "cấm bụi khi có địch trong 12m" đẩy ra). Nếu bot chỉ thấy địch nhờ đứng chung bụi (không phải lộ do ra chiêu), mọi lệnh di chuyển khi đánh bị giữ trong bụi đó và bot đánh xa không lùi giữ khoảng cách (`stayInBushIdx`).
+- **Hết cửa sổ / không đủ lợi thế để vào**: canh lối thoát về phía trụ địch ở ngoài mép bụi, **có di chuyển** (đổi điểm canh ±0,7 rad quanh mép mỗi 40 nhịp hoặc khi tới nơi), tới khi hết bộ nhớ khuất 4,5s. **Bất lợi** (lợi thế ≤ −0,10 hoặc máu < 45%): SỐNG CÒN lùi ra khỏi tầm như 19c.
+- **Không đứng yên ở mép bụi**: đứng yên (dịch < 0,35m) **18 nhịp** (< 0,5s) khi đang nhớ địch trong bụi → đang vào thì coi là kẹt và chuyển sang canh; đang canh thì đổi điểm canh (`TAM_LO_BUSH_EDGE_IDLE_TICKS`).
+- Dễ/thường không đổi.
+
+### 10.3 Bách Phong trượt cứng đờ (render)
+- **Nguyên nhân** (tái hiện bằng `.agbridge/probe_21b_bots.mjs`, đọc clip mỗi khung): bot đi kiểu nhảy cóc — lệnh đi ngắn 1–6 nhịp, đứng 1–2 nhịp, rồi đi tiếp. Presenter đổi clip theo trạng thái sim từng khung, nên mỗi bước nhảy `play('run')` reset clip chạy về nhịp 0 và mỗi nhịp đứng đổi sang idle: chân không bao giờ qua được mấy khung đầu của clip chạy trong khi thân vẫn trượt đi. Lỗi chung cho mọi tướng (Bách Phong bị nhiều vì hay đứng dịch từng chút).
+- **Sửa** (`src/render/character/locomotion.ts`, dùng trong `presenter.ts`): giữ clip chạy qua khoảng đứng ngắn (`RUN_LINGER_SEC = 0,2s`) và khi thân vẫn đang di chuyển trên màn hình (≥ 1 m/s), nên clip chạy giữ nhịp; dừng thật thì về idle sau 0,2s. Ra chiêu / chết / thắng vẫn ưu tiên như cũ; clip khác (ví dụ trúng đòn) không bị ghi đè.
+
+**Kiểm chứng**: `src/sim/__tests__/tamLo21b.test.ts` (buff trong bụi lộ 72 nhịp cho địch trong 12m, chọn được rồi mất; không có địch trong 12m thì không lộ; đánh thường từ bụi lộ như 19a), `src/game/__tests__/tamLoAi21b.test.ts` (vào bụi ≤ 1,5s và đánh lại; không đứng yên ở mép > 0,5s; bất lợi không vào — vị trí bụi tìm trên dữ liệu bụi hiện tại), `src/game/__tests__/bachPhongAnim21b.test.ts` (clip chạy ≤ 0,2s sau F1 / kẹp / F2 + Chân Vũ / Kinh Công / Bất tử; đi nhảy cóc giữ 1 clip chạy liên tục). Ảnh: `.agbridge/verify_21b.mjs` → `.agbridge/shots/21b-bush-chase.png`, `.agbridge/shots/21b-bachphong-run.png`.
+
+## 11. 21d — AI khó quyết đoán: lợi thế nhóm, dồn sát thương, giữ trụ nhà, đẩy trụ sau giao tranh
+
+Tất cả nằm trong lớp quyết định sẵn có của `src/game/aiTamLo.ts` (chỉ `hard`/`superHard`; dễ/thường không đổi): `computeTamLoHardAdvantage`, `decideTamLoHardState`, chấm điểm 20b (`scoreHardTarget` / `reviewHardTarget`), `canDiveEnemyTower`, nhánh MỤC TIÊU. Hằng số ở đầu file (`TAM_LO_GROUP_*`, `TAM_LO_TEAM_*`, `TAM_LO_HOME_TOWER_*`, `TAM_LO_PUSH_*`, `TAM_LO_SCORE_*`).
+
+### 11.1 Lợi thế nhóm (`computeTamLoGroupStrength`)
+- **Điểm giao tranh**: vị trí mục tiêu nếu ≤ 14 m, không thì vị trí bản thân.
+- **Sức mạnh một phe** = Σ HP hiệu dụng × DPS của các tướng còn sống trong 14 m quanh điểm giao tranh, cộng tướng (HP ≥ 30%, không về thành) đi tới kịp trong ≤ 3 s theo tốc chạy hiện tại.
+  - HP hiệu dụng = (HP + khiên) / hệ số thủ theo cấp và đồ.
+  - DPS = DPS chuỗi chiêu gốc × hệ số sát thương theo cấp và đồ.
+- **Lính**: chỉ tính sát thương thật lên tướng (HP lính × 10/8 dmg/s cho cận chiến/tầm xa).
+  - Lính địch chỉ tính khi đang nhắm một tướng ta và trụ ta không bắn nó (`isEnemyMinionThreatToTeam`; cũng dùng cho thiên lệch lính ±0,12 của điểm cũ).
+  - Lính ta tính khi nhắm tướng địch.
+- **Trụ nhà** được tính khi điểm giao tranh nằm trong vòng trụ, hoặc khi ta đứng trong vòng + 4 m và điểm giao tranh trong vòng + 9 m.
+  - Trụ bắn tướng địch gần nó nhất, hoặc tướng nó đang bắn; tướng ẩn trong bụi/sương ngoài vòng không tính.
+  - Thời gian bắn dự kiến T = HP hiệu dụng địch / DPS ta, kẹp vào [2, 4] s.
+  - Số phát = ⌊T⌋ + 1; mỗi phát = 12% maxHp (giảm theo cấp), tăng nhiệt +25%/phát (tối đa +100%).
+  - Lượng sát thương này trừ thẳng vào HP hiệu dụng của tướng đó.
+- **Tỷ lệ và điểm nhóm**:
+  - `ratio` = sức mạnh ta / sức mạnh địch.
+  - `groupAdv` = ratio − 1 nếu ratio ≥ 1, ngược lại 1 − 1/ratio; kẹp [−2, 2].
+- **Điểm lợi thế cuối** = max(điểm cũ, groupAdv − 0,6 nếu cạnh trụ địch không an toàn).
+  - Sàn này chỉ áp dụng khi phe ta có ≥ 2 tướng (HP ≥ 20%) trong giao tranh, hoặc trụ nhà đang góp sức.
+  - 1v1 ngoài trụ giữ nguyên điểm cũ, nên các ngưỡng −0,25 / −0,10 / +0,10 không đổi.
+- **Áp đảo** (`outnumber`): ≥ 2 tướng ta (HP ≥ 20%) đấu 1 tướng địch, hoặc ratio ≥ 1,6.
+  - Khi áp đảo, không vào SỐNG CÒN vì một kẻ rượt (bỏ qua mọi trigger trừ trụ địch bắn mình hoặc kẻ tấn công núp sau trụ địch).
+  - Ngoại lệ: HP ≤ 20% và không có đồng minh trong 6 m.
+  - Một cuộc rút lui đang chạy dừng ngay; ngưỡng vào GIAO TRANH hạ xuống −0,10.
+- **Phục kích 19c**: không dựng phục kích với kẻ đã sát ≥ 2 bot ta (≤ 9 m) — đánh luôn. Phục kích đang dựng sẽ "bung" ngay khi ≥ 2 người tham gia đã ≤ 9 m từ mục tiêu hoặc mục tiêu đang đánh một người trong nhóm.
+
+### 11.2 Dồn sát thương & lặn trụ ngắn
+- **Dồn sát thương** (`isTeamFocusKill`):
+  - Điều kiện: tổng sát thương có sẵn trong 2,5 s (chiêu đang sẵn, tính cả đường đi, `estimateAvailableBurstDamageInWindow`) của các tướng ta trong 10 m quanh địch ≥ HP + khiên của nó.
+  - Chấm điểm 20b: +260 cho mục tiêu giết được ngay, +90 nếu đồng minh trong 10 m đang đánh nó, +150 nếu nó đứng trong vòng trụ ta.
+  - Đổi mục tiêu: chuyển sang mục tiêu giết được ngay lập tức (bỏ qua 36 nhịp giữ) nếu mục tiêu hiện tại không giết được và mục tiêu mới ≤ tầm + 4 m.
+  - Vào/giữ GIAO TRANH với mục tiêu này bất kể ngưỡng lợi thế.
+- **Lặn trụ nhóm** (`estimateTeamFinishUnderTower`, gọi đầu `canDiveEnemyTower`): các tướng ta trong 10 m quanh mục tiêu (≥ 2 người, gồm bản thân) phải thỏa cả ba:
+  - giết được nó trong ≤ 2 s;
+  - tổng HP của họ ≥ 2 × sát thương trụ trong 2 s (3 phát có nhiệt);
+  - mỗi người lặn còn HP > sát thương trụ 2 s + DPS mục tiêu × 2 s.
+- **Giữ cú lặn đã bắt đầu**: đã nhắm mục tiêu và ở ≤ 6 m thì chỉ cần 80% HP mục tiêu là đủ, để không bật/tắt theo từng nhịp.
+- **Rời trụ**: mục tiêu chết thì không còn điều kiện lặn, nên lớp trụ cũ (`survive_tower`) kéo bot ra khỏi vòng ngay.
+
+### 11.3 Giữ trụ nhà
+- **Điều kiện "giữ trụ"**:
+  - bot ở trong vòng trụ ta + 4 m;
+  - HP > 25%;
+  - kẻ đe dọa thấy được (đang đánh mình, hoặc tướng địch gần nhất) ở trong vòng + 9 m;
+  - không có kẻ bắn ẩn;
+  - trụ địch không bắn mình.
+- **Khi giữ trụ**:
+  - Chỉ vào SỐNG CÒN khi lợi thế (đã tính trụ) ≤ −0,25, cả với kẻ đang đánh mình.
+  - Một cuộc rút lui đang chạy chỉ dừng nếu HP ≥ 40%.
+  - Không bỏ đi hồi máu theo ngưỡng thường khi địch còn gần.
+- **Ưu tiên mục tiêu**:
+  - Tướng địch trong vòng trụ ta (hoặc đang bị trụ bắn) được +150 điểm và luôn được vào GIAO TRANH.
+  - Tướng đứng ngoài vòng + 3 m mà không đánh mình thì không đuổi ra.
+- **Chăn lính khi có tướng địch ≤ 20 m (MỤC TIÊU)** (`leashToOwnTower`):
+  - lệnh đi ra ngoài vòng bị kéo về vòng − 1 m;
+  - mục tiêu lính ngoài vòng + 1,5 m bị bỏ;
+  - không phát lệnh đi < 0,6 m.
+
+### 11.4 Đẩy trụ sau giao tranh (`updatePostFightPush`)
+- **Bắt đầu**: ≥ 2 tướng địch chết trong 12 s do phe ta giết hoặc hỗ trợ (sự kiện `death`), và ≥ 3 tướng ta còn sống trong 20 m.
+- **Mục tiêu**: trụ/Tổng đàn địch gần nhất (không bất tử) có ≥ 1 lính ta trong vòng + 3 m.
+  - Nếu trụ đã an toàn (lính ta đang chịu đòn, `isEnemyTowerSafeToEnter`) thì đánh trụ.
+  - Nếu chưa, đứng ngay ngoài vòng nguy hiểm + 1 m chờ lính.
+- **Dừng** khi một trong các điều kiện sau xảy ra (lý do ghi trong `getHardDebug().pushMode`):
+  - một tướng địch đã chết sắp hồi sinh (`respawnTicks` ≤ 8 s);
+  - HP nhóm (đồng minh trong 20 m) < 40%;
+  - quá 45 s.
+- **Ưu tiên**: GIAO TRANH và SỐNG CÒN vẫn đứng trước; đẩy trụ nằm trong MỤC TIÊU, trước kế hoạch đội.
+
+### 11.5 Đi nhảy cóc của bot khó
+Dò 10 bot khó, 3 phút sim, seed 17/23/31; mẫu đếm là đi 1–6 nhịp → đứng 1–2 nhịp → đi.
+- **Theo sau đợt lính (MỤC TIÊU)**: điểm đích chỉ nhích ~0,6 m mỗi 8 nhịp, bot tới nơi rồi đứng.
+  - Sửa trong `issueSafeMove`: bot khó đang đứng, ở MỤC TIÊU, bỏ qua đích < 1,6 m (`TAM_LO_HOP_DEADBAND_M`). Bot đứng chờ rồi đi một mạch.
+- **Chăn lính dưới trụ (11.3)**: lệnh "dừng" xen lệnh đi tạo nhảy cóc mỗi nhịp.
+  - Sửa: bỏ lệnh đi < 0,6 m; chỉ một lệnh dừng khi lệnh cũ còn dẫn ra ngoài vòng.
+- **Còn lại**: GIAO TRANH bám mục tiêu chậm (bộ thực thi đòn phát bước ~0,46 m mỗi 4 nhịp). Phần này nằm trong `ai.ts`, ngoài phạm vi; về hình ảnh đã được che bởi hysteresis chạy của 21b.
+
+**Kiểm chứng**: `src/game/__tests__/tamLoAi21d.test.ts`. Bộ điều khiển khó thật lái bot; một não "bóng" đọc lớp quyết định. Vị trí được tìm trên dữ liệu bản đồ hiện tại.
+- (a) 3 bot HP 62–70% bị 1 địch đầy máu rượt ngoài trụ: không ai vào SỐNG CÒN, cả 3 đánh trả ≤ 1 s.
+- (b) 3 bot vs địch 40% trong vòng trụ địch: lặn, giết, cả nhóm ra khỏi vòng ≤ 2 s sau khi giết.
+- (c) bot 70% trong vòng trụ nhà vs 6 lính + 1 tướng: không rút, không ra quá vòng + 4 m, đánh tướng ≤ 1 s sau khi nó vào vòng/đánh mình.
+- (d) giết 2 tướng, 3 bot còn sống: bật chế độ đẩy và đánh trụ có lính ta.
+- (e) bot 15% một mình bị rượt: vẫn SỐNG CÒN ≤ 0,5 s.
+
+### 11.6 Khớp với nav 21c
+- `tamLoNavPolyline` truyền `world.structures` vào `tamLoNextWaypoint`. Liên quan: lộ trình thoát căn cứ, `pointAlongNavRoute`.
+- Các kiểm tra đường đi của chính bot (`isTamLoSegmentClear(self…)`) đổi sang `isTamLoNavSegmentClear`, có tính vòng công trình và đống đổ nát.
+- `collectAvoidCircles` thêm một vòng quanh công trình đã sập: `tamLoStructureBlockRadius` + bán kính thân + 0,25 m.

@@ -201,6 +201,7 @@ import type {
   SimEvent,
   SkillDef,
   SkillEffect,
+  TeamId,
   World,
 } from './types';
 
@@ -881,23 +882,50 @@ function canCastAtTarget(
   return true;
 }
 
-/** True when `skill` is a normal attack or damaging skill (can reveal a bush-hidden attacker). */
-function isDamagingAttackSkill(skill: SkillDef): boolean {
-  return skill.id === 'normal' || skill.hits.length > 0;
+/** 21b: an action from a bush reveals the caster to an enemy team that has a hero / minion / structure within this range. */
+export const TAM_LO_BUSH_ACTION_REVEAL_RADIUS = 12;
+
+/** True when `team` has an active hero, minion or structure within `TAM_LO_BUSH_ACTION_REVEAL_RADIUS` of (x, z). */
+function teamHasUnitNear(world: World, team: TeamId, x: number, z: number): boolean {
+  const r2 = TAM_LO_BUSH_ACTION_REVEAL_RADIUS * TAM_LO_BUSH_ACTION_REVEAL_RADIUS + 1e-9;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId !== team || !isFighterActive(f)) continue;
+    if ((f.x - x) * (f.x - x) + (f.z - z) * (f.z - z) <= r2) return true;
+  }
+  for (let i = 0; i < world.minions.length; i += 1) {
+    const m = world.minions[i]!;
+    if (m.teamId !== team || !isMinionActive(m)) continue;
+    if ((m.x - x) * (m.x - x) + (m.z - z) * (m.z - z) <= r2) return true;
+  }
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (s.teamId !== team || !isStructureActive(s)) continue;
+    if ((s.x - x) * (s.x - x) + (s.z - z) * (s.z - z) <= r2) return true;
+  }
+  return false;
 }
 
-/** Reveal `attacker` to `target.teamId` for 1.5s real when launching an offensive attack from inside a Tam Lộ bush. */
-function revealBushAttackerOnAction(
+/**
+ * 21b (extends 19a): ANY skill used from inside a Tam Lộ bush (normal attack, damaging skill, self AoE, self buff) reveals
+ * the caster for 1.5s real (72 ticks) to every enemy team that has a hero / minion / structure within 12m, and always to
+ * the team of an enemy target. While revealed the caster is a normal visible unit: it can be clicked / Q-targeted and
+ * locked by attacks and AI (`isActorVisibleToTeam`); when the reveal runs out inside the bush, locks drop as before.
+ */
+export function revealBushAttackerOnAction(
   world: World,
   attacker: FighterState,
-  target: AnyCombatTarget,
-  skill: SkillDef,
+  target: AnyCombatTarget | null,
 ): void {
   if (world.config.mode !== 'tamLo') return;
-  if (target.id === attacker.id || target.teamId === attacker.teamId) return;
-  if (!isDamagingAttackSkill(skill)) return;
-  if (getTamLoBushIndex(attacker.x, attacker.z) >= 0) {
+  if (getTamLoBushIndex(attacker.x, attacker.z) < 0) return;
+  const enemyTeam: TeamId = attacker.teamId === 0 ? 1 : 0;
+  if (target !== null && target.id !== attacker.id && target.teamId !== attacker.teamId) {
     revealActorToTeam(world, attacker, target.teamId);
+    return;
+  }
+  if (teamHasUnitNear(world, enemyTeam, attacker.x, attacker.z)) {
+    revealActorToTeam(world, attacker, enemyTeam);
   }
 }
 
@@ -1152,7 +1180,7 @@ export function triggerCommit(
   if (!target || !isActorActive(target)) {
     return;
   }
-  revealBushAttackerOnAction(world, fighter, target, skill);
+  revealBushAttackerOnAction(world, fighter, target);
   const trackTamLoProjectile = isTamLoRangedLineSkill(world, fighter, skill);
   if (trackTamLoProjectile && !isTamLoSightClear(fighter.x, fighter.z, target.x, target.z)) {
     return;
@@ -1572,7 +1600,7 @@ export function startCast(
     skillId: skill.id,
   });
 
-  revealBushAttackerOnAction(world, fighter, target, skill);
+  revealBushAttackerOnAction(world, fighter, target);
 
   if (skill.effect?.type === 'poison') {
     resolveBaoDoc(world, fighter, skill.effect, events);
@@ -1904,6 +1932,7 @@ export function handleSkillCommand(
     }
     fighter.mp -= skill.mpCost;
     fighter.cooldowns[skillId] = tamLoItemCooldown(world, fighter, skill.cooldown);
+    revealBushAttackerOnAction(world, fighter, null);
     return;
   }
 
