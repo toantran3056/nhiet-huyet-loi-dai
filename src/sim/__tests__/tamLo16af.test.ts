@@ -829,5 +829,5 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
       `symmetric12mFallenOuters=${fallenOutersSymmetric} symmetric12mMinOuterHp=${towerHpMin} unopposedFirstOuterFallSec=${firstOuterFallSec?.toFixed(1) ?? 'none'}`,
     );
     expect(peakMinions).toBeGreaterThan(0);
-  }, 60_000);
+  }, 180_000); // CI runners are ~3x slower than local; this benchmark logs metrics only
 });
