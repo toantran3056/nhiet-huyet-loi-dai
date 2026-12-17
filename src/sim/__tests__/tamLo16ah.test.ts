@@ -236,7 +236,7 @@ describe('16ah Tam Lộ deterministic vision, stealth bushes & targeting rules',
     shooter.x = bush.circles[0]!.x;
     shooter.z = bush.circles[0]!.z;
     const victim = findFighter(world, 0)!;
-    victim.x = shooter.x - 9.0;
+    victim.x = shooter.x + 9.0; // 20a: the old -9m spot is now behind the drawn tree row
     victim.z = shooter.z;
     recomputeTamLoVision(world);
     expect(isActorVisibleToTeam(world, shooter, 0)).toBe(false);

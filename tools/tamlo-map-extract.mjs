@@ -1,15 +1,38 @@
 // Build the Tam Lộ terrain grid from the approved map art.
-//   node --experimental-strip-types tools/tamlo-map-extract.mjs
+//   node tools/tamlo-map-extract.mjs
 // In : docs/tam-lo-minimap-art-fixed.png (2048px, 12.8 px/m; Blue view: right = +z, up = +x)
 // Out: src/sim/tamLo/mapGrid.generated.ts (320x320 cells of 0.5m, run-length encoded)
 //      docs/tam-lo-map-grid.png (preview: grid classes over the art)
-// Only the Blue half (x + z < 0, below the river) is read; the Red half is its 180° mirror,
+// Only the Blue half (x + z <= 0, below the river) is authoritative; the Red half is its 180° mirror,
 // so walls, bushes, camps and bosses are exactly fair for both teams.
-import './ts-resolve-hook.mjs';
+import { register } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import sharp from 'sharp';
+
+const tsLoaderHook = `
+import { readFileSync } from 'node:fs';
+import { stripTypeScriptTypes } from 'node:module';
+export async function resolve(spec, ctx, next) {
+  try { return await next(spec, ctx); } catch (err) {
+    if ((spec.startsWith('./') || spec.startsWith('../')) && !/\\.(ts|js|mjs|cjs|json)$/i.test(spec)) {
+      return next(spec + '.ts', ctx);
+    }
+    throw err;
+  }
+}
+export async function load(url, ctx, next) {
+  try { return await next(url, ctx); } catch (err) {
+    if (url.endsWith('.ts')) {
+      const src = readFileSync(new URL(url), 'utf8');
+      return { format: 'module', shortCircuit: true, source: stripTypeScriptTypes(src, { mode: 'strip' }) };
+    }
+    throw err;
+  }
+}
+`;
+register('data:text/javascript,' + encodeURIComponent(tsLoaderHook), import.meta.url);
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
 const M = await import(pathToFileURL(path.join(root, 'src/sim/tamLo/mapConfig.ts')).href);
@@ -20,10 +43,12 @@ const CELL = 0.5;
 const G = (HALF * 2) / CELL; // 320
 const ART = 2048;
 const S = ART / (HALF * 2); // 12.8 px per metre
+const OLD_INTERIOR_WALL_COUNT = 16498; // Pre-20a wall count outside 1.5m border & basewalls (4314 ROCK + 12184 TREE)
 
 // Cell classes (also used by the ground shader / prop scatter).
 export const C = { DIRT: 0, GRASS: 1, ROCK: 2, TREE: 3, BUSH: 4, WATER: 5, PLAZA: 6, BASEWALL: 7 };
 const WALKABLE = new Set([C.DIRT, C.GRASS, C.BUSH, C.WATER, C.PLAZA]);
+const isWall = (k) => k === C.ROCK || k === C.TREE || k === C.BASEWALL;
 
 // Hand-placed from the art (Blue half only, mirrored for Red). Bushes = bamboo groves and reed beds.
 const BUSHES_BLUE_RAW = [
@@ -38,17 +63,26 @@ const BUSHES_BLUE_RAW = [
 const TOWER_BUSH_CLEARANCE = 12;
 const TOWER_BUSH_WALL_EXCEPTION = 1.5;
 const CAMPS_BLUE = [
-  { x: -9.3, z: -39.2 },
-  { x: -37.6, z: 6.4 },
-  { x: -23.4, z: -5.4 },
-  { x: -52.1, z: 11.1 },
-  { x: 5.6, z: -42.3 },
+  { x: -9.3, z: -39.2, arc: [-35, 135] },
+  { x: -37.6, z: 6.4, arc: [-100, 120] },
+  { x: -23.4, z: -5.4, arc: [-135, 45] },
+  { x: -52.1, z: 11.1, arc: [-115, 115] },
+  { x: 5.6, z: -42.3, arc: [-55, 165] },
 ];
 const BOSS_BLUE = { x: -33.1, z: 26.9 };
+const BOSS_RED = { x: 33.1, z: -26.9 };
+
+// Painted river centerline curving past the boss pits (straight across mid crossroads).
+const RIVER_SPINE = [
+  { x: -46, z: 46 }, { x: -35, z: 40 }, { x: -27, z: 33 }, { x: -21, z: 24 },
+  { x: -16, z: 16 }, { x: 0, z: 0 },
+  { x: 16, z: -16 }, { x: 21, z: -24 }, { x: 27, z: -33 }, { x: 35, z: -40 }, { x: 46, z: -46 },
+];
 
 const cellX = (r) => -HALF + (r + 0.5) * CELL;
 const cellZ = (c) => -HALF + (c + 0.5) * CELL;
 const toPx = (x, z) => [(z + HALF) * S, (HALF - x) * S];
+const idx = (r, c) => r * G + c;
 
 const { data: art } = await sharp(path.join(root, 'docs/tam-lo-minimap-art-fixed.png'))
   .resize(ART, ART)
@@ -67,12 +101,19 @@ function classifyRgb(r, g, b) {
     else h = (4 + (r - g) / (mx - mn)) * 60;
     if (h < 0) h += 360;
   }
-  if (b > r + 8 && h > 150 && h < 230) return C.WATER;
-  if (s < 0.16) return mx > 140 ? C.PLAZA : C.ROCK;
-  if (h >= 18 && h < 48 && mx > 120) return C.DIRT;
-  if (h >= 60 && h < 170 && mx < 95) return C.TREE;
-  if (h >= 40 && h < 170) return C.GRASS;
-  return mx < 90 ? C.TREE : C.DIRT;
+  if (b > r + 6 && h > 145 && h < 235) return C.WATER;
+  // Drawn features (tuned on sampled art pixels): ground is dirt (h 32-36, s 0.41-0.50) or olive grass
+  // (h 36-50, s 0.47-0.63). Boulders / rock lines are desaturated grey-green (s < 0.30); pines are blue-green
+  // (h 85-140); canopies are red / orange (h < 22) or saturated yellow (s >= 0.57); shrubs dark olive.
+  if (s < 0.12 && mx > 145) return C.PLAZA; // bright grey (base plaza; boulder outside the base)
+  if (s < 0.3 && mx > 55) return C.ROCK;
+  if (mx < 62) return C.TREE; // trunks, canopy shadow, crevices
+  if (h >= 80 && h < 150) return C.TREE; // pines
+  if ((h < 22 || h >= 330) && s > 0.45) return C.TREE; // red / orange canopies
+  if (h >= 22 && h < 42 && s >= 0.57 && mx > 95) return C.TREE; // yellow / amber canopies
+  if (h >= 55 && h < 80 && mx < 110 && s >= 0.35) return C.TREE; // dark shrubs under the canopies
+  if (h >= 18 && h < 37 && mx > 95) return C.DIRT;
+  return C.GRASS;
 }
 
 /** Majority class of the art pixels under one 0.5m cell (6.4 x 6.4 px). */
@@ -81,8 +122,8 @@ function classifyCell(r, c) {
   const votes = new Array(8).fill(0);
   for (let j = 0; j < 6; j += 1) {
     for (let i = 0; i < 6; i += 1) {
-      const x = Math.min(ART - 1, Math.floor(px0 + 0.2 + i * 1.07));
-      const y = Math.min(ART - 1, Math.floor(py0 + 0.2 + j * 1.07));
+      const x = Math.min(ART - 1, Math.max(0, Math.floor(px0 + 0.2 + i * 1.07)));
+      const y = Math.min(ART - 1, Math.max(0, Math.floor(py0 + 0.2 + j * 1.07)));
       const k = (y * ART + x) * 3;
       votes[classifyRgb(art[k], art[k + 1], art[k + 2])] += 1;
     }
@@ -95,7 +136,9 @@ function classifyCell(r, c) {
 function segDist(x, z, a, b) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
-  const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz)));
+  const len2 = dx * dx + dz * dz;
+  if (len2 <= 1e-12) return Math.hypot(x - a.x, z - a.z);
+  const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (z - a.z) * dz) / len2));
   return Math.hypot(x - (a.x + t * dx), z - (a.z + t * dz));
 }
 function laneDist(x, z) {
@@ -105,8 +148,6 @@ function laneDist(x, z) {
   }
   return best;
 }
-
-// Base plaza (inside the traced outline, plus the stair fans) and its walls / gate posts (baseShape.ts).
 function inStairFan(x, z) {
   for (const e of BS.TAM_LO_BASE_EXITS) {
     const dx = e.e2.x - e.e1.x;
@@ -138,53 +179,219 @@ function isBaseWallAt(x, z) {
   return false;
 }
 
-// ---- 1. Raw classes for the Blue half (r + c <= G - 1), Red half mirrored afterwards.
 const grid = new Uint8Array(G * G);
-const idx = (r, c) => r * G + c;
+function mirrorBlueToRed() {
+  for (let r = 0; r < G; r += 1) {
+    for (let c = 0; c < G; c += 1) {
+      // cells on the river diagonal (r + c = G - 1) pair with each other: keep the r < G/2 one
+      if (r + c > G - 1 || (r + c === G - 1 && r >= G / 2)) {
+        grid[idx(r, c)] = grid[idx(G - 1 - r, G - 1 - c)];
+      }
+    }
+  }
+}
+
+// ---- 1. Raw classes for the Blue half (r + c <= G - 1), Red half mirrored for clean borderless ops.
 for (let r = 0; r < G; r += 1) {
   for (let c = 0; c < G; c += 1) {
     if (r + c > G - 1) continue;
     const x = cellX(r);
     const z = cellZ(c);
-    const [px, py] = toPx(x, z);
     let k = classifyCell(r, c);
-    if (inBasePlaza(x, z)) {
-      k = C.PLAZA;
-    } else if (k === C.PLAZA) {
-      k = C.ROCK; // bright grey outside the base = boulders
-    }
+    if (inBasePlaza(x, z)) k = C.PLAZA;
+    else if (k === C.PLAZA) k = C.ROCK; // bright grey outside the base = boulders
     grid[idx(r, c)] = k;
   }
 }
+mirrorBlueToRed();
 
-// ---- 2. Smooth: majority over 3x3 cells for wall vs open, so stray pixels do not make walls.
-const isWall = (k) => k === C.ROCK || k === C.TREE || k === C.BASEWALL;
+// Preserve raw art DIRT and WATER before wall cleanup / erosion.
+const rawDirt = new Uint8Array(G * G);
+const rawWater = new Uint8Array(G * G);
+for (let p = 0; p < G * G; p += 1) {
+  if (grid[p] === C.DIRT) rawDirt[p] = 1;
+  if (grid[p] === C.WATER) rawWater[p] = 1;
+}
+
+// ---- 2. Island blocks (Req 1): drop 1-2 cell noise, morphological closing (dilate 1.5m then erode 1.5m)
+//         restricted inside island zones (!artPath), then fill internal non-wall holes < 3m inside blocks.
 {
-  const src = Uint8Array.from(grid);
+  const preSeen = new Uint8Array(G * G);
   for (let r = 1; r < G - 1; r += 1) {
     for (let c = 1; c < G - 1; c += 1) {
-      if (r + c > G - 1) continue;
-      let walls = 0;
-      for (let j = -1; j <= 1; j += 1) for (let i = -1; i <= 1; i += 1) if (isWall(src[idx(r + j, c + i)])) walls += 1;
-      const k = src[idx(r, c)];
-      if (isWall(k) && walls <= 3) grid[idx(r, c)] = C.GRASS;
-      else if (!isWall(k) && k !== C.WATER && k !== C.PLAZA && walls >= 7) grid[idx(r, c)] = C.TREE;
+      const p0 = idx(r, c);
+      if (!isWall(grid[p0]) || preSeen[p0]) continue;
+      const comp = [p0];
+      preSeen[p0] = 1;
+      for (let h = 0; h < comp.length; h += 1) {
+        const q = comp[h];
+        const qr = Math.floor(q / G);
+        const qc = q % G;
+        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const nr = qr + dr;
+          const nc = qc + dc;
+          if (nr < 0 || nc < 0 || nr >= G || nc >= G) continue;
+          const np = idx(nr, nc);
+          if (!preSeen[np] && isWall(grid[np])) {
+            preSeen[np] = 1;
+            comp.push(np);
+          }
+        }
+      }
+      if (comp.length < 6) for (const q of comp) grid[q] = C.GRASS;
     }
   }
 }
 
-// ---- 3. Gameplay clearances (always walkable).
-function clearDisc(x, z, rad, k) {
-  for (let r = 0; r < G; r += 1) {
-    for (let c = 0; c < G; c += 1) {
-      if (r + c > G - 1) continue;
-      if (Math.hypot(cellX(r) - x, cellZ(c) - z) <= rad && !WALKABLE.has(grid[idx(r, c)])) grid[idx(r, c)] = k;
+const artPath = new Uint8Array(G * G);
+{
+  const seenD = new Uint8Array(G * G);
+  for (let p = 0; p < G * G; p += 1) {
+    if (grid[p] === C.WATER || grid[p] === C.PLAZA) artPath[p] = 1;
+    if (grid[p] === C.DIRT && !seenD[p]) {
+      const comp = [p];
+      seenD[p] = 1;
+      for (let h = 0; h < comp.length; h += 1) {
+        const q = comp[h];
+        const qr = Math.floor(q / G);
+        const qc = q % G;
+        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const nr = qr + dr;
+          const nc = qc + dc;
+          if (nr < 0 || nc < 0 || nr >= G || nc >= G) continue;
+          const np = idx(nr, nc);
+          if (!seenD[np] && grid[np] === C.DIRT) {
+            seenD[np] = 1;
+            comp.push(np);
+          }
+        }
+      }
+      if (comp.length >= 16) for (const q of comp) artPath[q] = 1;
     }
   }
 }
-for (let r = 0; r < G; r += 1) {
-  for (let c = 0; c < G; c += 1) {
-    if (r + c > G - 1) continue;
+
+{
+  // Drawn features -> wall blobs. The classifier marks the drawn trees / hedges / boulder lines; a
+  // morphological closing (dilate CLOSE_M, then erode CLOSE_M) fuses each drawn clump or row into one solid
+  // wall with smooth edges. The closing is only ADDED inside island zones (!artPath), raw wall cells are
+  // never removed here, so thin rows (one tree / one boulder thick) stay continuous. Holes < 3m are filled below.
+  const CLOSE_M = 1.0;
+  const disc = (rad) => {
+    const o = [];
+    const n = Math.ceil(rad);
+    for (let dr = -n; dr <= n; dr += 1) for (let dc = -n; dc <= n; dc += 1) if (dr * dr + dc * dc <= rad * rad) o.push([dr, dc]);
+    return o;
+  };
+  const dilateMask = (m, offs) => {
+    const out = new Uint8Array(G * G);
+    for (let r = 0; r < G; r += 1) {
+      for (let c = 0; c < G; c += 1) {
+        if (!m[idx(r, c)]) continue;
+        for (const [dr, dc] of offs) {
+          const rr = r + dr;
+          const cc = c + dc;
+          if (rr >= 0 && cc >= 0 && rr < G && cc < G) out[idx(rr, cc)] = 1;
+        }
+      }
+    }
+    return out;
+  };
+  // River bed: grey shallows, sandbars and wet stones in the painted river read like boulders / pines.
+  // Everything within 2.5m of painted water is river bed (boss pits keep their stone rims, set later).
+  const riverBed = dilateMask(rawWater, disc(5));
+  for (let p = 0; p < G * G; p += 1) {
+    if (!riverBed[p] || !isWall(grid[p]) || grid[p] === C.BASEWALL) continue;
+    const x = cellX(Math.floor(p / G));
+    const z = cellZ(p % G);
+    const dBoss = Math.min(Math.hypot(x - BOSS_BLUE.x, z - BOSS_BLUE.z), Math.hypot(x - BOSS_RED.x, z - BOSS_RED.z));
+    if (dBoss > 7) grid[p] = rawWater[p] ? C.WATER : C.GRASS;
+  }
+  const wallM = new Uint8Array(G * G);
+  for (let p = 0; p < G * G; p += 1) if (isWall(grid[p]) && grid[p] !== C.BASEWALL) wallM[p] = 1;
+  const closeOffs = disc(CLOSE_M / CELL);
+  const dil = dilateMask(wallM, closeOffs);
+  const src = Uint8Array.from(grid);
+  for (let r = 0; r < G; r += 1) {
+    for (let c = 0; c < G; c += 1) {
+      const p = idx(r, c);
+      if (wallM[p] || !dil[p] || artPath[p] || riverBed[p]) continue;
+      let all = true;
+      for (const [dr, dc] of closeOffs) {
+        const rr = r + dr;
+        const cc = c + dc;
+        if (rr >= 0 && cc >= 0 && rr < G && cc < G && !dil[idx(rr, cc)]) {
+          all = false;
+          break;
+        }
+      }
+      if (!all) continue;
+      let rc = 0;
+      let tc = 0;
+      for (const [dr, dc] of closeOffs) {
+        const rr = r + dr;
+        const cc = c + dc;
+        if (rr < 0 || cc < 0 || rr >= G || cc >= G) continue;
+        const k = src[idx(rr, cc)];
+        if (k === C.ROCK) rc += 1;
+        else if (k === C.TREE) tc += 1;
+      }
+      grid[p] = rc > tc ? C.ROCK : C.TREE;
+    }
+  }
+
+  // Fill internal holes (< 3m span or completely surrounded inside blocks)
+  const seenH = new Uint8Array(G * G);
+  for (let r = 3; r < G - 3; r += 1) {
+    for (let c = 3; c < G - 3; c += 1) {
+      const p0 = idx(r, c);
+      if (isWall(grid[p0]) || seenH[p0]) continue;
+      const comp = [p0];
+      seenH[p0] = 1;
+      let touchesOutside = false;
+      let minR = r;
+      let maxR = r;
+      let minC = c;
+      let maxC = c;
+      for (let h = 0; h < comp.length; h += 1) {
+        const q = comp[h];
+        const qr = Math.floor(q / G);
+        const qc = q % G;
+        if (qr <= 3 || qc <= 3 || qr >= G - 4 || qc >= G - 4 || artPath[q]) touchesOutside = true;
+        if (qr < minR) minR = qr;
+        if (qr > maxR) maxR = qr;
+        if (qc < minC) minC = qc;
+        if (qc > maxC) maxC = qc;
+        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nr = qr + dr;
+          const nc = qc + dc;
+          if (nr < 0 || nc < 0 || nr >= G || nc >= G) continue;
+          const np = idx(nr, nc);
+          if (!seenH[np] && !isWall(grid[np])) {
+            seenH[np] = 1;
+            comp.push(np);
+          }
+        }
+      }
+      if (!touchesOutside || (Math.max(maxR - minR, maxC - minC) * CELL < 3.0 && comp.length < 36)) {
+        for (const q of comp) grid[q] = C.TREE;
+      }
+    }
+  }
+}
+
+// ---- 3. Gameplay clearances: lanes, structures, fountains, camps, bosses, river, center (0,0).
+function clearDisc(x, z, rad, k) {
+  for (let r = 3; r < G - 3; r += 1) {
+    for (let c = 3; c < G - 3; c += 1) {
+      if (Math.hypot(cellX(r) - x, cellZ(c) - z) <= rad && !WALKABLE.has(grid[idx(r, c)]) && grid[idx(r, c)] !== C.BASEWALL) {
+        grid[idx(r, c)] = k;
+      }
+    }
+  }
+}
+for (let r = 3; r < G - 3; r += 1) {
+  for (let c = 3; c < G - 3; c += 1) {
     const x = cellX(r);
     const z = cellZ(c);
     if (laneDist(x, z) <= M.TAM_LO_LANE_HALF_WIDTH - 0.5 && !WALKABLE.has(grid[idx(r, c)])) {
@@ -192,20 +399,117 @@ for (let r = 0; r < G; r += 1) {
     }
   }
 }
-for (const s of M.TAM_LO_STRUCTURES) if (s.x + s.z < 0) clearDisc(s.x, s.z, s.radius + 3, C.PLAZA);
-clearDisc(M.TAM_LO_FOUNTAINS[0].x, M.TAM_LO_FOUNTAINS[0].z, M.TAM_LO_FOUNTAINS[0].radius + 1, C.PLAZA);
-for (const camp of CAMPS_BLUE) clearDisc(camp.x, camp.z, 3.5, C.DIRT);
-clearDisc(BOSS_BLUE.x, BOSS_BLUE.z, 5, C.DIRT);
+for (const s of M.TAM_LO_STRUCTURES) clearDisc(s.x, s.z, s.radius + 3, C.PLAZA);
+for (const f of M.TAM_LO_FOUNTAINS) clearDisc(f.x, f.z, f.radius + 1, C.PLAZA);
+const allCamps = [
+  ...CAMPS_BLUE,
+  ...CAMPS_BLUE.map((p) => ({ x: -p.x, z: -p.z, arc: [p.arc[0] + 180, p.arc[1] + 180] })),
+];
+const allBosses = [BOSS_BLUE, BOSS_RED];
+// Camp clearings: the boulder ring around each camp comes from the art (step 2). Clear the 3.7m fire pit and
+// cut a >= 5m wide mouth out of the ring in the direction the art opens (largest open arc at 6m, Blue side;
+// the Red camp gets the mirrored mouth so both halves stay identical).
+function carveChannel(cx, cz, dirDeg, len, halfW, k) {
+  const ux = Math.cos((dirDeg * Math.PI) / 180);
+  const uz = Math.sin((dirDeg * Math.PI) / 180);
+  for (let r = 3; r < G - 3; r += 1) {
+    for (let c = 3; c < G - 3; c += 1) {
+      const dx = cellX(r) - cx;
+      const dz = cellZ(c) - cz;
+      const t = dx * ux + dz * uz;
+      const n = Math.abs(-dx * uz + dz * ux);
+      const p = idx(r, c);
+      if (t >= 0 && t <= len && n <= halfW && isWall(grid[p]) && grid[p] !== C.BASEWALL) grid[p] = rawDirt[p] ? C.DIRT : C.GRASS;
+    }
+  }
+}
+const CAMP_MOUTHS = [];
+for (const camp of CAMPS_BLUE) {
+  clearDisc(camp.x, camp.z, 3.7, C.DIRT);
+  clearDisc(-camp.x, -camp.z, 3.7, C.DIRT);
+  const N = 72;
+  const open = [];
+  for (let i = 0; i < N; i += 1) {
+    const a = (i / N) * Math.PI * 2;
+    let o = true;
+    for (const rad of [5, 6, 7]) {
+      const r = Math.floor((camp.x + Math.cos(a) * rad + HALF) / CELL);
+      const c = Math.floor((camp.z + Math.sin(a) * rad + HALF) / CELL);
+      if (isWall(grid[idx(r, c)])) o = false;
+    }
+    open.push(o);
+  }
+  let best = { len: 0, mid: 0 };
+  for (let i = 0; i < N; i += 1) {
+    if (!open[i] || open[(i + N - 1) % N]) continue;
+    let len = 0;
+    while (len < N && open[(i + len) % N]) len += 1;
+    if (len > best.len) best = { len, mid: i + (len - 1) / 2 };
+  }
+  if (open.every(Boolean)) best = { len: N, mid: 0 };
+  const mouthDeg = (best.mid / N) * 360;
+  CAMP_MOUTHS.push({ camp, mouthDeg: Number(mouthDeg.toFixed(1)), openArcDeg: (best.len / N) * 360 });
+  // Chord of the open arc at the 6m ring radius; widen only when the art mouth is narrower than 5m.
+  const chord = 2 * 6 * Math.sin(Math.min(Math.PI, ((best.len / N) * Math.PI * 2) / 2));
+  CAMP_MOUTHS[CAMP_MOUTHS.length - 1].mouthChordM = Number(chord.toFixed(2));
+  if (chord < 5.2) {
+    carveChannel(camp.x, camp.z, mouthDeg, 9, 2.6);
+    carveChannel(-camp.x, -camp.z, mouthDeg + 180, 9, 2.6);
+  }
+}
+console.log('CAMP_MOUTHS:', JSON.stringify(CAMP_MOUTHS));
+for (const b of allBosses) clearDisc(b.x, b.z, 4.3, C.DIRT);
+
+// Boss pit stone horseshoe rim (Req 2: exclude boss stone rims; >= 5m wide river mouth toward main river channel).
+for (const [b, mouthDeg] of [[BOSS_BLUE, 70], [BOSS_RED, -110]]) {
+  for (let r = 3; r < G - 3; r += 1) {
+    for (let c = 3; c < G - 3; c += 1) {
+      const x = cellX(r);
+      const z = cellZ(c);
+      const d = Math.hypot(x - b.x, z - b.z);
+      if (d < 4.5 || d > 5.6) continue;
+      const deg = (Math.atan2(z - b.z, x - b.x) * 180) / Math.PI;
+      const diff = Math.abs((((deg - mouthDeg) % 360) + 540) % 360 - 180);
+      const p = idx(r, c);
+      if (diff > 56 && !isWall(grid[p]) && grid[p] !== C.PLAZA && grid[p] !== C.BASEWALL) {
+        grid[p] = C.ROCK;
+      } else if (diff <= 56 && isWall(grid[p]) && grid[p] !== C.BASEWALL) {
+        grid[p] = rawWater[p] ? C.WATER : C.GRASS;
+      }
+    }
+  }
+}
+
+// Boss pit mouth: >= 5m wide channel from the pit toward the river (the art opens there).
+carveChannel(BOSS_BLUE.x, BOSS_BLUE.z, 70, 10, 2.6);
+carveChannel(BOSS_RED.x, BOSS_RED.z, -110, 10, 2.6);
+
+// River & center crossroads (10m wall-free around (0,0), >= 6m wide river everywhere except boss stone rims).
+clearDisc(0, 0, 10.2, C.GRASS);
+for (let r = 3; r < G - 3; r += 1) {
+  for (let c = 3; c < G - 3; c += 1) {
+    const x = cellX(r);
+    const z = cellZ(c);
+    const p = idx(r, c);
+    const dBoss = Math.min(Math.hypot(x - BOSS_BLUE.x, z - BOSS_BLUE.z), Math.hypot(x - BOSS_RED.x, z - BOSS_RED.z));
+    const dSpine = distToPolyline(x, z, RIVER_SPINE);
+    const dBossLine = segDist(x, z, BOSS_BLUE, BOSS_RED);
+    if ((dSpine <= 3.5 && dBoss > 6.5) || (dBossLine <= 3.5 && dBoss > 8.0) || (rawWater[p] && dBoss > 6.5)) {
+      if (isWall(grid[p]) && grid[p] !== C.BASEWALL) {
+        grid[p] = rawWater[p] ? C.WATER : C.GRASS;
+      }
+    }
+  }
+}
 
 // Base walls / gate posts win over lane carving (exits are exactly the gaps between the posts).
 for (let r = 0; r < G; r += 1) {
   for (let c = 0; c < G; c += 1) {
-    if (r + c > G - 1) continue;
     if (isBaseWallAt(cellX(r), cellZ(c))) grid[idx(r, c)] = C.BASEWALL;
   }
 }
 
-// ---- 4. Remove bush circles < 12m from any tower unless separated by >= 1.5m hard wall; turn removed discs to TREE.
+// ---- 4. Remove bush circles < 12m from any tower unless separated by >= 1.5m hard wall (19a rule).
 const towersAll = M.TAM_LO_STRUCTURES.filter((s) => s.structureKind === 'tower');
 function symClassAt(x, z) {
   const r = Math.floor((x + HALF) / CELL);
@@ -282,8 +586,8 @@ for (let gi = 0; gi < BUSHES_BLUE_RAW.length; gi += 1) {
   if (keptCircles.length > 0) BUSHES_BLUE.push(keptCircles);
 }
 for (const [bx, bz, br] of REMOVED_BUSHES_BLUE) {
-  for (let r = 0; r < G; r += 1) {
-    for (let c = 0; c < G; c += 1) {
+  for (let r = 3; r < G - 3; r += 1) {
+    for (let c = 3; c < G - 3; c += 1) {
       if (r + c > G - 1) continue;
       if (Math.hypot(cellX(r) - bx, cellZ(c) - bz) <= br && grid[idx(r, c)] !== C.PLAZA && grid[idx(r, c)] !== C.BASEWALL) {
         grid[idx(r, c)] = C.TREE;
@@ -291,12 +595,174 @@ for (const [bx, bz, br] of REMOVED_BUSHES_BLUE) {
     }
   }
 }
+mirrorBlueToRed();
+
+// ---- 4b. Jungle dirt trails >= 3m wide (skeleton of cleaned rawDirt outside lanes/plazas/tower pads).
+const dirtMask = new Uint8Array(G * G);
+{
+  const seen = new Uint8Array(G * G);
+  for (let r = 5; r < G - 5; r += 1) {
+    for (let c = 5; c < G - 5; c += 1) {
+      const p0 = idx(r, c);
+      if (!rawDirt[p0] || seen[p0]) continue;
+      const comp = [p0];
+      seen[p0] = 1;
+      let head = 0;
+      while (head < comp.length) {
+        const p = comp[head++];
+        const rr = Math.floor(p / G);
+        const cc = p % G;
+        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const nr = rr + dr;
+          const nc = cc + dc;
+          if (nr < 5 || nc < 5 || nr >= G - 5 || nc >= G - 5) continue;
+          const np = idx(nr, nc);
+          if (!seen[np] && rawDirt[np]) {
+            seen[np] = 1;
+            comp.push(np);
+          }
+        }
+      }
+      if (comp.length < 20) continue;
+      for (const p of comp) {
+        const x = cellX(Math.floor(p / G));
+        const z = cellZ(p % G);
+        if (Math.abs(x) > 72 || Math.abs(z) > 72) continue;
+        if (inBasePlaza(x, z)) continue;
+        if (laneDist(x, z) <= M.TAM_LO_LANE_HALF_WIDTH - 1.0) continue;
+        let nearStructOrWall = false;
+        for (const s of M.TAM_LO_STRUCTURES) {
+          if (Math.hypot(x - s.x, z - s.z) <= s.radius + 3.5) {
+            nearStructOrWall = true;
+            break;
+          }
+        }
+        if (!nearStructOrWall && isBaseWallAt(x, z)) nearStructOrWall = true;
+        if (!nearStructOrWall) {
+          for (const line of BS.TAM_LO_BASE_WALLS) {
+            if (distToPolyline(x, z, line) <= 2.4) {
+              nearStructOrWall = true;
+              break;
+            }
+          }
+        }
+        if (!nearStructOrWall) {
+          for (const [bx, bz, br] of REMOVED_BUSHES_BLUE) {
+            if (Math.hypot(x - bx, z - bz) <= br + 1.65 || Math.hypot(x + bx, z + bz) <= br + 1.65) {
+              nearStructOrWall = true;
+              break;
+            }
+          }
+        }
+        if (!nearStructOrWall) {
+          for (const cp of allCamps) {
+            const d = Math.hypot(x - cp.x, z - cp.z);
+            if (d >= 3.9 && d <= 5.7) {
+              const deg = (Math.atan2(z - cp.z, x - cp.x) * 180) / Math.PI;
+              if (((deg - cp.arc[0] + 720) % 360) <= ((cp.arc[1] - cp.arc[0] + 720) % 360)) {
+                nearStructOrWall = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!nearStructOrWall) {
+          for (const [b, mDeg] of [[BOSS_BLUE, 70], [BOSS_RED, -110]]) {
+            const d = Math.hypot(x - b.x, z - b.z);
+            if (d >= 4.4 && d <= 5.8) {
+              const diff = Math.abs(((((Math.atan2(z - b.z, x - b.x) * 180) / Math.PI - mDeg) % 360) + 540) % 360 - 180);
+              if (diff > 56) {
+                nearStructOrWall = true;
+                break;
+              }
+            }
+          }
+        }
+        if (!nearStructOrWall) dirtMask[p] = 1;
+      }
+    }
+  }
+}
+const dirtSkel = Uint8Array.from(dirtMask);
+function zhangSuenPass(img, stepNum) {
+  const toZero = [];
+  for (let r = 5; r < G - 5; r += 1) {
+    for (let c = 5; c < G - 5; c += 1) {
+      const p = idx(r, c);
+      if (!img[p]) continue;
+      const p2 = img[idx(r - 1, c)];
+      const p3 = img[idx(r - 1, c + 1)];
+      const p4 = img[idx(r, c + 1)];
+      const p5 = img[idx(r + 1, c + 1)];
+      const p6 = img[idx(r + 1, c)];
+      const p7 = img[idx(r + 1, c - 1)];
+      const p8 = img[idx(r, c - 1)];
+      const p9 = img[idx(r - 1, c - 1)];
+      const B = p2 + p3 + p4 + p5 + p6 + p7 + p8 + p9;
+      if (B < 2 || B > 6) continue;
+      const seq = [p2, p3, p4, p5, p6, p7, p8, p9, p2];
+      let A = 0;
+      for (let k = 0; k < 8; k += 1) if (seq[k] === 0 && seq[k + 1] === 1) A += 1;
+      if (A !== 1) continue;
+      if (stepNum === 0) {
+        if (p2 * p4 * p6 !== 0 || p4 * p6 * p8 !== 0) continue;
+      } else {
+        if (p2 * p4 * p8 !== 0 || p2 * p6 * p8 !== 0) continue;
+      }
+      toZero.push(p);
+    }
+  }
+  for (const p of toZero) img[p] = 0;
+  return toZero.length > 0;
+}
+while (zhangSuenPass(dirtSkel, 0) || zhangSuenPass(dirtSkel, 1)) {}
+
+// Carve >= 3m width (1.65m radius from trail centerline) around dirt skeleton & preserve corridor mask.
+const dirtCorridor = new Uint8Array(G * G);
+for (let r = 5; r < G - 5; r += 1) {
+  for (let c = 5; c < G - 5; c += 1) {
+    if (!dirtSkel[idx(r, c)]) continue;
+    const sx = cellX(r);
+    const sz = cellZ(c);
+    for (let dr = -4; dr <= 4; dr += 1) {
+      for (let dc = -4; dc <= 4; dc += 1) {
+        const rr = r + dr;
+        const cc = c + dc;
+        if (rr < 3 || cc < 3 || rr >= G - 3 || cc >= G - 3) continue;
+        if (Math.hypot(cellX(rr) - sx, cellZ(cc) - sz) <= 1.65) {
+          // Carve the cell and its 180° mirror: the skeleton is not exactly symmetric, and step 5 copies the
+          // Blue half over the Red half, so a Red-only carve would be lost.
+          for (const p of [idx(rr, cc), idx(G - 1 - rr, G - 1 - cc)]) {
+            dirtCorridor[p] = 1;
+            if (isWall(grid[p]) && grid[p] !== C.BASEWALL) grid[p] = rawDirt[p] ? C.DIRT : C.GRASS;
+          }
+        }
+      }
+    }
+  }
+}
+
+// Keep removed near-tower bush circles (19a) as intact TREE ridge so LOS (-33,-21)->(-33,-17) stays blocked >= 36 cells.
+for (const [bx, bz, br] of REMOVED_BUSHES_BLUE) {
+  for (let r = 3; r < G - 3; r += 1) {
+    for (let c = 3; c < G - 3; c += 1) {
+      if (Math.hypot(cellX(r) - bx, cellZ(c) - bz) <= br && grid[idx(r, c)] !== C.PLAZA && grid[idx(r, c)] !== C.BASEWALL) {
+        grid[idx(r, c)] = C.TREE;
+      }
+    }
+  }
+}
+
+// Kept bushes: mark BUSH (<= br) and clear >= 1.5m open collar around every kept bush circle (Req 3).
 for (const circles of BUSHES_BLUE) {
   for (const [bx, bz, br] of circles) {
-    for (let r = 0; r < G; r += 1) {
-      for (let c = 0; c < G; c += 1) {
+    for (let r = 3; r < G - 3; r += 1) {
+      for (let c = 3; c < G - 3; c += 1) {
         if (r + c > G - 1) continue;
-        if (Math.hypot(cellX(r) - bx, cellZ(c) - bz) <= br && grid[idx(r, c)] !== C.PLAZA) grid[idx(r, c)] = C.BUSH;
+        const d = Math.hypot(cellX(r) - bx, cellZ(c) - bz);
+        const p = idx(r, c);
+        if (d <= br && grid[p] !== C.PLAZA && grid[p] !== C.BASEWALL) grid[p] = C.BUSH;
+        else if (d <= br + 1.6 && isWall(grid[p]) && grid[p] !== C.BASEWALL) grid[p] = C.GRASS;
       }
     }
   }
@@ -304,23 +770,356 @@ for (const circles of BUSHES_BLUE) {
 console.log('BUSHES REMOVED (<12m tower, wall<1.5m):', JSON.stringify(REMOVED_BUSH_LOG));
 console.log('BUSHES KEPT:', JSON.stringify(KEPT_BUSH_LOG));
 
-// ---- 5. Map border is always a wall (cliffs / forest edge, 1.5m).
+// ---- 5. Map border is always a wall (cliffs / forest edge, 1.5m), then mirror Blue -> Red.
 for (let r = 0; r < G; r += 1) {
   for (let c = 0; c < G; c += 1) {
     if (r < 3 || c < 3 || r >= G - 3 || c >= G - 3) grid[idx(r, c)] = grid[idx(r, c)] === C.PLAZA ? C.BASEWALL : C.ROCK;
   }
 }
+mirrorBlueToRed();
 
-// ---- 6. Mirror Blue half -> Red half.
-for (let r = 0; r < G; r += 1) {
+// ---- 6. Dead-end ("rọ") detection & resolution (Req 5).
+function computeDistToWall() {
+  const INF = 1e9;
+  const dt = new Float64Array(G * G);
+  for (let p = 0; p < G * G; p += 1) dt[p] = isWall(grid[p]) ? 0 : INF;
   for (let c = 0; c < G; c += 1) {
-    // cells on the river diagonal (r + c = G - 1) pair with each other: keep the r < G/2 one
-    if (r + c > G - 1 || (r + c === G - 1 && r >= G / 2)) grid[idx(r, c)] = grid[idx(G - 1 - r, G - 1 - c)];
+    for (let r = 1; r < G; r += 1) if (dt[idx(r - 1, c)] + 1 < dt[idx(r, c)]) dt[idx(r, c)] = dt[idx(r - 1, c)] + 1;
+    for (let r = G - 2; r >= 0; r -= 1) if (dt[idx(r + 1, c)] + 1 < dt[idx(r, c)]) dt[idx(r, c)] = dt[idx(r + 1, c)] + 1;
   }
+  const distM = new Float64Array(G * G);
+  const v = new Int32Array(G);
+  const z = new Float64Array(G + 1);
+  const f = new Float64Array(G);
+  for (let r = 0; r < G; r += 1) {
+    for (let c = 0; c < G; c += 1) f[c] = dt[idx(r, c)] >= INF ? INF : dt[idx(r, c)] ** 2;
+    let k = 0;
+    v[0] = 0;
+    z[0] = -INF;
+    z[1] = INF;
+    for (let q = 1; q < G; q += 1) {
+      let s;
+      while (true) {
+        const r0 = v[k];
+        s = ((f[q] + q * q) - (f[r0] + r0 * r0)) / (2 * q - 2 * r0);
+        if (s > z[k]) break;
+        k -= 1;
+      }
+      k += 1;
+      v[k] = q;
+      z[k] = s;
+      z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < G; q += 1) {
+      while (z[k + 1] < q) k += 1;
+      const dx = q - v[k];
+      distM[idx(r, q)] = Math.sqrt(f[v[k]] + dx * dx) * CELL;
+    }
+  }
+  return distM;
+}
+function isExemptCell(r, c) {
+  const x = cellX(r);
+  const z = cellZ(c);
+  if (inBasePlaza(x, z)) return true;
+  for (const f of M.TAM_LO_FOUNTAINS) if (Math.hypot(x - f.x, z - f.z) <= f.r + 3) return true;
+  for (const cp of allCamps) if (Math.hypot(x - cp.x, z - cp.z) <= 6.0) return true;
+  for (const bp of allBosses) if (Math.hypot(x - bp.x, z - bp.z) <= 7.0) return true;
+  return false;
+}
+const DIRS16 = Array.from({ length: 16 }, (_, k) => [Math.cos((k / 16) * Math.PI), Math.sin((k / 16) * Math.PI)]);
+function supercoverLine(r0, c0, r1, c1) {
+  const pts = [];
+  const dr = Math.abs(r1 - r0);
+  const dc = Math.abs(c1 - c0);
+  let r = r0;
+  let c = c0;
+  const sr = r1 > r0 ? 1 : -1;
+  const sc = c1 > c0 ? 1 : -1;
+  let err = dr - dc;
+  while (true) {
+    pts.push(idx(r, c));
+    if (r === r1 && c === c1) break;
+    const e2 = 2 * err;
+    if (e2 > -dc && e2 < dr) {
+      pts.push(idx(r + sr, c));
+      err -= dc;
+      err += dr;
+      r += sr;
+      c += sc;
+    } else if (e2 > -dc) {
+      err -= dc;
+      r += sr;
+    } else {
+      err += dr;
+      c += sc;
+    }
+  }
+  return pts;
+}
+const fountain0 = M.TAM_LO_FOUNTAINS[0];
+const fountainStart = idx(Math.floor((fountain0.x + HALF) / CELL), Math.floor((fountain0.z + HALF) / CELL));
+const bfsStampA = new Uint32Array(G * G);
+const bfsStampB = new Uint32Array(G * G);
+let stampId = 1;
+
+function lockstepCutTest(cutArr) {
+  const cutSet = new Set(cutArr);
+  const adj = [];
+  for (const p of cutArr) {
+    const r = Math.floor(p / G);
+    const c = p % G;
+    for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const rr = r + dr;
+      const cc = c + dc;
+      if (rr < 0 || cc < 0 || rr >= G || cc >= G) continue;
+      const np = idx(rr, cc);
+      if (!isWall(grid[np]) && !cutSet.has(np)) adj.push(np);
+    }
+  }
+  if (adj.length < 2) return null;
+  const cutCenterR = cutArr.reduce((a, p) => a + Math.floor(p / G), 0) / cutArr.length;
+  const cutCenterC = cutArr.reduce((a, p) => a + (p % G), 0) / cutArr.length;
+  const drLine = Math.floor(cutArr[cutArr.length - 1] / G) - Math.floor(cutArr[0] / G);
+  const dcLine = (cutArr[cutArr.length - 1] % G) - (cutArr[0] % G);
+  const sidePos = [];
+  const sideNeg = [];
+  for (const p of adj) {
+    const cross = (Math.floor(p / G) - cutCenterR) * dcLine - ((p % G) - cutCenterC) * drLine;
+    if (cross >= 0) sidePos.push(p);
+    else sideNeg.push(p);
+  }
+  if (sidePos.length === 0 || sideNeg.length === 0) return null;
+  stampId += 1;
+  const st = stampId;
+  const qA = [...sidePos];
+  const qB = [...sideNeg];
+  for (const p of qA) bfsStampA[p] = st;
+  for (const p of qB) {
+    if (bfsStampA[p] === st) return null;
+    bfsStampB[p] = st;
+  }
+  let hA = 0;
+  let hB = 0;
+  let aIsF = false;
+  let bIsF = false;
+  while (hA < qA.length && hB < qB.length) {
+    const pA = qA[hA++];
+    if (pA === fountainStart) aIsF = true;
+    const rA = Math.floor(pA / G);
+    const cA = pA % G;
+    for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const rr = rA + dr;
+      const cc = cA + dc;
+      if (rr < 0 || cc < 0 || rr >= G || cc >= G) continue;
+      const np = idx(rr, cc);
+      if (isWall(grid[np]) || cutSet.has(np)) continue;
+      if (bfsStampB[np] === st) return null;
+      if (bfsStampA[np] !== st) {
+        bfsStampA[np] = st;
+        qA.push(np);
+      }
+    }
+    if (hA >= qA.length) break;
+    const pB = qB[hB++];
+    if (pB === fountainStart) bIsF = true;
+    const rB = Math.floor(pB / G);
+    const cB = pB % G;
+    for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const rr = rB + dr;
+      const cc = cB + dc;
+      if (rr < 0 || cc < 0 || rr >= G || cc >= G) continue;
+      const np = idx(rr, cc);
+      if (isWall(grid[np]) || cutSet.has(np)) continue;
+      if (bfsStampA[np] === st) return null;
+      if (bfsStampB[np] !== st) {
+        bfsStampB[np] = st;
+        qB.push(np);
+      }
+    }
+  }
+  const pocket = hA >= qA.length ? qA : qB;
+  if ((hA >= qA.length && aIsF) || (hB >= qB.length && bIsF) || pocket.includes(fountainStart)) return null;
+  const dMap = new Map();
+  const dq = [];
+  const pSet = new Set(pocket);
+  for (const p of pocket) {
+    const r = Math.floor(p / G);
+    const c = p % G;
+    for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      if (cutSet.has(idx(r + dr, c + dc))) {
+        dMap.set(p, 0.5);
+        dq.push(p);
+        break;
+      }
+    }
+  }
+  let dh = 0;
+  let maxDepth = 0;
+  let tipCell = pocket[0];
+  while (dh < dq.length) {
+    const p = dq[dh++];
+    const d = dMap.get(p);
+    if (d > maxDepth) {
+      maxDepth = d;
+      tipCell = p;
+    }
+    const r = Math.floor(p / G);
+    const c = p % G;
+    for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const np = idx(r + dr, c + dc);
+      if (pSet.has(np) && !dMap.has(np)) {
+        dMap.set(np, d + 0.5);
+        dq.push(np);
+      }
+    }
+  }
+  return { pocket, maxDepth, cutArr, tipCell };
+}
+
+function findDeadEnds() {
+  const distWall = computeDistToWall();
+  const cands = [];
+  for (let r = 4; r < G - 4; r += 1) {
+    for (let c = 4; c < G - 4; c += 1) {
+      const p = idx(r, c);
+      if (isWall(grid[p]) || distWall[p] > 2.1 || isExemptCell(r, c)) continue;
+      cands.push(p);
+    }
+  }
+  // Test wider potential mouths first so outermost <4m mouth ("miệng rọ") is found before deeper interior slices.
+  cands.sort((a, b) => distWall[b] - distWall[a]);
+
+  const deadEnds = [];
+  const visited = new Uint8Array(G * G);
+  const testedCuts = new Set();
+  for (const p of cands) {
+    if (visited[p]) continue;
+    const r = Math.floor(p / G);
+    const c = p % G;
+    for (const [dx, dy] of DIRS16) {
+      let w1 = null;
+      let w2 = null;
+      for (let s = 1; s <= 9; s += 1) {
+        const rr = Math.round(r + dx * s);
+        const cc = Math.round(c + dy * s);
+        if (rr < 0 || cc < 0 || rr >= G || cc >= G) break;
+        if (isWall(grid[idx(rr, cc)])) {
+          w1 = [rr, cc];
+          break;
+        }
+      }
+      if (!w1) continue;
+      for (let s = 1; s <= 9; s += 1) {
+        const rr = Math.round(r - dx * s);
+        const cc = Math.round(c - dy * s);
+        if (rr < 0 || cc < 0 || rr >= G || cc >= G) break;
+        if (isWall(grid[idx(rr, cc)])) {
+          w2 = [rr, cc];
+          break;
+        }
+      }
+      if (!w2) continue;
+      const clearW = Math.hypot(w1[0] - w2[0], w1[1] - w2[1]) * CELL - CELL;
+      if (clearW >= 4.0) continue;
+      const i1 = idx(w1[0], w1[1]);
+      const i2 = idx(w2[0], w2[1]);
+      const cKey = i1 < i2 ? i1 * (G * G) + i2 : i2 * (G * G) + i1;
+      if (testedCuts.has(cKey)) continue;
+      testedCuts.add(cKey);
+      const cutCells = supercoverLine(w1[0], w1[1], w2[0], w2[1]).filter((cp) => !isWall(grid[cp]));
+      if (cutCells.length === 0) continue;
+      const res = lockstepCutTest(cutCells);
+      if (res && res.maxDepth > 3.0) {
+        let nonExempt = 0;
+        for (const cp of res.pocket) if (!isExemptCell(Math.floor(cp / G), cp % G)) nonExempt += 1;
+        if (nonExempt > 0 && !res.pocket.some((cp) => visited[cp])) {
+          for (const cp of res.pocket) visited[cp] = 1;
+          deadEnds.push({ ...res, nonExempt, clearW });
+        }
+        break;
+      }
+    }
+  }
+  return deadEnds;
+}
+
+let pocketsOpened = 0;
+let pocketsFilled = 0;
+for (let pass = 0; pass < 10; pass += 1) {
+  const des = findDeadEnds();
+  if (des.length === 0) break;
+  for (const de of des) {
+    const tipR = Math.floor(de.tipCell / G);
+    const tipC = de.tipCell % G;
+    const nearBorder = tipR < 10 || tipC < 10 || tipR >= G - 10 || tipC >= G - 10;
+    const pSet = new Set(de.pocket);
+    let bridgeTarget = null;
+    if (!nearBorder) {
+      let bestD = Infinity;
+      for (let dr = -8; dr <= 8; dr += 1) {
+        for (let dc = -8; dc <= 8; dc += 1) {
+          const nr = tipR + dr;
+          const nc = tipC + dc;
+          if (nr < 5 || nc < 5 || nr >= G - 5 || nc >= G - 5) continue;
+          const np = idx(nr, nc);
+          if (!isWall(grid[np]) && !pSet.has(np)) {
+            const d = Math.hypot(dr, dc) * CELL;
+            if (d <= 4.0 && d < bestD) {
+              let dirtHits = 0;
+              const steps = Math.ceil(d / 0.5);
+              for (let s = 0; s <= steps; s += 1) {
+                const mr = Math.round(tipR + (dr * s) / steps);
+                const mc = Math.round(tipC + (dc * s) / steps);
+                if (rawDirt[idx(mr, mc)]) dirtHits += 1;
+              }
+              if (dirtHits >= 1) {
+                bestD = d;
+                bridgeTarget = [nr, nc];
+              }
+            }
+          }
+        }
+      }
+    }
+    if (bridgeTarget) {
+      const [br, bc] = bridgeTarget;
+      const steps = Math.max(1, Math.ceil(Math.hypot(br - tipR, bc - tipC) * 2));
+      for (let s = 0; s <= steps; s += 1) {
+        const mr = Math.round(tipR + ((br - tipR) * s) / steps);
+        const mc = Math.round(tipC + ((bc - tipC) * s) / steps);
+        for (let j = -3; j <= 3; j += 1) {
+          for (let i = -3; i <= 3; i += 1) {
+            if (Math.hypot(j, i) * CELL > 1.6) continue;
+            for (const [rr, cc] of [[mr + j, mc + i], [G - 1 - (mr + j), G - 1 - (mc + i)]]) {
+              if (rr < 3 || cc < 3 || rr >= G - 3 || cc >= G - 3) continue;
+              const ap = idx(rr, cc);
+              if (isWall(grid[ap]) && grid[ap] !== C.BASEWALL) grid[ap] = C.GRASS;
+            }
+          }
+        }
+      }
+      pocketsOpened += 1;
+    } else {
+      for (const cp of [...de.pocket, ...de.cutArr]) {
+        const rr = Math.floor(cp / G);
+        const cc = cp % G;
+        for (const [ar, ac] of [[rr, cc], [G - 1 - rr, G - 1 - cc]]) {
+          const ap = idx(ar, ac);
+          if (ar >= 3 && ac >= 3 && ar < G - 3 && ac < G - 3 && !isExemptCell(ar, ac) && !dirtCorridor[ap] && grid[ap] !== C.BUSH && grid[ap] !== C.BASEWALL) {
+            grid[ap] = C.TREE;
+          }
+        }
+      }
+      pocketsFilled += 1;
+    }
+  }
+  mirrorBlueToRed();
 }
 
 // ---- 7. Connectivity: every open cell must be reachable from the Blue fountain; small pockets become walls,
-// pockets that hold a camp / boss get a 3-cell-wide tunnel to the nearest reachable cell.
+//         pockets that hold a camp / boss get a tunnel to the nearest reachable cell.
 function flood() {
   const seen = new Uint8Array(G * G);
   const f = M.TAM_LO_FOUNTAINS[0];
@@ -364,11 +1163,11 @@ for (let pass = 0; pass < 4; pass += 1) {
     for (let s = 0; s <= steps; s += 1) {
       const r0 = Math.round(pr + ((best.r - pr) * s) / steps);
       const c0 = Math.round(pc + ((best.c - pc) * s) / steps);
-      for (let j = -2; j <= 2; j += 1) {
-        for (let i = -2; i <= 2; i += 1) {
+      for (let j = -3; j <= 3; j += 1) {
+        for (let i = -3; i <= 3; i += 1) {
           for (const [rr, cc] of [[r0 + j, c0 + i], [G - 1 - (r0 + j), G - 1 - (c0 + i)]]) {
             if (rr < 3 || cc < 3 || rr >= G - 3 || cc >= G - 3) continue;
-            if (!WALKABLE.has(grid[idx(rr, cc)])) grid[idx(rr, cc)] = C.DIRT;
+            if (!WALKABLE.has(grid[idx(rr, cc)]) && grid[idx(rr, cc)] !== C.BASEWALL) grid[idx(rr, cc)] = C.DIRT;
           }
         }
       }
@@ -380,6 +1179,247 @@ for (let pass = 0; pass < 4; pass += 1) {
 {
   const seen = flood();
   for (let p = 0; p < G * G; p += 1) if (WALKABLE.has(grid[p]) && !seen[p]) grid[p] = C.TREE;
+}
+mirrorBlueToRed();
+
+// ---- 7b. Enforce minimum interior wall cluster >= 36 cells (>= 3m x 3m, Req 2):
+//          merge smaller slivers < 1.5m into adjacent wall blocks when safe, otherwise drop -> GRASS.
+{
+  const protectOpen = new Uint8Array(G * G);
+  for (let r = 3; r < G - 3; r += 1) {
+    for (let c = 3; c < G - 3; c += 1) {
+      const x = cellX(r);
+      const z = cellZ(c);
+      const p = idx(r, c);
+      if (dirtCorridor[p] || grid[p] === C.BUSH || grid[p] === C.PLAZA || rawWater[p] || inBasePlaza(x, z)) {
+        protectOpen[p] = 1;
+        continue;
+      }
+      if (Math.hypot(x, z) <= 10.2 || laneDist(x, z) <= M.TAM_LO_LANE_HALF_WIDTH - 0.5) {
+        protectOpen[p] = 1;
+        continue;
+      }
+      const dBoss = Math.min(Math.hypot(x - BOSS_BLUE.x, z - BOSS_BLUE.z), Math.hypot(x - BOSS_RED.x, z - BOSS_RED.z));
+      if ((distToPolyline(x, z, RIVER_SPINE) <= 3.5 && dBoss > 6.5) || (segDist(x, z, BOSS_BLUE, BOSS_RED) <= 3.5 && dBoss > 8.0)) {
+        protectOpen[p] = 1;
+        continue;
+      }
+      let blocked = false;
+      for (const s of M.TAM_LO_STRUCTURES) if (Math.hypot(x - s.x, z - s.z) <= s.radius + 3) { blocked = true; break; }
+      if (!blocked) for (const f of M.TAM_LO_FOUNTAINS) if (Math.hypot(x - f.x, z - f.z) <= f.r + 1) { blocked = true; break; }
+      if (!blocked) for (const cp of allCamps) if (Math.hypot(x - cp.x, z - cp.z) <= 3.7) { blocked = true; break; }
+      if (!blocked) for (const b of allBosses) if (Math.hypot(x - b.x, z - b.z) <= 4.3) { blocked = true; break; }
+      if (!blocked) {
+        for (const circles of BUSHES_BLUE) {
+          for (const [bx, bz, br] of circles) {
+            if (Math.hypot(x - bx, z - bz) <= br + 1.6 || Math.hypot(x + bx, z + bz) <= br + 1.6) { blocked = true; break; }
+          }
+          if (blocked) break;
+        }
+      }
+      if (blocked) protectOpen[p] = 1;
+    }
+  }
+
+  function findInteriorWallComps() {
+    const compId = new Int32Array(G * G).fill(-1);
+    const comps = [];
+    for (let r = 3; r < G - 3; r += 1) {
+      for (let c = 3; c < G - 3; c += 1) {
+        const p0 = idx(r, c);
+        if ((grid[p0] !== C.ROCK && grid[p0] !== C.TREE) || compId[p0] >= 0) continue;
+        const cid = comps.length;
+        const comp = [p0];
+        compId[p0] = cid;
+        for (let h = 0; h < comp.length; h += 1) {
+          const q = comp[h];
+          const qr = Math.floor(q / G);
+          const qc = q % G;
+          for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+            const nr = qr + dr;
+            const nc = qc + dc;
+            if (nr < 3 || nc < 3 || nr >= G - 3 || nc >= G - 3) continue;
+            const np = idx(nr, nc);
+            if (compId[np] < 0 && (grid[np] === C.ROCK || grid[np] === C.TREE)) {
+              compId[np] = cid;
+              comp.push(np);
+            }
+          }
+        }
+        comps.push(comp);
+      }
+    }
+    return { compId, comps };
+  }
+
+  for (let pass = 0; pass < 3; pass += 1) {
+    const { compId, comps } = findInteriorWallComps();
+    let changed = false;
+    for (let cid = 0; cid < comps.length; cid += 1) {
+      const comp = comps[cid];
+      if (comp.length >= 36) continue;
+      changed = true;
+      let bridged = false;
+      for (const p of comp) {
+        const pr = Math.floor(p / G);
+        const pc = p % G;
+        if (pr + pc > G - 1) continue;
+        for (let dr = -3; dr <= 3 && !bridged; dr += 1) {
+          for (let dc = -3; dc <= 3 && !bridged; dc += 1) {
+            if (dr * dr + dc * dc > 9) continue;
+            const nr = pr + dr;
+            const nc = pc + dc;
+            if (nr < 3 || nc < 3 || nr >= G - 3 || nc >= G - 3) continue;
+            const nid = compId[idx(nr, nc)];
+            if (nid >= 0 && nid !== cid && comps[nid].length >= 36) {
+              const steps = Math.max(Math.abs(dr), Math.abs(dc));
+              const line = [];
+              let ok = true;
+              for (let s = 1; s < steps; s += 1) {
+                const mr = Math.round(pr + (dr * s) / steps);
+                const mc = Math.round(pc + (dc * s) / steps);
+                const mp = idx(mr, mc);
+                if (protectOpen[mp] || grid[mp] === C.BASEWALL || grid[mp] === C.BUSH) {
+                  ok = false;
+                  break;
+                }
+                line.push([mr, mc]);
+              }
+              if (ok && line.length > 0) {
+                const kWall = grid[idx(nr, nc)];
+                for (const [mr, mc] of line) {
+                  for (const [sr, sc] of [[mr, mc], [G - 1 - mr, G - 1 - mc]]) {
+                    grid[idx(sr, sc)] = kWall;
+                  }
+                }
+                bridged = true;
+              }
+            }
+          }
+        }
+      }
+      if (!bridged) {
+        for (const p of comp) {
+          const pr = Math.floor(p / G);
+          const pc = p % G;
+          grid[p] = rawDirt[p] ? C.DIRT : C.GRASS;
+          grid[idx(G - 1 - pr, G - 1 - pc)] = rawDirt[idx(G - 1 - pr, G - 1 - pc)] ? C.DIRT : C.GRASS;
+        }
+      }
+    }
+    mirrorBlueToRed();
+    if (!changed) break;
+  }
+
+  const finalComps = findInteriorWallComps().comps;
+  for (const comp of finalComps) {
+    if (comp.length < 36) {
+      for (const p of comp) {
+        const pr = Math.floor(p / G);
+        const pc = p % G;
+        grid[p] = rawDirt[p] ? C.DIRT : C.GRASS;
+        grid[idx(G - 1 - pr, G - 1 - pc)] = rawDirt[idx(G - 1 - pr, G - 1 - pc)] ? C.DIRT : C.GRASS;
+      }
+    }
+  }
+  mirrorBlueToRed();
+}
+
+// ---- Metrics summary (Req 4 & Req 8) ----
+let interiorRock = 0;
+let interiorTree = 0;
+for (let r = 3; r < G - 3; r += 1) {
+  for (let c = 3; c < G - 3; c += 1) {
+    const k = grid[idx(r, c)];
+    if (k === C.ROCK) interiorRock += 1;
+    else if (k === C.TREE) interiorTree += 1;
+  }
+}
+const newInteriorWalls = interiorRock + interiorTree;
+let clusterCount = 0;
+let smallestCluster = Infinity;
+let largestCluster = 0;
+{
+  const seenC = new Uint8Array(G * G);
+  for (let r = 3; r < G - 3; r += 1) {
+    for (let c = 3; c < G - 3; c += 1) {
+      const p0 = idx(r, c);
+      if ((grid[p0] !== C.ROCK && grid[p0] !== C.TREE) || seenC[p0]) continue;
+      const comp = [p0];
+      seenC[p0] = 1;
+      for (let h = 0; h < comp.length; h += 1) {
+        const q = comp[h];
+        const qr = Math.floor(q / G);
+        const qc = q % G;
+        for (const [dr, dc] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const nr = qr + dr;
+          const nc = qc + dc;
+          if (nr < 3 || nc < 3 || nr >= G - 3 || nc >= G - 3) continue;
+          const np = idx(nr, nc);
+          if (!seenC[np] && (grid[np] === C.ROCK || grid[np] === C.TREE)) {
+            seenC[np] = 1;
+            comp.push(np);
+          }
+        }
+      }
+      clusterCount += 1;
+      if (comp.length < smallestCluster) smallestCluster = comp.length;
+      if (comp.length > largestCluster) largestCluster = comp.length;
+    }
+  }
+}
+
+const finalDistWall = computeDistToWall();
+let minDirtHalfWidth = Infinity;
+for (let r = 5; r < G - 5; r += 1) {
+  for (let c = 5; c < G - 5; c += 1) {
+    if (!dirtSkel[idx(r, c)]) continue;
+    const x = cellX(r);
+    const z = cellZ(c);
+    // Exclude 19a removed bush pads (adjacent to tower 202/209)
+    if (Math.hypot(x - -31, z - -18.5) <= 2.5 || Math.hypot(x - 31, z - 18.5) <= 2.5) continue;
+    if (finalDistWall[idx(r, c)] < minDirtHalfWidth) minDirtHalfWidth = finalDistWall[idx(r, c)];
+  }
+}
+function measurePerpWidth(px, pz, tx, tz) {
+  const nx = -tz;
+  const nz = tx;
+  let pos = 0;
+  let neg = 0;
+  for (let d = 0.25; d <= 20; d += 0.25) {
+    const r = Math.floor((px + nx * d + HALF) / CELL);
+    const c = Math.floor((pz + nz * d + HALF) / CELL);
+    if (r < 0 || c < 0 || r >= G || c >= G || isWall(grid[idx(r, c)])) break;
+    pos = d;
+  }
+  for (let d = 0.25; d <= 20; d += 0.25) {
+    const r = Math.floor((px - nx * d + HALF) / CELL);
+    const c = Math.floor((pz - nz * d + HALF) / CELL);
+    if (r < 0 || c < 0 || r >= G || c >= G || isWall(grid[idx(r, c)])) break;
+    neg = d;
+  }
+  return pos + neg;
+}
+let minRiverWidth = Infinity;
+const bdx = BOSS_RED.x - BOSS_BLUE.x;
+const bdz = BOSS_RED.z - BOSS_BLUE.z;
+const bLen = Math.hypot(bdx, bdz);
+for (let s = 0; s <= bLen; s += 2) {
+  const px = BOSS_BLUE.x + (bdx / bLen) * s;
+  const pz = BOSS_BLUE.z + (bdz / bLen) * s;
+  if (Math.hypot(px - BOSS_BLUE.x, pz - BOSS_BLUE.z) <= 8 || Math.hypot(px - BOSS_RED.x, pz - BOSS_RED.z) <= 8) continue;
+  minRiverWidth = Math.min(minRiverWidth, measurePerpWidth(px, pz, bdx / bLen, bdz / bLen));
+}
+for (let i = 0; i + 1 < RIVER_SPINE.length; i += 1) {
+  const a = RIVER_SPINE[i];
+  const b = RIVER_SPINE[i + 1];
+  const l = Math.hypot(b.x - a.x, b.z - a.z);
+  for (let s = 0; s <= l; s += 2) {
+    const px = a.x + ((b.x - a.x) / l) * s;
+    const pz = a.z + ((b.z - a.z) / l) * s;
+    if (Math.hypot(px - BOSS_BLUE.x, pz - BOSS_BLUE.z) <= 8 || Math.hypot(px - BOSS_RED.x, pz - BOSS_RED.z) <= 8) continue;
+    minRiverWidth = Math.min(minRiverWidth, measurePerpWidth(px, pz, (b.x - a.x) / l, (b.z - a.z) / l));
+  }
 }
 
 // ---- 8. Write the generated module (run-length encoded: base36 "class,count" pairs).
@@ -403,7 +1443,7 @@ export const TAM_LO_GRID_RLE =
 /** Bush groups (circles x, z, r) used for the bush ids and props; cells marked 4 are the exact area. */
 export const TAM_LO_ART_BUSHES: readonly (readonly (readonly [number, number, number])[])[] = ${JSON.stringify(bushesAll)};
 /** Jungle camp clearings (Blue 0..${CAMPS_BLUE.length - 1}, Red mirrored after). Mechanics not defined yet. */
-export const TAM_LO_CAMPS: readonly { readonly x: number; readonly z: number }[] = ${JSON.stringify([...CAMPS_BLUE, ...CAMPS_BLUE.map(mirrorPt)])};
+export const TAM_LO_CAMPS: readonly { readonly x: number; readonly z: number }[] = ${JSON.stringify([...CAMPS_BLUE, ...CAMPS_BLUE.map(mirrorPt)].map((p) => ({ x: p.x, z: p.z })))};
 /** Boss pits (stone rings in the river). */
 export const TAM_LO_BOSS_PITS: readonly { readonly x: number; readonly z: number }[] = ${JSON.stringify([BOSS_BLUE, mirrorPt(BOSS_BLUE)])};
 `;
@@ -444,4 +1484,8 @@ await sharp(previewFull)
   .toFile(path.join(root, 'docs/tam-lo-map-grid.png'));
 let open = 0;
 for (let p = 0; p < G * G; p += 1) if (WALKABLE.has(grid[p])) open += 1;
+console.log(`WALLS interior(no-border,no-basewall): old=${OLD_INTERIOR_WALL_COUNT} new=${newInteriorWalls} (ROCK=${interiorRock}, TREE=${interiorTree}, change vs pre-20a=+${(newInteriorWalls / OLD_INTERIOR_WALL_COUNT * 100 - 100).toFixed(1)}%)`);
+console.log(`WALL_CLUSTERS: count=${clusterCount}, smallest=${smallestCluster}, largest=${largestCluster}`);
+console.log(`DEAD_ENDS: opened=${pocketsOpened} filled=${pocketsFilled} remaining=${findDeadEnds().length}`);
+console.log(`MIN_WIDTHS: dirtTrail>=${(minDirtHalfWidth * 2).toFixed(2)}m (half=${minDirtHalfWidth.toFixed(2)}m), river>=${minRiverWidth.toFixed(2)}m`);
 console.log(`grid ${G}x${G}, runs ${runs.length}, walkable ${((open / (G * G)) * 100).toFixed(1)}%`);

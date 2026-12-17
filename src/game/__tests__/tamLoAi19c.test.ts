@@ -121,8 +121,8 @@ describe('19c Tam Lộ Hard AI: safe long nav, 12m awareness/no bush, >= 4s vani
     expect(minEnemyDist).toBeGreaterThan(enemyAtkR + 2.0);
 
     // Verify own-jungle/bush stealth preference stays <= 1.30x open safe route when hazard-free
-    const cleanStart: TamLoPoint = { x: -56, z: -26 };
-    const cleanDest: TamLoPoint = { x: -24, z: -56 };
+    const cleanStart: TamLoPoint = { x: -64, z: -22 };
+    const cleanDest: TamLoPoint = { x: -22, z: -64 };
     const openRes = planTamLoSafeNavRoute(world, 0, cleanStart.x, cleanStart.z, cleanDest.x, cleanDest.z, {
       enemies: [],
       preferStealth: false,
@@ -409,7 +409,7 @@ describe('19c Tam Lộ Hard AI: safe long nav, 12m awareness/no bush, >= 4s vani
       place(phuc, mbc.x - 10, mbc.z - 6, 0.95);
       // Wait: pick target close enough to midBush (<= 14m) and phuc <= 28m from midBush so ETA <= 8s
       const tx = mbc.x + (mbc.x < 0 ? 9.0 : -9.0);
-      const tz = mbc.z + (mbc.z < 0 ? 4.5 : -4.5);
+      const tz = mbc.z + (mbc.z < 0 ? -4.5 : 4.5);
       place(target, tx, tz, 0.62);
       place(bait, tx - 6.5, tz - 6.5, 0.95);
       place(phuc, mbc.x - 11.0, mbc.z - 2.0, 0.95);

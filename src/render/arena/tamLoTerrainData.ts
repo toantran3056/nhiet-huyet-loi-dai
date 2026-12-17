@@ -399,12 +399,13 @@ export function buildTamLoGridProps(): TamLoGridPropsData {
   const CELL = TAM_LO_GRID_CELL;
   const half = TAM_LO_ARENA_HALF_SIZE;
 
-  // 1. Interior trees (class 3): ~1 tree / 3 m², ~25% autumn red/orange broadleaf, canopy radius 1.0–1.8m
-  const treeCands = scatterGridClass(TAM_LO_CELL_TREE, 1.58, 0.25, 101);
+  // 1. Interior trees (class 3): dense forest, trunks >= 1.9m apart with canopy radius 1.3–1.8m, so
+  //    neighbouring canopies always touch; ~25% autumn red/orange broadleaf.
+  const treeCands = scatterGridClass(TAM_LO_CELL_TREE, 1.9, 0.25, 101);
   const trees: TamLoTreePlacement[] = [];
   for (const pt of treeCands) {
     const isAutumn = rng() < 0.25;
-    const canopyRadius = 1.0 + rng() * 0.8;
+    const canopyRadius = 1.3 + rng() * 0.5;
     const heightScale = 0.88 + rng() * 0.48;
     const ry = rng() * Math.PI * 2;
     const palette = isAutumn ? AUTUMN_TINTS : PINE_TINTS;
@@ -422,10 +423,10 @@ export function buildTamLoGridProps(): TamLoGridPropsData {
   }
 
   // 2. Interior rocks (class 2): grey stone clusters (2–4 staggered boulders per cluster, height 0.6–1.8m, radius 0.5–1.4m)
-  const rockClusterSeeds = scatterGridClass(TAM_LO_CELL_ROCK, 2.35, 0.25, 202);
+  const rockClusterSeeds = scatterGridClass(TAM_LO_CELL_ROCK, 2.6, 0.25, 202);
   const rocks: TamLoRockPlacement[] = [];
   for (const pt of rockClusterSeeds) {
-    const tierCount = 2 + Math.floor(rng() * 3); // 2..4 staggered boulders
+    const tierCount = 1 + Math.floor(rng() * 2); // 1..2 staggered boulders
     for (let k = 0; k < tierCount; k += 1) {
       let rxPos = pt.x;
       let rzPos = pt.z;
@@ -447,7 +448,7 @@ export function buildTamLoGridProps(): TamLoGridPropsData {
       }
       const isMain = k === 0;
       const height = isMain ? 1.05 + rng() * 0.75 : 0.60 + rng() * 0.70; // strictly 0.6..1.8m
-      const maxSafeR = Math.max(0.50, Math.min(1.40, dw * 1.15));
+      const maxSafeR = Math.max(0.7, Math.min(1.40, dw * 1.15));
       const rawR = isMain ? 0.78 + rng() * 0.62 : 0.50 + rng() * 0.48; // strictly 0.5..1.4m
       const radiusXZ = Math.min(maxSafeR, rawR);
       rocks.push({
@@ -461,6 +462,80 @@ export function buildTamLoGridProps(): TamLoGridPropsData {
         tintHex: ROCK_TINTS[Math.floor(rng() * ROCK_TINTS.length)]!,
         isBorder: false,
       });
+    }
+  }
+
+  // 2b. Coverage (20a): every drawn tree row / rock line must read as a continuous, impassable wall. Any wall
+  //     cell not yet under a canopy (tree trunk within 1.25m, canopy radius >= 1.3m) or a boulder gets its own
+  //     tree / boulder at the cell centre, so a one-tree-thick row has touching canopies with no visual gap.
+  const COVER_BIN = 2;
+  const coverBins = new Map<number, Array<{ x: number; z: number; r: number }>>();
+  const binKeyOf = (x: number, z: number): number =>
+    Math.floor((x + half) / COVER_BIN) * 1024 + Math.floor((z + half) / COVER_BIN);
+  const addCover = (x: number, z: number, r: number): void => {
+    const k = binKeyOf(x, z);
+    let list = coverBins.get(k);
+    if (!list) {
+      list = [];
+      coverBins.set(k, list);
+    }
+    list.push({ x, z, r });
+  };
+  const isCovered = (x: number, z: number): boolean => {
+    const bx = Math.floor((x + half) / COVER_BIN);
+    const bz = Math.floor((z + half) / COVER_BIN);
+    for (let dx = -1; dx <= 1; dx += 1) {
+      for (let dz = -1; dz <= 1; dz += 1) {
+        const list = coverBins.get((bx + dx) * 1024 + (bz + dz));
+        if (!list) continue;
+        for (const o of list) if (Math.hypot(x - o.x, z - o.z) <= o.r) return true;
+      }
+    }
+    return false;
+  };
+  for (const t of trees) addCover(t.x, t.z, 1.25);
+  for (const rk of rocks) addCover(rk.x, rk.z, rk.radiusXZ * 0.95);
+  const coverCells: Array<{ r: number; c: number; key: number }> = [];
+  for (let r = 0; r < G; r += 1) {
+    for (let c = 0; c < G; c += 1) {
+      const cls = TAM_LO_GRID[r * G + c];
+      if (cls === TAM_LO_CELL_TREE || cls === TAM_LO_CELL_ROCK) coverCells.push({ r, c, key: hash2(r, c, 977) });
+    }
+  }
+  coverCells.sort((a, b) => a.key - b.key);
+  for (const cell of coverCells) {
+    const ctr = tamLoCellCenter(cell.r, cell.c);
+    if (isCovered(ctr.x, ctr.z)) continue;
+    const dw = distToWalkableCellEdge(ctr.x, ctr.z);
+    if (dw < 0.25 - 1e-6) continue;
+    if (TAM_LO_GRID[cell.r * G + cell.c] === TAM_LO_CELL_TREE) {
+      const isAutumn = rng() < 0.25;
+      const palette = isAutumn ? AUTUMN_TINTS : PINE_TINTS;
+      trees.push({
+        x: ctr.x,
+        z: ctr.z,
+        canopyRadius: 1.3 + rng() * 0.4,
+        heightScale: 0.88 + rng() * 0.48,
+        ry: rng() * Math.PI * 2,
+        isAutumn,
+        tintHex: palette[Math.floor(rng() * palette.length)]!,
+        isBorder: false,
+      });
+      addCover(ctr.x, ctr.z, 1.25);
+    } else {
+      const radiusXZ = 1.1 + rng() * 0.3;
+      rocks.push({
+        x: ctr.x,
+        z: ctr.z,
+        rx: (rng() - 0.5) * 0.16,
+        ry: rng() * Math.PI * 2,
+        rz: (rng() - 0.5) * 0.16,
+        radiusXZ,
+        height: 0.9 + rng() * 0.7,
+        tintHex: ROCK_TINTS[Math.floor(rng() * ROCK_TINTS.length)]!,
+        isBorder: false,
+      });
+      addCover(ctr.x, ctr.z, radiusXZ * 0.95);
     }
   }
 

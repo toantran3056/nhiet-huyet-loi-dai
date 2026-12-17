@@ -55,8 +55,8 @@ describe('17a Tam Lộ AI terrain navigation & wall clamping', () => {
   it('clampSafeTamLoPoint and clampSafeArenaPoint snap wall coordinates to walkable terrain in tamLo mode', () => {
     const world = createTamLoWorld({ seed: 1702 });
     let checked = 0;
-    for (let r = 40; r < 280 && checked < 10; r += 17) {
-      for (let c = 40; c < 280 && checked < 10; c += 19) {
+    for (let r = 40; r < 280 && checked < 10; r += 11) {
+      for (let c = 40; c < 280 && checked < 10; c += 13) {
         if (!isTamLoWallClass(TAM_LO_GRID[r * TAM_LO_GRID_SIZE + c]!)) continue;
         const w = tamLoCellCenter(r, c);
         const ptA = clampSafeTamLoPoint(w.x, w.z, world, 0);

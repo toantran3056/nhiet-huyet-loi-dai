@@ -184,3 +184,33 @@ Toàn bộ thay đổi nằm **bên trong** kiến trúc 1 bộ quyết định 
 
 **Kiểm chứng**: `src/game/__tests__/tamLoAi19c.test.ts` (7 test tình huống ≤ 15s sim cho 4a–4f + ≥4s vanish + bị đánh từ bụi/sương + cooldown/tất định) và phiên Chrome `.agbridge/verify_19c.mjs` (ảnh `.agbridge/shots/19c-ambush.png`).
 
+
+## 9. 20b — chấm điểm mục tiêu liên tục & thoát hiểm không chui ngõ cụt
+
+Mọi thứ nằm trong bộ quyết định sẵn có (`nextCommandsHard` → `decideTamLoHardState` → GIAO TRANH / SỐNG CÒN), không thêm nhánh đè lệnh. Chỉ áp dụng cho `hard`/`superHard`; dễ/thường không đổi. Hằng số ở đầu `src/game/aiTamLo.ts` (`TAM_LO_TARGET_*`, `TAM_LO_ESCAPE_*`, `TAM_LO_NON_TARGET_*`).
+
+### 9.1 Chấm điểm mục tiêu (mỗi lần lớp quyết định chạy)
+
+- **Ứng viên**: mọi tướng địch nhìn thấy trong `12m` + mọi kẻ vừa đánh mình (`recentHitSources`).
+- **Điểm** (`scoreHardTarget`): `100 − 6·d` + `(1 − %máu)·140` (+90 nếu máu hiệu dụng ≤ 300) + 120 nếu kẹp của mình đang dồn trên nó + 100 nếu dính tốc kích + 15 nếu hết né + **sát thương nó gây cho mình trong 2s** (`min(180, dmg/maxHp·600)`) + 25 nếu nó đang nhắm mình + 30 nếu trong tầm đánh (ngoài tầm: `−4/m`) − 80 nếu đứng dưới trụ địch mà mình không được vào. Nhật ký sát thương lấy từ `observeEvents` (cửa sổ `96` nhịp = 2s thật).
+- **Đổi mục tiêu** (`reviewHardTarget`, thứ tự ưu tiên):
+  1. **Bị rút máu bởi kẻ khác**: mất > `15%` máu tối đa trong 2s do địch *không phải* mục tiêu → đổi sang kẻ gây sát thương nhiều nhất (nếu nó đang ẩn thì bỏ khoá để đánh giá lại lợi thế).
+  2. **Mục tiêu ngoài tầm**: mục tiêu cách ≥ tầm đánh + `4m` (hoặc biến mất) và có địch khác đang đánh mình *trong tầm* → đổi ngay.
+  3. **Điểm tốt hơn**: đã giữ mục tiêu ≥ `36` nhịp và ứng viên tốt nhất có điểm ≥ `1,25×` mục tiêu hiện tại.
+  Mỗi lần đổi gia hạn cam kết giao tranh; lúc phục kích bung (`spring`) thì giữ mục tiêu phục kích.
+- **Lợi thế** (`computeTamLoHardAdvantage`) tính mọi địch trong `12m`, kể cả kẻ đang ẩn vừa đánh mình (đặt tại vị trí nhớ cuối).
+- **Tiếp cận mục tiêu né địch khác**: các nhánh tiếp cận trong `pickHardSpacingMoveDest` đi vòng giữ `≥ 3m` với địch không phải mục tiêu nếu đường vòng dài thêm `≤ 4m` (`planTamLoDetourAroundEnemies`); không vòng được thì đi thẳng. Chiêu lướt tiếp cận không được cắt qua vòng `3m` của địch khác.
+
+### 9.2 Thoát hiểm (SỐNG CÒN — `pickHardRetreatDestination`)
+
+- **Ứng viên**: điểm trên làn nhà cách `18m` về phía nhà, điểm `≤ 18m` dọc đường nav tới bệ hồi máu / trụ nhà an toàn gần nhất, đồng minh khoẻ phía sau; nếu kẻ đuổi gần (≤ 15m) thêm các điểm "bước tránh" 16 hướng lệch `≥ 100°` khỏi kẻ đuổi, cự ly 10/15m.
+- **Mỗi ứng viên được kiểm**:
+  - **Chặng đầu** (theo đường nav thật của sim) phải lệch `≥ 100°` khỏi hướng tới kẻ đuổi (khi kẻ đuổi ≤ 15m); đường nav phải tới được (không lặp waypoint qua khe hẹp).
+  - **Không sát biên**: khoảng cách tới biên (mép bản đồ hoặc vành rừng/đá nối với mép, trường khoảng cách chamfer tính sẵn) `≥ 6m`. Ngoại lệ "biên là đường về nhà": trong `36m` quanh nhà, hoặc điểm đi dọc làn nhà (được đẩy khỏi biên tối đa 5m).
+  - **Không ngõ cụt** (`evaluateTamLoEscapePoint`): loang 4 hướng bán kính `10m` (ô 1m) từ điểm đích, bỏ các ô gần kẻ đuổi/vị trí mình hơn điểm đích; cần `≥ 2` ô thoát ở rìa vùng loang và không quay về phía mình (lệch > 70°).
+- **Chọn** theo tầng: chặng đầu đúng hướng + thoát được → bước tránh đúng hướng + thoát được → đường về nhà thoát được → bất kỳ điểm thoát được → chặng đầu đúng hướng + không sát biên → điểm tới được + không sát biên → bất kỳ.
+- **Bụi**: chỉ trốn vào bụi có `≥ 2` lối ra (16 tia, thăm dò 2m ngoài rìa bụi; lối bị địch chặn nếu địch trong 4,5m hoặc gần lối hơn tâm bụi).
+- **Lập lại kế hoạch**: giữ đích tối thiểu 2s, trừ khi trúng đòn từ hướng khác hoặc kẻ đuổi trong 10m đang đứng chắn hướng đích (kiểm mỗi 12 nhịp).
+- **Chi phí**: kết quả loang / lối bụi được cache theo toạ độ làm tròn 1m, theo khung `24` nhịp (tối đa 4096 mục); trường khoảng cách biên tính một lần. Đủ rẻ cho 10 bot ở 60Hz.
+
+**Kiểm chứng**: `src/game/__tests__/tamLoAi20b.test.ts` — unit cho đường vòng / loang ngõ cụt / biên / lối bụi; (a) đuổi A, B đánh từ bên cạnh → đổi sang B trong ≤ 72 nhịp, không quay lại A; (b) đi tới A giữ ≥ 3m với C chắn giữa đường; (c) bị đuổi về phía một túi cây thật → không chui vào; (d) bị đuổi ép về biên → mọi đích ≥ 6m tới biên; (e) hai địch ngang điểm → ≤ 1 lần đổi trong 3s. Các tình huống tự dò vị trí trên lưới hiện tại nên vẫn chạy khi lưới bản đồ đổi.

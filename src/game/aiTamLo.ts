@@ -39,6 +39,7 @@ import {
   skillBaseTotal,
 } from '../sim/skills';
 import {
+  TAM_LO_ARENA_HALF_SIZE,
   TAM_LO_BUSHES,
   TAM_LO_FOUNTAIN_RADIUS,
   TAM_LO_FOUNTAINS,
@@ -79,9 +80,14 @@ import {
 } from '../sim/tamLo/levels';
 import { tamLoBuildFor } from '../sim/tamLo/itemBuilds';
 import {
+  isTamLoWallClass,
   TAM_LO_CELL_BUSH,
   TAM_LO_CELL_GRASS,
+  TAM_LO_GRID,
+  TAM_LO_GRID_CELL,
+  TAM_LO_GRID_SIZE,
   tamLoCellAt,
+  tamLoCellIndexOf,
 } from '../sim/tamLo/mapGrid';
 import {
   isTamLoBodyClearAt,
@@ -149,6 +155,423 @@ export const TAM_LO_AMBUSH_MAX_DIST_M = 35.0;
 export const TAM_LO_AMBUSH_MAX_ETA_SEC = 8.0;
 export const TAM_LO_AMBUSH_SETUP_TIMEOUT_TICKS = 12 * TAM_LO_TICKS_PER_REAL_SEC; // 576 ticks = 12s real
 export const TAM_LO_AMBUSH_COOLDOWN_TICKS = 30 * TAM_LO_TICKS_PER_REAL_SEC; // 1440 ticks = 30s real
+
+// ---- 20b: continuous target scoring + escape-route evaluation (hard / superHard only) ----
+/** Every enemy hero seen (or that hit us) within this radius is scored as a target and counted in the advantage. */
+export const TAM_LO_TARGET_SCORE_RADIUS = 12.0;
+/** Damage-taken window used by the target score and the "drained by a non-target" rule (2s real). */
+export const TAM_LO_TARGET_DAMAGE_WINDOW_TICKS = 2 * TAM_LO_TICKS_PER_REAL_SEC; // 96
+/** A new target must score >= 25% more than the current one ... */
+export const TAM_LO_TARGET_SWITCH_RATIO = 1.25;
+/** ... and the current one must have been held >= 0.75s real (anti-flip). */
+export const TAM_LO_TARGET_MIN_HOLD_TICKS = 36;
+/** Current target this far outside our range while someone else hits us inside it -> switch at once. */
+export const TAM_LO_TARGET_OUT_OF_RANGE_SWITCH_M = 4.0;
+/** Losing more than this share of max HP in 2s to non-targets while chasing forces a re-evaluation. */
+export const TAM_LO_TARGET_DRAIN_FRAC = 0.15;
+/** Walking to the target keeps this far from other (non-target) enemies ... */
+export const TAM_LO_NON_TARGET_AVOID_RADIUS = 3.0;
+/** ... when the detour costs at most this many extra meters. */
+export const TAM_LO_NON_TARGET_DETOUR_MAX_EXTRA = 4.0;
+/** Dead-end test: flood-fill radius around a retreat point. */
+export const TAM_LO_ESCAPE_FLOOD_RADIUS = 10;
+/** Retreat points must stay this far from the map border (unless inside the own base). */
+export const TAM_LO_ESCAPE_BORDER_MARGIN = 6.0;
+/** The own base region where the border rule does not apply (the way home runs along the corner there). */
+export const TAM_LO_ESCAPE_BORDER_EXEMPT_BASE_RADIUS = 36.0;
+/** First leg of a retreat must point >= 100 degrees away from the chaser. */
+export const TAM_LO_ESCAPE_MIN_AWAY_DEG = 100;
+/** Escape evaluations are shared through a cache bucketed by this many ticks (0.5s real). */
+export const TAM_LO_ESCAPE_CACHE_TICKS = 24;
+
+const ESCAPE_AWAY_COS = Math.cos((TAM_LO_ESCAPE_MIN_AWAY_DEG * Math.PI) / 180); // -0.174
+/** A flood-fill exit must leave >= 70 degrees off the way we came in. */
+const ESCAPE_EXIT_COS = Math.cos((70 * Math.PI) / 180); // 0.342
+
+let OUTER_WALL_DIST: Float32Array | null = null;
+
+/**
+ * Distance field (m) to the playable edge of the map: the arena square plus every wall cell (rock / tree / base
+ * wall) connected to it, i.e. the outer forest ring and anything grown from it. Built once from the static grid
+ * (two-pass chamfer over the 0.5 m cells); inner tree clumps do not count as border.
+ */
+function ensureOuterWallDist(): Float32Array {
+  if (OUTER_WALL_DIST !== null) return OUTER_WALL_DIST;
+  const n = TAM_LO_GRID_SIZE;
+  const cell = TAM_LO_GRID_CELL;
+  const outer = new Uint8Array(n * n);
+  const queue = new Int32Array(n * n);
+  let qh = 0;
+  let qt = 0;
+  for (let i = 0; i < n; i += 1) {
+    for (const k of [i * n, i * n + n - 1, i, (n - 1) * n + i]) {
+      if (outer[k] === 0 && isTamLoWallClass(TAM_LO_GRID[k]!)) {
+        outer[k] = 1;
+        queue[qt++] = k;
+      }
+    }
+  }
+  while (qh < qt) {
+    const k = queue[qh++]!;
+    const r = (k / n) | 0;
+    const c = k - r * n;
+    const nb = [r > 0 ? k - n : -1, r < n - 1 ? k + n : -1, c > 0 ? k - 1 : -1, c < n - 1 ? k + 1 : -1];
+    for (const q of nb) {
+      if (q >= 0 && outer[q] === 0 && isTamLoWallClass(TAM_LO_GRID[q]!)) {
+        outer[q] = 1;
+        queue[qt++] = q;
+      }
+    }
+  }
+  const d = new Float32Array(n * n);
+  for (let r = 0; r < n; r += 1) {
+    for (let c = 0; c < n; c += 1) {
+      const k = r * n + c;
+      // the arena square itself is a border too
+      const edge = (Math.min(r, c, n - 1 - r, n - 1 - c) + 0.5) * cell;
+      d[k] = outer[k] === 1 ? 0 : edge;
+    }
+  }
+  const D1 = cell;
+  const D2 = cell * Math.SQRT2;
+  for (let r = 0; r < n; r += 1) {
+    for (let c = 0; c < n; c += 1) {
+      const k = r * n + c;
+      let v = d[k]!;
+      if (r > 0) {
+        v = Math.min(v, d[k - n]! + D1);
+        if (c > 0) v = Math.min(v, d[k - n - 1]! + D2);
+        if (c < n - 1) v = Math.min(v, d[k - n + 1]! + D2);
+      }
+      if (c > 0) v = Math.min(v, d[k - 1]! + D1);
+      d[k] = v;
+    }
+  }
+  for (let r = n - 1; r >= 0; r -= 1) {
+    for (let c = n - 1; c >= 0; c -= 1) {
+      const k = r * n + c;
+      let v = d[k]!;
+      if (r < n - 1) {
+        v = Math.min(v, d[k + n]! + D1);
+        if (c > 0) v = Math.min(v, d[k + n - 1]! + D2);
+        if (c < n - 1) v = Math.min(v, d[k + n + 1]! + D2);
+      }
+      if (c < n - 1) v = Math.min(v, d[k + 1]! + D1);
+      d[k] = v;
+    }
+  }
+  OUTER_WALL_DIST = d;
+  return d;
+}
+
+/** Distance from a point to the playable map border (arena edge or the outer wall ring connected to it). */
+export function tamLoBorderDistance(x: number, z: number): number {
+  const edge = TAM_LO_ARENA_HALF_SIZE - Math.max(Math.abs(x), Math.abs(z));
+  const k = tamLoCellIndexOf(x, z);
+  if (k < 0) return Math.min(0, edge);
+  return Math.min(edge, ensureOuterWallDist()[k]!);
+}
+
+export interface TamLoEscapeEvalOptions {
+  /** Walkability predicate (default: real terrain grid with the hero body radius). Tests may pass a synthetic one. */
+  readonly isWalkable?: (x: number, z: number) => boolean;
+  readonly radius?: number;
+  readonly borderMargin?: number;
+  /** Points within `borderExemptRadius` of this point ignore the border rule (own base). */
+  readonly borderExempt?: TamLoPoint | null;
+  readonly borderExemptRadius?: number;
+  /** World tick: enables the shared result cache (only with the default walkability). */
+  readonly cacheTick?: number;
+}
+
+export interface TamLoEscapeEval {
+  readonly ok: boolean;
+  readonly reason: 'ok' | 'border' | 'blocked' | 'dead_end';
+  /** Reachable cells on the outer ring that leave >= 70 deg off the way in. */
+  readonly exitCells: number;
+  readonly reachableCells: number;
+}
+
+const ESCAPE_CACHE = new Map<string, { readonly bucket: number; readonly res: TamLoEscapeEval }>();
+const ESCAPE_CACHE_MAX = 4096;
+
+function defaultEscapeWalkable(x: number, z: number): boolean {
+  return isTamLoBodyClearAt(x, z);
+}
+
+/**
+ * Is `(px, pz)` a sane place to run to from `(fromX, fromZ)` with `chasers` behind us?
+ * - border: >= 6 m from the arena edge unless inside the own base region;
+ * - dead end: flood-fill 1 m cells within 10 m of the point, dropping walls and every cell a chaser (or a pursuer
+ *   trailing us along our own path, i.e. our current spot) reaches first; the reachable region must touch the outer
+ *   ring (>= radius - 1.5 m) in a direction >= 70 deg off the way we came in. Otherwise it is a pocket ("rọ").
+ * Inputs are snapped to 1 m so a cached answer is exactly the answer for the snapped inputs (deterministic).
+ */
+export function evaluateTamLoEscapePoint(
+  px: number,
+  pz: number,
+  fromX: number,
+  fromZ: number,
+  chasers: readonly TamLoPoint[],
+  opts: TamLoEscapeEvalOptions = {},
+): TamLoEscapeEval {
+  const R = Math.max(3, Math.round(opts.radius ?? TAM_LO_ESCAPE_FLOOD_RADIUS));
+  const margin = opts.borderMargin ?? TAM_LO_ESCAPE_BORDER_MARGIN;
+  const exempt = opts.borderExempt ?? null;
+  const exemptR = opts.borderExemptRadius ?? TAM_LO_ESCAPE_BORDER_EXEMPT_BASE_RADIUS;
+  if (
+    tamLoBorderDistance(px, pz) < margin &&
+    !(exempt !== null && Math.hypot(px - exempt.x, pz - exempt.z) <= exemptR)
+  ) {
+    return { ok: false, reason: 'border', exitCells: 0, reachableCells: 0 };
+  }
+  const sx = Math.round(px);
+  const sz = Math.round(pz);
+  const fx = Math.round(fromX);
+  const fz = Math.round(fromZ);
+  const blockers: TamLoPoint[] = [{ x: fx, z: fz }];
+  for (let i = 0; i < chasers.length; i += 1) {
+    blockers.push({ x: Math.round(chasers[i]!.x), z: Math.round(chasers[i]!.z) });
+  }
+  const walkable = opts.isWalkable ?? defaultEscapeWalkable;
+  const useCache = opts.isWalkable === undefined && opts.cacheTick !== undefined;
+  let key = '';
+  if (useCache) {
+    key = `${sx},${sz},${R}`;
+    for (let i = 0; i < blockers.length; i += 1) key += `|${blockers[i]!.x},${blockers[i]!.z}`;
+    const hit = ESCAPE_CACHE.get(key);
+    const bucket = Math.floor(opts.cacheTick! / TAM_LO_ESCAPE_CACHE_TICKS);
+    if (hit !== undefined && hit.bucket === bucket) return hit.res;
+  }
+
+  const N = 2 * R + 1;
+  const state = new Uint8Array(N * N); // 0 = open, 1 = blocked, 2 = visited
+  for (let i = 0; i < N; i += 1) {
+    for (let j = 0; j < N; j += 1) {
+      const ox = i - R;
+      const oz = j - R;
+      const k = i * N + j;
+      const dP = Math.hypot(ox, oz);
+      if (dP > R + 0.01) {
+        state[k] = 1;
+        continue;
+      }
+      const cx = sx + ox;
+      const cz = sz + oz;
+      let blocked = false;
+      if (dP > 0.01) {
+        for (let b = 0; b < blockers.length; b += 1) {
+          if (Math.hypot(cx - blockers[b]!.x, cz - blockers[b]!.z) < dP) {
+            blocked = true;
+            break;
+          }
+        }
+      }
+      if (!blocked && !walkable(cx, cz)) blocked = true;
+      state[k] = blocked ? 1 : 0;
+    }
+  }
+  const startK = R * N + R;
+  let res: TamLoEscapeEval;
+  if (state[startK] === 1) {
+    res = { ok: false, reason: 'blocked', exitCells: 0, reachableCells: 0 };
+  } else {
+    const inX = fx - sx;
+    const inZ = fz - sz;
+    const inLen = Math.hypot(inX, inZ);
+    const ex = inLen > 0.01 ? inX / inLen : 0;
+    const ez = inLen > 0.01 ? inZ / inLen : 0;
+    const queue = new Int32Array(N * N);
+    let qh = 0;
+    let qt = 0;
+    queue[qt++] = startK;
+    state[startK] = 2;
+    let reachable = 0;
+    let exits = 0;
+    while (qh < qt) {
+      const k = queue[qh++]!;
+      reachable += 1;
+      const i = (k / N) | 0;
+      const j = k - i * N;
+      const ox = i - R;
+      const oz = j - R;
+      const d = Math.hypot(ox, oz);
+      if (d >= R - 1.5 && (inLen <= 0.01 || (ox * ex + oz * ez) / d <= ESCAPE_EXIT_COS)) exits += 1;
+      if (i > 0 && state[k - N] === 0) {
+        state[k - N] = 2;
+        queue[qt++] = k - N;
+      }
+      if (i < N - 1 && state[k + N] === 0) {
+        state[k + N] = 2;
+        queue[qt++] = k + N;
+      }
+      if (j > 0 && state[k - 1] === 0) {
+        state[k - 1] = 2;
+        queue[qt++] = k - 1;
+      }
+      if (j < N - 1 && state[k + 1] === 0) {
+        state[k + 1] = 2;
+        queue[qt++] = k + 1;
+      }
+    }
+    res = { ok: exits >= 2, reason: exits >= 2 ? 'ok' : 'dead_end', exitCells: exits, reachableCells: reachable };
+  }
+  if (useCache) {
+    if (ESCAPE_CACHE.size >= ESCAPE_CACHE_MAX) ESCAPE_CACHE.clear();
+    ESCAPE_CACHE.set(key, { bucket: Math.floor(opts.cacheTick! / TAM_LO_ESCAPE_CACHE_TICKS), res });
+  }
+  return res;
+}
+
+/**
+ * Number of separate ways out of a bush that no enemy blocks: 16 rays from the bush centre, an exit probe 2 m past
+ * the bush rim must be walkable, reachable in a straight line, outside every bush, and not closer to an enemy than
+ * to the bush (nor within 4.5 m of one). Contiguous open rays form one exit.
+ */
+const BUSH_EXIT_CACHE = new Map<string, { readonly bucket: number; readonly n: number }>();
+
+export function countTamLoBushExits(
+  bushIdx: number,
+  rawEnemies: readonly TamLoPoint[],
+  isWalkable?: (x: number, z: number) => boolean,
+  cacheTick?: number,
+): number {
+  const bush = TAM_LO_BUSHES[bushIdx];
+  if (!bush || bush.circles.length === 0) return 0;
+  // enemies snapped to 1 m: a cached answer is exactly the answer for the snapped inputs (deterministic)
+  const enemies = rawEnemies.map((p) => ({ x: Math.round(p.x), z: Math.round(p.z) }));
+  const useCache = isWalkable === undefined && cacheTick !== undefined;
+  const walk = isWalkable ?? defaultEscapeWalkable;
+  let key = '';
+  if (useCache) {
+    key = `${bushIdx}`;
+    for (const e of enemies) key += `|${e.x},${e.z}`;
+    const hit = BUSH_EXIT_CACHE.get(key);
+    if (hit !== undefined && hit.bucket === Math.floor(cacheTick! / TAM_LO_ESCAPE_CACHE_TICKS)) return hit.n;
+  }
+  let cx = 0;
+  let cz = 0;
+  for (const c of bush.circles) {
+    cx += c.x;
+    cz += c.z;
+  }
+  cx /= bush.circles.length;
+  cz /= bush.circles.length;
+  const DIRS = 16;
+  const open: boolean[] = [];
+  for (let k = 0; k < DIRS; k += 1) {
+    const a = (k / DIRS) * Math.PI * 2;
+    const dx = Math.cos(a);
+    const dz = Math.sin(a);
+    // walk out of the bush along the ray
+    let rim = 0;
+    for (let t = 0; t <= 14; t += 0.5) {
+      if (getTamLoBushIndex(cx + dx * t, cz + dz * t) !== bushIdx) {
+        rim = t;
+        break;
+      }
+      rim = t;
+    }
+    const probeX = cx + dx * (rim + 2.0);
+    const probeZ = cz + dz * (rim + 2.0);
+    let ok =
+      walk(probeX, probeZ) &&
+      getTamLoBushIndex(probeX, probeZ) < 0 &&
+      isTamLoSegmentClear(cx, cz, probeX, probeZ);
+    if (ok) {
+      const dBush = Math.hypot(probeX - cx, probeZ - cz);
+      for (let e = 0; e < enemies.length; e += 1) {
+        const de = Math.hypot(probeX - enemies[e]!.x, probeZ - enemies[e]!.z);
+        if (de < 4.5 || de < dBush) {
+          ok = false;
+          break;
+        }
+      }
+    }
+    open.push(ok);
+  }
+  let groups = 0;
+  for (let k = 0; k < DIRS; k += 1) {
+    if (open[k] && !open[(k + DIRS - 1) % DIRS]) groups += 1;
+  }
+  if (groups === 0 && open.every(Boolean)) groups = 1;
+  if (useCache) {
+    if (BUSH_EXIT_CACHE.size >= ESCAPE_CACHE_MAX) BUSH_EXIT_CACHE.clear();
+    BUSH_EXIT_CACHE.set(key, { bucket: Math.floor(cacheTick! / TAM_LO_ESCAPE_CACHE_TICKS), n: groups });
+  }
+  return groups;
+}
+
+/**
+ * Short-path detour around non-target enemies: if the straight walk from `from` to `to` passes within `radius` of
+ * one of `avoid`, returns the first corner of the shortest detour that keeps both legs outside every circle and
+ * costs <= `maxExtra` m more; returns `to` when the straight walk is already clear, and null when no detour fits
+ * (then the straight walk is the only way within budget). Circles containing `from` or `to` are ignored.
+ */
+export function planTamLoDetourAroundEnemies(
+  fromX: number,
+  fromZ: number,
+  toX: number,
+  toZ: number,
+  avoid: readonly TamLoPoint[],
+  radius = TAM_LO_NON_TARGET_AVOID_RADIUS,
+  maxExtra = TAM_LO_NON_TARGET_DETOUR_MAX_EXTRA,
+  isClear: (ax: number, az: number, bx: number, bz: number) => boolean = isTamLoSegmentClear,
+): TamLoPoint | null {
+  const relevant: TamLoPoint[] = [];
+  for (let i = 0; i < avoid.length; i += 1) {
+    const c = avoid[i]!;
+    // deep inside a circle already (or the goal is): nothing a detour can do about that one
+    if (Math.hypot(fromX - c.x, fromZ - c.z) < radius * 0.6) continue;
+    if (Math.hypot(toX - c.x, toZ - c.z) <= radius + 0.05) continue;
+    relevant.push(c);
+  }
+  // A leg may not get closer to a circle centre than min(radius, where it starts): standing on the rim (or just
+  // inside it) we may walk along / out of it, never deeper in.
+  const legClear = (ax: number, az: number, bx: number, bz: number): boolean => {
+    for (let i = 0; i < relevant.length; i += 1) {
+      const c = relevant[i]!;
+      const r = Math.min(radius, Math.hypot(ax - c.x, az - c.z) - 0.02);
+      if (segmentHitsCircle(ax, az, bx, bz, c.x, c.z, r).hit) return false;
+    }
+    return true;
+  };
+  if (legClear(fromX, fromZ, toX, toZ)) return { x: toX, z: toZ };
+  const direct = Math.hypot(toX - fromX, toZ - fromZ);
+  if (direct < 0.05) return { x: toX, z: toZ };
+  // the first circle hit along the walk decides the side
+  let first: TamLoPoint | null = null;
+  let firstT = Infinity;
+  for (let i = 0; i < relevant.length; i += 1) {
+    const h = segmentHitsCircle(fromX, fromZ, toX, toZ, relevant[i]!.x, relevant[i]!.z, radius);
+    if (h.hit && h.t < firstT) {
+      firstT = h.t;
+      first = relevant[i]!;
+    }
+  }
+  if (first === null) return { x: toX, z: toZ };
+  const ux = (toX - fromX) / direct;
+  const uz = (toZ - fromZ) / direct;
+  let best: TamLoPoint | null = null;
+  let bestLen = direct + maxExtra;
+  for (const side of [1, -1] as const) {
+    const nx = -uz * side;
+    const nz = ux * side;
+    for (const off of [0.6, 1.2, 2.0, 3.0]) {
+      for (const along of [-1.5, 0, 1.5]) {
+        const wx = first.x + nx * (radius + off) + ux * along;
+        const wz = first.z + nz * (radius + off) + uz * along;
+        const len = Math.hypot(wx - fromX, wz - fromZ) + Math.hypot(toX - wx, toZ - wz);
+        if (len > bestLen) continue;
+        if (!legClear(fromX, fromZ, wx, wz) || !legClear(wx, wz, toX, toZ)) continue;
+        if (!isClear(fromX, fromZ, wx, wz) || !isClear(wx, wz, toX, toZ)) continue;
+        bestLen = len;
+        best = { x: wx, z: wz };
+      }
+    }
+  }
+  return best;
+}
 
 const LANES: readonly TamLoLaneId[] = ['top', 'mid', 'bot'];
 const RANGE_EPS = 1e-6;
@@ -302,8 +725,21 @@ const BUSH_META: readonly BushMeta[] = TAM_LO_BUSHES.map((b) => {
     sx += c.x;
     sz += c.z;
   }
-  const cx = sx / b.circles.length;
-  const cz = sz / b.circles.length;
+  let cx = sx / b.circles.length;
+  let cz = sz / b.circles.length;
+  // 20a: a multi-circle bush may have a wall between its circles; anchor on the circle nearest the centroid
+  // so waiting/patrolling targets a cell that is actually inside this bush.
+  if (getTamLoBushIndex(cx, cz) !== b.id) {
+    let bestD = Infinity;
+    for (const c of b.circles) {
+      const d = Math.hypot(c.x - cx, c.z - cz);
+      if (d < bestD) {
+        bestD = d;
+        cx = c.x;
+        cz = c.z;
+      }
+    }
+  }
   let nearestLane: TamLoLaneId = 'mid';
   let laneDist = Infinity;
   for (const lane of LANES) {
@@ -2108,6 +2544,17 @@ export interface TamLoAiBrain {
   getTeamPlan(): TamLoTeamPlan | null;
   /** 19c: total cached safe-nav replans in this brain instance (verifies event-driven replanning). */
   getNavReplanCount?(): number;
+  /** 20b: hard decision-layer snapshot (regime, locked target, target switches, retreat goal) for tests / debug. */
+  getHardDebug?(): TamLoHardDebug;
+}
+
+export interface TamLoHardDebug {
+  readonly regime: 'survive' | 'engage' | 'objective';
+  readonly lockedTargetId: number | null;
+  readonly targetSwitches: number;
+  readonly lastSwitchReason: string;
+  readonly surviveGoal: TamLoPoint | null;
+  readonly awarenessReason: string;
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -4513,6 +4960,13 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   let awarenessDecision: 'none' | 'fight' | 'space' | 'retreat' = 'none';
   let awarenessReason = 'none';
   let activeRetreatBushId = -1;
+  // 20b: incoming damage log (2s window) for target scoring, lock age tracking, non-target detour side memory
+  const incomingDamageLog: { attackerId: number; tick: number; dmg: number }[] = [];
+  let lockTrackId: number | null = null;
+  let lockTrackSince = -1;
+  let targetSwitchCount = 0;
+  let lastTargetSwitchReason = 'none';
+  let lastGoalReviewTick = -1000;
 
   // Reusable scratch buffers
   const visibleEnemiesScratch: FighterState[] = [];
@@ -4582,6 +5036,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     awarenessDecision = 'none';
     awarenessReason = 'none';
     activeRetreatBushId = -1;
+    incomingDamageLog.length = 0;
+    lockTrackId = null;
+    lockTrackSince = -1;
+    lastTargetSwitchReason = 'none';
+    lastGoalReviewTick = -1000;
     if (fullReset) {
       navReplanCount = 0;
       teamPlannerState = null;
@@ -4625,6 +5084,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         });
         lastDamagedTick = Math.max(lastDamagedTick, ev.tick);
         latestIncomingHitTick = Math.max(latestIncomingHitTick, ev.tick);
+        if (ev.dmg > 0) {
+          incomingDamageLog.push({ attackerId: ev.actor, tick: ev.tick, dmg: ev.dmg });
+          if (incomingDamageLog.length > 256) incomingDamageLog.splice(0, incomingDamageLog.length - 256);
+        }
       } else if (ev.type === 'cancel' && ev.actor === actorId && ev.skillId === 'recall' && lastRecallWasForShop) {
         shopper.resetRecallCooldown?.();
         lastRecallWasForShop = false;
@@ -4980,6 +5443,15 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           }
         }
         if (unsafe) continue;
+        // 20b (hard): hide only in a bush with >= 2 ways out that no enemy blocks
+        if (hardBrain) {
+          const enemyPts: TamLoPoint[] = [];
+          for (let ei = 0; ei < visibleEnemiesScratch.length; ei += 1) {
+            const e = visibleEnemiesScratch[ei]!;
+            if (Math.hypot(e.x - bm.cx, e.z - bm.cz) <= 24.0) enemyPts.push({ x: e.x, z: e.z });
+          }
+          if (countTamLoBushExits(bm.id, enemyPts, undefined, world.tick) < 2) continue;
+        }
         if (bd < bestBushDist) {
           bestBushDist = bd;
           bestBush = bm;
@@ -5336,6 +5808,172 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
     }
     return best;
+  };
+
+  // ---- 20b: continuous hard target scoring ----
+  /** Damage `attackerId` (or everyone but `excludeId` when attackerId < 0) dealt to us within the last 2s real. */
+  const recentDamageTaken = (now: number, attackerId: number, excludeId: number | null = null): number => {
+    let sum = 0;
+    for (let i = incomingDamageLog.length - 1; i >= 0; i -= 1) {
+      const rec = incomingDamageLog[i]!;
+      if (now - rec.tick > TAM_LO_TARGET_DAMAGE_WINDOW_TICKS) break;
+      if (attackerId >= 0 ? rec.attackerId !== attackerId : rec.attackerId === excludeId) continue;
+      sum += rec.dmg;
+    }
+    return sum;
+  };
+
+  const isEnemyHittingSelf = (e: FighterState, self: FighterState, now: number): boolean =>
+    e.targetId === self.id || e.cast?.targetId === self.id || recentDamageTaken(now, e.id) > 0;
+
+  /**
+   * One score for every hard target decision: damage it dealt us in the last 2s (weighted high), how killable it is
+   * (low HP, kẹp bank on it), how close it is (in range now vs chase distance), minus standing under an enemy tower
+   * we may not enter. Same base terms as `pickBestVisibleHeroTarget` so a quiet fight ranks targets the same way.
+   */
+  const scoreHardTarget = (world: World, self: FighterState, e: FighterState, selfRange: number, now: number): number => {
+    const d = Math.hypot(e.x - self.x, e.z - self.z);
+    const effHp = e.hp + e.shield;
+    const hpFrac = effHp / Math.max(1, e.maxHp);
+    const profile = getOpponentProfile(e.characterId, world.config.balance === 'v2' ? 'v2' : 'v1');
+    let score = 100 - d * 6;
+    score += (1 - hpFrac) * 140;
+    if (effHp <= 300) score += 90;
+    if (self.kepBank?.targetId === e.id) score += 120;
+    if (self.tocKichTargetId === e.id && self.tocKichActive) score += 100;
+    if (!profile.hasDodge) score += 15;
+    const dmg = recentDamageTaken(now, e.id);
+    score += Math.min(180, (dmg / Math.max(1, self.maxHp)) * 600);
+    if (e.targetId === self.id || e.cast?.targetId === self.id) score += 25;
+    if (d <= selfRange + 0.5) score += 30;
+    else score -= (d - selfRange) * 4;
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const s = world.structures[i]!;
+      if (s.teamId === self.teamId || !isStructureActive(s) || s.structureKind !== 'tower') continue;
+      if (cachedAllowDiveStructId === s.id || isEnemyTowerSafeToEnter(world, s, self.teamId)) continue;
+      if (Math.hypot(e.x - s.x, e.z - s.z) < towerDangerRadius(s)) {
+        score -= 80;
+        break;
+      }
+    }
+    return Math.max(1, score);
+  };
+
+  /**
+   * Re-scores every visible enemy within 12 m (and the current target) each decision tick and returns the target to
+   * use: keeps the current one unless (a) another scores >= 25% more after holding >= 36 ticks, (b) the current one
+   * is >= 4 m out of range (or vanished) while another enemy hits us from inside our range, or (c) non-targets took
+   * > 15% max HP in 2s (switch to the worst of them; a hidden one drops the lock so the threat logic re-evaluates).
+   */
+  const reviewHardTarget = (
+    world: World,
+    self: FighterState,
+    current: FighterState | null,
+    currentVanishedId: number | null,
+    selfRange: number,
+    scanRange: number,
+  ): { readonly target: FighterState | null; readonly switched: boolean; readonly dropLock: boolean } => {
+    const now = world.tick;
+    const curId = current?.id ?? currentVanishedId;
+    let best: FighterState | null = null;
+    let bestScore = -Infinity;
+    let bestHitter: FighterState | null = null;
+    let bestHitterScore = -Infinity;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (!isFighterActive(e)) continue;
+      const d = Math.hypot(e.x - self.x, e.z - self.z);
+      const hitting = isEnemyHittingSelf(e, self, now);
+      if (d > (hitting ? Math.max(TAM_LO_TARGET_SCORE_RADIUS, scanRange) : scanRange) && e.id !== curId) continue;
+      const sc = scoreHardTarget(world, self, e, selfRange, now);
+      if (sc > bestScore + 1e-6 || (Math.abs(sc - bestScore) <= 1e-6 && best !== null && e.id < best.id)) {
+        bestScore = sc;
+        best = e;
+      }
+      if (e.id !== curId && hitting && d <= selfRange + 0.5 && sc > bestHitterScore) {
+        bestHitterScore = sc;
+        bestHitter = e;
+      }
+    }
+    if (curId === null) return { target: best, switched: false, dropLock: false };
+
+    // (c) drained by non-targets while chasing
+    const nonTargetDmg = recentDamageTaken(now, -1, curId);
+    if (nonTargetDmg > self.maxHp * TAM_LO_TARGET_DRAIN_FRAC) {
+      let worst: FighterState | null = null;
+      let worstDmg = 0;
+      let hiddenWorse = false;
+      for (const [aid] of recentHitSources) {
+        if (aid === curId) continue;
+        const dmg = recentDamageTaken(now, aid);
+        if (dmg <= worstDmg) continue;
+        const f = visibleEnemiesScratch.find((v) => v.id === aid) ?? null;
+        worstDmg = dmg;
+        worst = f;
+        hiddenWorse = f === null;
+      }
+      if (worst !== null && Math.hypot(worst.x - self.x, worst.z - self.z) <= Math.max(TAM_LO_TARGET_SCORE_RADIUS, scanRange)) {
+        lastTargetSwitchReason = 'drained_by_other';
+        return { target: worst, switched: true, dropLock: false };
+      }
+      if (hiddenWorse) {
+        lastTargetSwitchReason = 'drained_by_hidden';
+        return { target: null, switched: true, dropLock: true };
+      }
+    }
+    // (b) chasing far out of range while someone else hits us in range
+    const curOutOfRange =
+      current === null || Math.hypot(current.x - self.x, current.z - self.z) >= selfRange + TAM_LO_TARGET_OUT_OF_RANGE_SWITCH_M;
+    if (curOutOfRange && bestHitter !== null) {
+      lastTargetSwitchReason = 'hit_while_chasing';
+      return { target: bestHitter, switched: true, dropLock: false };
+    }
+    if (current === null) return { target: null, switched: false, dropLock: false };
+    // (a) clearly better target after the minimum hold
+    if (best !== null && best.id !== current.id && now - lockTrackSince >= TAM_LO_TARGET_MIN_HOLD_TICKS) {
+      const curScore = scoreHardTarget(world, self, current, selfRange, now);
+      if (bestScore >= curScore * TAM_LO_TARGET_SWITCH_RATIO) {
+        lastTargetSwitchReason = 'better_score';
+        return { target: best, switched: true, dropLock: false };
+      }
+    }
+    return { target: current, switched: false, dropLock: false };
+  };
+
+  /** Visible enemies plus recent hidden attackers (proxy at their inferred spot) within 12 m: the advantage list. */
+  const collectAdvantageEnemies = (world: World, self: FighterState): FighterState[] => {
+    const out: FighterState[] = visibleEnemiesScratch.slice();
+    for (const [aid, h] of recentHitSources) {
+      if (world.tick - h.tick > TAM_LO_RECENT_ATTACKER_TICKS || isVisibleNow(aid)) continue;
+      const rec = lastSeenEnemies.get(aid);
+      const atk = findFighterFast(world.fighters, aid);
+      if (!atk || !isFighterActive(atk) || rec === undefined || rec.searched) continue;
+      if (Math.hypot(rec.x - self.x, rec.z - self.z) > TAM_LO_TARGET_SCORE_RADIUS) continue;
+      out.push({ ...atk, x: rec.x, z: rec.z, hp: rec.hp, shield: rec.shield, maxHp: rec.maxHp, targetId: null });
+    }
+    return out;
+  };
+
+  /** Next move point toward `wp` that keeps >= 3 m from every non-target enemy when a <= +4 m detour exists. */
+  const avoidNonTargetsOnApproach = (
+    world: World,
+    self: FighterState,
+    target: FighterState,
+    wp: { x: number; z: number },
+    opts: TamLoClampOpts,
+  ): { x: number; z: number } => {
+    const avoid: TamLoPoint[] = [];
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (e.id === target.id || !isFighterActive(e)) continue;
+      if (Math.hypot(e.x - self.x, e.z - self.z) > 20) continue;
+      avoid.push({ x: e.x, z: e.z });
+    }
+    if (avoid.length === 0) return wp;
+    const det = planTamLoDetourAroundEnemies(self.x, self.z, wp.x, wp.z, avoid);
+    if (det === null) return wp;
+    if (Math.abs(det.x - wp.x) < 1e-6 && Math.abs(det.z - wp.z) < 1e-6) return wp;
+    return clampSafeTamLoPoint(det.x, det.z, world, self.teamId, opts);
   };
 
   const buildTamLoCombatObs = (self: FighterState, target: FighterState, world: World): AiObservation => {
@@ -6523,7 +7161,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         inertiaDot * 1.8 -
         (inertiaDot < -0.35 ? 2.5 : 0) -
         (segClear ? 0 : 4.0) +
-        (newOppDist > d ? 0.8 : -0.5);
+        (newOppDist > d ? 0.8 : -0.5) -
+        // 20b: do not kite into the map border / corner (outside the own base)
+        (tamLoBorderDistance(cand.x, cand.z) < TAM_LO_ESCAPE_BORDER_MARGIN &&
+        Math.hypot(cand.x - TAM_LO_HOMES[self.teamId].x, cand.z - TAM_LO_HOMES[self.teamId].z) > TAM_LO_ESCAPE_BORDER_EXEMPT_BASE_RADIUS
+          ? 3.0
+          : 0);
       if (score > bestScore) {
         bestScore = score;
         best = cand;
@@ -6558,6 +7201,58 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return false;
   };
 
+  /** 20b: the chasers an escape is judged against: visible enemies within 16 m plus the given threat point. */
+  const collectEscapeChasers = (
+    self: FighterState,
+    nearestEnemy: { readonly x: number; readonly z: number } | null,
+  ): TamLoPoint[] => {
+    const out: TamLoPoint[] = [];
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (!isFighterActive(e) || Math.hypot(e.x - self.x, e.z - self.z) > 16.0) continue;
+      out.push({ x: e.x, z: e.z });
+    }
+    if (nearestEnemy !== null && !out.some((p) => Math.hypot(p.x - nearestEnemy.x, p.z - nearestEnemy.z) < 0.5)) {
+      out.push({ x: nearestEnemy.x, z: nearestEnemy.z });
+    }
+    return out;
+  };
+
+  /** 20b: a point `maxLen` m along the sim's nav route from `self` to `(tx, tz)` (the route's end if shorter). */
+  const pointAlongNavRoute = (self: FighterState, tx: number, tz: number, maxLen: number): TamLoPoint | null => {
+    const pts = tamLoNavPolyline(self.x, self.z, tx, tz);
+    // waypoint ping-pong (a gap the body cannot pass): no usable route
+    for (let i = 2; i < pts.length; i += 1) {
+      for (let j = 0; j < i - 1; j += 1) {
+        if (Math.hypot(pts[i]!.x - pts[j]!.x, pts[i]!.z - pts[j]!.z) < 0.1) return null;
+      }
+    }
+    let ax = self.x;
+    let az = self.z;
+    let acc = 0;
+    for (let i = 0; i < pts.length; i += 1) {
+      const b = pts[i]!;
+      const seg = Math.hypot(b.x - ax, b.z - az);
+      if (acc + seg >= maxLen && seg > 1e-6) {
+        const t = (maxLen - acc) / seg;
+        return { x: ax + (b.x - ax) * t, z: az + (b.z - az) * t };
+      }
+      acc += seg;
+      ax = b.x;
+      az = b.z;
+    }
+    return pts.length > 0 ? pts[pts.length - 1]! : { x: tx, z: tz };
+  };
+
+  /**
+   * SỐNG CÒN goal (hard). Candidates lie on a nav route toward safety: 18 m home-ward along a nearby own lane (past
+   * the own towers), a healthy ally standing behind us, the nearest own tower anchor, the fountain. Each one is
+   * checked for (1) first leg >= 100 deg away from the chaser, (2) >= 6 m from the map border unless inside the own
+   * base, (3) not a dead-end pocket (`evaluateTamLoEscapePoint`). If the way home runs at the chaser, side steps of
+   * 10-15 m that pass the same checks are used; the angle rule is relaxed only when no candidate passes it.
+   * The goal is committed: re-planned on arrival, a fresh hit from another side, the chaser cutting in front of it,
+   * or every ~2 real seconds.
+   */
   const pickHardRetreatDestination = (
     world: World,
     self: FighterState,
@@ -6565,8 +7260,6 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     opts: TamLoClampOpts,
     nearestEnemy: FighterState | { readonly x: number; readonly z: number } | null,
   ): { x: number; z: number } => {
-    // The retreat goal is committed: re-planned only on arrival, fresh hit from another side, or every ~2 real seconds,
-    // so the bot never oscillates between goals on consecutive ticks.
     void opts;
     const now = world.tick;
     const enemyD = nearestEnemy ? Math.hypot(nearestEnemy.x - self.x, nearestEnemy.z - self.z) : Infinity;
@@ -6578,42 +7271,122 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       Math.hypot(surviveGoal.x - self.x, surviveGoal.z - self.z) > 3.0
     ) {
       let validCached = true;
+      const gdx = surviveGoal.x - self.x;
+      const gdz = surviveGoal.z - self.z;
+      const gl = Math.hypot(gdx, gdz) || 1;
       if (nearestEnemy !== null && now - latestIncomingHitTick <= 2) {
-        const gdx = surviveGoal.x - self.x;
-        const gdz = surviveGoal.z - self.z;
-        const gl = Math.hypot(gdx, gdz) || 1;
         if ((gdx / gl) * ax + (gdz / gl) * az < 0.15) validCached = false;
+      }
+      // 20b: the chaser cut in front of the committed goal (we would run at it): re-plan, at most every 12 ticks
+      if (validCached && nearestEnemy !== null && enemyD <= 10.0 && now - lastGoalReviewTick >= 12) {
+        lastGoalReviewTick = now;
+        if (-((gdx / gl) * ax + (gdz / gl) * az) > 0.5) validCached = false;
       }
       if (validCached) return surviveGoal;
     }
-    void activeLane;
     const fnt = TAM_LO_FOUNTAINS[self.teamId];
+    const ownHome = TAM_LO_HOMES[self.teamId];
+    const chasers = collectEscapeChasers(self, nearestEnemy);
+    const chaserClose = nearestEnemy !== null && enemyD <= 15.0;
+    const evalOpts: TamLoEscapeEvalOptions = { borderExempt: ownHome, cacheTick: now };
+    const evalHomeOpts: TamLoEscapeEvalOptions = { borderMargin: 0, cacheTick: now };
+
+    interface RetreatCand {
+      readonly x: number;
+      readonly z: number;
+      readonly score: number;
+      readonly awayOk: boolean;
+      readonly escapeOk: boolean;
+      readonly borderOk: boolean;
+      readonly reachable: boolean;
+    }
+    const cands: RetreatCand[] = [];
+    // The walk to a candidate follows the sim's own nav route: its first leg must point >= 100 deg away from the
+    // chaser, and the route must really get there (no waypoint ping-pong in a gap the body cannot pass).
+    const routeCheck = (tx: number, tz: number): { readonly awayOk: boolean; readonly reachable: boolean } => {
+      const pts = tamLoNavPolyline(self.x, self.z, tx, tz);
+      let reachable = pts.length > 0 || Math.hypot(tx - self.x, tz - self.z) < 0.5;
+      for (let i = 2; i < pts.length && reachable; i += 1) {
+        for (let j = 0; j < i - 1; j += 1) {
+          if (Math.hypot(pts[i]!.x - pts[j]!.x, pts[i]!.z - pts[j]!.z) < 0.1) {
+            reachable = false;
+            break;
+          }
+        }
+      }
+      if (reachable && pts.length > 0 && pts.length < 14) {
+        const last = pts[pts.length - 1]!;
+        const snapped = nearestTamLoWalkablePoint(tx, tz, TAM_LO_BODY_RADIUS);
+        if (Math.hypot(last.x - snapped.x, last.z - snapped.z) > 1.5) reachable = false;
+      }
+      if (!chaserClose) return { awayOk: true, reachable };
+      let dx = (pts[0]?.x ?? tx) - self.x;
+      let dz = (pts[0]?.z ?? tz) - self.z;
+      if (Math.hypot(dx, dz) < 0.5) {
+        dx = tx - self.x;
+        dz = tz - self.z;
+      }
+      const l = Math.hypot(dx, dz);
+      if (l < 0.5) return { awayOk: true, reachable };
+      return { awayOk: (dx / l) * -ax + (dz / l) * -az <= ESCAPE_AWAY_COS, reachable };
+    };
+    // The outer lanes run ~6 m from the outer forest ring: a home-route point is nudged (<= 5 m) off the border
+    // band; if it cannot be, the border is the way home and the point stays allowed.
+    const pushOffBorder = (px: number, pz: number): TamLoPoint => {
+      if (tamLoBorderDistance(px, pz) >= TAM_LO_ESCAPE_BORDER_MARGIN) return { x: px, z: pz };
+      for (let r = 1; r <= 5; r += 1) {
+        for (let k = 0; k < 16; k += 1) {
+          const ang = (k / 16) * Math.PI * 2;
+          const qx = px + Math.cos(ang) * r;
+          const qz = pz + Math.sin(ang) * r;
+          if (tamLoBorderDistance(qx, qz) >= TAM_LO_ESCAPE_BORDER_MARGIN && isTamLoBodyClearAt(qx, qz)) {
+            return { x: qx, z: qz };
+          }
+        }
+      }
+      return { x: px, z: pz };
+    };
+    const addCand = (rawX: number, rawZ: number, score: number, onHomeRoute = true): void => {
+      const p = onHomeRoute ? pushOffBorder(rawX, rawZ) : { x: rawX, z: rawZ };
+      const x = p.x;
+      const z = p.z;
+      const nearFountain = Math.hypot(x - fnt.x, z - fnt.z) <= TAM_LO_FOUNTAIN_RADIUS + 4.0;
+      const esc = evaluateTamLoEscapePoint(x, z, self.x, self.z, chasers, onHomeRoute ? evalHomeOpts : evalOpts);
+      const route = routeCheck(x, z);
+      cands.push({
+        x,
+        z,
+        score: route.reachable ? score : score + 200,
+        awayOk: route.awayOk && route.reachable,
+        escapeOk: route.reachable && (esc.ok || (nearFountain && esc.reason !== 'blocked')),
+        borderOk: esc.reason !== 'border',
+        reachable: route.reachable,
+      });
+    };
+
     // Home-ward along an own lane (passes the own towers, never a cross-map detour): a point 18 m closer to base on
-    // the nearby lane whose way there crosses the fewest living enemy tower rings (then the nearest lane); near the
-    // base or off-lane, the fountain itself.
-    let chosenDest: { x: number; z: number } = { x: fnt.x, z: fnt.z };
-    let bestLaneScore = Infinity;
+    // the nearby lane whose way there crosses the fewest living enemy tower rings (then the nearest lane).
     for (const lane of ['top', 'mid', 'bot'] as const) {
       const proj = projectOntoTeamLane(self.x, self.z, self.teamId, lane);
       if (proj.distToLane > 14 || proj.progress <= 14) continue;
       const cand = pointAtLaneProgress(self.teamId, lane, proj.progress - 18);
-      const score = tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [cand]) * 10 + proj.distToLane;
-      if (score < bestLaneScore) {
-        bestLaneScore = score;
-        chosenDest = cand;
-      }
+      addCand(cand.x, cand.z, tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [cand]) * 10 + proj.distToLane);
+    }
+    // The fountain (off-lane / near base) and the nearest own tower anchor: the goal is the point <= 18 m along the
+    // sim's own nav route there (short hops are walked by that route, so the first-leg check matches the walk).
+    const fntStep = pointAlongNavRoute(self, fnt.x, fnt.z, 18);
+    if (fntStep !== null) {
+      addCand(fntStep.x, fntStep.z, 20 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [fntStep]) * 10);
+    }
+    const anchor = findNearestOwnSafeAnchor(world, self, activeLane);
+    const anchorStep = pointAlongNavRoute(self, anchor.x, anchor.z, 18);
+    if (anchorStep !== null) {
+      addCand(anchorStep.x, anchorStep.z, 22 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [anchorStep]) * 10);
     }
 
     if (nearestEnemy !== null) {
-      const cdx = chosenDest.x - self.x;
-      const cdz = chosenDest.z - self.z;
-      const cdLen = Math.hypot(cdx, cdz) || 1;
-      // If walking straight homeward moves toward the attacker when close (< 15m), step away from threat instead
-      if (enemyD < 15.0 && (cdx / cdLen) * ax + (cdz / cdLen) * az < -0.15) {
-        chosenDest = nearestTamLoWalkablePoint(self.x + ax * 15.0, self.z + az * 15.0, TAM_LO_BODY_RADIUS);
-      }
-      const homeDist = Math.hypot(chosenDest.x - self.x, chosenDest.z - self.z);
-      let bestAllyScore = 0;
+      // A healthy ally standing behind us (away from the chaser) beats the lane point.
+      const homeDist = Math.hypot(fnt.x - self.x, fnt.z - self.z);
       for (let i = 0; i < world.fighters.length; i += 1) {
         const ally = world.fighters[i]!;
         if (ally.id === self.id || ally.teamId !== self.teamId || !isFighterActive(ally)) continue;
@@ -6624,13 +7397,58 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         if (dotAway < 0.35) continue;
         const allyEnemyD = Math.hypot(ally.x - nearestEnemy.x, ally.z - nearestEnemy.z);
         if (allyEnemyD <= enemyD + 1.0) continue;
-        const score = dotAway * 2.0 - dAlly * 0.05;
-        if (score > bestAllyScore) {
-          bestAllyScore = score;
-          chosenDest = { x: ally.x, z: ally.z };
-        }
+        addCand(ally.x, ally.z, -10 - (dotAway * 2.0 - dAlly * 0.05));
       }
     }
+
+    let chosen: RetreatCand | null = null;
+    const pickBest = (pred: (c: RetreatCand) => boolean): RetreatCand | null => {
+      let best: RetreatCand | null = null;
+      for (let i = 0; i < cands.length; i += 1) {
+        const c = cands[i]!;
+        if (pred(c) && (best === null || c.score < best.score)) best = c;
+      }
+      return best;
+    };
+    chosen = pickBest((c) => c.awayOk && c.escapeOk);
+    if (chosen === null && chaserClose) {
+      // The way home runs at the chaser: step aside (>= 100 deg off the chaser) onto open ground with a way on.
+      const hx = ownHome.x - self.x;
+      const hz = ownHome.z - self.z;
+      const hl = Math.hypot(hx, hz) || 1;
+      const homeBase = cands.length;
+      for (let k = 0; k < 16; k += 1) {
+        const ang = (k / 16) * Math.PI * 2;
+        const dx = Math.cos(ang);
+        const dz = Math.sin(ang);
+        if (dx * -ax + dz * -az > ESCAPE_AWAY_COS) continue;
+        for (const dist of [10, 15]) {
+          const rawX = self.x + dx * dist;
+          const rawZ = self.z + dz * dist;
+          const p = nearestTamLoWalkablePoint(rawX, rawZ, TAM_LO_BODY_RADIUS);
+          if (Math.hypot(p.x - rawX, p.z - rawZ) > 3.0) continue;
+          const pl = Math.hypot(p.x - self.x, p.z - self.z) || 1;
+          const homeDot = ((p.x - self.x) / pl) * (hx / hl) + ((p.z - self.z) / pl) * (hz / hl);
+          const chaserGap = Math.min(25, Math.hypot(p.x - nearestEnemy!.x, p.z - nearestEnemy!.z));
+          addCand(
+            p.x,
+            p.z,
+            40 - homeDot * 6 - chaserGap * 0.4 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [p]) * 10,
+            false,
+          );
+        }
+      }
+      chosen = pickBest((c) => c.awayOk && c.escapeOk);
+      if (chosen === null) {
+        // only routes running near the chaser are left: take the open, non-pocket one among the home-ward routes
+        chosen = pickBest((c) => c.escapeOk && cands.indexOf(c) < homeBase);
+      }
+    }
+    if (chosen === null) chosen = pickBest((c) => c.escapeOk);
+    if (chosen === null) chosen = pickBest((c) => c.awayOk && c.borderOk);
+    if (chosen === null) chosen = pickBest((c) => c.reachable && c.borderOk);
+    if (chosen === null) chosen = pickBest(() => true);
+    const chosenDest = chosen !== null ? { x: chosen.x, z: chosen.z } : { x: fnt.x, z: fnt.z };
     surviveGoal = chosenDest;
     surviveGoalTick = now;
     return chosenDest;
@@ -6949,7 +7767,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         const rz = d > 0.2 ? (self.z - target.z) / d : 1;
         const standR = selfRange * 0.935;
         const wp = steerTamLoDestination(self, target.x + rx * standR, target.z + rz * standR, world, opts);
-        return smoothReturn(wp);
+        return smoothReturn(avoidNonTargetsOnApproach(world, self, target, wp, opts));
       }
       return null;
     }
@@ -6975,7 +7793,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       if (combatMoveMode === 'approach') {
         const rx = d > 0.2 ? (self.x - target.x) / d : 0;
         const rz = d > 0.2 ? (self.z - target.z) / d : 1;
-        return smoothReturn(steerTamLoDestination(self, target.x + rx * 3.30, target.z + rz * 3.30, world, opts));
+        const wp = steerTamLoDestination(self, target.x + rx * 3.30, target.z + rz * 3.30, world, opts);
+        return smoothReturn(avoidNonTargetsOnApproach(world, self, target, wp, opts));
       }
       if (self.state === 'move' && self.moveTarget !== null && d < 3.55) {
         return { x: self.x, z: self.z };
@@ -6990,7 +7809,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const rx = d > 0.2 ? (self.x - target.x) / d : 0;
       const rz = d > 0.2 ? (self.z - target.z) / d : 1;
       const wp = steerTamLoDestination(self, target.x + rx * standR, target.z + rz * standR, world, opts);
-      return smoothReturn(wp);
+      return smoothReturn(avoidNonTargetsOnApproach(world, self, target, wp, opts));
     }
     combatMoveMode = 'hold';
     return null;
@@ -7191,10 +8010,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
     }
 
+    // 20b: every enemy within 12 m counts in the advantage, including one hitting us from a bush / fog
+    const advEnemies = collectAdvantageEnemies(world, self);
     const adv = computeTamLoHardAdvantage({
       self,
       world,
-      visibleEnemies: visibleEnemiesScratch,
+      visibleEnemies: advEnemies,
       target: engageCandidate ?? nearestVisEnemy,
       allowDiveStructureId: towers.diveStructId,
     });
@@ -7202,7 +8023,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const defendInfo = selectTowerDefenseAssignment({
       world,
       self,
-      visibleEnemies: visibleEnemiesScratch,
+      visibleEnemies: advEnemies,
       roles: assignedTeamRoles,
       recentStructHits,
     });
@@ -7239,7 +8060,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           : computeTamLoHardAdvantage({
               self,
               world,
-              visibleEnemies: visibleEnemiesScratch,
+              visibleEnemies: advEnemies,
               target: attacker,
               allowDiveStructureId: towers.diveStructId,
             });
@@ -7278,7 +8099,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             maxHp: rec.maxHp,
             targetId: null,
           };
-          const visWithHidden = [...visibleEnemiesScratch, proxy];
+          const visWithHidden = advEnemies.some((e) => e.id === proxy.id) ? advEnemies : [...advEnemies, proxy];
           const hiddenAdv = computeTamLoHardAdvantage({
             self,
             world,
@@ -7342,9 +8163,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           maxHp: vanishedTarget.rec.maxHp,
           targetId: null,
         };
-        const visWithVan = visibleEnemiesScratch.some((e) => e.id === proxy.id)
-          ? visibleEnemiesScratch
-          : [...visibleEnemiesScratch, proxy];
+        const visWithVan = advEnemies.some((e) => e.id === proxy.id) ? advEnemies : [...advEnemies, proxy];
         const vAdv = computeTamLoHardAdvantage({
           self,
           world,
@@ -7506,13 +8325,18 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
 
     // Defending an own structure: its visible attacker within 12 m is the engage candidate and the entry bar drops
     // to the exit bar (-10%), because holding the structure is the objective anyway.
+    // 20b: the target itself comes from the continuous scoring in nextCommandsHard (reviewHardTarget), which already
+    // weighs who is hitting us; the attacker only fills in when nothing was scored (e.g. it stands beyond scan range).
     let defendBias = false;
-    if (attacker !== null && towers.unsafeTargetTower === null && (engageCandidate === null || engageCandidate.id !== attacker.id)) {
-      if (!(hardRegime === 'engage' && lockedTargetId !== null && engageCandidate !== null)) {
-        engageCandidate = attacker;
-      }
+    if (attacker !== null && towers.unsafeTargetTower === null && engageCandidate === null) {
+      engageCandidate = attacker;
     }
-    if (attacker !== null && engageCandidate !== null && engageCandidate.id === attacker.id) defendBias = true;
+    if (
+      engageCandidate !== null &&
+      ((attacker !== null && engageCandidate.id === attacker.id) || isEnemyHittingSelf(engageCandidate, self, now))
+    ) {
+      defendBias = true;
+    }
     if (
       defendInfo !== null &&
       isFighterActive(defendInfo.attacker) &&
@@ -7551,7 +8375,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           : computeTamLoHardAdvantage({
               self,
               world,
-              visibleEnemies: visibleEnemiesScratch,
+              visibleEnemies: advEnemies,
               target: engageCandidate,
               allowDiveStructureId: towers.diveStructId,
             });
@@ -7771,15 +8595,51 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         lockedTargetId = null;
       }
     }
+    let ambushSpringTarget = false;
     if (inActiveAmbush && ambushPlan !== null && ambushPlan.stage === 'spring') {
       const ambTarget = findFighterFast(world.fighters, ambushPlan.targetId);
       if (ambTarget && isFighterActive(ambTarget) && isActorVisibleToTeam(world, ambTarget, self.teamId)) {
         candTarget = ambTarget;
         vanishedTarget = null;
+        ambushSpringTarget = true;
+      }
+    }
+    // 20b: continuous target scoring (every decision tick, not only when the old target dies or vanishes)
+    if (lockedTargetId !== lockTrackId) {
+      lockTrackId = lockedTargetId;
+      lockTrackSince = now;
+    }
+    while (incomingDamageLog.length > 0 && now - incomingDamageLog[0]!.tick > TAM_LO_TARGET_DAMAGE_WINDOW_TICKS) {
+      incomingDamageLog.shift();
+    }
+    if (!ambushSpringTarget) {
+      const engagedId = hardRegime === 'engage' ? lockedTargetId : null;
+      const review = reviewHardTarget(
+        world,
+        self,
+        engagedId !== null ? candTarget : null,
+        engagedId !== null && candTarget === null && vanishedTarget !== null ? vanishedTarget.id : null,
+        selfNormalRange,
+        engageScanRange,
+      );
+      if (review.switched) {
+        targetSwitchCount += 1;
+        candTarget = review.target;
+        vanishedTarget = null;
+        if (review.dropLock || review.target === null) {
+          lockedTargetId = null;
+        } else {
+          // stays in GIAO TRANH on the new target (re-checked against the -10% exit bar in decideTamLoHardState)
+          lockedTargetId = review.target.id;
+          engageCommitUntil = Math.max(engageCommitUntil, now + TAM_LO_ENGAGE_MIN_COMMIT_TICKS);
+        }
+        lockTrackId = lockedTargetId;
+        lockTrackSince = now;
+      } else if (candTarget === null && vanishedTarget === null) {
+        candTarget = review.target;
       }
     }
     if (candTarget === null && vanishedTarget === null) {
-      candTarget = pickBestVisibleHeroTarget(self, world, cfg, engageScanRange);
       if (candTarget === null) {
         const far = pickBestVisibleHeroTarget(self, world, cfg, 16.0);
         if (far !== null && (far.hp + far.shield) / Math.max(1, far.maxHp) <= 0.45) {
@@ -8030,6 +8890,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             const endZ = self.z + dirZ * dashDist;
             const clampedEnd = clampSafeTamLoPoint(endX, endZ, world, self.teamId, clampOpts);
             if (Math.hypot(clampedEnd.x - endX, clampedEnd.z - endZ) > 0.65) return false;
+            // 20b: never dash right past another (non-target) enemy
+            for (let ei = 0; ei < visibleEnemiesScratch.length; ei += 1) {
+              const e = visibleEnemiesScratch[ei]!;
+              if (e.id === target.id || !isFighterActive(e)) continue;
+              if (Math.hypot(e.x - self.x, e.z - self.z) <= TAM_LO_NON_TARGET_AVOID_RADIUS) continue;
+              if (
+                segmentHitsCircle(self.x, self.z, clampedEnd.x, clampedEnd.z, e.x, e.z, TAM_LO_NON_TARGET_AVOID_RADIUS).hit
+              ) {
+                return false;
+              }
+            }
             return isTamLoSegmentClear(self.x, self.z, clampedEnd.x, clampedEnd.z);
           },
           pickSpacingMoveDest: (curObs) => pickHardSpacingMoveDest(curObs, world, self, target, clampOpts, activeLane),
@@ -9231,6 +10102,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     getAssignedRole: () => assignedRole,
     getTeamPlan: () => teamPlannerState?.plan ?? null,
     getNavReplanCount: () => navReplanCount,
+    getHardDebug: () => ({
+      regime: hardRegime,
+      lockedTargetId,
+      targetSwitches: targetSwitchCount,
+      lastSwitchReason: lastTargetSwitchReason,
+      surviveGoal: surviveGoal === null ? null : { x: surviveGoal.x, z: surviveGoal.z },
+      awarenessReason,
+    }),
     getIntent: () => {
       if (world0Tick < shopTripUntil && (macroMode === 'retreat_recall' || macroMode === 'fountain_heal')) return 'SHOP_AND_RETURN';
       switch (macroMode) {
