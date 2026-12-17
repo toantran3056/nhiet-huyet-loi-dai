@@ -177,7 +177,7 @@ export {
   skillTiming,
   skillBaseTotal,
 } from './skills';
-export { CHARACTERS, CHARACTERS_V2, TAM_LO_CUNG_THU_ATTACK_RANGE, TAM_LO_START_HP_BONUS, charactersOf, defaultMaxHpOf, effectiveRange, maxShieldOf, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters, listAllCharacters, isCharacterSelectable, setUnlockAllCharacters } from './characters';
+export { CHARACTERS, CHARACTERS_V2, TAM_LO_CUNG_THU_ATTACK_RANGE, TAM_LO_START_HP_BONUS, CHARACTERS_V2_TAM_LO, tamLoStartHpBonusOf, charactersOf, defaultMaxHpOf, effectiveRange, maxShieldOf, DEFAULT_CHARACTER_ID, THIET_THUONG, getCharacter, listAvailableCharacters, listAllCharacters, isCharacterSelectable, setUnlockAllCharacters } from './characters';
 export {
   createWorld,
   createTheLucChienWorld,

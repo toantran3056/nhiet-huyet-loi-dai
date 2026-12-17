@@ -106,7 +106,7 @@ export function grantTamLoXp(world: World, f: FighterState, amount: number, even
   f.xp += amount;
   const newLevel = tamLoLevelForXp(f.xp);
   if (newLevel <= f.level) return;
-  const base = getCharacter(f.characterId, world.config.balance).maxHp;
+  const base = getCharacter(f.characterId, world.config.balance, world.config.mode).maxHp;
   for (let lv = f.level + 1; lv <= newLevel; lv += 1) {
     const delta = tamLoLevelHpBonus(base, lv) - tamLoLevelHpBonus(base, lv - 1);
     f.maxHp += delta;

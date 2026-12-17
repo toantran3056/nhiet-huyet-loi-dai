@@ -1,6 +1,6 @@
 import { getCharacter } from './characters';
 import { TOC_KICH_BASE_DMG_MULT, TOC_KICH_SPEED_MULT } from './config';
-import type { FighterState, SimConfig, SkillDef, SkillHitDef } from './types';
+import type { FighterState, SimConfig, SimMatchMode, SkillDef, SkillHitDef } from './types';
 
 export const NORMAL_SKILL: SkillDef = {
   id: 'normal',
@@ -131,12 +131,27 @@ export const CHUONG_DODGE_MULT_BY_COMBO: Readonly<Record<number, number>> = { 3:
 export const COMBO_MAX = 5;
 export const COMBO_EXPIRE_TICKS = 240;
 export const ROOT_TICKS = 60;
+/** 23a Tam Lộ: Quyền sư Khóa Chân (F1 Lướt) roots for 2s real (96 ticks). */
+export const TAM_LO_ROOT_TICKS = 96;
+/** Root ticks of the Lướt Khóa Chân proc in a mode. */
+export function rootTicksOf(mode: SimMatchMode | undefined): number {
+  return mode === 'tamLo' ? TAM_LO_ROOT_TICKS : ROOT_TICKS;
+}
 export const NINJA_STORED_TICKS = 300;
 
 /** Đao khách constants (F1 Đao Pháp + F2 Thiên Mã Quang Huyết + Nhiệt đan + Phản đòn). */
 export const NHIET_DAN_MAX = 6;
 export const THIEN_MA_BASE_DAMAGE = 550;
 export const THIEN_MA_NHIET_DAN_BONUS_PCT = 0.175;
+/** 23a Tam Lộ: Thiên Mã Quang Huyết 500 base, +15% per Nhiệt đan. */
+export const TAM_LO_THIEN_MA_BASE_DAMAGE = 500;
+export const TAM_LO_THIEN_MA_NHIET_DAN_BONUS_PCT = 0.15;
+/** Thiên Mã Quang Huyết base damage for `nhietDan` spent stacks in a mode. */
+export function thienMaDamageOf(mode: SimMatchMode | undefined, nhietDan: number): number {
+  const base = mode === 'tamLo' ? TAM_LO_THIEN_MA_BASE_DAMAGE : THIEN_MA_BASE_DAMAGE;
+  const pct = mode === 'tamLo' ? TAM_LO_THIEN_MA_NHIET_DAN_BONUS_PCT : THIEN_MA_NHIET_DAN_BONUS_PCT;
+  return Math.round(base * (1 + pct * nhietDan));
+}
 export const PHAN_DON_CHANCE = 0.3;
 export const DAO_PHAP_SPLASH_RADIUS = 2;
 export const DAO_PHAP_SPLASH_MULT = 0.6;
@@ -191,6 +206,23 @@ export const HOI_XUAN_DMG_MULT = 1.08;
 export const HOI_XUAN_DEF_MULT = 0.92;
 export const HOI_XUAN_MAX_HP_BONUS = 50;
 export const HOI_XUAN_LINGER_TICKS = T(4);
+/** 23a Tam Lộ: Suy Nhược / Giải Độc / Hồi Xuân Trận radius 6m; Hồi Xuân lingers 8s real (384 ticks) after leaving. */
+export const TAM_LO_DAI_PHU_RADIUS = 6;
+export const TAM_LO_HOI_XUAN_LINGER_TICKS = 384;
+/** 23a Tam Lộ: Thần Chưởng total cast 2.2s real (106 ticks); the hit stays at tick 36. */
+export const TAM_LO_THAN_CHUONG_DURATION = 106;
+export function suyNhuocRadiusOf(mode: SimMatchMode | undefined): number {
+  return mode === 'tamLo' ? TAM_LO_DAI_PHU_RADIUS : SUY_NHUOC_RADIUS;
+}
+export function giaiDocRadiusOf(mode: SimMatchMode | undefined): number {
+  return mode === 'tamLo' ? TAM_LO_DAI_PHU_RADIUS : GIAI_DOC_RADIUS;
+}
+export function hoiXuanRadiusOf(mode: SimMatchMode | undefined): number {
+  return mode === 'tamLo' ? TAM_LO_DAI_PHU_RADIUS : HOI_XUAN_RADIUS;
+}
+export function hoiXuanLingerTicksOf(mode: SimMatchMode | undefined): number {
+  return mode === 'tamLo' ? TAM_LO_HOI_XUAN_LINGER_TICKS : HOI_XUAN_LINGER_TICKS;
+}
 
 /** Đại phu F1: Thần Chưởng (ranged 6m double-palm energy blast matching CHUONG_SKILL.range, kẹp-capable). */
 export const THAN_CHUONG_SKILL: SkillDef = {
@@ -250,6 +282,8 @@ export const BACH_PHONG_F1_BASE_DAMAGE = 300;
 export const BACH_PHONG_F2_BASE_DAMAGE = 250;
 export const BACH_PHONG_F2_SELF_COST = 400;
 export const BACH_PHONG_F2_SELF_THRESHOLD = 450;
+/** 23a Tam Lộ: of the 400 HP F2 pays itself, only 300 counts toward its damage (250 + lost - 100 on a paying cast). */
+export const TAM_LO_BACH_PHONG_F2_SELF_CREDIT = 300;
 export const BACH_PHONG_UNDYING_HP = 450;
 export const BACH_PHONG_SELF_CUT_PROC = 'bachPhongSelfCut';
 export const BACH_PHONG_UNDYING_PROC = 'batTu';
@@ -318,6 +352,29 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
   bachPhongF2: BACH_PHONG_F2_SKILL,
 };
 
+/** 23a: Tam Lộ skill overrides (same ids; looked up through `getSkill` / `getSkillFor` with mode 'tamLo'). */
+export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
+  ...SKILLS,
+  thienMaQuangHuyet: {
+    ...THIEN_MA_QUANG_HUYET_SKILL,
+    hits: [{ tick: THIEN_MA_QUANG_HUYET_SKILL.hits[0]!.tick, damage: TAM_LO_THIEN_MA_BASE_DAMAGE }],
+  },
+  thanChuong: { ...THAN_CHUONG_SKILL, duration: TAM_LO_THAN_CHUONG_DURATION },
+  suyNhuoc: {
+    ...SUY_NHUOC_SKILL,
+    range: TAM_LO_DAI_PHU_RADIUS,
+    effect: {
+      type: 'suyNhuoc',
+      radius: TAM_LO_DAI_PHU_RADIUS,
+      durationTicks: SUY_NHUOC_DURATION,
+      dmgMult: SUY_NHUOC_DMG_MULT,
+      vulnMult: SUY_NHUOC_VULN_MULT,
+      maxHpRatio: SUY_NHUOC_MAX_HP_RATIO,
+    },
+  },
+  giaiDoc: { ...GIAI_DOC_SKILL, range: TAM_LO_DAI_PHU_RADIUS, effect: { type: 'giaiDoc', radius: TAM_LO_DAI_PHU_RADIUS } },
+};
+
 /** Effective commit tick / hits for a cast (applies the random variant if the skill has any). */
 export function skillTiming(skill: SkillDef, variant: number): { commitTick: number; hits: readonly SkillHitDef[] } {
   const v = skill.variants?.[variant];
@@ -330,8 +387,9 @@ export function skillBaseTotal(skill: SkillDef, variant: number): number {
 }
 
 /** Look up a skill definition by id. */
-export function getSkill(skillId: string): SkillDef | undefined {
-  return Object.prototype.hasOwnProperty.call(SKILLS, skillId) ? SKILLS[skillId] : undefined;
+export function getSkill(skillId: string, mode?: SimMatchMode): SkillDef | undefined {
+  const table = mode === 'tamLo' ? SKILLS_TAM_LO : SKILLS;
+  return Object.prototype.hasOwnProperty.call(table, skillId) ? table[skillId] : undefined;
 }
 
 /** True when `fighter` casts F1 Nhất Kích under Tốc Kích against `targetId`. */
@@ -357,8 +415,9 @@ export function getSkillFor(
   skillId: string,
   targetId?: number | null,
   forceTocKichTiming?: boolean,
+  mode?: SimMatchMode,
 ): SkillDef | undefined {
-  const base = getSkill(skillId);
+  const base = getSkill(skillId, mode);
   if (skillId === NHAT_KICH_SKILL.id && (forceTocKichTiming === true || isTocKichBoosted(fighter, skillId, targetId))) {
     return NHAT_KICH_TOC_KICH_SKILL;
   }

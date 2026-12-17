@@ -9,6 +9,7 @@ import {
   CHUONG_SKILL,
   DAO_PHAP_SKILL,
   GIAI_DOC_RADIUS,
+  giaiDocRadiusOf,
   GIAI_DOC_SKILL,
   KIEM_PHAP_SKILL,
   LIEN_TIEN_SKILL,
@@ -17,6 +18,7 @@ import {
   NHAT_KICH_SKILL,
   QUYEN_LIEN_SKILL,
   SUY_NHUOC_RADIUS,
+  suyNhuocRadiusOf,
   SUY_NHUOC_SKILL,
   THAN_CHUONG_BASE_DAMAGE,
   THAN_CHUONG_SKILL,
@@ -806,7 +808,7 @@ export function createAiController(
     const daiPhuCtx =
       me.characterId === 'daiPhu'
         ? {
-            enemiesIn4m: enemies.filter((e) => Math.hypot(e.x - me.x, e.z - me.z) <= SUY_NHUOC_RADIUS).length,
+            enemiesIn4m: enemies.filter((e) => Math.hypot(e.x - me.x, e.z - me.z) <= suyNhuocRadiusOf(world.config.mode)).length,
             allyDebuffedIn4m: world.fighters.some(
               (f) =>
                 f.teamId === me.teamId &&
@@ -814,7 +816,7 @@ export function createAiController(
                 f.state !== 'respawnHidden' &&
                 f.hp > 0 &&
                 (f.poisonTicks > 0 || f.rootTicks > 0 || f.suyNhuocTicks > 0) &&
-                (f.id === me.id || Math.hypot(f.x - me.x, f.z - me.z) <= GIAI_DOC_RADIUS)
+                (f.id === me.id || Math.hypot(f.x - me.x, f.z - me.z) <= giaiDocRadiusOf(world.config.mode))
             ),
           }
         : undefined;
@@ -1412,7 +1414,7 @@ export function createAiController(
 
     // 2. Active own cast handling
     if (self.cast !== null) {
-      const castSkill = getSkillFor({ characterId: selfCharId }, self.cast.skillId);
+      const castSkill = getSkillFor({ characterId: selfCharId }, self.cast.skillId, undefined, undefined, obs.mode);
       const isNewCast =
         !trackedCastActive ||
         self.cast.skillId !== trackedCastSkillId ||
@@ -1584,7 +1586,7 @@ export function createAiController(
         cmds.push({ actor: self.id, type: 'skill', skillId });
         return cmds;
       }
-      const sk = getSkillFor(self, skillId);
+      const sk = getSkillFor(self, skillId, undefined, undefined, obs.mode);
       if (!sk) return cmds;
       if (sk.selfAoE) {
         cmds.push({ actor: self.id, type: 'skill', skillId });
@@ -1787,7 +1789,7 @@ export function createAiController(
     if (selfCharId === 'daoKhach') {
       const nhietDan = self.nhietDan ?? 0;
       const f2Cd = getSelfCooldown(obs, THIEN_MA_QUANG_HUYET_SKILL.id);
-      const estF2 = estimateThienMaDamage(nhietDan, opponent.isPoisoned ?? false);
+      const estF2 = estimateThienMaDamage(nhietDan, opponent.isPoisoned ?? false, obs.mode);
       const reflectDanger =
         oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction;
       const wantRelease = shouldHardReleaseKepBank(obs, DAO_PHAP_SKILL.id, opponent);
@@ -2109,7 +2111,7 @@ export function createAiController(
         aliveAllies.some(
           (a) =>
             (a.isPoisoned || a.isRooted || a.isSuyNhuoc) &&
-            Math.hypot(a.x - self.x, a.z - self.z) <= GIAI_DOC_RADIUS
+            Math.hypot(a.x - self.x, a.z - self.z) <= giaiDocRadiusOf(obs.mode)
         );
 
       if (anyDebuffedAllyIn4m && getSelfCooldown(obs, GIAI_DOC_SKILL.id) === 0) {
@@ -2117,12 +2119,12 @@ export function createAiController(
       }
 
       const enemiesIn4m = obs.enemies.filter(
-        (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && Math.hypot(e.x - self.x, e.z - self.z) <= SUY_NHUOC_RADIUS
+        (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && Math.hypot(e.x - self.x, e.z - self.z) <= suyNhuocRadiusOf(obs.mode)
       );
       if (
         enemiesIn4m.length >= 1 &&
         getSelfCooldown(obs, SUY_NHUOC_SKILL.id) === 0 &&
-        (enemiesIn4m.length >= 2 || (self.kepBank === null && dist <= SUY_NHUOC_RADIUS))
+        (enemiesIn4m.length >= 2 || (self.kepBank === null && dist <= suyNhuocRadiusOf(obs.mode)))
       ) {
         return emitManagedSkill(SUY_NHUOC_SKILL.id);
       }
@@ -2751,7 +2753,7 @@ export function createAiController(
       self.characterId === 'daiPhu'
         ? {
             enemiesIn4m: obs.enemies.filter(
-              (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && Math.hypot(e.x - self.x, e.z - self.z) <= SUY_NHUOC_RADIUS
+              (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && Math.hypot(e.x - self.x, e.z - self.z) <= suyNhuocRadiusOf(obs.mode)
             ).length,
             allyDebuffedIn4m:
               (self.poisonTicks ?? 0) > 0 ||
@@ -2763,7 +2765,7 @@ export function createAiController(
                   a.state !== 'respawnHidden' &&
                   a.hp > 0 &&
                   (a.isPoisoned || a.isRooted || a.isSuyNhuoc) &&
-                  Math.hypot(a.x - self.x, a.z - self.z) <= GIAI_DOC_RADIUS
+                  Math.hypot(a.x - self.x, a.z - self.z) <= giaiDocRadiusOf(obs.mode)
               ),
           }
         : undefined;

@@ -1,4 +1,4 @@
-import { formatOpponentDisplayName, t, tBalance } from '../i18n';
+import { formatOpponentDisplayName, t, tMode } from '../i18n';
 import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../game/flow';
 import type { CharacterVariant } from '../render/character';
 import { RAGE_DURATION_TICKS, RAGE_HIT_THRESHOLD, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed } from '../sim/config';
@@ -396,6 +396,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let hoverSlot: string | null = null;
   /** 16r: balance set of the running match (skill tooltips follow it). */
   let hudBalance: 'v1' | 'v2' = 'v1';
+  /** 23a: match mode of the running match (Tam Lộ tooltips use their own numbers). */
+  let hudMode: string | undefined;
   let tipEl: HTMLDivElement | null = null;
   let tipNameEl: HTMLDivElement | null = null;
   let tipDescEl: HTMLDivElement | null = null;
@@ -410,7 +412,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       return;
     }
     setText(tipNameEl, actionName(a));
-    setText(tipDescEl, tBalance(`skilldesc.${a}`, hudBalance));
+    setText(tipDescEl, tMode(`skilldesc.${a}`, hudBalance, hudMode));
     setStyle(tipEl, 'display', 'block');
   };
   const onHotSlotClick = (id: string): void => {
@@ -1358,8 +1360,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     ): void {
       if (!root || !p1Hud || !p2Hud) return;
       lastWorldRef = world;
-      if (hudBalance !== world.config.balance) {
+      if (hudBalance !== world.config.balance || hudMode !== world.config.mode) {
         hudBalance = world.config.balance;
+        hudMode = world.config.mode;
         refreshTip();
       }
       const dt = Math.max(0, deltaSeconds);

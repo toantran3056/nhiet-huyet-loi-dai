@@ -1,5 +1,5 @@
 import { DEFAULT_CHARACTER_ID, effectiveRange, getCharacter } from '../sim/characters';
-import type { BalanceId } from '../sim/types';
+import type { BalanceId, SimMatchMode } from '../sim/types';
 import {
   BAO_DOC_SKILL,
   CHUONG_COMBO_BONUS,
@@ -16,8 +16,7 @@ import {
   QUYEN_LIEN_SKILL,
   SUY_NHUOC_SKILL,
   THAN_CHUONG_SKILL,
-  THIEN_MA_BASE_DAMAGE,
-  THIEN_MA_NHIET_DAN_BONUS_PCT,
+  thienMaDamageOf,
   THIEN_MA_QUANG_HUYET_SKILL,
   getSkill,
 } from '../sim/skills';
@@ -341,7 +340,8 @@ export function estimateChuongDamage(combo: number, targetPoisoned: boolean): nu
 }
 
 /** Estimate Đao khách F2 Thiên Mã Quang Huyết base damage given Nhiệt đan stacks. */
-export function estimateThienMaDamage(nhietDan: number, targetPoisoned: boolean): number {
-  const base = Math.round(THIEN_MA_BASE_DAMAGE * (1 + THIEN_MA_NHIET_DAN_BONUS_PCT * nhietDan));
+export function estimateThienMaDamage(nhietDan: number, targetPoisoned: boolean, mode?: SimMatchMode): number {
+  // 23a: Tam Lộ uses its own Thiên Mã numbers (500, +15% per Nhiệt đan).
+  const base = thienMaDamageOf(mode, nhietDan);
   return base + (targetPoisoned ? 100 : 0);
 }

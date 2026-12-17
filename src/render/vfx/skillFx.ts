@@ -35,7 +35,9 @@ export interface SkillFxHandle {
     suyNhuoc?: boolean,
     hoiXuanBuff?: boolean,
     hoiXuanAura?: boolean,
-    opacityScale?: number
+    opacityScale?: number,
+    /** 23a: Hồi Xuân Trận aura radius (m) of the match mode (default HOI_XUAN_RADIUS = 4m; Tam Lộ 6m). */
+    auraRadius?: number
   ): void;
   /**
    * 16l Bách Phong F1/F2 (call every frame per caster; `progress` = cast tick / hit tick, 1 = embers land):
@@ -301,7 +303,7 @@ export function createSkillFx(): SkillFxHandle {
       b.opacityScale = Math.max(0, Math.min(1, opacityScale));
       if (!active) bpHide(b);
     },
-    setStatus(id, x, z, root, poison, suyNhuoc = false, hoiXuanBuff = false, hoiXuanAura = false, opacityScale = 1): void {
+    setStatus(id, x, z, root, poison, suyNhuoc = false, hoiXuanBuff = false, hoiXuanAura = false, opacityScale = 1, auraRadius = HOI_XUAN_RADIUS): void {
       let r = rings.get(id);
       if (!r && !root && !poison && !suyNhuoc && !hoiXuanBuff && !hoiXuanAura) return;
       if (!r) {
@@ -353,6 +355,11 @@ export function createSkillFx(): SkillFxHandle {
       r.hoiXuanBuff.visible = hoiXuanBuff;
       r.hoiXuanAuraRim.visible = hoiXuanAura;
       r.hoiXuanAuraFill.visible = hoiXuanAura;
+      if (hoiXuanAura) {
+        const auraScale = auraRadius > 0 ? auraRadius / HOI_XUAN_RADIUS : 1;
+        r.hoiXuanAuraRim.scale.set(auraScale, 1, auraScale);
+        r.hoiXuanAuraFill.scale.set(auraScale, 1, auraScale);
+      }
       r.root.position.x = r.poison.position.x = r.suyNhuoc.position.x = r.hoiXuanBuff.position.x = r.hoiXuanAuraRim.position.x = r.hoiXuanAuraFill.position.x = x;
       r.root.position.z = r.poison.position.z = r.suyNhuoc.position.z = r.hoiXuanBuff.position.z = r.hoiXuanAuraRim.position.z = r.hoiXuanAuraFill.position.z = z;
       const gy = groundY(x, z);

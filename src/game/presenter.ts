@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { getSharedAudioEngine, type AudioEngineHandle, type SfxKind } from '../audio';
 import { SIM_TICK_RATE } from '../sim/config';
 import { NGU_TINH_MAX_TARGETS, NGU_TINH_RADIUS, SPEAR_FLIGHT_TICKS } from '../sim/procs';
-import { DAO_PHAP_SPLASH_PROC, DAO_PHAP_SPLASH_RADIUS, GIAI_DOC_RADIUS, SUY_NHUOC_RADIUS, getSkill, getSkillFor, kepWindowOf } from '../sim/skills';
+import { DAO_PHAP_SPLASH_PROC, DAO_PHAP_SPLASH_RADIUS, getSkill, getSkillFor, giaiDocRadiusOf, hoiXuanRadiusOf, kepWindowOf, suyNhuocRadiusOf } from '../sim/skills';
 import { createVisualActionClock } from './visualActionClock';
 import { getSecondaryFxEnabled } from './fxSettings';
 import { pAdd, pNow } from './perfProbe';
@@ -923,9 +923,9 @@ export function createMatchPresenter(
                 }
               }
             } else if (cv && ev.skillId === 'suyNhuoc' && casterShown(ev.actor)) {
-              skillFx.spawnAoERing(cv.renderX, cv.renderZ, SUY_NHUOC_RADIUS, 0xa855f7, 0.55);
+              skillFx.spawnAoERing(cv.renderX, cv.renderZ, suyNhuocRadiusOf(world.config.mode), 0xa855f7, 0.55);
             } else if (cv && ev.skillId === 'giaiDoc' && casterShown(ev.actor)) {
-              skillFx.spawnAoERing(cv.renderX, cv.renderZ, GIAI_DOC_RADIUS, 0x22c55e, 0.6);
+              skillFx.spawnAoERing(cv.renderX, cv.renderZ, giaiDocRadiusOf(world.config.mode), 0x22c55e, 0.6);
             }
             break;
           }
@@ -2164,7 +2164,8 @@ export function createMatchPresenter(
             f.hoiXuanTicks > 0 && aliveVis,
             // Aura area only for the local player's own Đại phu.
             f.characterId === 'daiPhu' && f.id === localPlayerId && aliveVis && f.hp > 0,
-            bushVfxAlpha
+            bushVfxAlpha,
+            hoiXuanRadiusOf(world.config.mode)
           );
           vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && aliveVis && f.hp > 0, bushVfxAlpha);
           vfx.setFighterTocKich(

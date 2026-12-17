@@ -327,7 +327,7 @@ export function tamLoItemEvade(world: World, f: FighterState): number {
 
 /** Recompute the item max-HP bonus (% of the character's BASE max HP); heal in a gain, clamp on a loss. */
 export function recomputeTamLoItemHp(world: World, f: FighterState): void {
-  const base = getCharacter(f.characterId, world.config.balance).maxHp;
+  const base = getCharacter(f.characterId, world.config.balance, world.config.mode).maxHp;
   const bonus = Math.round(base * tamLoItemAgg(f).hp);
   const delta = bonus - f.inv.hpBonus;
   if (delta === 0) return;

@@ -168,7 +168,7 @@ export function handleRecallCommand(world: World, fighter: FighterState, events:
   if (fighter.recallTicks > 0) return;
 
   if (fighter.cast !== null) {
-    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich);
+    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
     if (activeSkill?.uninterruptible) {
       return;
     }

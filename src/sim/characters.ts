@@ -167,6 +167,9 @@ export const TU_KIEM_TICKS = 480;
 /** 16s v2 common effects. */
 export const CAM_DUOC_TICKS = 90;
 export const PHA_KHI_TICKS = 180;
+/** 23a Tam Lộ: Cấm Dược 3s real (144 ticks), Phá Khí 5s real (240 ticks). */
+export const TAM_LO_CAM_DUOC_TICKS = 144;
+export const TAM_LO_PHA_KHI_TICKS = 240;
 export const PHA_THE_TICKS = 300;
 export const PHA_THE_VULN_MULT = 1.15;
 export const CHIEN_HON_TICKS = 300;
@@ -351,8 +354,47 @@ function withTamLoOverrides(table: Readonly<Record<string, CharacterDef>>): Read
   };
 }
 
-export const CHARACTERS_TAM_LO: Readonly<Record<string, CharacterDef>> = withTamLoOverrides(CHARACTERS);
-export const CHARACTERS_V2_TAM_LO: Readonly<Record<string, CharacterDef>> = withTamLoOverrides(CHARACTERS_V2);
+/** 23a Tam Lộ stat set: HP / shield / proc rates that differ from TLC and Lôi đài. */
+export const TAM_LO_CUNG_THU_MAX_SHIELD = 300;
+export const TAM_LO_QUYEN_SU_MAX_HP = 1300;
+export const TAM_LO_DAI_PHU_MAX_HP = 1000;
+export const TAM_LO_KHOA_CHAN_CHANCE = 0.2;
+/** 23a: per-character level-1 HP bonus overrides (default TAM_LO_START_HP_BONUS); Cung thủ 750 + 400 = 1150. */
+export const TAM_LO_START_HP_BONUS_BY_CHAR: Readonly<Record<string, number>> = { cungThu: 400 };
+/** 23a: Thương Khách proc rates in Tam Lộ. */
+export const TAM_LO_THIET_THUONG_PROC_CHANCE: Readonly<Record<string, number>> = { nguTinh: 0.33, nhatDiem: 0.22, baoKich: 0.38 };
+
+function withTamLoStats(table: Readonly<Record<string, CharacterDef>>): Readonly<Record<string, CharacterDef>> {
+  const thuong = table.thietThuong!;
+  const quyen = table.quyenSu!;
+  return {
+    ...table,
+    thietThuong: {
+      ...thuong,
+      procs: thuong.procs.map((p) => {
+        const c = TAM_LO_THIET_THUONG_PROC_CHANCE[p.id];
+        return c === undefined ? p : { ...p, chance: c };
+      }),
+    },
+    // Khiên Khí only exists in the v2 set (v1 Cung thủ has no shield).
+    cungThu: table.cungThu!.maxShield !== undefined ? { ...table.cungThu!, maxShield: TAM_LO_CUNG_THU_MAX_SHIELD } : table.cungThu!,
+    quyenSu: {
+      ...quyen,
+      maxHp: TAM_LO_QUYEN_SU_MAX_HP,
+      procs: quyen.procs.map((p) => (p.id === 'khoaChan' && p.skillId === 'luot' ? { ...p, chance: TAM_LO_KHOA_CHAN_CHANCE } : p)),
+    },
+    daiPhu: { ...table.daiPhu!, maxHp: TAM_LO_DAI_PHU_MAX_HP },
+  };
+}
+
+export const CHARACTERS_TAM_LO: Readonly<Record<string, CharacterDef>> = withTamLoStats(withTamLoOverrides(CHARACTERS));
+export const CHARACTERS_V2_TAM_LO: Readonly<Record<string, CharacterDef>> = withTamLoStats(withTamLoOverrides(CHARACTERS_V2));
+
+/** 23a: level-1 flat HP bonus of a hero in Tam Lộ. */
+export function tamLoStartHpBonusOf(characterId: string | undefined | null): number {
+  const own = characterId ? TAM_LO_START_HP_BONUS_BY_CHAR[characterId] : undefined;
+  return own ?? TAM_LO_START_HP_BONUS;
+}
 
 /** Character table of a balance set and optional mode ('v1' when omitted). */
 export function charactersOf(balance?: BalanceId, mode?: SimMatchMode): Readonly<Record<string, CharacterDef>> {
@@ -408,8 +450,8 @@ export function defaultMaxHpOf(
   characterId: string | undefined | null,
   tier: FighterTier | undefined,
 ): number {
-  const baseMaxHp = getCharacter(characterId, config.balance).maxHp;
-  if (config.mode === 'tamLo') return baseMaxHp + TAM_LO_START_HP_BONUS;
+  const baseMaxHp = getCharacter(characterId, config.balance, config.mode as SimMatchMode | undefined).maxHp;
+  if (config.mode === 'tamLo') return baseMaxHp + tamLoStartHpBonusOf(getCharacter(characterId, config.balance, 'tamLo').id);
   const hpMult = config.mode === 'theLucChien' && tier !== undefined ? TLC_TIER_HP_MULT[tier] : 1;
   return hpMult === 1 ? baseMaxHp : Math.round(baseMaxHp * hpMult);
 }
@@ -421,7 +463,7 @@ export function maxShieldOf(
   tier: FighterTier | undefined,
   raging = false,
 ): number {
-  const def = getCharacter(characterId, config.balance);
+  const def = getCharacter(characterId, config.balance, config.mode as SimMatchMode | undefined);
   let base = def.maxShield ?? 0;
   if (base <= 0) return 0;
   const hpMult = config.mode === 'theLucChien' && tier !== undefined ? TLC_TIER_HP_MULT[tier] : 1;
@@ -435,7 +477,7 @@ export function rageShieldBurstOf(
   characterId: string | undefined | null,
   tier: FighterTier | undefined,
 ): number {
-  const burst = getCharacter(characterId, config.balance).shield?.rageBurst ?? 0;
+  const burst = getCharacter(characterId, config.balance, config.mode as SimMatchMode | undefined).shield?.rageBurst ?? 0;
   if (burst <= 0) return 0;
   const hpMult = config.mode === 'theLucChien' && tier !== undefined ? TLC_TIER_HP_MULT[tier] : 1;
   return Math.round(burst * hpMult);

@@ -68,6 +68,18 @@ export function tBalance(key: string, balance: 'v1' | 'v2' | undefined, params?:
   return t(key, params);
 }
 
+/** 23a: like `tBalance`, but in Tam Lộ a `<prefix>.tamLo.<rest>` key (when present) wins over the balance key. */
+export function tMode(key: string, balance: 'v1' | 'v2' | undefined, mode: string | undefined, params?: I18nParams): string {
+  if (mode === 'tamLo') {
+    const dot = key.indexOf('.');
+    if (dot > 0) {
+      const modeKey = `${key.slice(0, dot)}.tamLo${key.slice(dot)}`;
+      if (locales[currentLocale]?.[modeKey] !== undefined) return t(modeKey, params);
+    }
+  }
+  return tBalance(key, balance, params);
+}
+
 /**
  * Formats a unified i18n display name for the opponent used identically across overhead nametags and HUD.
  */

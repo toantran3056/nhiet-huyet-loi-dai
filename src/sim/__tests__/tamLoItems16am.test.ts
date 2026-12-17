@@ -9,13 +9,12 @@ import {
   type WireFighterInit,
 } from '../../net/protocol';
 import { applyDamageToMinion, dealHitOutcome, finalizeFighterDeath } from '../combat';
-import { getCharacter } from '../characters';
+import { getCharacter, tamLoStartHpBonusOf } from '../characters';
 import {
   TAM_LO_GOLD_FIRST_BLOOD,
   TAM_LO_GOLD_HERO,
   TAM_LO_ITEMS,
   TAM_LO_START_GOLD,
-  TAM_LO_START_HP_BONUS,
   awardTamLoStructureGold,
   canTamLoShop,
   createTamLoWorld,
@@ -281,7 +280,7 @@ describe('16am shop', () => {
     expect(f.inv.slots).toEqual(['doanDaoSat']);
     expect(f.inv.gold).toBe(g + 1320);
     // Maximum HP bonus follows the bag (+500 Tam Lộ base HP preserved).
-    expect(f.maxHp).toBe(getCharacter(f.characterId, world.config.balance).maxHp + TAM_LO_START_HP_BONUS);
+    expect(f.maxHp).toBe(getCharacter(f.characterId, world.config.balance, world.config.mode).maxHp + tamLoStartHpBonusOf(f.characterId));
   });
 
   it('one pair of boots, no duplicate finished items, boots upgrade from Giày Cỏ', () => {
@@ -357,8 +356,8 @@ describe('16am item stats', () => {
   it('+max HP is a % of BASE max HP (excl. +500), heals the gain, and sells back', () => {
     const world = makeWorld();
     const f = findFighter(world, A0)!;
-    const base = getCharacter(f.characterId, world.config.balance).maxHp;
-    const startMax = base + TAM_LO_START_HP_BONUS;
+    const base = getCharacter(f.characterId, world.config.balance, world.config.mode).maxHp;
+    const startMax = base + tamLoStartHpBonusOf(f.characterId); // 23a: Cung thủ +400
     f.hp = 50;
     f.inv.slots = ['daiDaTrau'];
     recomputeTamLoItemHp(world, f);

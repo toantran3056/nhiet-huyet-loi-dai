@@ -695,7 +695,7 @@ export function createFighter(
             : undefined,
           config.mode === 'tamLo',
         );
-  const character = getCharacter(init.characterId, config.balance);
+  const character = getCharacter(init.characterId, config.balance, config.mode);
   const tier: FighterTier = init.tier ?? 'human';
   const defaultMaxHp = defaultMaxHpOf(config, init.characterId, tier);
   const maxHp = init.maxHp ?? defaultMaxHp;

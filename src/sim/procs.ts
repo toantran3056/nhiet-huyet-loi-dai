@@ -55,7 +55,7 @@ export function getForcedProcs(): readonly string[] | null {
  * depend on outcomes. `targetId` (16r) lets `vsChar` procs (Khắc Chế) apply only against their character.
  */
 export function rollProcs(world: World, fighter: FighterState, skillId: string, targetId?: number): string[] {
-  const procs = getCharacter(fighter.characterId, world.config.balance).procs.filter((p) => p.skillId === skillId);
+  const procs = getCharacter(fighter.characterId, world.config.balance, world.config.mode).procs.filter((p) => p.skillId === skillId);
   if (procs.length === 0) return [];
   // 16s v2 Phá Khí: every attack proc / passive of the fighter is off (no draws are consumed).
   if (fighter.phaKhiTicks > 0) return [];

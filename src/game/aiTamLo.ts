@@ -32,10 +32,9 @@ import {
   SUY_NHUOC_DMG_MULT,
   SUY_NHUOC_VULN_MULT,
   THAN_CHUONG_SKILL,
-  THIEN_MA_BASE_DAMAGE,
-  THIEN_MA_NHIET_DAN_BONUS_PCT,
+  thienMaDamageOf,
   THIEN_MA_QUANG_HUYET_SKILL,
-  getSkillFor,
+  getSkillFor as getSkillForMode,
   skillBaseTotal,
 } from '../sim/skills';
 import {
@@ -108,6 +107,7 @@ import type {
   FighterState,
   MinionState,
   SimEvent,
+  SkillDef,
   StructureState,
   TamLoLaneId,
   TeamId,
@@ -130,6 +130,11 @@ import {
   type TlcBotPersonality,
 } from './aiTlc';
 import type { AiDifficulty } from './flow';
+
+/** 23a: aiTamLo only runs in Tam Lộ, so every skill lookup uses the Tam Lộ skill table (Thần Chưởng / Đại phu radii / Thiên Mã). */
+function getSkillFor(fighter: Parameters<typeof getSkillForMode>[0], skillId: string): SkillDef | undefined {
+  return getSkillForMode(fighter, skillId, undefined, undefined, 'tamLo');
+}
 
 export type TamLoRole = TamLoLaneId | 'roam';
 
@@ -1118,7 +1123,7 @@ export function estimateNormalDamageV2(
   target: Pick<MinionState, 'suyNhuocTicks' | 'poisonTicks'>,
   world: Pick<World, 'config'>,
 ): number {
-  const def = getCharacter(self.characterId, world.config.balance);
+  const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
   let base = def.normalIsF1
     ? BACH_PHONG_F1_BASE_DAMAGE + Math.max(0, self.maxHp - self.hp)
     : (def.normal?.hits[0]?.damage ?? NORMAL_SKILL.hits[0]!.damage);
@@ -2836,7 +2841,7 @@ const NON_DAMAGE_SKILLS: ReadonlySet<string> = new Set([
 ]);
 
 function tamLoDamageFactorVsFighter(world: World, self: FighterState, target: FighterState): number {
-  const def = getCharacter(self.characterId, world.config.balance);
+  const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
   let mult = 1;
   if (self.rageTicks > 0) {
     mult *= RAGE_DAMAGE_DEALT_MULT;
@@ -2862,7 +2867,7 @@ function estimateSkillTotalDamageVsFighter(
   skillId: string,
   target: FighterState,
 ): number {
-  const def = getCharacter(self.characterId, world.config.balance);
+  const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
   const sk = getSkillFor(self, skillId);
   if (!sk) return 0;
 
@@ -2872,7 +2877,7 @@ function estimateSkillTotalDamageVsFighter(
   } else if (skillId === QUYEN_LIEN_SKILL.id) {
     base = (QUYEN_LIEN_DAMAGE[self.combo] ?? 150) + (self.combo >= 1 ? QUYEN_LIEN_BONUS : 0);
   } else if (skillId === THIEN_MA_QUANG_HUYET_SKILL.id) {
-    base = Math.round(THIEN_MA_BASE_DAMAGE * (1 + THIEN_MA_NHIET_DAN_BONUS_PCT * self.nhietDan));
+    base = thienMaDamageOf(world.config.mode, self.nhietDan);
   } else if (skillId === BACH_PHONG_F1_SKILL.id || (skillId === NORMAL_SKILL.id && def.normalIsF1)) {
     base = BACH_PHONG_F1_BASE_DAMAGE + Math.max(0, self.maxHp - self.hp);
   } else if (skillId === NORMAL_SKILL.id) {
@@ -2888,7 +2893,7 @@ function estimateSkillTotalDamageVsFighter(
 function estimateFighterMoveSpeed(world: World, self: FighterState, allowKinhCongIfReady: boolean): number {
   let speed = world.config.moveSpeed;
   if (world.config.mode === 'tamLo') speed *= tamLoItemSpeedMult(world, self);
-  const def = getCharacter(self.characterId, world.config.balance);
+  const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
   const kcDef = getSkillFor(self, 'kinhCong');
   const kcReady =
     allowKinhCongIfReady &&
@@ -3612,7 +3617,7 @@ export function pickTamLoDamageSkill(
   if (opts.lastHitHp != null && opts.lastHitHp <= estimateNormalDamageV2(self, { suyNhuocTicks: 0, poisonTicks: 0 }, world)) {
     return fallback;
   }
-  const def = getCharacter(self.characterId, balance);
+  const def = getCharacter(self.characterId, balance, world.config.mode);
   let best: { skillId: string; range: number } | null = null;
   let bestScore = -1;
   for (let i = 0; i < def.skills.length; i += 1) {
@@ -6201,7 +6206,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     chaseDist: number,
   ): void => {
     if (self.recallTicks > 0 || self.kinhCongTicks > 0 || (self.cooldowns.kinhCong ?? 0) > 0) return;
-    if (!getCharacter(self.characterId, world.config.balance).skills.includes('kinhCong')) return;
+    if (!getCharacter(self.characterId, world.config.balance, world.config.mode).skills.includes('kinhCong')) return;
     const willMove = self.state === 'move' || self.state === 'chase' || cmds.some((c) => c.type === 'move');
     if (!willMove) return;
     if (isUrgentRetreatOrDefend || chaseDist > 8.5) {

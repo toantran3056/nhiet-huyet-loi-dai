@@ -88,7 +88,8 @@ export function tickTamLoItems(world: World, f: FighterState, events: SimEvent[]
     }
   }
 
-  if (inv.potionHealTicks > 0) {
+  // 23a: Cấm Dược pauses a running Bình Kim Sang (no tick, no heal); the rest resumes when it ends.
+  if (inv.potionHealTicks > 0 && f.camDuocTicks === 0) {
     const elapsed = POTION_HEAL_TICKS - inv.potionHealTicks;
     const heal =
       Math.floor((inv.potionHealTotal * (elapsed + 1)) / POTION_HEAL_TICKS) -

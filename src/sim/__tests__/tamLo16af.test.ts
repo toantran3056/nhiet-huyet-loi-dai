@@ -8,7 +8,7 @@ import {
   encodeCommand,
   type WireFighterInit,
 } from '../../net/protocol';
-import { CHARACTERS_V2, TAM_LO_START_HP_BONUS, defaultMaxHpOf } from '../characters';
+import { CHARACTERS_V2_TAM_LO, defaultMaxHpOf, tamLoStartHpBonusOf } from '../characters';
 import {
   computeCharacterBaseDpsV2,
   computeHeroAvgDps,
@@ -139,7 +139,8 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     const tiers = new Set(world.fighters.map((f) => f.tier));
     expect(tiers.size).toBeGreaterThanOrEqual(2);
     for (const f of world.fighters) {
-      expect(f.maxHp).toBe(CHARACTERS_V2[f.characterId]!.maxHp + TAM_LO_START_HP_BONUS);
+      // 23a: Tam Lộ stat table (Quyền 1300 / Đại phu 1000) and per-hero level-1 bonus (Cung +400).
+      expect(f.maxHp).toBe(CHARACTERS_V2_TAM_LO[f.characterId]!.maxHp + tamLoStartHpBonusOf(f.characterId));
       expect(f.maxHp).toBe(defaultMaxHpOf(world.config, f.characterId, f.tier));
       const ownFountain = TAM_LO_FOUNTAINS[f.teamId];
       const dFountain = Math.hypot(f.x - ownFountain.x, f.z - ownFountain.z);

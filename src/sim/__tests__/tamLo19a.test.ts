@@ -62,22 +62,23 @@ describe('19a Tam Lộ hero HP, Cung thủ 8.25m range, wall LOS/projectile bloc
     const tamLoWorld = createTamLoWorld({
       seed: 1902,
       players: [
-        { name: 'DaiPhu', characterId: 'daiPhu', teamId: 0 }, // v2 base 900 -> 1400
-        { name: 'CungThu', characterId: 'cungThu', teamId: 1 }, // v2 base 750 -> 1250
+        { name: 'DaiPhu', characterId: 'daiPhu', teamId: 0 }, // 23a: Tam Lộ base 1000 -> 1500
+        { name: 'CungThu', characterId: 'cungThu', teamId: 1 }, // 23a: base 750 + 400 -> 1150
       ],
     });
     const daiPhu = findFighter(tamLoWorld, 0)!;
-    expect(daiPhu.maxHp).toBe(900 + 500);
-    expect(daiPhu.hp).toBe(1400);
-    expect(defaultMaxHpOf(tamLoWorld.config, 'daiPhu', daiPhu.tier)).toBe(1400);
+    expect(daiPhu.maxHp).toBe(1000 + 500);
+    expect(daiPhu.hp).toBe(1500);
+    expect(defaultMaxHpOf(tamLoWorld.config, 'daiPhu', daiPhu.tier)).toBe(1500);
 
     for (let i = 0; i < 400 && tamLoWorld.phase !== 'fighting'; i += 1) step(tamLoWorld);
     daiPhu.hp = 600;
     const events: SimEvent[] = [];
     grantTamLoXp(tamLoWorld, daiPhu, 1_000_000, events);
     expect(daiPhu.level).toBe(18);
-    expect(daiPhu.maxHp).toBe(2573);
-    expect(daiPhu.hp).toBe(600 + (2573 - 1400));
+    // 23a: level HP uses the Tam Lộ base 1000: 1500 + 17 * (60 + 15) = 2775.
+    expect(daiPhu.maxHp).toBe(2775);
+    expect(daiPhu.hp).toBe(600 + (2775 - 1500));
 
     // Snapshot / wire compression preserves +500 Tam Lộ default maxHp cleanly.
     const roster: WireFighterInit[] = tamLoWorld.fighters.map((f) => ({
@@ -89,12 +90,12 @@ describe('19a Tam Lộ hero HP, Cung thủ 8.25m range, wall LOS/projectile bloc
       tier: f.tier,
     }));
     const cung = findFighter(tamLoWorld, 5)!;
-    expect(cung.maxHp).toBe(CHARACTERS_V2.cungThu!.maxHp + 500);
+    expect(cung.maxHp).toBe(CHARACTERS_V2.cungThu!.maxHp + 400);
     const wire = compressSnapshot(snapshotWorld(tamLoWorld), roster);
     const roundtrip = restoreWorld(decompressSnapshot(wire, tamLoWorld.config, roster));
     expect(hashWorld(roundtrip)).toBe(hashWorld(tamLoWorld));
-    expect(findFighter(roundtrip, 0)!.maxHp).toBe(2573);
-    expect(findFighter(roundtrip, 5)!.maxHp).toBe(1250);
+    expect(findFighter(roundtrip, 0)!.maxHp).toBe(2775);
+    expect(findFighter(roundtrip, 5)!.maxHp).toBe(1150);
 
     // Lôi Đài and Thế Lực Chiến remain unchanged.
     const loiDai = createWorld({ seed: 19030, fighters: [{ characterId: 'daiPhu' }, { characterId: 'cungThu' }] });
