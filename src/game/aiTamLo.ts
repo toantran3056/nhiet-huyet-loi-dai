@@ -151,6 +151,14 @@ import {
   TAM_LO_STEAL_HP_MEMORY_SEC,
   TAM_LO_STEAL_MIN_HP_FRAC,
   TAM_LO_STEAL_START_M,
+  TAM_LO_CAMP_DPS_EFFICIENCY,
+  TAM_LO_CAMP_SKIP_TICKS,
+  TAM_LO_CAMP_HOLD_ENEMY_M,
+  estimateTamLoCampFight,
+  shouldHoldTamLoCamp,
+  shouldStartTamLoCamp,
+  tamLoPotionHealOver,
+  type TamLoCampFightEstimate,
   campMonstersOf,
   campNearEnemyTower,
   campReadyInTicks,
@@ -7496,6 +7504,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   let wardCheckTick = -1_000_000;
   let lastWardReason = '';
   let jGroupPt: TamLoPoint | null = null;
+  /** 28: camps the start rule refused, per camp index: skipped by the route planner until this tick. */
+  const jCampSkipUntil = new Map<number, number>();
 
   const resetJungleState = (): void => {
     jMode = 'none';
@@ -7506,6 +7516,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     jInvadeCamp = -1;
     jInvadeWardDone = false;
     jPlanTick = -1_000_000;
+    jCampSkipUntil.clear();
   };
 
   const jungleSpeedPerTick = (world: World, self: FighterState): number =>
@@ -7515,14 +7526,37 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   const monsterVisible = (world: World, self: FighterState, m: MonsterState): boolean =>
     isActorVisibleToTeam(world, m, self.teamId);
 
-  /** Fight one camp: AoE on 2+ monsters, burst held to secure a buff / boss next to an enemy hero, ranged kite. */
+  /** 28: clear estimate of camp `campIdx` for this bot (its DPS / defence now). */
+  const campFightEstimate = (world: World, self: FighterState, campIdx: number): TamLoCampFightEstimate =>
+    estimateTamLoCampFight(
+      campMonstersOf(world, campIdx),
+      heroDpsPerTick(self.characterId) * fighterDmgMult(self) * TAM_LO_CAMP_DPS_EFFICIENCY,
+      fighterDefMult(self),
+    );
+
+  /** 28: the bot is already in this camp's fight (it hits a monster of it, or a monster of it hits the bot). */
+  const isEngagedInCamp = (world: World, self: FighterState, campIdx: number): boolean => {
+    if ((world.tamLo?.camps[campIdx]?.mode ?? 0) !== 1) return false;
+    for (const m of campMonstersOf(world, campIdx)) {
+      if (m.targetId === self.id || self.targetId === m.id) return true;
+      for (const d of m.damagers) if (d.id === self.id) return true;
+    }
+    return false;
+  };
+
+  /**
+   * Fight one camp: AoE on 2+ monsters, burst held to secure a buff / boss next to an enemy hero, ranged kite.
+   * 28: `gate` (solo clears): a camp not engaged yet is only started when the clear estimate passes the start rule
+   * (expected damage taken < 70% of HP + potion heals); otherwise null (the caller picks something else).
+   */
   const execCampFight = (
     world: World,
     self: FighterState,
     campIdx: number,
     jc: TamLoJungleLevelConfig,
     clampOpts: TamLoClampOpts,
-  ): Command[] => {
+    gate = false,
+  ): Command[] | null => {
     const camp = TAM_LO_JUNGLE_CAMPS[campIdx]!;
     const ms = campMonstersOf(world, campIdx);
     const cmds: Command[] = [];
@@ -7536,6 +7570,13 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const wz = camp.z + ((h.z - camp.z) / dh) * 3 + ((h.x - camp.x) / dh) * 1.5 * side;
       if (Math.hypot(wx - self.x, wz - self.z) > 0.8) issueSafeMove(self, world, wx, wz, cmds, clampOpts, true, { bypassSafeNav: Math.hypot(wx - self.x, wz - self.z) <= 20 });
       return cmds;
+    }
+    if (gate && !isEngagedInCamp(world, self, campIdx)) {
+      const est = campFightEstimate(world, self, campIdx);
+      if (!shouldStartTamLoCamp(est, self.hp + self.shield, tamLoPotionHealOver(self, est.killTicks))) {
+        jReason = 'camp_too_strong';
+        return null;
+      }
     }
     // target: the monster hitting us, else the lowest HP one (ties: lower id)
     let tgt: MonsterState | null = null;
@@ -7901,7 +7942,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
               gankLane: jGankLane,
               fromX: self.x,
               fromZ: self.z,
-              readyIn: (idx) => campReadyInTicks(world, idx),
+              readyIn: (idx) => (now < (jCampSkipUntil.get(idx) ?? -1) ? Infinity : campReadyInTicks(world, idx)),
               maxCamps: jc.routeMaxCamps,
               waitSlackTicks: firstSpawn ? firstSpawnTicks : jc.campWaitSlackTicks,
               speedPerTick: jungleSpeedPerTick(world, self),
@@ -7971,7 +8012,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         f.allies >= f.enemies &&
         f.groupHp >= jc.objectiveMinGroupHp;
       const fighting = st === 'up' && (tl.camps[jCamp]?.mode ?? 0) === 1 && (f.allies >= f.enemies || objectiveFinishing(world, self, jCamp));
-      if (canTake || fighting) return execCampFight(world, self, jCamp, jc, clampOpts);
+      if (canTake || fighting) return execCampFight(world, self, jCamp, jc, clampOpts) ?? cmds;
       const stage = waitSpot(world, objectiveStagePoint(jCamp, self.teamId), 0);
       if (Math.hypot(stage.x - self.x, stage.z - self.z) > 0.8) issueSafeMove(self, world, stage.x, stage.z, cmds, clampOpts, true, { cfg });
       return cmds;
@@ -7979,7 +8020,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     // clear / invade
     if (jCamp < 0) return null;
     macroMode = 'lane';
-    return execCampFight(world, self, jCamp, jc, clampOpts);
+    const campCmds = execCampFight(world, self, jCamp, jc, clampOpts, true);
+    if (campCmds === null) {
+      // 28: not finishable with the HP we have: skip the camp for a while and re-plan (no half-done clears)
+      jCampSkipUntil.set(jCamp, now + TAM_LO_CAMP_SKIP_TICKS);
+      jRoute = jRoute.filter((c) => c !== jCamp);
+      jMode = 'none';
+      jCamp = -1;
+      jPlanTick = -1_000_000;
+      return null;
+    }
+    return campCmds;
   };
 
   /** Lane bots: objective helpers (hard), the enemy-jungler warning, and an own camp next to an empty lane. */
@@ -8055,7 +8106,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         return null;
       }
       macroMode = 'lane';
-      if (st === 'up' && (world.tamLo?.camps[jCamp]?.mode ?? 0) === 1) return execCampFight(world, self, jCamp, jc, clampOpts);
+      if (st === 'up' && (world.tamLo?.camps[jCamp]?.mode ?? 0) === 1) return execCampFight(world, self, jCamp, jc, clampOpts) ?? cmds;
       const stage = waitSpot(world, objectiveStagePoint(jCamp, self.teamId), ((self.id % 3) - 1) * 2);
       const sx = stage.x;
       const sz = stage.z;
@@ -8068,7 +8119,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         return null;
       }
       macroMode = 'lane';
-      return execCampFight(world, self, jCamp, jc, clampOpts);
+      const campCmds = execCampFight(world, self, jCamp, jc, clampOpts, true);
+      if (campCmds === null) jMode = 'none'; // 28: not finishable now: back to the lane
+      return campCmds;
     }
     return null;
   };
@@ -8092,6 +8145,50 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return runJungler(world, self, cfg, jc, intel, clampOpts);
     }
     return runLaneBotJungle(world, self, cfg, jc, intel, activeLane, clampOpts, nearestVisEnemyDist);
+  };
+
+  /**
+   * 28: finish what we started. A bot fighting a camp (its target is a monster of it, or a monster of it hits the bot)
+   * keeps fighting while `shouldHoldTamLoCamp` says so (camp <= 35% HP, or the rest still finishable), unless HP < 20% or
+   * an enemy hero closes in. Runs before the retreat / soft-recall / shopping branches that used to pull bots out of a
+   * half-done camp (the cause of "đánh dở chừng rồi bỏ chạy").
+   */
+  const runCampHold = (world: World, self: FighterState, selfHpFrac: number, clampOpts: TamLoClampOpts): Command[] | null => {
+    if (world.config.mode !== 'tamLo' || !world.tamLo || world.tamLo.monsters.length === 0 || !isFighterActive(self)) return null;
+    if (self.recallTicks > 0) return null;
+    let campIdx = -1;
+    for (const m of world.tamLo.monsters) {
+      if (m.hp <= 0) continue;
+      if (self.targetId === m.id || m.targetId === self.id) {
+        campIdx = m.camp;
+        if (self.targetId === m.id) break;
+      }
+    }
+    if (campIdx < 0 || !isEngagedInCamp(world, self, campIdx)) return null;
+    let enemyClose = false;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      const d = Math.hypot(e.x - self.x, e.z - self.z);
+      if (d <= TAM_LO_CAMP_HOLD_ENEMY_M || (d <= 16 && enemyClosingSpeedVsSelf(self, e) > 0.01)) {
+        enemyClose = true;
+        break;
+      }
+    }
+    const est = campFightEstimate(world, self, campIdx);
+    const hold = shouldHoldTamLoCamp({
+      est,
+      selfHp: self.hp + self.shield,
+      selfHpFrac,
+      potionHeal: tamLoPotionHealOver(self, est.killTicks),
+      enemyClose,
+    });
+    if (!hold) return null;
+    const jc = TAM_LO_JUNGLE_CONFIG[resolveTamLoTier(self, difficulty)];
+    const cmds = execCampFight(world, self, campIdx, jc, clampOpts);
+    if (cmds === null) return null;
+    macroMode = 'lane';
+    jReason = 'camp_hold';
+    return cmds;
   };
 
   /** 26a: per enemy ward id, whether this bot decided to break it (normal bots roll once, 50%). */
@@ -10937,6 +11034,16 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return p;
     };
 
+    // 28: finish an engaged camp before any retreat / recall / regime switch (HP >= 20%, no enemy hero closing in)
+    {
+      const holdCmds = runCampHold(world, self, selfHpFrac, clampOpts);
+      if (holdCmds !== null) {
+        hardRegime = 'objective';
+        lockedTargetId = null;
+        return holdCmds;
+      }
+    }
+
     // Unified regime selection (Priority: SỐNG CÒN -> GIAO TRANH -> MỤC TIÊU)
     const { adv: hardDecisionAdv, defendInfo, surviveThreat } = decideTamLoHardState(
       world,
@@ -12009,6 +12116,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const distToOwnFountain = Math.hypot(self.x - ownFountain.x, self.z - ownFountain.z);
     if (healingToFull && self.hp >= self.maxHp) {
       healingToFull = false;
+    }
+
+    // 28: finish an engaged camp before the retreat / soft recall / shopping branches (HP >= 20%, no enemy closing in)
+    {
+      const holdCmds = runCampHold(world, self, selfHpFrac, { suspectedBushes, avoidSuspectedBushes: avoidBushes });
+      if (holdCmds !== null) return holdCmds;
     }
 
     // 4. Retreat & Recall (or walk home when close) when HP below difficulty threshold (or finishing heal at fountain)

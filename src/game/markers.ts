@@ -7,6 +7,8 @@ export interface ArenaMarkersHandle {
   setHoverIndicator(visible: boolean, x: number, z: number, scale?: number): void;
   triggerClickMarker(x: number, z: number): void;
   triggerCancelRing(x: number, z: number): void;
+  /** 28: persistent "+" on the ground at a minimap move destination (hidden with visible = false). */
+  setDestMarker(visible: boolean, x: number, z: number): void;
   /** Online warm-up team rectangles. opacity 0 hides them (fade out by lowering over time). */
   setWarmupZones(opacity: number): void;
   update(deltaSeconds: number): void;
@@ -149,6 +151,30 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
   cancelInnerMesh.layers.set(2);
   group.add(cancelGroup);
 
+  // 28: "+" destination marker of a minimap move order (gold cross with a dark outline, gentle pulse)
+  const destGroup = new THREE.Group();
+  destGroup.name = 'minimap-dest-marker';
+  destGroup.visible = false;
+  const destGeos: THREE.PlaneGeometry[] = [];
+  const destOutlineMat = new THREE.MeshBasicMaterial({ color: 0x1c1408, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false });
+  const destMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false });
+  for (const [w, d, mat, y] of [
+    [1.5, 0.34, destOutlineMat, 0],
+    [0.34, 1.5, destOutlineMat, 0],
+    [1.3, 0.16, destMat, 0.004],
+    [0.16, 1.3, destMat, 0.004],
+  ] as const) {
+    const geo = new THREE.PlaneGeometry(w, d);
+    geo.rotateX(-Math.PI / 2);
+    destGeos.push(geo);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.y = y;
+    mesh.layers.set(2);
+    destGroup.add(mesh);
+  }
+  group.add(destGroup);
+  let destAnimTime = 0;
+
   let targetAnimTime = 0;
   let hoverAnimTime = 0;
   let clickLife = 0;
@@ -239,8 +265,17 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
       cancelInnerMat.opacity = 0.9;
       cancelLife = CANCEL_DURATION;
     },
+    setDestMarker(visible: boolean, x: number, z: number): void {
+      if (visible && !destGroup.visible) destAnimTime = 0;
+      destGroup.visible = visible;
+      if (visible) destGroup.position.set(x, groundYAt(x, z) + 0.05, z);
+    },
     update(deltaSeconds: number): void {
       const dt = Math.max(0, deltaSeconds);
+      if (destGroup.visible) {
+        destAnimTime += dt;
+        destGroup.scale.setScalar(1 + Math.sin(destAnimTime * 4.2) * 0.06);
+      }
       if (targetGroup.visible) {
         targetAnimTime += dt;
         targetInnerMesh.rotation.y = targetAnimTime * 2.1;
@@ -298,6 +333,9 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
       cancelRingMat.dispose();
       cancelInnerGeo.dispose();
       cancelInnerMat.dispose();
+      for (const g of destGeos) g.dispose();
+      destMat.dispose();
+      destOutlineMat.dispose();
       for (const g of zoneGeos) g.dispose();
       for (const z of zoneMats) z.mat.dispose();
     },

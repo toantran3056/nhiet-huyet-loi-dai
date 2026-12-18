@@ -599,7 +599,7 @@ export const vi: Record<string, string> = {
   'tamLo.buff.viking': 'Buff Viking',
   'tamLo.buff.vikingTip': 'Buff Viking: +15% máu tối đa, +5% sát thương.',
   'tamLo.buff.eye': 'Mắt soi sáng',
-  'tamLo.buff.eyeTip': 'Mắt soi sáng: đội thấy vùng sông quanh bãi Dã Miêu (18m); đồng đội đứng trong vùng chạy nhanh hơn 15%.',
+  'tamLo.buff.eyeTip': 'Mắt soi sáng (60s): đội thấy vùng sông quanh bãi Dã Miêu (14,4m); đồng đội đứng trong vùng chạy nhanh hơn 15%.',
   'tamLo.buff.left': '{name} · còn {sec}s',
   // 24b: status icons (buffs / debuffs on the local hero); numbers come from the sim constants.
   'tamLo.status.left': 'Còn {sec}',
@@ -694,7 +694,7 @@ export const vi: Record<string, string> = {
   'proc.buffIce': 'Hàn Băng',
   'proc.buffViking': 'Buff Viking',
   'proc.wardKill': 'Phá Mắt canh',
-  'proc.wardHit': 'Mắt canh −1',
+  'proc.wardHit': 'Mắt canh',
   'proc.buffEye': 'Mắt soi sáng',
   'proc.jungleSlam': 'Địa Chấn',
   'proc.itemBuy': 'Mua đồ',

@@ -526,6 +526,8 @@ describe('16ag Tam Lộ Tranh Hùng — models, render, HUD/minimap, input & off
     expect(minimapCanvas).not.toBeNull();
     (minimapCanvas as unknown as StubEl).rect = { left: 0, top: 0, width: 270, height: 270 };
     minimapCanvas!.dispatch('pointerdown', { button: 0, clientX: 67.5, clientY: 202.5 });
+    expect(moveTargets.length).toBe(0); // 28: the move order fires on a quick release (< 200ms), not on press
+    minimapCanvas!.dispatch('pointerup', { button: 0, clientX: 67.5, clientY: 202.5 });
     expect(moveTargets.length).toBe(1);
     expect(moveTargets[0]!.x).toBeGreaterThan(-TAM_LO_ARENA_HALF_SIZE);
     expect(moveTargets[0]!.z).toBeLessThan(0);

@@ -30,7 +30,6 @@ import { getCharacterEnvMap } from '../character/textures';
 import { isMinionInIceAura } from '../../sim/tamLo/jungleStep';
 import { tamLoRecallProgress } from '../tamLoRecallChannel';
 import { createTamLoJungle, preloadTamLoJungleModels } from './tamLoJungle';
-import { createTamLoEyeBuffRender } from './tamLoEyeBuff';
 import { createTamLoWardsRender, type TamLoWardAim } from './tamLoWards';
 import { pickTeamBarColor } from '../teamColors';
 
@@ -1207,8 +1206,6 @@ export function createTamLoEntities(
   const jungle = createTamLoJungle(group, { skipAssetFetch });
   // 24a: Mắt canh wards + targeting preview.
   const wardsRender = createTamLoWardsRender(group);
-  // 27: Mắt soi sáng (Dã miêu buff) markers for the local team.
-  const eyeBuffRender = createTamLoEyeBuffRender(group);
 
   return {
     sync(
@@ -1461,7 +1458,6 @@ export function createTamLoEntities(
         localFighter && isFighterActive(localFighter) ? { x: localFighter.x, z: localFighter.z } : null,
         elapsedSeconds,
       );
-      eyeBuffRender.sync(w, localTeamId, elapsedSeconds);
 
       // 5. Cập nhật lính đang chạy clip chết rồi mờ dần
       for (let i = dyingMinions.length - 1; i >= 0; i -= 1) {
@@ -1655,7 +1651,6 @@ export function createTamLoEntities(
       }
       jungle.dispose();
       wardsRender.dispose();
-      eyeBuffRender.dispose();
       for (const d of ownedDisposables) d.dispose();
       scene.remove(group);
     },

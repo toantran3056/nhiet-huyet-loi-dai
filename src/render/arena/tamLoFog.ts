@@ -12,6 +12,7 @@ import {
 } from '../../sim/tamLo/mapConfig';
 import { getTamLoBushIndex } from '../../sim/tamLo/vision';
 import { TAM_LO_WARD_VISION_RADIUS } from '../../sim/tamLo/items';
+import { BUFF_EYE_RADIUS, JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from '../../sim/tamLo/jungle';
 import type { TeamId, World } from '../../sim/types';
 
 export const TAM_LO_FOG_GRID_SIZE = 128;
@@ -130,6 +131,19 @@ export function fillTamLoFogField(
     const bi = getTamLoBushIndex(w.x, w.z);
     if (bi >= 0) teamInBush[bi] = 1;
   }
+
+  // 28 Mắt soi sáng (Dã miêu buff): the lit river circle is seen like open ground (the sim's isPointInTeamOpenVision),
+  // so it must not render dark. Bushes inside it stay dark unless occupied (same as the sim).
+  let eye1 = false;
+  let eye2 = false;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId !== viewerTeam || !f.inv) continue;
+    if (f.inv.eye1 > 0) eye1 = true;
+    if (f.inv.eye2 > 0) eye2 = true;
+  }
+  if (eye1) stampCircleMask(outBytes, size, halfSize, TAM_LO_JUNGLE_CAMPS[JUNGLE_CAMP_I1]!.x, TAM_LO_JUNGLE_CAMPS[JUNGLE_CAMP_I1]!.z, BUFF_EYE_RADIUS);
+  if (eye2) stampCircleMask(outBytes, size, halfSize, TAM_LO_JUNGLE_CAMPS[JUNGLE_CAMP_I2]!.x, TAM_LO_JUNGLE_CAMPS[JUNGLE_CAMP_I2]!.z, BUFF_EYE_RADIUS);
 
   // 18a: "outer" vision = open-terrain coverage before bush interiors are blacked out. Bush foliage (seen from outside)
   // samples this so reeds/bamboo are as bright as trees whenever the bush is inside our sight radius.

@@ -329,7 +329,8 @@ describe('23b Tam Lộ jungle: rewards and buffs', () => {
     pruneDeadTamLoMonsters(world);
     camp = world.tamLo!.monsters.filter((m) => m.camp === idx);
     expect(camp.length).toBe(10);
-    expect(camp.every((m) => m.monsterKind === 'diNhanNho' && m.hp === 250)).toBe(true);
+    // 28: the small ones inherit the large one's spawn strength k (HP = round(250 x k))
+    expect(camp.every((m) => m.monsterKind === 'diNhanNho' && m.power === ms[0]!.power && m.hp === Math.round(250 * m.power))).toBe(true);
     for (const m of camp) kill(world, m, hero);
     pruneDeadTamLoMonsters(world);
     expect(world.tamLo!.monsters.some((m) => m.camp === idx)).toBe(false);

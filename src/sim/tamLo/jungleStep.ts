@@ -47,6 +47,9 @@ import {
   JUNGLE_TEAM,
   JUNGLE_VIKING_TEAM_GOLD,
   TAM_LO_JUNGLE_CAMPS,
+  jungleScaledDmg,
+  jungleScaledHp,
+  junglePowerAt,
   monsterStaticOf,
   slotHome,
   type JungleCampDef,
@@ -73,8 +76,10 @@ function gridAmount(perSec: number, n: number): number {
 }
 
 
-function createMonster(world: World, campIdx: number, slot: number, x: number, z: number): MonsterState {
+function createMonster(world: World, campIdx: number, slot: number, x: number, z: number, power?: number): MonsterState {
   const tl = world.tamLo!;
+  // 28: strength fixed at spawn from the match time (split Dị nhân inherit the large one's).
+  const k = power ?? junglePowerAt(tl.elapsedTicks);
   const camp = TAM_LO_JUNGLE_CAMPS[campIdx]!;
   const def = JUNGLE_MONSTERS[camp.slots[slot]!.kind];
   const st = monsterStaticOf(def.kind);
@@ -90,8 +95,9 @@ function createMonster(world: World, campIdx: number, slot: number, x: number, z
     x,
     z,
     facing,
-    hp: def.hp,
-    maxHp: def.hp,
+    hp: jungleScaledHp(def.kind, k),
+    maxHp: jungleScaledHp(def.kind, k),
+    power: k,
     radius: st.radius,
     attackRange: st.attackRange,
     moveSpeed: st.moveSpeed,
@@ -390,7 +396,7 @@ export function stepTamLoJungle(world: World, events: SimEvent[]): void {
       if (inReach(m, target)) {
         m.facing = facingToward(m.x, m.z, target.x, target.z, m.facing);
         if (m.attackCooldown === 0 && def.dmg > 0) {
-          const dmg = Math.round(def.dmg * (m.suyNhuocTicks > 0 ? SUY_NHUOC_DMG_MULT : 1));
+          const dmg = Math.round(jungleScaledDmg(m.monsterKind, m.power) * (m.suyNhuocTicks > 0 ? SUY_NHUOC_DMG_MULT : 1));
           queued.push({ monster: m, targetId: target.id, dmg });
           m.attackCooldown = def.intervalTicks;
           m.attackTick = world.tick;
@@ -404,7 +410,7 @@ export function stepTamLoJungle(world: World, events: SimEvent[]): void {
         events.push({ type: 'proc', tick: world.tick, actor: m.id, procId: 'jungleSlam', targetId: m.id });
         for (const f of world.fighters) {
           if (!isFighterActive(f) || distanceBetween(m, f) > JUNGLE_SLAM_RADIUS + EPS) continue;
-          queued.push({ monster: m, targetId: f.id, dmg: -JUNGLE_SLAM_DMG });
+          queued.push({ monster: m, targetId: f.id, dmg: -Math.max(1, Math.round(JUNGLE_SLAM_DMG * m.power)) });
         }
       }
     }
@@ -562,7 +568,7 @@ function handleMonsterDeath(world: World, m: MonsterState, killerId: number, eve
         x = m.x;
         z = m.z;
       }
-      const small = createMonster(world, m.camp, slot, x, z);
+      const small = createMonster(world, m.camp, slot, x, z, m.power);
       small.state = 'fight';
       small.damagers = m.damagers.map((d) => ({ id: d.id, tick: d.tick }));
       small.targetId = killer && isFighterActive(killer) ? killer.id : null;

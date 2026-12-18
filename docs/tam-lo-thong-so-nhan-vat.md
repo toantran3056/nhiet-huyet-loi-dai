@@ -152,3 +152,11 @@ Ai có gì: Thương/Kiếm/Quyền/Đao = Cấm Dược + Phá Khí + Chiến H
 - Không có bình máu, nên nội tại hồi máu (Hút Máu, Hồi Huyết, Hồi Khí, Hồi Xuân) mạnh hơn hẳn so với TLC. Cấm Dược gần như vô dụng.
 - Đòn của lính và trụ không kích các nội tại "khi bị đánh": Hồi Khiên, Hồi Huyết/Hồi Khí, Uất Khí và tích Nộ.
 - Thông số cấp và vật phẩm Tam Lộ nằm riêng ở `src/sim/tamLo/levels.ts` và `items.ts`, nếu cần chỉnh cùng.
+
+## 5. Quái rừng Tam Lộ (28)
+Số gốc ở `src/sim/tamLo/jungle.ts` (`JUNGLE_MONSTERS`). Từ 28 quái **mạnh dần theo thời gian**:
+- Hệ số lúc quái **sinh ra** (lần đầu và mỗi lần hồi sinh), theo phút trận thực `t` (48 tick = 1s): **k = min(1,35; 0,70 + 0,035 × t)** → 0:20 ≈ 0,71 · 5:00 ≈ 0,88 · 10:00 = 1,05 · từ ~18:30 = 1,35.
+- Máu tối đa = round(máu gốc × k), sát thương mỗi đòn = round(gốc × k), cú dậm Bắc Hải = round(260 × k). Áp cho mọi quái (cả Bắc Hải, Viking, Dã miêu, Dị nhân). Vàng / XP / buff không đổi.
+- Quái đang sống giữ nguyên chỉ số tới khi chết rồi hồi sinh; Dị nhân nhỏ tách ra mang k của con lớn. k lưu trong trạng thái quái (`power`), có trong clone / hash / gói mạng.
+- Ví dụ Sơn tặc (gốc 2600 HP, 75/đòn mỗi 1,5s): 0:20 → 1850 HP, 53/đòn; 12:00 → 2912 HP, 84/đòn. Thương Khách cấp 1 đầy máu tự đánh (đánh thường + Phong Lôi) hạ Sơn tặc 0:20 trong ~12s, còn ~90% máu.
+- Mắt soi sáng (Dã miêu): bán kính **14,4m** (trước 18m), **60s** (trước 90s); vùng sáng hiện như vùng nhìn thấy thường trên mặt đất và bản đồ nhỏ (không còn mắt / vòng đánh dấu).

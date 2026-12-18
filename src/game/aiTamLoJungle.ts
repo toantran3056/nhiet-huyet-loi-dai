@@ -1,7 +1,18 @@
 import { CHARACTERS_V2_TAM_LO } from '../sim/characters';
 import { isFighterActive } from '../sim/entity';
 import { getSkill, skillBaseTotal, skillTiming } from '../sim/skills';
-import { TAM_LO_JUNGLE_CAMPS, sec, type JungleCampDef } from '../sim/tamLo/jungle';
+import {
+  JUNGLE_MONSTERS,
+  JUNGLE_SLAM_DMG,
+  JUNGLE_SLAM_TICKS,
+  JUNGLE_SPLIT_COUNT,
+  TAM_LO_JUNGLE_CAMPS,
+  jungleScaledDmg,
+  jungleScaledHp,
+  sec,
+  type JungleCampDef,
+} from '../sim/tamLo/jungle';
+import { POTION_HEAL_PCT, POTION_HEAL_TICKS } from '../sim/tamLo/items';
 import { TAM_LO_HOMES, TAM_LO_STRUCTURES, type TamLoPoint } from '../sim/tamLo/mapConfig';
 import { nearestPointOnLane } from '../sim/tamLo/tamLo';
 import { isTamLoNavSegmentClear } from '../sim/tamLo/nav';
@@ -752,4 +763,94 @@ export function tamLoEarlyBurst(sk: SkillDef, windowTicks: number): number {
     worst = Math.min(worst, sum);
   }
   return Number.isFinite(worst) ? worst : 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 28: camp fight estimate — start a camp only when it can be finished, never walk away from an almost-dead one.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Start rule: expected damage taken over the whole clear must stay below this share of HP (+ potion heals). */
+export const TAM_LO_CAMP_START_MAX_TAKEN = 0.7;
+/** Hold rule: a camp at or below this share of its HP is finished unless HP < 20% or an enemy hero closes in. */
+export const TAM_LO_CAMP_HOLD_CAMP_HP_FRAC = 0.35;
+export const TAM_LO_CAMP_HOLD_MIN_SELF_HP_FRAC = 0.2;
+/** An enemy hero this close (m) to the bot, or closing in within 16m, breaks the hold. */
+export const TAM_LO_CAMP_HOLD_ENEMY_M = 10;
+/** A camp the start rule refused is left out of the jungle route for this long. */
+export const TAM_LO_CAMP_SKIP_TICKS = sec(20);
+/** Share of the paper DPS a bot really lands on a camp (walk-ins, animation gaps). */
+export const TAM_LO_CAMP_DPS_EFFICIENCY = 0.8;
+
+export interface TamLoCampFightEstimate {
+  /** Ticks to clear what is left of the camp. */
+  readonly killTicks: number;
+  /** Damage the bot is expected to take meanwhile (after its defence). */
+  readonly dmgTaken: number;
+  /** Sum of HP left / sum of max HP of the living monsters (split Dị nhân small ones included). */
+  readonly campHpFrac: number;
+}
+
+/**
+ * Clear estimate: monsters die lowest HP first at `dpsPerTick`; every living monster swings at the bot until it dies
+ * (its scaled damage / swing interval, Bắc hải slam included). A large Dị nhân adds its 5 small ones (same k).
+ */
+export function estimateTamLoCampFight(
+  monsters: readonly Pick<MonsterState, 'monsterKind' | 'hp' | 'maxHp' | 'power'>[],
+  dpsPerTick: number,
+  defMult: number,
+): TamLoCampFightEstimate {
+  const units: { hp: number; dmgPerTick: number }[] = [];
+  let hpSum = 0;
+  let maxSum = 0;
+  const add = (kind: MonsterState['monsterKind'], hp: number, maxHp: number, power: number): void => {
+    const def = JUNGLE_MONSTERS[kind];
+    let dmgPerTick = def.dmg > 0 ? jungleScaledDmg(kind, power) / Math.max(1, def.intervalTicks) : 0;
+    if (kind === 'bacHai') dmgPerTick += (JUNGLE_SLAM_DMG * power) / JUNGLE_SLAM_TICKS;
+    units.push({ hp: Math.max(0, hp), dmgPerTick });
+    hpSum += Math.max(0, hp);
+    maxSum += Math.max(1, maxHp);
+  };
+  for (const m of monsters) {
+    add(m.monsterKind, m.hp, m.maxHp, m.power);
+    if (m.monsterKind === 'diNhan') {
+      const small = jungleScaledHp('diNhanNho', m.power);
+      for (let i = 0; i < JUNGLE_SPLIT_COUNT; i += 1) add('diNhanNho', small, small, m.power);
+    }
+  }
+  units.sort((a, b) => a.hp - b.hp);
+  const dps = Math.max(1e-6, dpsPerTick);
+  let t = 0;
+  let taken = 0;
+  for (const u of units) {
+    t += u.hp / dps;
+    taken += u.dmgPerTick * t;
+  }
+  return { killTicks: t, dmgTaken: taken * Math.max(0, defMult), campHpFrac: maxSum > 0 ? hpSum / maxSum : 0 };
+}
+
+/** HP the bot's potions add over `ticks` (one Bình Kim Sang heals 30% max HP over 10s). */
+export function tamLoPotionHealOver(f: Pick<FighterState, 'maxHp'> & { readonly inv: Pick<FighterState['inv'], 'potions'> }, ticks: number): number {
+  const usable = Math.min(f.inv.potions, Math.max(1, Math.ceil(ticks / POTION_HEAL_TICKS)));
+  return usable * POTION_HEAL_PCT * f.maxHp;
+}
+
+/** Start a camp only when the expected damage taken stays below 70% of HP now (+ potion heals during the clear). */
+export function shouldStartTamLoCamp(est: TamLoCampFightEstimate, hp: number, potionHeal: number): boolean {
+  return est.dmgTaken < TAM_LO_CAMP_START_MAX_TAKEN * (Math.max(0, hp) + Math.max(0, potionHeal));
+}
+
+/**
+ * Keep fighting a camp already engaged: never below 20% HP or with an enemy hero closing in; otherwise hold when the
+ * camp is at <= 35% HP, or when what is left still passes the start rule (the clear stays finishable).
+ */
+export function shouldHoldTamLoCamp(p: {
+  readonly est: TamLoCampFightEstimate;
+  readonly selfHp: number;
+  readonly selfHpFrac: number;
+  readonly potionHeal: number;
+  readonly enemyClose: boolean;
+}): boolean {
+  if (p.enemyClose || p.selfHpFrac < TAM_LO_CAMP_HOLD_MIN_SELF_HP_FRAC) return false;
+  if (p.est.campHpFrac <= TAM_LO_CAMP_HOLD_CAMP_HP_FRAC) return true;
+  return shouldStartTamLoCamp(p.est, p.selfHp, p.potionHeal);
 }

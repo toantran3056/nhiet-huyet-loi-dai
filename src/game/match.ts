@@ -522,6 +522,11 @@ export function buildMatchParticipants(
   return list;
 }
 
+/** 28: minimap move "+" lifetime (ms), the grace before the sim shows the order, and the destination match radius (m). */
+const MINIMAP_DEST_MAX_MS = 6000;
+const MINIMAP_DEST_GRACE_MS = 400;
+const MINIMAP_DEST_MATCH_M = 2;
+
 export interface MatchCameraResetPose {
   readonly yaw: number;
   readonly pitchDeg: number;
@@ -532,13 +537,16 @@ export interface MatchCameraResetPose {
  * Synchronizes the match camera with local fighter survival state:
  * - Dead local fighter: switches to free camera at the exact current pose (never jumps to another player).
  * - Alive local fighter: exits free camera (snapping to the respawned character) and tracks the local fighter.
+ * - 28 Tam Lộ minimap look (`lookAt`, render only, never the sim): alive -> the camera looks there instead of the
+ *   hero while the minimap pan is held; dead -> the free camera jumps there. Cleared -> following resumes.
  */
 export function syncMatchCamera(
   orbitCamera: OrbitCameraHandle,
   world: World,
   localPlayerId: number,
   getPos: (id: number) => { readonly x: number; readonly z: number },
-  roundResetPose?: MatchCameraResetPose
+  roundResetPose?: MatchCameraResetPose,
+  lookAt?: { readonly x: number; readonly z: number } | null
 ): boolean {
   const localPlayer = world.fighters.find((f) => f.id === localPlayerId) ?? world.fighters[0];
   const localDead =
@@ -547,12 +555,17 @@ export function syncMatchCamera(
     if (!orbitCamera.isFreeMode()) {
       orbitCamera.setFreeMode(true);
     }
+    if (lookAt) orbitCamera.setTarget(lookAt.x, CAMERA_LIMITS.lowTargetY, lookAt.z, true);
     return true;
   }
 
   const wasFree = orbitCamera.isFreeMode();
   if (wasFree) {
     orbitCamera.setFreeMode(false);
+  }
+  if (lookAt) {
+    orbitCamera.setTarget(lookAt.x, CAMERA_LIMITS.lowTargetY, lookAt.z, true);
+    return false;
   }
   const pos = getPos(localPlayer.id);
   orbitCamera.setTarget(pos.x, CAMERA_LIMITS.lowTargetY, pos.z, wasFree);
@@ -1184,6 +1197,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   let vfx: VfxSystemHandle | null = null;
   let tamLoEntities: TamLoEntitiesHandle | null = null;
   let wardAimHintEl: HTMLDivElement | null = null;
+  /** 28 Tam Lộ minimap: camera look-at while panning / dead (render only) and the move destination "+". */
+  let minimapLook: { x: number; z: number } | null = null;
+  let minimapDest: { x: number; z: number; sinceMs: number } | null = null;
   let presenter: ReturnType<typeof createMatchPresenter> | null = null;
   let portraitUrls: readonly [string | null, string | null] = [null, null];
   let fighterPortraitUrls: ReadonlyMap<number, string | null> = new Map();
@@ -1419,7 +1435,13 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         showControlsHint: opts.showControlsHint,
         onMinimapMove: (x, z) => {
           input.issueMoveCommand(x, z);
+          // 28: "+" on the minimap and the ground until arrival / another order (<= 6s)
+          minimapDest = { x, z, sinceMs: performance.now() };
         },
+        onMinimapCamera: (p) => {
+          minimapLook = p ? { x: p.x, z: p.z } : null;
+        },
+        getMinimapMoveDest: () => minimapDest,
         onCommand: (cmd) => {
           input.pushCommand(cmd);
         },
@@ -2282,9 +2304,20 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           const f = findAnyCombatTarget(world, id);
           return f ? { x: f.x, z: f.z } : { x: 0, z: 0 };
         },
-        roundChangedForCam ? getRoundResetPose(world) : undefined
+        roundChangedForCam ? getRoundResetPose(world) : undefined,
+        isTamLoMode ? minimapLook : null
       );
       lastCamRound = world.round;
+      // 28: minimap move destination "+" (ground): until arrival / another order / death, at most 6s
+      if (minimapDest) {
+        const ageMs = performance.now() - minimapDest.sinceMs;
+        const dead = localPlayer.state === 'dead' || localPlayer.state === 'respawnHidden' || localPlayer.hp <= 0;
+        const near = (p: { readonly x: number; readonly z: number } | null): boolean =>
+          p !== null && Math.hypot(p.x - minimapDest!.x, p.z - minimapDest!.z) <= MINIMAP_DEST_MATCH_M;
+        const stillGoing = near(localPlayer.moveTarget) || near(localPlayer.rememberedMove);
+        if (dead || ageMs > MINIMAP_DEST_MAX_MS || (ageMs > MINIMAP_DEST_GRACE_MS && !stillGoing)) minimapDest = null;
+      }
+      markers.setDestMarker(minimapDest !== null, minimapDest?.x ?? 0, minimapDest?.z ?? 0);
       lastCamPhase = world.phase;
       orbitCamera.update(paused ? 0 : renderDt);
 

@@ -93,6 +93,10 @@ export interface MatchHudOptions {
   readonly teamSize?: TeamSizeOption;
   readonly showControlsHint?: boolean;
   readonly onMinimapMove?: (x: number, z: number) => void;
+  /** 28 Tam Lộ: minimap hold-to-pan / dead click-to-look camera point (null = follow the hero again). */
+  readonly onMinimapCamera?: (p: { readonly x: number; readonly z: number } | null) => void;
+  /** 28 Tam Lộ: current minimap move destination ("+" marker), null when none. */
+  readonly getMinimapMoveDest?: () => { readonly x: number; readonly z: number } | null;
   /** 16am Tam Lộ: shop / item commands (buy, sell, useItem) produced by the item bar and shop panel. */
   readonly onCommand?: (cmd: Command) => void;
   /** 24a Tam Lộ: the Mắt canh slot of the item bar was clicked (enter ward targeting). */
@@ -1230,6 +1234,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         tamLoMinimap = createTamLoMinimap({
           localPlayerId: opts.localPlayerId,
           onMoveTo: opts.onMinimapMove,
+          onCameraLook: opts.onMinimapCamera,
+          getMoveDest: opts.getMinimapMoveDest,
         });
         // 16an layout: score pill top-right, 2x5 hero cells under it, target frame top-centre.
         setClass(tlcCenterEl, `${styles.tlcScorePill ?? ''} ${styles.tamLoScorePill ?? ''}`);
@@ -1453,6 +1459,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         tamLoMinimap = createTamLoMinimap({
           localPlayerId: opts.localPlayerId,
           onMoveTo: opts.onMinimapMove,
+          onCameraLook: opts.onMinimapCamera,
+          getMoveDest: opts.getMinimapMoveDest,
         });
         root.appendChild(tamLoMinimap.element);
       }

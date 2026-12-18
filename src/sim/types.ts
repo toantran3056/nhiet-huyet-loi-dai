@@ -544,6 +544,8 @@ export interface MonsterState {
   facing: number;
   hp: number;
   maxHp: number;
+  /** 28: strength factor k fixed at spawn (junglePowerAt); max HP / damage = base x k. */
+  power: number;
   radius: number;
   attackRange: number;
   moveSpeed: number;

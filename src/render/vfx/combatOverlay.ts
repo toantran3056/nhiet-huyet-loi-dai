@@ -932,8 +932,8 @@ export function feedCombatOverlayEvents(
       case 'nhietDan':
       case 'kepDodge':
       case 'proc': {
-        // 16an: shop buy/sell procs are silent (no floating text).
-        if (ev.type === 'proc' && (ev.procId === 'itemBuy' || ev.procId === 'itemSell')) break;
+        // 16an: shop buy/sell procs are silent (no floating text). 28: a hit on a Mắt canh too (its HP pips drop instead).
+        if (ev.type === 'proc' && (ev.procId === 'itemBuy' || ev.procId === 'itemSell' || ev.procId === 'wardHit')) break;
         // 24b: a proc id without a locale name shows nothing (never the raw `proc.<id>` key).
         if (ev.type === 'proc' && !tProc(ev.procId)) break;
         if (isTamLo) {

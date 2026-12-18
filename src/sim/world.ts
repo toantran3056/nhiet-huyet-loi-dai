@@ -1485,6 +1485,7 @@ export function hashWorld(world: World): number {
         h = fnvMixF64(h, m.facing);
         h = fnvMixF64(h, m.hp);
         h = fnvMixF64(h, m.maxHp);
+        h = fnvMixF64(h, m.power);
         h = fnvMixStr(h, m.state);
         h = fnvMixNullableF64(h, m.targetId);
         h = fnvMixU32(h, m.attackCooldown);

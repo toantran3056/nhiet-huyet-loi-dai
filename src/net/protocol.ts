@@ -424,7 +424,9 @@ function decodeWards(w: WireWardState | undefined, into: TamLoWorldState): void 
 
 /** 23b jungle monster: dynamic fields only (radius / reach / speed / home come from the kind + camp slot). */
 export interface WireMonsterSparse {
-  /** maxHp when not the kind default. */
+  /** 28: spawn strength factor k when not 1. */
+  readonly pw?: number;
+  /** maxHp when not round(kind default x k). */
   readonly mh?: number;
   readonly cd?: number;
   /** attackTick / slamTick when not -1. */
@@ -473,7 +475,8 @@ function encodeJungle(tl: TamLoWorldState): WireJungleState {
     const sp: { -readonly [K in keyof WireMonsterSparse]: WireMonsterSparse[K] } = {};
     const def = JUNGLE_MONSTERS[m.monsterKind];
     const home = slotHome(TAM_LO_JUNGLE_CAMPS[m.camp]!, m.slot);
-    if (m.maxHp !== def.hp) sp.mh = m.maxHp;
+    if (m.power !== 1) sp.pw = m.power;
+    if (m.maxHp !== Math.max(1, Math.round(def.hp * m.power))) sp.mh = m.maxHp;
     if (m.attackCooldown !== 0) sp.cd = m.attackCooldown;
     if (m.attackTick !== -1) sp.at = m.attackTick;
     if (m.slamCooldown !== 0) sp.sc = m.slamCooldown;
@@ -539,7 +542,8 @@ function decodeJungle(w: WireJungleState | undefined, into: TamLoWorldState): vo
       z: normNum(e[5]),
       facing: normNum(e[6]),
       hp: e[7],
-      maxHp: sp.mh ?? JUNGLE_MONSTERS[kind].hp,
+      maxHp: sp.mh ?? Math.max(1, Math.round(JUNGLE_MONSTERS[kind].hp * (sp.pw ?? 1))),
+      power: sp.pw ?? 1,
       radius: st.radius,
       attackRange: st.attackRange,
       moveSpeed: st.moveSpeed,

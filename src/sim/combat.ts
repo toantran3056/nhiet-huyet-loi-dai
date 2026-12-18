@@ -819,8 +819,55 @@ export function getSkillCooldown(fighter: FighterState, skillId: string): number
   return fighter.cooldowns[skillId] ?? 0;
 }
 
-/** Resolve current alive enemy target, auto-acquiring nearest alive enemy when unset. */
-export function resolveTarget(world: World, fighter: FighterState): AnyCombatTarget | null {
+/**
+ * 28 Tam Lộ skill press without a valid target: pick only an enemy INSIDE the pressed skill's range (body radius
+ * included, like `isInRange`): the nearest visible enemy hero first, else the nearest visible minion / jungle monster /
+ * vulnerable structure. Nobody in range -> null (no auto-target, no chase toward a far enemy).
+ */
+export function findTamLoSkillAutoTarget(world: World, fighter: FighterState, skill: SkillDef): AnyCombatTarget | null {
+  const range = effectiveRange(fighter, skill, world.config.balance, world.config.mode);
+  let hero: AnyCombatTarget | null = null;
+  let heroD = Infinity;
+  for (const f of world.fighters) {
+    if (f.id === fighter.id || f.teamId === fighter.teamId || !isFighterActive(f) || !isActorVisibleToTeam(world, f, fighter.teamId)) continue;
+    if (!isInRange(fighter, f, range)) continue;
+    const d = distanceBetween(fighter, f);
+    if (d < heroD - 1e-9 || (Math.abs(d - heroD) <= 1e-9 && hero !== null && f.id < hero.id)) {
+      hero = f;
+      heroD = d;
+    }
+  }
+  if (hero) return hero;
+  let best: AnyCombatTarget | null = null;
+  let bestD = Infinity;
+  const consider = (t: AnyCombatTarget): void => {
+    if (!isInRange(fighter, t, range)) return;
+    const d = distanceBetween(fighter, t) - bossExtraRadius(t);
+    if (d < bestD - 1e-9 || (Math.abs(d - bestD) <= 1e-9 && best !== null && t.id < best.id)) {
+      best = t;
+      bestD = d;
+    }
+  };
+  for (const m of world.minions) {
+    if (m.teamId === fighter.teamId || !isMinionActive(m) || !isActorVisibleToTeam(world, m, fighter.teamId)) continue;
+    consider(m);
+  }
+  for (const m of world.tamLo?.monsters ?? []) {
+    if (!isMonsterActive(m) || isMonsterInvulnerable(m) || !isActorVisibleToTeam(world, m, fighter.teamId)) continue;
+    consider(m);
+  }
+  for (const st of world.structures) {
+    if (st.teamId === fighter.teamId || !isStructureActive(st) || isStructureInvulnerable(world, st)) continue;
+    consider(st);
+  }
+  return best;
+}
+
+/**
+ * Resolve current alive enemy target, auto-acquiring nearest alive enemy when unset.
+ * 28: `autoPickSkill` (Tam Lộ skill press) limits the auto-acquire to enemies inside that skill's range.
+ */
+export function resolveTarget(world: World, fighter: FighterState, autoPickSkill?: SkillDef): AnyCombatTarget | null {
   if (isTamLoWardTargetId(fighter.targetId)) {
     // 26a: a ward lock is handled by the ward branch of updateFighterAction; it is never a combat actor.
     if (canTamLoHeroTargetWard(world, fighter, findTamLoWardByTargetId(world, fighter.targetId))) return null;
@@ -856,7 +903,10 @@ export function resolveTarget(world: World, fighter: FighterState): AnyCombatTar
       return null;
     }
   }
-  const opponent = findNearestEnemy(world, fighter);
+  const opponent =
+    autoPickSkill !== undefined && world.config.mode === 'tamLo'
+      ? findTamLoSkillAutoTarget(world, fighter, autoPickSkill)
+      : findNearestEnemy(world, fighter);
   if (opponent) {
     fighter.targetId = opponent.id;
     return opponent;
@@ -2029,7 +2079,8 @@ export function handleSkillCommand(
     return;
   }
 
-  const target = skill.selfAoE ? null : resolveTarget(world, fighter);
+  // 28 Tam Lộ: with no valid target, only an enemy inside this skill's range is auto-picked (else nothing happens).
+  const target = skill.selfAoE ? null : resolveTarget(world, fighter, skill);
   if (!target && !skill.selfAoE) {
     return;
   }
@@ -2196,7 +2247,7 @@ export function updateFighterAction(
             startCast(world, fighter, fighter, qSkill, events);
             return;
           }
-          const target = resolveTarget(world, fighter);
+          const target = resolveTarget(world, fighter, qSkill);
           if (target) {
             if (canCastAtTarget(world, fighter, target, qSkill)) {
               startCast(world, fighter, target, qSkill, events);
@@ -2209,7 +2260,7 @@ export function updateFighterAction(
         }
       } else if (fighter.state !== 'move') {
         if (!qSkill.selfAoE) {
-          const target = resolveTarget(world, fighter);
+          const target = resolveTarget(world, fighter, qSkill);
           if (target && !canCastAtTarget(world, fighter, target, qSkill)) {
             fighter.state = 'chase';
             stepFighterToward(world, fighter, target.x, target.z, stepDist);
@@ -2250,7 +2301,7 @@ export function updateFighterAction(
 
   if (fighter.state === 'chase' && fighter.chaseSkillId !== null) {
     const skill = getSkillFor(fighter, fighter.chaseSkillId, undefined, undefined, world.config.mode);
-    const target = resolveTarget(world, fighter);
+    const target = resolveTarget(world, fighter, skill);
     if (!skill || !target) {
       fighter.chaseSkillId = null;
       fighter.state = 'idle';

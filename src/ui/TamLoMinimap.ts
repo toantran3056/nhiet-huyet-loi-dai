@@ -2,10 +2,10 @@ import { TAM_LO_ARENA_HALF_SIZE } from '../sim/tamLo/mapConfig';
 import { isMinionActive, isStructureActive } from '../sim/tamLo/tamLo';
 import { TAM_LO_TICKS_PER_REAL_SEC, TAM_LO_VISION_INTERVAL_TICKS } from '../sim/tamLo/mapConfig';
 import { isActorVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
-import { BUFF_EYE_RADIUS, JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
-import { tamLoEyeBuffAlpha, tamLoTeamEyeTicks } from '../render/arena/tamLoEyeBuff';
+import { TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
 import { TAM_LO_FOG_GRID_SIZE, fillTamLoFogField } from '../render/arena/tamLoFog';
 import { assetUrl } from '../assetUrl';
+import { createMinimapGesture } from './tamLoMinimapGesture';
 import type { TeamId, World } from '../sim/types';
 import { t } from '../i18n';
 import styles from './styles/ui.module.css';
@@ -22,6 +22,12 @@ export interface TamLoMinimapOptions {
   readonly sizePx?: number;
   readonly localPlayerId?: number;
   readonly onMoveTo?: (x: number, z: number) => void;
+  /** 28: camera look-at driven by the minimap (hold = pan, dead = click to look); null = follow the hero again. */
+  readonly onCameraLook?: (p: { readonly x: number; readonly z: number } | null) => void;
+  /** 28: current minimap move destination (drawn as a "+"), null when none. */
+  readonly getMoveDest?: () => { readonly x: number; readonly z: number } | null;
+  /** 28: clock (ms) for the click / hold gesture; defaults to performance.now(). */
+  readonly nowMs?: () => number;
 }
 
 export interface TamLoMinimapHandle {
@@ -103,7 +109,7 @@ function getTamLoMapArtImage(): HTMLImageElement | null {
  * Bản đồ thu nhỏ 2D (~270px) góc phải dưới cho Tam Lộ Tranh Hùng:
  * - Nền ảnh `public/tamlo/map-art.webp` xoay theo hướng nhìn phe (đội Đỏ xoay 180°), lớp sương mù,
  *   công trình (màu đội, mờ khi bị phá), lính & tướng.
- * - Click lên bản đồ thu nhỏ ra lệnh di chuyển tới toạ độ tương ứng.
+ * - 28: click nhanh (< 200ms) = ra lệnh di chuyển (dấu "+"), giữ chuột = lia camera; lúc chết click/rê để xem.
  */
 export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimapHandle {
   const sizePx = opts.sizePx ?? TAM_LO_MINIMAP_SIZE_PX;
@@ -127,24 +133,65 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
   const stopOnly = (e: Event): void => {
     e.stopPropagation();
   };
-  const onPointerDown = (e: PointerEvent): void => {
-    e.stopPropagation();
-    if (e.button !== 0 || !opts.onMoveTo) return;
+  const nowMs = opts.nowMs ?? ((): number => (typeof performance !== 'undefined' ? performance.now() : Date.now()));
+  /** Pointer -> world point + whether it is over the minimap canvas. */
+  const pointerToWorld = (e: PointerEvent): { x: number; z: number; inside: boolean } => {
     const rect = canvas.getBoundingClientRect();
     const w = rect.width > 0 ? rect.width : sizePx;
     const h = rect.height > 0 ? rect.height : sizePx;
     const localX = rect.width > 0 ? e.clientX - rect.left : (e as unknown as { offsetX?: number }).offsetX ?? sizePx * 0.5;
     const localY = rect.height > 0 ? e.clientY - rect.top : (e as unknown as { offsetY?: number }).offsetY ?? sizePx * 0.5;
-    const pt = minimapPxToWorld(
-      (localX / w) * sizePx,
-      (localY / h) * sizePx,
-      sizePx,
-      lastHalfSize,
-      viewTeam
-    );
-    opts.onMoveTo(pt.x, pt.z);
+    const inside = localX >= 0 && localY >= 0 && localX <= w && localY <= h;
+    const pt = minimapPxToWorld((localX / w) * sizePx, (localY / h) * sizePx, sizePx, lastHalfSize, viewTeam);
+    return { x: pt.x, z: pt.z, inside };
+  };
+  // 28: short click = move order, hold >= 200ms = camera pan (dead: click / drag to look).
+  let localDead = false;
+  const gesture = createMinimapGesture({
+    onClick: (p) => opts.onMoveTo?.(p.x, p.z),
+    onLook: (p) => opts.onCameraLook?.({ x: p.x, z: p.z }),
+    onRelease: () => opts.onCameraLook?.(null),
+  });
+  let gestureActive = false;
+  const onWindowPointerMove = (e: PointerEvent): void => {
+    if (!gestureActive) return;
+    const p = pointerToWorld(e);
+    gesture.move(nowMs(), p, p.inside);
+  };
+  const detachWindow = (): void => {
+    if (typeof window === 'undefined') return;
+    window.removeEventListener('pointermove', onWindowPointerMove, true);
+    window.removeEventListener('pointerup', onWindowPointerUp, true);
+    window.removeEventListener('pointercancel', onWindowPointerCancel, true);
+  };
+  const onWindowPointerUp = (e: PointerEvent): void => {
+    if (!gestureActive || e.button !== 0) return;
+    gestureActive = false;
+    const p = pointerToWorld(e);
+    gesture.up(nowMs(), p, p.inside);
+    detachWindow();
+  };
+  const onWindowPointerCancel = (): void => {
+    if (!gestureActive) return;
+    gestureActive = false;
+    gesture.cancel();
+    detachWindow();
+  };
+  const onPointerDown = (e: PointerEvent): void => {
+    e.stopPropagation();
+    if (e.button !== 0 || (!opts.onMoveTo && !opts.onCameraLook)) return;
+    e.preventDefault();
+    const p = pointerToWorld(e);
+    gestureActive = true;
+    gesture.down(nowMs(), p, localDead);
+    if (typeof window === 'undefined') return;
+    // capture phase: the minimap wrapper stops pointerup bubbling, and the release may happen anywhere
+    window.addEventListener('pointermove', onWindowPointerMove, true);
+    window.addEventListener('pointerup', onWindowPointerUp, true);
+    window.addEventListener('pointercancel', onWindowPointerCancel, true);
   };
   canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointerup', onWindowPointerUp);
   wrap.addEventListener('pointerup', stopOnly);
   wrap.addEventListener('mousedown', stopOnly);
   wrap.addEventListener('click', stopOnly);
@@ -207,6 +254,12 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       const localFighter = world.fighters.find((f) => f.id === localId) ?? world.fighters[0];
       const localTeamId: TeamId = localFighter?.teamId ?? 0;
       viewTeam = localTeamId;
+      // 28: dead -> click to look; respawn ends that look (the camera follows the hero again)
+      const deadNow = !!localFighter && (localFighter.state === 'dead' || localFighter.state === 'respawnHidden' || localFighter.hp <= 0);
+      if (localDead && !deadNow) gesture.endDeadLook();
+      localDead = deadNow;
+      gesture.tick(nowMs());
+      canvas.dataset.gesture = gesture.mode();
 
       const visibleMinions = world.minions.filter(
         (m) => isMinionActive(m) && isActorVisibleToTeam(world, m, localTeamId)
@@ -403,39 +456,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       }
       canvas.dataset.wardDots = String(wardDots);
 
-      // 3d. 27: Mắt soi sáng (Dã miêu buff) of our team: 18m ring + eye icon at the lit den (fades in the last 5s).
-      let eyeBuffs = 0;
-      for (const which of [1, 2] as const) {
-        const alpha = tamLoEyeBuffAlpha(tamLoTeamEyeTicks(world, localTeamId, which));
-        if (alpha <= 0) continue;
-        eyeBuffs += 1;
-        const c = TAM_LO_JUNGLE_CAMPS[which === 1 ? JUNGLE_CAMP_I1 : JUNGLE_CAMP_I2]!;
-        const p = worldToMinimapPx(c.x, c.z, sizePx, half, localTeamId);
-        const rr = (BUFF_EYE_RADIUS / half) * (sizePx / 2);
-        const col = localTeamId === 0 ? '56,189,248' : '248,113,113';
-        ctx.beginPath();
-        ctx.arc(p.px, p.py, rr, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${col},${(0.12 * alpha).toFixed(3)})`;
-        ctx.fill();
-        ctx.lineWidth = 1.4 * ui;
-        ctx.strokeStyle = `rgba(${col},${(0.8 * alpha).toFixed(3)})`;
-        ctx.stroke();
-        ctx.globalAlpha = alpha;
-        ctx.beginPath();
-        if (typeof ctx.ellipse === 'function') ctx.ellipse(p.px, p.py, 4.6 * ui, 2.9 * ui, 0, 0, Math.PI * 2);
-        else ctx.arc(p.px, p.py, 2.9 * ui, 0, Math.PI * 2);
-        ctx.fillStyle = '#fefce8';
-        ctx.fill();
-        ctx.lineWidth = 1.3 * ui;
-        ctx.strokeStyle = `rgb(${col})`;
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.arc(p.px, p.py, 1.6 * ui, 0, Math.PI * 2);
-        ctx.fillStyle = '#111827';
-        ctx.fill();
-        ctx.globalAlpha = 1;
-      }
-      canvas.dataset.eyeBuffs = String(eyeBuffs);
+      // 3d. 28: Mắt soi sáng (Dã miêu buff) has no marker: its lit circle shows through the fog field (fillTamLoFogField).
 
       // 4. Lính thấy được bởi đội người chơi (chấm nhỏ)
       for (const m of visibleMinions) {
@@ -495,6 +516,27 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       }
       if (selfHero) drawHero(selfHero, true);
 
+      // 28: move destination of a minimap click: a "+" until arrival / another order (<= 6s)
+      const dest = opts.getMoveDest?.() ?? null;
+      canvas.dataset.moveDest = dest ? `${dest.x.toFixed(1)},${dest.z.toFixed(1)}` : '';
+      if (dest) {
+        const p = worldToMinimapPx(dest.x, dest.z, sizePx, half, localTeamId);
+        const arm = 5.2 * ui;
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(20, 14, 6, 0.9)';
+        ctx.lineWidth = 4.2 * ui;
+        ctx.beginPath();
+        ctx.moveTo(p.px - arm, p.py);
+        ctx.lineTo(p.px + arm, p.py);
+        ctx.moveTo(p.px, p.py - arm);
+        ctx.lineTo(p.px, p.py + arm);
+        ctx.stroke();
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 2.2 * ui;
+        ctx.stroke();
+        ctx.lineCap = 'butt';
+      }
+
       // Viền ranh giới bản đồ
       ctx.strokeStyle = 'rgba(212, 168, 83, 0.72)';
       ctx.lineWidth = 2;
@@ -502,6 +544,8 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
     },
     dispose(): void {
       canvas.removeEventListener('pointerdown', onPointerDown);
+      canvas.removeEventListener('pointerup', onWindowPointerUp);
+      detachWindow();
       wrap.removeEventListener('pointerup', stopOnly);
       wrap.removeEventListener('mousedown', stopOnly);
       wrap.removeEventListener('click', stopOnly);

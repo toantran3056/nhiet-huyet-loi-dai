@@ -20,12 +20,11 @@ import { TAM_LO_HERO_VISION_RADIUS, TAM_LO_TICKS_PER_REAL_SEC, TAM_LO_VISION_INT
 import { isTamLoBodyClearAt } from '../../sim/tamLo/nav';
 import { getTamLoBushIndex, isActorVisibleToTeam, isTamLoMonsterVisibleNow } from '../../sim/tamLo/vision';
 import { isTamLoWardGroundOk, tamLoWardTargetId } from '../../sim/tamLo/wards';
-import { tamLoEyeBuffAlpha, tamLoTeamEyeTicks } from '../../render/arena/tamLoEyeBuff';
 import { tamLoGroundHeight } from '../../render/arena/tamLoHeight';
 import type { Command, FighterState, MonsterState, SimEvent, World } from '../../sim/types';
 
 // 27: hand-built (<= 15s sim) checks: jungle monsters in the fog, enemy-ward picking with a real camera ray, the bots'
-// last-hit steal, the Dã miêu buff markers. No AI-vs-AI.
+// last-hit steal. No AI-vs-AI. (28: the Dã miêu buff markers were removed; see tamLoAi28.test.ts.)
 
 const TPS = TAM_LO_TICKS_PER_REAL_SEC; // 48
 
@@ -353,17 +352,3 @@ describe('27 bot last-hit steal (rình cướp)', () => {
   });
 });
 
-describe('27 Dã miêu buff markers', () => {
-  it('own team only, fading over the last 5s', () => {
-    const world = makeWorld(2731, { 0: 'kiemKhach', 5: 'kiemKhach' });
-    findFighter(world, 0)!.inv.eye1 = BUFF_EYE_TICKS;
-    expect(tamLoTeamEyeTicks(world, 0, 1)).toBe(BUFF_EYE_TICKS);
-    expect(tamLoTeamEyeTicks(world, 1, 1)).toBe(0);
-    expect(tamLoTeamEyeTicks(world, 0, 2)).toBe(0);
-    expect(tamLoEyeBuffAlpha(BUFF_EYE_TICKS)).toBe(1);
-    expect(tamLoEyeBuffAlpha(sec(5))).toBeCloseTo(1, 5);
-    expect(tamLoEyeBuffAlpha(sec(2.5))).toBeCloseTo(0.5, 2);
-    expect(tamLoEyeBuffAlpha(0)).toBe(0);
-    expect(TAM_LO_VISION_INTERVAL_TICKS).toBeLessThanOrEqual(15);
-  });
-});

@@ -1,5 +1,5 @@
 import type { JungleMonsterKind, MonsterState } from '../types';
-import { TAM_LO_FIRST_WAVE_REAL_SEC, TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
+import { TAM_LO_FIRST_WAVE_REAL_SEC, TAM_LO_TICKS_PER_REAL_MIN, TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
 
 /**
  * 23b Tam Lộ jungle ("quái rừng") - EVERY tunable number lives in this file (pure data, no logic).
@@ -42,6 +42,27 @@ export const JUNGLE_CAT_SPEED = 5;
 export const JUNGLE_CAT_CALM_TICKS = sec(4);
 /** Dị nhân: every large one that dies splits into this many small ones. */
 export const JUNGLE_SPLIT_COUNT = 5;
+
+// --- 28: power over time ----------------------------------------------------------------------------------------------
+/**
+ * Strength factor `k` of a monster at the moment it SPAWNS (first spawn and every respawn), from the real match minute
+ * `t` (fighting time, 48 ticks = 1s real): k = min(1.35, 0.70 + 0.035 * t) -> 0:20 ~0.71, 5:00 ~0.88, 10:00 ~1.05,
+ * from ~18:30 on 1.35. Max HP and damage (swing + Bắc hải slam) are multiplied by k; gold / XP / buffs are not.
+ * A living monster keeps its numbers until it dies and respawns (Dị nhân small ones inherit the large one's k).
+ */
+export const JUNGLE_POWER_BASE = 0.7;
+export const JUNGLE_POWER_PER_MIN = 0.035;
+export const JUNGLE_POWER_MAX = 1.35;
+export function junglePowerAt(elapsedTicks: number): number {
+  return Math.min(JUNGLE_POWER_MAX, JUNGLE_POWER_BASE + (JUNGLE_POWER_PER_MIN * Math.max(0, elapsedTicks)) / TAM_LO_TICKS_PER_REAL_MIN);
+}
+/** Max HP / per-swing damage of a `kind` monster spawned with strength `power`. */
+export function jungleScaledHp(kind: JungleMonsterKind, power: number): number {
+  return Math.max(1, Math.round(JUNGLE_MONSTERS[kind].hp * power));
+}
+export function jungleScaledDmg(kind: JungleMonsterKind, power: number): number {
+  return Math.round(JUNGLE_MONSTERS[kind].dmg * power);
+}
 
 // --- Monster stats -----------------------------------------------------------------------------------------------------
 export interface JungleMonsterDef {
@@ -128,9 +149,9 @@ export const BUFF_ICE_RECALL_MULT = 0.5;
 export const BUFF_VIKING_TICKS = sec(180);
 export const BUFF_VIKING_HP = 0.15;
 export const BUFF_VIKING_DMG = 0.05;
-/** Mắt soi sáng (Dã miêu, 90s, killer's team): vision of the river within 18m of that camp; allies inside run +15%. */
-export const BUFF_EYE_TICKS = sec(90);
-export const BUFF_EYE_RADIUS = 18;
+/** Mắt soi sáng (Dã miêu, 60s (28, was 90s), killer's team): vision of the river within 14.4m (28, was 18m) of that camp; allies inside run +15%. */
+export const BUFF_EYE_TICKS = sec(60);
+export const BUFF_EYE_RADIUS = 14.4;
 export const BUFF_EYE_SPEED = 0.15;
 
 // --- Camps -------------------------------------------------------------------------------------------------------------
