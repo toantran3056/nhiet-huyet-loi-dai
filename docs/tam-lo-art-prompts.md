@@ -6,6 +6,28 @@
 - Ánh sáng nắng chiều vàng ấm, bóng xanh mát. Cây: thông xanh, tre, phong đỏ.
 - Phong cách bán tả thực, chi tiết, khớp nhân vật và tháp hiện có.
 
+## 0. Trạng thái file 3D (cập nhật sau 24a–24b)
+
+**Đang dùng trong game** (`public/models/`):
+| File | Nguồn | Ghi chú |
+|---|---|---|
+| `tl-thap.glb`, `tl-tong-dan.glb` | đã có | trụ, tổng đàn |
+| `tl-linh-can.glb`, `tl-linh-xa.glb`, `tl-xe-cong-thanh.glb` | đã có | lính 3 loại |
+| `tl-quai-coc.glb` | `models-src/coc.glb` | Cóc (A) |
+| `tl-quai-son-tac.glb` | `st.glb` | Sơn tặc (B), clip Đao |
+| `tl-quai-huyet-lang.glb` | `hl.glb` | Huyết lang (C) |
+| `tl-quai-xich-ung.glb` | `db.glb` | Xích tinh ưng (D), clip Quyền |
+| `tl-quai-thuc-nhan-hoa.glb` | `tnh.glb` | Thực nhân hoa (E) |
+| `tl-quai-bac-hai.glb` | `bhcc.glb` | Bắc Hải cung chủ (G), clip Kiếm |
+| `tl-quai-viking.glb` | `viking.glb` | Viking (H), clip Đao |
+| `tl-quai-da-mieu.glb` | `dm.glb` | Dã miêu (I) |
+
+**Đang tạm mượn / dựng bằng code** (nên có file riêng, prompt ở mục D):
+- Dị nhân (F) lớn và nhỏ: mượn `boss-to.glb` / `boss-nho.glb` của chế độ khác.
+- Mắt canh (ward): khối hình dựng bằng code.
+
+**Không còn cần:** mục A (texture mặt đất) và mục B (tường, cây, đá, đèn…). Map hiện dùng ảnh nền vẽ sẵn + cây/đá/bụi dựng bằng code, nên các file `tl-tex-*`, `tl-sprite-*`, `tl-tuong`… `tl-dinh-dong` không phải làm nữa. Giữ lại hai mục này để tham khảo nếu sau này muốn thay cảnh.
+
 ## A. Texture mặt đất (AI ảnh 2D)
 
 Đoạn chung:
@@ -59,3 +81,18 @@ Mức trong game (Quản lý tự giảm): tường/cổng 6–10k tam giác, c�
 2. Theo lớp: nền texture trộn → địa hình độ cao/vách → vật thể lớn → chi tiết nhỏ → ánh sáng/sương; mỗi lớp có ảnh kiểm.
 3. Biến thể xoay/co/đổi sắc, cây thành cụm dày giữa thưa ngoài, rêu theo hướng sáng.
 4. Kiểm từ góc camera thật trong trận.
+
+## D. Mô hình còn thiếu (ảnh 3 mặt → Hunyuan3D → .glb, đặt vào `docs/models-src/`)
+
+Dùng lại "Đoạn chung" của mục B, **nhưng với nhân vật/quái** thay câu "Art direction…" bằng:
+```
+Art direction: semi-realistic stylized Chinese wuxia game character, matching chibi-leaning proportions of the existing heroes (slightly large head and hands). Character stands in a relaxed A-pose (arms 30–40° away from the body, legs slightly apart, fingers straight) so it can be auto-rigged. No weapon in the hands unless stated, no cape touching the ground, no loose hair covering the face. Original design, not copied from any existing game.
+```
+
+| # | File nguồn | Dùng cho | Prompt riêng |
+|---|---|---|---|
+| 1 | `dn.glb` | Dị nhân lớn (F), cao ~2,2m, 1200 HP, khi chết tách 5 con nhỏ | `Subject: a hulking wild mountain hermit-beastman, 2.2 tall, broad hunched shoulders, long ape-like arms reaching the knees, bare muscular grey-green skin with pale stone-like patches and cracks, tattered dark hemp loincloth and rope belt with bone charms, wild white mane, small glowing amber eyes, bare clawed feet. Looks like it could crumble into several smaller creatures.` |
+| 2 | `dn-nho.glb` | Dị nhân nhỏ (F), cao ~1,3m, 250 HP | `Subject: a small agile imp version of the same beastman, 1.3 tall, same grey-green cracked stone-patch skin and white mane, thinner limbs, oversized clawed hands, tiny hemp loincloth, mischievous crouching stance (still A-pose arms).` |
+| 3 | `mat-canh.glb` | Mắt canh (ward), cao ~0,9m, cắm xuống đất | `Subject: a small wooden spirit-watch totem staked into the ground, 0.9 tall, 0.35 wide: a carved dark wooden post with a pointed bottom spike, a bronze ring band, and on top one large carved open eye with a pale jade iris inside a round bronze frame, two short white paper talisman strips hanging from the sides. Static object, no character.` |
+
+Quản lý tự xử lý sau khi có file: giảm tam giác (quái 10–15k, mắt canh ≤ 2k), gắn khung xương 33 xương cho Dị nhân (mượn clip Quyền Sư), đổi tên thành `tl-quai-di-nhan.glb`, `tl-quai-di-nhan-nho.glb`, `tl-mat-canh.glb` trong `public/models/`. Không commit file nguồn trong `docs/models-src/`.

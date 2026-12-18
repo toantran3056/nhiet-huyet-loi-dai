@@ -356,3 +356,124 @@ export const TAM_LO_DIFFICULTY_CONFIG: Readonly<Record<TamLoDifficultyTier, TamL
     vanishPredictTicks: 216,
   },
 };
+
+/**
+ * 25 Tam Lộ jungler (the 'roam' role) + Mắt canh wards, per difficulty. Ticks are sim ticks (48 = 1s real).
+ * easy: simple camp chain, rare ganks, no tracking / invade / objectives / wards.
+ * normal: gank-lane routes + ganks + the jungler's objective trips and wards (no grouping, no invade).
+ * hard / superHard: everything (tracking, invade, lane warnings, objective grouping with 1-2 allies).
+ */
+export interface TamLoJungleLevelConfig {
+  /** Route ends next to the chosen gank lane (false = fixed B, A, C, D, E, F chain). */
+  readonly routeByGankLane: boolean;
+  /** Max camps per planned route before re-planning. */
+  readonly routeMaxCamps: number;
+  /** A camp joins the route when it is up by our arrival + this slack (wait at the camp). */
+  readonly campWaitSlackTicks: number;
+  /** Ganks: max jungler -> target distance (m), min jungler HP fraction, min ticks between gank starts, target HP frac. */
+  readonly gankMaxDistM: number;
+  readonly gankMinHpFrac: number;
+  readonly gankCooldownTicks: number;
+  readonly gankLowHpFrac: number;
+  /** Max time (ticks) one gank walk may take before giving up. */
+  readonly gankMaxTicks: number;
+  /** Tracking the enemy jungler, invades and lane warnings (hard / superHard). */
+  readonly tracking: boolean;
+  readonly trackMemoryTicks: number;
+  readonly invadeSeenFarM: number;
+  readonly invadeMinHpFrac: number;
+  readonly invadeLanerClearM: number;
+  readonly invadeMaxDistM: number;
+  /** An enemy-jungler sighting within this distance of a lane flags that lane's bots to play safer for `warnTicks`. */
+  readonly warnLaneDistM: number;
+  readonly warnTicks: number;
+  /** Objectives G / H: go this long before (re)spawn; nearest allies grouping (0 = the jungler only). */
+  readonly objectives: boolean;
+  readonly objectiveLeadTicks: number;
+  readonly objectiveGroupAllies: number;
+  readonly objectiveGroupMaxDistM: number;
+  readonly vikingMinAllies: number;
+  readonly bacHaiMinAllies: number;
+  readonly bacHaiMinAlliesLate: number;
+  /** Group HP fraction (average) needed to start / keep hitting a boss. */
+  readonly objectiveMinGroupHp: number;
+  /** Late phase from this elapsed time (or after the first Bắc Hải kill): move with the largest ally group. */
+  readonly lateGameTicks: number;
+  readonly lateCampNearGroupM: number;
+  /** Lane bots may clear an own camp within this distance when their wave is gone (0 = never). */
+  readonly laneCampMaxDistM: number;
+  /** Hold the burst skill on a buff / boss monster while an enemy hero is within this distance (secure the kill). */
+  readonly secureEnemyM: number;
+  /** Wards: buy and place (all bots), held counts, per-bot cooldown, spacing to allied wards. */
+  readonly wards: boolean;
+  readonly lanerWardsHeld: number;
+  readonly junglerWardsHeld: number;
+  readonly wardCooldownTicks: number;
+  readonly wardAllySpacingM: number;
+}
+
+const JUNGLE_HARD: TamLoJungleLevelConfig = {
+  routeByGankLane: true,
+  routeMaxCamps: 4,
+  campWaitSlackTicks: 10 * 48,
+  gankMaxDistM: 40,
+  gankMinHpFrac: 0.5,
+  gankCooldownTicks: 20 * 48,
+  gankLowHpFrac: 0.6,
+  gankMaxTicks: 14 * 48,
+  tracking: true,
+  trackMemoryTicks: 30 * 48,
+  invadeSeenFarM: 45,
+  invadeMinHpFrac: 0.6,
+  invadeLanerClearM: 25,
+  invadeMaxDistM: 40,
+  warnLaneDistM: 18,
+  warnTicks: 10 * 48,
+  objectives: true,
+  objectiveLeadTicks: 45 * 48,
+  objectiveGroupAllies: 2,
+  objectiveGroupMaxDistM: 45,
+  vikingMinAllies: 2,
+  bacHaiMinAllies: 3,
+  bacHaiMinAlliesLate: 2,
+  objectiveMinGroupHp: 0.5,
+  lateGameTicks: 720 * 48,
+  lateCampNearGroupM: 15,
+  laneCampMaxDistM: 15,
+  secureEnemyM: 14,
+  wards: true,
+  lanerWardsHeld: 1,
+  junglerWardsHeld: 2,
+  wardCooldownTicks: 20 * 48,
+  wardAllySpacingM: 10,
+};
+
+export const TAM_LO_JUNGLE_CONFIG: Readonly<Record<TamLoDifficultyTier, TamLoJungleLevelConfig>> = {
+  easy: {
+    ...JUNGLE_HARD,
+    routeByGankLane: false,
+    routeMaxCamps: 6,
+    gankMaxDistM: 20,
+    gankMinHpFrac: 0.7,
+    gankCooldownTicks: 90 * 48,
+    gankLowHpFrac: 0.35,
+    tracking: false,
+    objectives: false,
+    objectiveGroupAllies: 0,
+    laneCampMaxDistM: 0,
+    secureEnemyM: 0,
+    wards: false,
+    lanerWardsHeld: 0,
+    junglerWardsHeld: 0,
+  },
+  normal: {
+    ...JUNGLE_HARD,
+    gankMaxDistM: 30,
+    gankCooldownTicks: 35 * 48,
+    tracking: false,
+    objectiveGroupAllies: 0,
+    lanerWardsHeld: 1,
+  },
+  hard: JUNGLE_HARD,
+  superHard: { ...JUNGLE_HARD, gankMaxDistM: 45, gankCooldownTicks: 15 * 48 },
+};

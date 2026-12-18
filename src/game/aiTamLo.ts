@@ -66,6 +66,8 @@ import {
   TAM_LO_ITEM_SLOTS,
   TAM_LO_POTION_ID,
   TAM_LO_POTION_MAX,
+  TAM_LO_WARD_ID,
+  TAM_LO_WARD_MAX_HELD,
   hasTamLoItem,
   isFighterShopping,
   quoteTamLoBuy,
@@ -106,6 +108,7 @@ import type {
   Command,
   FighterState,
   MinionState,
+  MonsterState,
   SimEvent,
   SkillDef,
   StructureState,
@@ -116,6 +119,8 @@ import type {
 import type { AiAllyView, AiObservation, AiOpponentView, AiSelfView } from './ai';
 import {
   TAM_LO_DIFFICULTY_CONFIG,
+  TAM_LO_JUNGLE_CONFIG,
+  type TamLoJungleLevelConfig,
   type TamLoDifficultyTier,
   type TamLoLevelConfig,
 } from './aiConfig';
@@ -130,6 +135,36 @@ import {
   type TlcBotPersonality,
 } from './aiTlc';
 import type { AiDifficulty } from './flow';
+import {
+  campMonstersOf,
+  campNearEnemyTower,
+  campReadyInTicks,
+  decideTamLoInvade,
+  enemyCampIndices,
+  findTamLoGankTarget,
+  hasAlliedWardNear,
+  isCampUp,
+  isOnTeamHalf,
+  laneDistOf,
+  nearestLaneOf,
+  objectiveStagePoint,
+  objectiveWardTargets,
+  ownCampIndices,
+  pickTamLoGankLane,
+  pickTamLoJunglerId,
+  pickTamLoObjectiveHelpers,
+  pickTamLoWardPoint,
+  planTamLoJungleRoute,
+  TAM_LO_CAMP_G,
+  TAM_LO_CAMP_H,
+  tamLoDuelPower,
+  tamLoObjectiveState,
+  tamLoTeamJungleIntel,
+  type TamLoObjectiveState,
+  type TamLoTeamJungleIntel,
+} from './aiTamLoJungle';
+import { JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
+import { isTamLoWardSpotValid, quantizeWardCoord } from '../sim/tamLo/wards';
 
 /** 23a: aiTamLo only runs in Tam Lộ, so every skill lookup uses the Tam Lộ skill table (Thần Chưởng / Đại phu radii / Thiên Mã). */
 function getSkillFor(fighter: Parameters<typeof getSkillForMode>[0], skillId: string): SkillDef | undefined {
@@ -927,6 +962,20 @@ export function assignTamLoTeamRoles(
 
   if (bots.length === 0) {
     return { roles };
+  }
+
+  // 25: the 'roam' slot is the jungler: the bot whose hero best fits the jungle traits (aiTamLoJungle.ts scores);
+  // the remaining bots fill the lanes by affinity. Humans are never assigned the jungle.
+  const roamIdx = remainingSlots.indexOf('roam');
+  if (roamIdx >= 0 && bots.length >= 2) {
+    // only bots in the game (not dead for good / gone) can be picked; the role is frozen after 20s anyway
+    const junglerId = pickTamLoJunglerId(bots.filter((b) => isFighterActive(b)));
+    const jIdx = junglerId === null ? -1 : bots.findIndex((b) => b.id === junglerId);
+    if (jIdx >= 0) {
+      roles.set(bots[jIdx]!.id, 'roam');
+      remainingSlots.splice(roamIdx, 1);
+      bots.splice(jIdx, 1);
+    }
   }
 
   let bestScore = -Infinity;
@@ -2534,7 +2583,12 @@ export interface TamLoShopper {
   resetRecallCooldown?(): void;
 }
 
-export function createTamLoShopper(): TamLoShopper {
+export interface TamLoShopperOptions {
+  /** 25: Mắt canh wards to keep in the bag (0 = never buy). Bought at the fountain after the build item, with spare gold. */
+  readonly wardTarget?: (world: World, self: FighterState) => number;
+}
+
+export function createTamLoShopper(opts: TamLoShopperOptions = {}): TamLoShopper {
   let buildIdx = 0;
   let lastRecallTick = -1e9;
 
@@ -2582,6 +2636,13 @@ export function createTamLoShopper(): TamLoShopper {
         const spare = inv.potions === 0 ? gold >= 60 : gold >= nextCost + 60;
         if (cmds.length === 0 && freeSlots >= 2 && inv.potions < TAM_LO_POTION_MAX && spare) {
           cmds.push({ actor: self.id, type: 'buy', itemId: TAM_LO_POTION_ID });
+          gold -= quoteTamLoBuy(self, TAM_LO_POTION_ID).cost;
+        }
+        // 25: Mắt canh (75) up to the wanted count, from gold left after this tick's item / potion.
+        const wantWards = opts.wardTarget ? Math.min(TAM_LO_WARD_MAX_HELD, opts.wardTarget(world, self)) : 0;
+        if (inv.wards < wantWards) {
+          const wq = quoteTamLoBuy(self, TAM_LO_WARD_ID);
+          if (wq.ok && gold >= wq.cost) cmds.push({ actor: self.id, type: 'buy', itemId: TAM_LO_WARD_ID });
         }
       }
       if (dead || world.phase !== 'fighting') return cmds;
@@ -2656,8 +2717,22 @@ export interface TamLoAiBrain {
   getTeamPlan(): TamLoTeamPlan | null;
   /** 19c: total cached safe-nav replans in this brain instance (verifies event-driven replanning). */
   getNavReplanCount?(): number;
+  /** 25: jungle layer snapshot (mode, current camp, planned route, gank / invade state, last ward reason) for tests. */
+  getJungleDebug?(): TamLoJungleDebug;
   /** 20b: hard decision-layer snapshot (regime, locked target, target switches, retreat goal) for tests / debug. */
   getHardDebug?(): TamLoHardDebug;
+}
+
+export interface TamLoJungleDebug {
+  readonly mode: string;
+  readonly camp: number;
+  readonly route: readonly number[];
+  readonly gankLane: TamLoLaneId | null;
+  readonly gankTargetId: number | null;
+  readonly invadeCamp: number;
+  readonly late: boolean;
+  readonly reason: string;
+  readonly lastWardReason: string;
 }
 
 export interface TamLoHardDebug {
@@ -5444,6 +5519,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
 
   const resetEphemeralState = (fullReset: boolean): void => {
     wasFighting = false;
+    resetJungleState();
     macroMode = 'lane';
     macroModeEnteredTick = -1000;
     lastMacroEvalTick = -1000;
@@ -7352,7 +7428,711 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (macroMode !== prevMode) intentCommitUntil = now + cfg.planCommitTicks;
   };
 
-  const shopper = createTamLoShopper();
+  const shopper = createTamLoShopper({
+    // 25: Mắt canh (normal+): the jungler keeps 2, lane bots 1
+    wardTarget: (world, self) => {
+      const jc = TAM_LO_JUNGLE_CONFIG[resolveTamLoTier(self, difficulty)];
+      if (!jc.wards) return 0;
+      return assignedRole === 'roam' ? jc.junglerWardsHeld : jc.lanerWardsHeld;
+    },
+  });
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // 25: jungler (the 'roam' role) + objectives + Mắt canh wards. Pure helpers live in aiTamLoJungle.ts, numbers in
+  // TAM_LO_JUNGLE_CONFIG (aiConfig.ts). Decisions run on the re-evaluation cadence; execution is cheap per tick.
+  // -------------------------------------------------------------------------------------------------------------------
+  type JungleMode = 'none' | 'clear' | 'gank' | 'invade' | 'objective' | 'group' | 'helper' | 'laneCamp' | 'warnBack';
+  let jMode: JungleMode = 'none';
+  let jCamp = -1;
+  let jRoute: number[] = [];
+  let jGankLane: TamLoLaneId | null = null;
+  let jGankTargetId: number | null = null;
+  let jGankStart = -1;
+  let jLastGankTick = -1_000_000;
+  let jObjAbortUntil = -1;
+  let jInvadeCamp = -1;
+  let jInvadeWardDone = false;
+  let jLate = false;
+  let jPlanTick = -1_000_000;
+  let jActiveTick = -1;
+  let jReason = '';
+  let jEnemyRoamId: number | null = null;
+  let jEnemyRolesTick = -1_000_000;
+  let lastWardTick = -1_000_000;
+  let wardCheckTick = -1_000_000;
+  let lastWardReason = '';
+  let jGroupPt: TamLoPoint | null = null;
+
+  const resetJungleState = (): void => {
+    jMode = 'none';
+    jCamp = -1;
+    jRoute = [];
+    jGankTargetId = null;
+    jGankStart = -1;
+    jInvadeCamp = -1;
+    jInvadeWardDone = false;
+    jPlanTick = -1_000_000;
+  };
+
+  const jungleSpeedPerTick = (world: World, self: FighterState): number =>
+    (self.moveSpeed * tamLoItemSpeedMult(world, self)) / Math.max(1, world.config.tickRate);
+
+  /** Enemy hero targetable by our team right now. */
+  const monsterVisible = (world: World, self: FighterState, m: MonsterState): boolean =>
+    isActorVisibleToTeam(world, m, self.teamId);
+
+  /** Fight one camp: AoE on 2+ monsters, burst held to secure a buff / boss next to an enemy hero, ranged kite. */
+  const execCampFight = (
+    world: World,
+    self: FighterState,
+    campIdx: number,
+    jc: TamLoJungleLevelConfig,
+    clampOpts: TamLoClampOpts,
+  ): Command[] => {
+    const camp = TAM_LO_JUNGLE_CAMPS[campIdx]!;
+    const ms = campMonstersOf(world, campIdx);
+    const cmds: Command[] = [];
+    if (ms.length === 0) {
+      // waiting for the (re)spawn: stand at the camp edge toward our home
+      const h = TAM_LO_HOMES[self.teamId];
+      const dh = Math.hypot(h.x - camp.x, h.z - camp.z) || 1;
+      // never stand still while waiting: swap between two spots 1.5m apart every 2.5s
+      const side = Math.floor(world.tick / 120) % 2 === 0 ? 1 : -1;
+      const wx = camp.x + ((h.x - camp.x) / dh) * 3 - ((h.z - camp.z) / dh) * 1.5 * side;
+      const wz = camp.z + ((h.z - camp.z) / dh) * 3 + ((h.x - camp.x) / dh) * 1.5 * side;
+      if (Math.hypot(wx - self.x, wz - self.z) > 0.8) issueSafeMove(self, world, wx, wz, cmds, clampOpts, true, { bypassSafeNav: Math.hypot(wx - self.x, wz - self.z) <= 20 });
+      return cmds;
+    }
+    // target: the monster hitting us, else the lowest HP one (ties: lower id)
+    let tgt: MonsterState | null = null;
+    for (const m of ms) {
+      if (m.targetId === self.id && (tgt === null || m.hp < tgt.hp)) tgt = m;
+    }
+    if (tgt === null) {
+      for (const m of ms) {
+        if (m.monsterKind === 'daMieu') {
+          tgt = m;
+          break;
+        }
+        if (tgt === null || m.hp < tgt.hp || (m.hp === tgt.hp && m.id < tgt.id)) tgt = m;
+      }
+    }
+    const m = tgt!;
+    const dist = Math.hypot(m.x - self.x, m.z - self.z);
+    if (!monsterVisible(world, self, m) || dist > camp.leash + 4) {
+      issueSafeMove(self, world, m.x, m.z, cmds, clampOpts, true, { bypassSafeNav: dist <= 20 });
+      return cmds;
+    }
+    if (self.cast !== null) return cmds;
+    const ext = bossExtraRadius(m as unknown as StructureState);
+    const normalSk = getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL;
+    const normalRange = effectiveRange(self, normalSk, world.config.balance, world.config.mode);
+    // ranged kite: a melee monster on us -> step back inside the leash (monsters walk 4.5, heroes 7)
+    if (normalRange >= 5 && m.targetId === self.id && dist < 2.6 && m.monsterKind !== 'daMieu') {
+      const ax = self.x - m.x;
+      const az = self.z - m.z;
+      const al = Math.hypot(ax, az) || 1;
+      let kx = m.x + (ax / al) * Math.min(normalRange * 0.75, 5.5);
+      let kz = m.z + (az / al) * Math.min(normalRange * 0.75, 5.5);
+      const dc = Math.hypot(kx - camp.x, kz - camp.z);
+      const lim = camp.leash - 1.5;
+      if (dc > lim) {
+        kx = camp.x + ((kx - camp.x) / dc) * lim;
+        kz = camp.z + ((kz - camp.z) / dc) * lim;
+      }
+      if (isTamLoBodyClearAt(kx, kz, TAM_LO_BODY_RADIUS)) {
+        cmds.push({ actor: self.id, type: 'move', x: kx, z: kz });
+        return cmds;
+      }
+    }
+    if (self.targetId !== m.id || !self.autoAttack) cmds.push({ actor: self.id, type: 'target', targetId: m.id, autoAttack: true });
+    // AoE on multi-monster camps (C / D / F): poison / Suy Nhược when >= 2 monsters are close
+    if (ms.length >= 2) {
+      const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
+      for (const sid of def.skills) {
+        if (!sid || (self.cooldowns[sid] ?? 0) > 0) continue;
+        const sk = getSkillFor(self, sid);
+        const eff = sk?.effect;
+        if (!sk || self.mp < sk.mpCost || (eff?.type !== 'poison' && eff?.type !== 'suyNhuoc')) continue;
+        const r = eff.radius;
+        let near = 0;
+        for (const o of ms) if (Math.hypot(o.x - (sk.selfAoE ? self.x : m.x), o.z - (sk.selfAoE ? self.z : m.z)) <= r) near += 1;
+        if (near >= 2 && (sk.selfAoE || dist <= effectiveRange(self, sk, world.config.balance, world.config.mode) + ext)) {
+          cmds.push({ actor: self.id, type: 'skill', skillId: sid });
+          return cmds;
+        }
+      }
+    }
+    // secure: buff / boss next to a visible enemy hero -> normal attacks until our burst can take the last HP
+    const big = m.monsterKind === 'sonTac' || m.monsterKind === 'thucNhanHoa' || m.monsterKind === 'bacHai' || m.monsterKind === 'viking';
+    if (big && jc.secureEnemyM > 0) {
+      let enemyNear = false;
+      for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+        const e = visibleEnemiesScratch[i]!;
+        if (Math.hypot(e.x - m.x, e.z - m.z) <= jc.secureEnemyM) {
+          enemyNear = true;
+          break;
+        }
+      }
+      if (enemyNear) {
+        const pick = pickTamLoDamageSkill(self, world, dist, { extraRadius: ext });
+        const sk = getSkillFor(self, pick.skillId);
+        const burst = sk ? skillBaseTotal(sk, 0) * 1.3 + estimateNormalDamageV2(self, { suyNhuocTicks: 0, poisonTicks: 0 }, world) : 0;
+        jReason = m.hp <= burst ? 'secure_cast' : 'secure_hold';
+        if (pick.skillId !== NORMAL_SKILL.id && m.hp <= burst && dist <= pick.range + 0.05) {
+          cmds.push({ actor: self.id, type: 'skill', skillId: pick.skillId });
+        }
+        return cmds;
+      }
+    }
+    const pick = pickTamLoDamageSkill(self, world, dist, { extraRadius: ext, clusterExtra: ms.length - 1 });
+    if (pick.skillId !== NORMAL_SKILL.id && dist <= pick.range + 0.05) cmds.push({ actor: self.id, type: 'skill', skillId: pick.skillId });
+    return cmds;
+  };
+
+  /** A waiting spot near `p` (shifted by `off`) that swaps 1.5m every 2.5s: bots never stand still while waiting. */
+  const waitSpot = (world: World, p: TamLoPoint, off: number): TamLoPoint => {
+    const side = Math.floor(world.tick / 120) % 2 === 0 ? 1 : -1;
+    for (const k of [1, 0.5, 0]) {
+      const x = p.x + off + 1.5 * side * k;
+      const z = p.z - off + 1.5 * side * k;
+      if (isTamLoBodyClearAt(x, z, TAM_LO_BODY_RADIUS)) return { x, z };
+    }
+    return p;
+  };
+
+  const nearestVisEnemyHeroDist = (self: FighterState): number => {
+    let best = Infinity;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      best = Math.min(best, Math.hypot(e.x - self.x, e.z - self.z));
+    }
+    return best;
+  };
+
+  /** Largest cluster (15m) of active allies other than self: its centre and size. */
+  const largestAllyGroup = (world: World, self: FighterState): { x: number; z: number; n: number } | null => {
+    let best: { x: number; z: number; n: number } | null = null;
+    for (const a of world.fighters) {
+      if (a.teamId !== self.teamId || a.id === self.id || !isFighterActive(a)) continue;
+      let n = 0;
+      let sx = 0;
+      let sz = 0;
+      for (const b of world.fighters) {
+        if (b.teamId !== self.teamId || b.id === self.id || !isFighterActive(b)) continue;
+        if (Math.hypot(a.x - b.x, a.z - b.z) <= 15) {
+          n += 1;
+          sx += b.x;
+          sz += b.z;
+        }
+      }
+      if (best === null || n > best.n) best = { x: sx / n, z: sz / n, n };
+    }
+    return best;
+  };
+
+  /** The objective the team plays for now: H first, then G (soon / up, not in an abort window). */
+  const pickObjectiveCamp = (world: World, jc: TamLoJungleLevelConfig): { idx: number; state: TamLoObjectiveState } | null => {
+    if (!jc.objectives) return null;
+    for (const idx of [TAM_LO_CAMP_H, TAM_LO_CAMP_G]) {
+      const st = tamLoObjectiveState(world, idx, jc.objectiveLeadTicks);
+      if (st !== 'none') return { idx, state: st };
+    }
+    return null;
+  };
+
+  /** Our side's heroes / visible enemies near a pit and the average HP of ours. */
+  const pitForces = (world: World, self: FighterState, idx: number): { allies: number; enemies: number; groupHp: number } => {
+    const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+    let allies = 0;
+    let hpSum = 0;
+    for (const a of world.fighters) {
+      if (a.teamId !== self.teamId || !isFighterActive(a)) continue;
+      if (Math.hypot(a.x - c.x, a.z - c.z) <= 16) {
+        allies += 1;
+        hpSum += a.hp / Math.max(1, a.maxHp);
+      }
+    }
+    let enemies = 0;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (Math.hypot(e.x - c.x, e.z - c.z) <= 18) enemies += 1;
+    }
+    return { allies, enemies, groupHp: allies > 0 ? hpSum / allies : 0 };
+  };
+
+  const objectiveMinAllies = (idx: number, jc: TamLoJungleLevelConfig): number =>
+    idx === TAM_LO_CAMP_H ? jc.vikingMinAllies : jLate ? jc.bacHaiMinAlliesLate : jc.bacHaiMinAllies;
+
+  /** Tracking (hard / superHard): last enemy-jungler sighting + lane warnings for our laners. */
+  const updateJungleTracking = (world: World, self: FighterState, jc: TamLoJungleLevelConfig, intel: TamLoTeamJungleIntel): void => {
+    if (!jc.tracking) return;
+    const now = world.tick;
+    if (now - jEnemyRolesTick >= 240) {
+      jEnemyRolesTick = now;
+      jEnemyRoamId = null;
+      const enemyRoles = assignTamLoTeamRoles(world, self.teamId === 0 ? 1 : 0).roles;
+      for (const [id, r] of enemyRoles) if (r === 'roam') jEnemyRoamId = id;
+    }
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      const nl = nearestLaneOf(e.x, e.z);
+      const inJungle = nl.dist > 14 && distToEnemyHome(e.x, e.z, self.teamId) > 40 && Math.hypot(e.x - TAM_LO_HOMES[self.teamId].x, e.z - TAM_LO_HOMES[self.teamId].z) > 40;
+      if (e.id !== jEnemyRoamId && !inJungle) continue;
+      intel.sighting = { id: e.id, x: e.x, z: e.z, tick: now };
+      if (nl.dist <= jc.warnLaneDistM && distToEnemyHome(e.x, e.z, self.teamId) > 30) {
+        intel.warnLane = nl.lane;
+        intel.warnUntil = now + jc.warnTicks;
+      }
+    }
+  };
+
+  /**
+   * The jungler's plan (cadence) + execution. Returns null when it has nothing to do (the lane / du kích logic runs).
+   */
+  const runJungler = (
+    world: World,
+    self: FighterState,
+    cfg: TamLoLevelConfig,
+    jc: TamLoJungleLevelConfig,
+    intel: TamLoTeamJungleIntel,
+    clampOpts: TamLoClampOpts,
+  ): Command[] | null => {
+    const now = world.tick;
+    const tl = world.tamLo!;
+    const elapsed = tl.elapsedTicks;
+    const hpFrac = self.hp / Math.max(1, self.maxHp);
+    if (!jLate) {
+      const gSpawned = elapsed >= TAM_LO_JUNGLE_CAMPS[TAM_LO_CAMP_G]!.spawnTicks;
+      if (elapsed >= jc.lateGameTicks || (gSpawned && !isCampUp(world, TAM_LO_CAMP_G) && (tl.camps[TAM_LO_CAMP_G]?.respawnTicks ?? 0) > 0)) jLate = true;
+    }
+    updateJungleTracking(world, self, jc, intel);
+    const due = now - jPlanTick >= cfg.recalcIntervalTicks || now < jPlanTick;
+    if (due) {
+      jPlanTick = now;
+      jReason = '';
+      const prevMode = jMode;
+      jMode = 'none';
+      // 1. objectives (45s before G / H): go, ward, take it when the numbers are right
+      const obj = now >= jObjAbortUntil ? pickObjectiveCamp(world, jc) : null;
+      if (obj !== null && hpFrac >= 0.4) {
+        const f = pitForces(world, self, obj.idx);
+        if (obj.state === 'up' && (f.enemies > f.allies || (f.allies > 0 && f.groupHp < 0.4))) {
+          jObjAbortUntil = now + 15 * TAM_LO_TICKS_PER_REAL_SEC; // losing fight at the pit: leave it
+        } else {
+          jMode = 'objective';
+          jCamp = obj.idx;
+        }
+      }
+      // 2. gank from the jungle
+      // (started from the jungle: not while standing on a lane, where the du kích / fight logic already plays)
+      const inJungle = nearestLaneOf(self.x, self.z).dist >= 8 || prevMode === 'clear';
+      if (jMode === 'none' && hpFrac >= jc.gankMinHpFrac) {
+        const continuing = prevMode === 'gank' && jGankTargetId !== null && now - jGankStart <= jc.gankMaxTicks;
+        if (continuing || (inJungle && now - jLastGankTick >= jc.gankCooldownTicks)) {
+          const g = findTamLoGankTarget({
+            world,
+            self,
+            visibleEnemies: visibleEnemiesScratch,
+            maxDist: continuing ? jc.gankMaxDistM * 1.25 : jc.gankMaxDistM,
+            lowHpFrac: jc.gankLowHpFrac,
+            blocked: (e) => {
+              for (const s of world.structures) {
+                if (s.teamId === self.teamId || !isStructureActive(s) || s.structureKind !== 'tower') continue;
+                if (Math.hypot(e.x - s.x, e.z - s.z) <= towerDangerRadius(s)) return !canDiveEnemyTower(world, self, s, e).safe;
+              }
+              return false;
+            },
+          });
+          const gd = g !== null ? Math.hypot(g.target.x - self.x, g.target.z - self.z) : 0;
+          if (g !== null && (continuing || gd > TAM_LO_ENGAGE_TRIGGER_RADIUS + 2) && (!continuing || g.target.id === jGankTargetId || jGankTargetId === null)) {
+            if (!continuing || jGankTargetId !== g.target.id) {
+              jGankStart = now;
+              jLastGankTick = now;
+            }
+            jGankTargetId = g.target.id;
+            jGankLane = g.lane;
+            jMode = 'gank';
+            jReason = g.reason;
+          } else {
+            jGankTargetId = null;
+          }
+        }
+      }
+      // 3. invade (hard): enemy jungler seen far away, we are even, healthy and no enemy laner close
+      if (jMode === 'none' && jc.tracking && !jLate) {
+        let best = -1;
+        let bestD = jc.invadeMaxDistM;
+        for (const idx of enemyCampIndices(self.teamId)) {
+          const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+          if (!isCampUp(world, idx) || campNearEnemyTower(world, self.teamId, c)) continue;
+          const d = Math.hypot(c.x - self.x, c.z - self.z);
+          if (d >= bestD) continue;
+          const ej = intel.sighting !== null ? findFighterFast(world.fighters, intel.sighting.id) : undefined;
+          let lanerD = Infinity;
+          for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+            const e = visibleEnemiesScratch[i]!;
+            if (intel.sighting !== null && e.id === intel.sighting.id) continue;
+            lanerD = Math.min(lanerD, Math.hypot(e.x - c.x, e.z - c.z));
+          }
+          for (const rec of lastSeenEnemies.values()) {
+            if (now - rec.tick > TAM_LO_SAFE_RECALL_MEM_TICKS) continue;
+            lanerD = Math.min(lanerD, Math.hypot(rec.x - c.x, rec.z - c.z) + 5);
+          }
+          const ok = decideTamLoInvade({
+            enabled: jc.tracking,
+            now,
+            camp: c,
+            sighting: intel.sighting,
+            memoryTicks: jc.trackMemoryTicks,
+            seenFarM: jc.invadeSeenFarM,
+            selfHpFrac: hpFrac,
+            minHpFrac: jc.invadeMinHpFrac,
+            selfPower: tamLoDuelPower(self),
+            enemyPower: ej ? tamLoDuelPower(ej) : 0,
+            nearestEnemyLanerDist: lanerD,
+            lanerClearM: jc.invadeLanerClearM,
+          });
+          if (ok) {
+            best = idx;
+            bestD = d;
+          }
+        }
+        if (best >= 0) {
+          if (jInvadeCamp !== best) jInvadeWardDone = false;
+          jInvadeCamp = best;
+          jMode = 'invade';
+          jCamp = best;
+        } else {
+          jInvadeCamp = -1;
+        }
+      }
+      // 3b. Mắt soi sáng: Dã miêu (I) in the river is a cheap pick-up when passing by (<= 10m, no enemy hero near)
+      if (jMode === 'none' && nearestVisEnemyHeroDist(self) > 12) {
+        for (const idx of [JUNGLE_CAMP_I1, JUNGLE_CAMP_I2]) {
+          const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+          if (isCampUp(world, idx) && Math.hypot(c.x - self.x, c.z - self.z) <= 10) {
+            jMode = 'clear';
+            jCamp = idx;
+            break;
+          }
+        }
+      }
+      // 4. late: move with the largest ally group, clearing only camps near it / on the way
+      if (jMode === 'none' && jLate) {
+        const grp = largestAllyGroup(world, self);
+        if (grp !== null) {
+          jMode = 'group';
+          jCamp = -1;
+          let bestD = jc.lateCampNearGroupM;
+          for (const idx of ownCampIndices(self.teamId)) {
+            const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+            if (!isCampUp(world, idx)) continue;
+            const dg = Math.hypot(c.x - grp.x, c.z - grp.z);
+            const ds = Math.hypot(c.x - self.x, c.z - self.z);
+            if (Math.min(dg, ds) <= bestD) {
+              bestD = Math.min(dg, ds);
+              jCamp = idx;
+            }
+          }
+          if (jCamp >= 0) jMode = 'clear';
+          else jGroupPt = { x: grp.x, z: grp.z };
+        }
+      }
+      // 5. clear the route (ends next to the gank lane)
+      if (jMode === 'none') {
+        const cur = jRoute.length > 0 ? jRoute[0]! : -1;
+        if (cur < 0 || campReadyInTicks(world, cur) > jc.campWaitSlackTicks + 2 * TAM_LO_TICKS_PER_REAL_SEC) {
+          if (cur >= 0 && !isCampUp(world, cur)) jRoute.shift();
+          if (jRoute.length === 0 || campReadyInTicks(world, jRoute[0]!) > jc.campWaitSlackTicks + 2 * TAM_LO_TICKS_PER_REAL_SEC) {
+            jGankLane = jc.routeByGankLane ? pickTamLoGankLane(world, self, visibleEnemiesScratch) : null;
+            // first spawn: walk there and wait (camps open at 1:00)
+            const firstSpawn = elapsed < TAM_LO_JUNGLE_CAMPS[ownCampIndices(self.teamId)[0]!]!.spawnTicks;
+            jRoute = planTamLoJungleRoute({
+              teamId: self.teamId,
+              gankLane: jGankLane,
+              fromX: self.x,
+              fromZ: self.z,
+              readyIn: (idx) => campReadyInTicks(world, idx),
+              maxCamps: jc.routeMaxCamps,
+              waitSlackTicks: firstSpawn ? 60 * TAM_LO_TICKS_PER_REAL_SEC : jc.campWaitSlackTicks,
+              speedPerTick: jungleSpeedPerTick(world, self),
+            });
+          }
+        }
+        if (jRoute.length > 0) {
+          jMode = 'clear';
+          jCamp = jRoute[0]!;
+        }
+      }
+      if (jMode !== 'gank') jGankTargetId = jMode === 'none' ? null : jGankTargetId;
+      intel.junglerCamp = jMode === 'clear' || jMode === 'invade' ? jCamp : -1;
+    }
+    // ---- execute ----
+    if (jMode === 'none') return null;
+    jActiveTick = now;
+    const cmds: Command[] = [];
+    if (jMode === 'gank') {
+      const t = jGankTargetId !== null ? findFighterFast(world.fighters, jGankTargetId) : undefined;
+      if (!t || !isFighterActive(t) || !isActorVisibleToTeam(world, t, self.teamId)) {
+        jMode = 'none';
+        jPlanTick = -1_000_000;
+        return null;
+      }
+      const d = Math.hypot(t.x - self.x, t.z - self.z);
+      if (hardBrain && d <= TAM_LO_ENGAGE_TRIGGER_RADIUS + 2) {
+        // close enough: the hard engage regime owns the fight from here
+        jMode = 'none';
+        return null;
+      }
+      if (d <= 7 && !hardBrain) {
+        // in reach: the fight layer takes over (fight mode); start the attack now. Hard bots: the engage regime does.
+        macroMode = 'fight';
+        macroModeEnteredTick = now;
+        cachedTargetId = t.id;
+        if (self.targetId !== t.id) cmds.push({ actor: self.id, type: 'target', targetId: t.id, autoAttack: true });
+        maybeAddKinhCong(self, world, cmds, false, d);
+        return cmds;
+      }
+      macroMode = 'roam_gank';
+      cachedDest = { x: t.x, z: t.z };
+      // through bushes / fog (own-side stealth routing on the safe nav)
+      issueSafeMove(self, world, t.x, t.z, cmds, clampOpts, true, { cfg, forceStealthNav: hardBrain, enemySideStealth: hardBrain });
+      maybeAddKinhCong(self, world, cmds, false, d);
+      return cmds;
+    }
+    if (jMode === 'group') {
+      const grp = jGroupPt;
+      if (!grp) return null;
+      macroMode = 'lane';
+      if (Math.hypot(grp.x - self.x, grp.z - self.z) > 6) issueSafeMove(self, world, grp.x, grp.z, cmds, clampOpts, true, { cfg });
+      return cmds;
+    }
+    if (jMode === 'objective') {
+      const st = tamLoObjectiveState(world, jCamp, jc.objectiveLeadTicks);
+      if (st === 'none') {
+        jMode = 'none';
+        jPlanTick = -1_000_000;
+        return null;
+      }
+      macroMode = 'lane';
+      const f = pitForces(world, self, jCamp);
+      const canTake =
+        st === 'up' &&
+        f.allies >= objectiveMinAllies(jCamp, jc) &&
+        f.allies >= f.enemies &&
+        f.groupHp >= jc.objectiveMinGroupHp;
+      const fighting = st === 'up' && (tl.camps[jCamp]?.mode ?? 0) === 1 && f.allies >= f.enemies;
+      if (canTake || fighting) return execCampFight(world, self, jCamp, jc, clampOpts);
+      const stage = waitSpot(world, objectiveStagePoint(jCamp, self.teamId), 0);
+      if (Math.hypot(stage.x - self.x, stage.z - self.z) > 0.8) issueSafeMove(self, world, stage.x, stage.z, cmds, clampOpts, true, { cfg });
+      return cmds;
+    }
+    // clear / invade
+    if (jCamp < 0) return null;
+    macroMode = 'lane';
+    return execCampFight(world, self, jCamp, jc, clampOpts);
+  };
+
+  /** Lane bots: objective helpers (hard), the enemy-jungler warning, and an own camp next to an empty lane. */
+  const runLaneBotJungle = (
+    world: World,
+    self: FighterState,
+    cfg: TamLoLevelConfig,
+    jc: TamLoJungleLevelConfig,
+    intel: TamLoTeamJungleIntel,
+    activeLane: TamLoLaneId,
+    clampOpts: TamLoClampOpts,
+    nearestVisEnemyDist: number,
+  ): Command[] | null => {
+    const now = world.tick;
+    const due = now - jPlanTick >= cfg.recalcIntervalTicks || now < jPlanTick;
+    if (due) {
+      jPlanTick = now;
+      jMode = 'none';
+      const jungler = intel.junglerId !== null ? findFighterFast(world.fighters, intel.junglerId) : undefined;
+      // objective group-up (hard / superHard): nearest 1-2 allies not under pressure
+      if (jc.objectiveGroupAllies > 0 && jungler && isFighterActive(jungler)) {
+        const obj = pickObjectiveCamp(world, jc);
+        if (obj !== null) {
+          const c = TAM_LO_JUNGLE_CAMPS[obj.idx]!;
+          const helpers = pickTamLoObjectiveHelpers(world, self.teamId, jungler.id, c, jc.objectiveGroupAllies, jc.objectiveGroupMaxDistM, (e) =>
+            isActorVisibleToTeam(world, e, self.teamId),
+          );
+          if (helpers.includes(self.id)) {
+            jMode = 'helper';
+            jCamp = obj.idx;
+          }
+        }
+      }
+      // enemy jungler likely near my lane: play safer (back behind the middle of the lane) for a while
+      if (jMode === 'none' && jc.tracking && intel.warnLane === activeLane && now < intel.warnUntil && nearestVisEnemyDist > 10) {
+        if (!isOnTeamHalf(self.teamId, self.x, self.z)) jMode = 'warnBack';
+      }
+      // an own camp next to the lane while the wave is gone (never the jungler's camp)
+      if (jMode === 'none' && jc.laneCampMaxDistM > 0 && nearestVisEnemyDist > 15 && self.hp / Math.max(1, self.maxHp) >= 0.6) {
+        if (findNearestVisibleEnemyMinionDist(self) > 20) {
+          let best = -1;
+          let bestD = jc.laneCampMaxDistM;
+          for (const idx of ownCampIndices(self.teamId)) {
+            if (idx === intel.junglerCamp || !isCampUp(world, idx)) continue;
+            const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+            const d = Math.hypot(c.x - self.x, c.z - self.z);
+            if (d <= bestD) {
+              bestD = d;
+              best = idx;
+            }
+          }
+          if (best >= 0) {
+            jMode = 'laneCamp';
+            jCamp = best;
+          }
+        }
+      }
+    }
+    if (jMode === 'none') return null;
+    jActiveTick = now;
+    const cmds: Command[] = [];
+    if (jMode === 'warnBack') {
+      const proj = projectOntoTeamLane(self.x, self.z, self.teamId, activeLane);
+      const p = pointAtLaneProgress(self.teamId, activeLane, proj.totalLen / 2 - 6);
+      macroMode = 'lane';
+      issueSafeMove(self, world, p.x, p.z, cmds, clampOpts, true, { cfg });
+      return cmds;
+    }
+    if (jMode === 'helper') {
+      const st = tamLoObjectiveState(world, jCamp, jc.objectiveLeadTicks);
+      if (st === 'none') {
+        jMode = 'none';
+        return null;
+      }
+      macroMode = 'lane';
+      if (st === 'up' && (world.tamLo?.camps[jCamp]?.mode ?? 0) === 1) return execCampFight(world, self, jCamp, jc, clampOpts);
+      const stage = waitSpot(world, objectiveStagePoint(jCamp, self.teamId), ((self.id % 3) - 1) * 2);
+      const sx = stage.x;
+      const sz = stage.z;
+      if (Math.hypot(sx - self.x, sz - self.z) > 0.8) issueSafeMove(self, world, sx, sz, cmds, clampOpts, true, { cfg });
+      return cmds;
+    }
+    if (jMode === 'laneCamp') {
+      if (!isCampUp(world, jCamp) || nearestVisEnemyDist <= 12) {
+        jMode = 'none';
+        return null;
+      }
+      macroMode = 'lane';
+      return execCampFight(world, self, jCamp, jc, clampOpts);
+    }
+    return null;
+  };
+
+  /** 25 hook: jungle / objective / lane-camp behaviour for the non-combat part of the plan (null = not active). */
+  const runJungleLayer = (
+    world: World,
+    self: FighterState,
+    cfg: TamLoLevelConfig,
+    tier: TamLoDifficultyTier,
+    activeLane: TamLoLaneId,
+    clampOpts: TamLoClampOpts,
+    nearestVisEnemyDist: number,
+  ): Command[] | null => {
+    if (world.config.mode !== 'tamLo' || !world.tamLo || world.tamLo.camps.length === 0) return null;
+    const intel = tamLoTeamJungleIntel(world, self.teamId);
+    if (!intel) return null;
+    const jc = TAM_LO_JUNGLE_CONFIG[tier];
+    if (assignedRole === 'roam') {
+      intel.junglerId = self.id;
+      return runJungler(world, self, cfg, jc, intel, clampOpts);
+    }
+    return runLaneBotJungle(world, self, cfg, jc, intel, activeLane, clampOpts, nearestVisEnemyDist);
+  };
+
+  /** 25 Mắt canh placement (normal+): bush chase, objective pit, invade entrance, laner river / side bush. */
+  const maybeWardCommand = (world: World, self: FighterState): Command | null => {
+    const now = world.tick;
+    if (world.config.mode !== 'tamLo' || !world.tamLo || world.phase !== 'fighting' || !isFighterActive(self)) return null;
+    if (self.inv.wards <= 0 || now - wardCheckTick < 6) return null;
+    wardCheckTick = now;
+    const tier = resolveTamLoTier(self, difficulty);
+    const jc = TAM_LO_JUNGLE_CONFIG[tier];
+    if (!jc.wards || now - lastWardTick < jc.wardCooldownTicks) return null;
+    const wards = world.tamLo.wards;
+    const place = (p: TamLoPoint | null, reason: string): Command | null => {
+      if (p === null) return null;
+      lastWardTick = now;
+      lastWardReason = reason;
+      return { actor: self.id, type: 'placeWard', x: p.x, z: p.z };
+    };
+    const tryExact = (x: number, z: number): TamLoPoint | null => {
+      const qx = quantizeWardCoord(x);
+      const qz = quantizeWardCoord(z);
+      if (!isTamLoWardSpotValid(self, qx, qz) || hasAlliedWardNear(wards, self.teamId, qx, qz, jc.wardAllySpacingM)) return null;
+      return { x: qx, z: qz };
+    };
+    // 1. chasing an enemy that just vanished into a bush within 7m: ward that bush
+    for (const [id, rec] of lastSeenEnemies) {
+      if (now - rec.tick > TAM_LO_BUSH_CHASE_TICKS || now - rec.tick < 1) continue;
+      if (id !== self.targetId && id !== lockedTargetId && id !== cachedTargetId && id !== searchEnemyId) continue;
+      const e = findFighterFast(world.fighters, id);
+      if (!e || !isFighterActive(e) || isActorVisibleToTeam(world, e, self.teamId)) continue;
+      const bi = findVanishBush(rec);
+      if (bi < 0) continue;
+      const p = pointInsideBush(bi, rec.x, rec.z);
+      if (Math.hypot(p.x - self.x, p.z - self.z) > 7) continue;
+      const w = tryExact(p.x, p.z);
+      if (w) return place(w, 'bush_chase');
+    }
+    if (assignedRole === 'roam') {
+      // 2. objective pit
+      if (jMode === 'objective' && jCamp >= 0) {
+        for (const t of objectiveWardTargets(jCamp)) {
+          if (Math.hypot(t.x - self.x, t.z - self.z) > 6.9) continue;
+          const w = tryExact(t.x, t.z);
+          if (w) return place(w, 'objective');
+        }
+        // at the stage with no ring spot in reach (walls): the farthest accepted point toward the pit centre
+        const c = TAM_LO_JUNGLE_CAMPS[jCamp]!;
+        const stage = objectiveStagePoint(jCamp, self.teamId);
+        if (Math.hypot(stage.x - self.x, stage.z - self.z) <= 2.5) {
+          const w = pickTamLoWardPoint(self, c.x, c.z, wards, jc.wardAllySpacingM);
+          if (w) return place(w, 'objective');
+        }
+      }
+      // 3. invade: the enemy jungle entrance behind the camp (where its owners come from)
+      if (jMode === 'invade' && !jInvadeWardDone && jCamp >= 0) {
+        const c = TAM_LO_JUNGLE_CAMPS[jCamp]!;
+        if (Math.hypot(c.x - self.x, c.z - self.z) <= 12) {
+          const eh = TAM_LO_HOMES[self.teamId === 0 ? 1 : 0];
+          const w = pickTamLoWardPoint(self, self.x + (eh.x - self.x) * 0.1, self.z + (eh.z - self.z) * 0.1, wards, jc.wardAllySpacingM);
+          jInvadeWardDone = true;
+          if (w) return place(w, 'invade');
+        }
+      }
+      return null;
+    }
+    // 4. laner past the middle of the lane: river / side bush on the gank path, none of ours nearby
+    if (assignedRole === null) return null;
+    const lane: TamLoLaneId = assignedRole;
+    const proj = projectOntoTeamLane(self.x, self.z, self.teamId, lane);
+    if (proj.distToLane > 10 || proj.progress < proj.totalLen / 2) return null;
+    if (hasAlliedWardNear(wards, self.teamId, self.x, self.z, 20)) return null;
+    let best: TamLoPoint | null = null;
+    let bestD = 7;
+    for (let bi = 0; bi < TAM_LO_BUSHES.length; bi += 1) {
+      for (const c of TAM_LO_BUSHES[bi]!.circles) {
+        if (Math.hypot(c.x - self.x, c.z - self.z) > 7 + c.r) continue;
+        const ld = laneDistOf(c.x, c.z, lane);
+        if (ld < 3 || ld > 20) continue;
+        const p = pointInsideBush(bi, self.x, self.z);
+        const d = Math.hypot(p.x - self.x, p.z - self.z);
+        if (d < bestD) {
+          bestD = d;
+          best = p;
+        }
+      }
+    }
+    if (best === null) return null;
+    return place(tryExact(best.x, best.z), 'lane_bush');
+  };
 
   const executeObjectiveMode = (
     world: World,
@@ -10612,6 +11392,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
     }
 
+    // 25: jungler / objective / lane-camp layer (null = nothing to do: plain lane / du kích plan)
+    if (!inCriticalTeamPlan) {
+      const jungleCmds = runJungleLayer(world, self, cfg, tier, activeLane, objectiveClampOpts, nearestVisEnemyDist);
+      if (jungleCmds !== null) return jungleCmds;
+    }
     const skipRoam = isLaneCover || (teamPlan !== null && teamPlan.mode !== 'SPLIT');
     planNonCombat(world, self, cfg, tier, myRole, activeLane, avoidBushes, selfHpFrac, nearestVisEnemyDist, skipRoam);
     // Guard against legacy roam check sneaking macroMode into 'fight' outside Priority 2
@@ -11286,6 +12071,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return cmds;
     }
 
+    // 25: jungler / objective / lane-camp layer while no fight / push / defend is running
+    if (!inCriticalTeamPlan && (macroMode === 'lane' || macroMode === 'roam_gank' || macroMode === 'ambush')) {
+      const jungleCmds = runJungleLayer(world, self, cfg, tier, activeLane, clampOpts, nearestVisEnemyDist);
+      if (jungleCmds !== null) return jungleCmds;
+    }
+
     return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, false);
   };
 
@@ -11295,7 +12086,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const me = findFighterFast(world.fighters, actorId);
     if (!me) return core;
     const shop = shopper.commands(world, me);
-    return shop.length === 0 ? core : [...shop, ...core];
+    const ward = maybeWardCommand(world, me);
+    if (shop.length === 0 && ward === null) return core;
+    return ward === null ? [...shop, ...core] : [...shop, ...core, ward];
   };
 
   return {
@@ -11304,6 +12097,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     getAssignedRole: () => assignedRole,
     getTeamPlan: () => teamPlannerState?.plan ?? null,
     getNavReplanCount: () => navReplanCount,
+    getJungleDebug: () => ({
+      mode: jMode,
+      camp: jCamp,
+      route: jRoute.slice(),
+      gankLane: jGankLane,
+      gankTargetId: jGankTargetId,
+      invadeCamp: jInvadeCamp,
+      late: jLate,
+      reason: jReason,
+      lastWardReason,
+    }),
     getHardDebug: () => ({
       regime: hardRegime,
       lockedTargetId,
@@ -11315,6 +12119,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       siege: siegeStructId !== null ? `${siegeReason}:${siegeStructId}` : siegeReason || null,
     }),
     getIntent: () => {
+      if (jActiveTick === world0Tick && jMode !== 'none') {
+        if (jMode === 'gank') return 'ROAM_GANK';
+        if (jMode === 'invade') return 'INVADE';
+        if (jMode === 'objective' || jMode === 'helper') return 'OBJECTIVE';
+        if (jMode === 'group') return 'GROUP';
+        if (jMode === 'warnBack') return 'FARM_LANE';
+        return 'JUNGLE';
+      }
       if (world0Tick < shopTripUntil && (macroMode === 'retreat_recall' || macroMode === 'fountain_heal')) return 'SHOP_AND_RETURN';
       switch (macroMode) {
         case 'lane':
