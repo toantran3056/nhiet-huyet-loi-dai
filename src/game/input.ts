@@ -19,6 +19,7 @@ import { getCharacter } from '../sim/characters';
 import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 import type { FighterPickBounds } from './presenter';
 import { HP_POTION_ACTION, actionForSlot, getHotbarStore, slotForKey } from './hotbar';
+import { isTamLoWardSpotValid, quantizeWardCoord } from '../sim/tamLo/wards';
 
 export interface MatchInputOptions {
   readonly domElement: HTMLElement;
@@ -39,6 +40,12 @@ export interface MatchInputHandle {
   issueMoveCommand(x: number, z: number): void;
   /** 16am: queue a shop / item command from the HUD (works while dead so heroes can shop). */
   pushCommand(cmd: Command): void;
+  /** 24a Mắt canh: enter (or leave, when already aiming) ward targeting; false when no ward can be planted now. */
+  toggleWardAim(): boolean;
+  cancelWardAim(): void;
+  isWardAiming(): boolean;
+  /** 24a: current ward preview point under the cursor (null when not aiming / cursor off the ground). */
+  getWardAim(): { readonly x: number; readonly z: number; readonly valid: boolean } | null;
   refreshHover(): void;
   getHoveredTargetId(): number | null;
   setDisabled(disabled: boolean): void;
@@ -497,6 +504,8 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   let lastMoveTick = -HOLD_MOVE_INTERVAL_TICKS;
   let latestTickSeen = 0;
   let hoveredTargetId: number | null = null;
+  /** 24a Mắt canh targeting mode (key 3 / ward slot click): left click plants, right click / Esc cancels. */
+  let wardAim = false;
   let hoveredForbidden = false;
   /** Ninja F1 auto-repeat (client-side input generation): re-sends the skill each time its cast ends. */
   let repeat: { skillId: string; phase: 'pending' | 'casting'; since: number } | null = null;
@@ -737,7 +746,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   };
 
   const refreshHoverInternal = (): void => {
-    if (disabled || !hasPointerPos || isLeftDragging || rightClassifier.isDrag()) {
+    if (disabled || !hasPointerPos || isLeftDragging || rightClassifier.isDrag() || wardAim) {
       setHoveredTarget(null, false);
       return;
     }
@@ -759,11 +768,57 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     };
   };
 
+  const canAimWard = (world: World = getWorld()): boolean => {
+    if (disabled || world.config.mode !== 'tamLo' || world.phase !== 'fighting' || isLocalDead(world)) return false;
+    const me = world.fighters.find((f) => f.id === playerId);
+    return !!me && me.inv.wards > 0;
+  };
+
+  /** Ground point under the cursor, quantized like the wire (0.1m), with the sim's own validity rule. */
+  const wardAimAtCursor = (): { x: number; z: number; valid: boolean } | null => {
+    if (!wardAim || !hasPointerPos) return null;
+    const world = getWorld();
+    const me = world.fighters.find((f) => f.id === playerId);
+    if (!me) return null;
+    const rayInfo = updateRayFromClient(lastClientX, lastClientY);
+    if (!rayInfo) return null;
+    const hit = raycastGround(rayInfo.ray);
+    if (!hit) return null;
+    const x = quantizeWardCoord(hit.x);
+    const z = quantizeWardCoord(hit.z);
+    return { x, z, valid: me.inv.wards > 0 && isTamLoWardSpotValid(me, x, z) };
+  };
+
+  const onAimEscape = (e: KeyboardEvent): void => {
+    if (!wardAim || e.key !== 'Escape') return;
+    wardAim = false;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  };
+
   const onPointerDown = (e: PointerEvent): void => {
     if (disabled || e.target !== domElement) return;
     hasPointerPos = true;
     lastClientX = e.clientX;
     lastClientY = e.clientY;
+
+    if (wardAim) {
+      if (!canAimWard()) {
+        wardAim = false;
+      } else if (e.button === 2) {
+        wardAim = false;
+        return;
+      } else if (e.button === 0) {
+        const aim = wardAimAtCursor();
+        // An invalid spot keeps the targeting mode (no auto-clamp); a valid one plants the ward.
+        if (aim && aim.valid) {
+          pendingCommands.push({ actor: playerId, type: 'placeWard', x: aim.x, z: aim.z });
+          wardAim = false;
+        }
+        isLeftDragging = false;
+        return;
+      }
+    }
 
     if (e.button === 2) {
       rightUsedEventTimeStamp = typeof e.timeStamp === 'number' && Number.isFinite(e.timeStamp);
@@ -931,6 +986,13 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       return;
     }
 
+    // 24a: key 3 = Mắt canh targeting in Tam Lộ (overrides the hotbar slot 3).
+    if (world.config.mode === 'tamLo' && (e.code === 'Digit3' || e.code === 'Numpad3' || (!e.code && e.key === '3'))) {
+      if (wardAim) wardAim = false;
+      else if (canAimWard(world)) wardAim = true;
+      return;
+    }
+
     if (world.config.mode === 'tamLo' && (e.code === 'KeyB' || e.key === 'b' || e.key === 'B')) {
       pendingCommands.push({ actor: playerId, type: 'recall' });
       repeat = null;
@@ -971,6 +1033,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   window.addEventListener('pointercancel', onPointerUp);
   window.addEventListener('blur', onWindowBlur);
   window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keydown', onAimEscape, true);
 
   return {
     pollTickCommands(currentTick: number): Command[] {
@@ -994,6 +1057,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
                 c.type === 'buy' ||
                 c.type === 'sell' ||
                 (c.type === 'useItem' && c.kind === 'potion') ||
+                c.type === 'placeWard' ||
                 (c.type === 'skill' && c.skillId === rp.skillId)
               ),
           )) {
@@ -1057,6 +1121,26 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       if (disabled) return;
       pendingCommands.push(cmd);
     },
+    toggleWardAim(): boolean {
+      if (wardAim) {
+        wardAim = false;
+        return false;
+      }
+      if (!canAimWard()) return false;
+      wardAim = true;
+      return true;
+    },
+    cancelWardAim(): void {
+      wardAim = false;
+    },
+    isWardAiming(): boolean {
+      if (wardAim && !canAimWard()) wardAim = false;
+      return wardAim;
+    },
+    getWardAim() {
+      if (wardAim && !canAimWard()) wardAim = false;
+      return wardAimAtCursor();
+    },
     refreshHover(): void {
       refreshHoverInternal();
     },
@@ -1067,6 +1151,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       disabled = nextDisabled;
       if (disabled) {
         repeat = null;
+        wardAim = false;
         isLeftDragging = false;
         rightClassifier.cancel();
         pendingCommands.length = 0;
@@ -1086,6 +1171,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       window.removeEventListener('pointercancel', onPointerUp);
       window.removeEventListener('blur', onWindowBlur);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onAimEscape, true);
     },
   };
 }

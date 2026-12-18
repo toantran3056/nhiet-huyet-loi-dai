@@ -156,7 +156,9 @@ export type Command =
   /** 16am Tam Lộ shop: sell the item in inventory slot `slot` (0..5) for 60%. */
   | { readonly actor: number; readonly type: 'sell'; readonly slot: number }
   /** 16am Tam Lộ: use the active item (T) or the Bình Kim Sang potion (H). */
-  | { readonly actor: number; readonly type: 'useItem'; readonly kind: 'active' | 'potion' };
+  | { readonly actor: number; readonly type: 'useItem'; readonly kind: 'active' | 'potion' }
+  /** 24a Tam Lộ: plant a Mắt canh (vision ward) at ground point (x, z) (0.1m grid). */
+  | { readonly actor: number; readonly type: 'placeWard'; readonly x: number; readonly z: number };
 
 export type KepLostReason = 'switch' | 'wrongTarget' | 'expire' | 'death' | 'whiff';
 
@@ -485,6 +487,19 @@ export interface TamLoWorldState {
   camps: JungleCampState[];
   monsters: MonsterState[];
   nextMonsterId: number;
+  /** 24a Mắt canh vision wards on the ground (oldest first) and the next ward id. */
+  wards: TamLoWardState[];
+  nextWardId: number;
+}
+
+/** 24a Mắt canh: a planted vision ward (cannot be attacked in v1). `expireTick` is a `world.tick` value. */
+export interface TamLoWardState {
+  id: number;
+  teamId: TeamId;
+  ownerId: number;
+  x: number;
+  z: number;
+  expireTick: number;
 }
 
 /** 23b Tam Lộ jungle: team id of neutral monsters (enemy of both teams, never an index into per-team arrays). */
@@ -754,6 +769,8 @@ export interface FighterItemState {
   burnSrc: number;
   burnIcd: number;
   slowTicks: number;
+  /** 24a Mắt canh wards carried (0..2), separate from the potions. */
+  wards: number;
 }
 
 export interface FighterStats {

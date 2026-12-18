@@ -186,10 +186,12 @@ interface BlueCampSpec {
 /**
  * Blue-side camp centres (world x, z). Read from the camp picture (2000px, 12.5 px/m, image right = +z, image up = +x;
  * checked against the towers / Tổng đàn and the stone rings of tools/tamlo-map-extract.mjs). B..F sit at the centre of an
- * existing stone ring (CAMPS_BLUE); A has no ring (open ground, >= 2.6m from walls). Every centre is >= 1.5m from walls.
+ * existing stone ring (CAMPS_BLUE); A has no ring (open ground). Every centre is >= 1.5m from walls.
+ * 24a: A moved out of the Blue bot outer tower ring to the grass gap between the two tree clusters east of it
+ * (19.2m from tower (9, -61) > range 11.5 + 3m; 2.0m wall clearance; 6.4m from B).
  */
 const BLUE_CAMPS: readonly BlueCampSpec[] = [
-  { letter: 'A', x: 11.0, z: -55.3, spawnSec: 60, respawnSec: 100, slots: [{ kind: 'coc', dx: 0, dz: 0 }] },
+  { letter: 'A', x: 12.0, z: -42.0, spawnSec: 60, respawnSec: 100, slots: [{ kind: 'coc', dx: 0, dz: 0 }] },
   { letter: 'B', x: 5.6, z: -42.3, spawnSec: 60, respawnSec: 120, slots: [{ kind: 'sonTac', dx: 0, dz: 0 }] },
   {
     letter: 'C',

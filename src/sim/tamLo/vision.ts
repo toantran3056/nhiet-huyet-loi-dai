@@ -10,6 +10,7 @@ import {
   TAM_LO_TOWER_VISION_RADIUS,
 } from './mapConfig';
 import { BUFF_EYE_RADIUS, JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from './jungle';
+import { TAM_LO_WARD_VISION_RADIUS } from './items';
 
 export type TamLoVisionUnit = FighterState | MinionState;
 
@@ -88,10 +89,18 @@ function hasTeamTowerTargetingActor(world: Pick<World, 'structures'>, viewerTeam
 }
 
 function teamHasUnitInBush(
-  world: Pick<World, 'fighters' | 'minions'>,
+  world: Pick<World, 'fighters' | 'minions' | 'tamLo'>,
   viewerTeam: TeamId,
   bushIndex: number,
 ): boolean {
+  // 24a: a Mắt canh planted inside the bush counts as a unit of its team standing there.
+  const wards = world.tamLo?.wards;
+  if (wards) {
+    for (let i = 0; i < wards.length; i += 1) {
+      const w = wards[i]!;
+      if (w.teamId === viewerTeam && getTamLoBushIndex(w.x, w.z) === bushIndex) return true;
+    }
+  }
   for (let i = 0; i < world.fighters.length; i += 1) {
     const f = world.fighters[i]!;
     if (f.teamId === viewerTeam && isUnitActive(f) && getTamLoBushIndex(f.x, f.z) === bushIndex) {
@@ -150,6 +159,16 @@ function isPointInTeamOpenVision(world: World, x: number, z: number, viewerTeam:
     const dz = z - m.z;
     const r = TAM_LO_MINION_VISION_RADIUS;
     if (dx * dx + dz * dz <= r * r + VISION_EPS) return true;
+  }
+  // 24a Mắt canh: 8m of open vision around each of the team's wards (no line-of-sight check, like heroes).
+  const wards = world.tamLo?.wards;
+  if (wards) {
+    const r2 = TAM_LO_WARD_VISION_RADIUS * TAM_LO_WARD_VISION_RADIUS + VISION_EPS;
+    for (let i = 0; i < wards.length; i += 1) {
+      const w = wards[i]!;
+      if (w.teamId !== viewerTeam) continue;
+      if ((x - w.x) * (x - w.x) + (z - w.z) * (z - w.z) <= r2) return true;
+    }
   }
   for (let i = 0; i < world.structures.length; i += 1) {
     const s = world.structures[i]!;
@@ -232,6 +251,14 @@ function computeBushOccupancy(world: World): Uint8Array {
     if (m.hp <= 0) continue;
     const bi = getTamLoBushIndex(m.x, m.z);
     if (bi >= 0) occupied[bi] = occupied[bi]! | (1 << m.teamId);
+  }
+  const wards = world.tamLo?.wards;
+  if (wards) {
+    for (let i = 0; i < wards.length; i += 1) {
+      const w = wards[i]!;
+      const bi = getTamLoBushIndex(w.x, w.z);
+      if (bi >= 0) occupied[bi] = occupied[bi]! | (1 << w.teamId);
+    }
   }
   return occupied;
 }

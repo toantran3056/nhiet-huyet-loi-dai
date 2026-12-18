@@ -48,6 +48,7 @@ import { setTamLoNavStructures } from './tamLo/nav';
 import { cloneFighterItems, encodeFighterItems } from './tamLo/items';
 import { handleUseItemCommand, tickTamLoItems } from './tamLo/itemsStep';
 import { pruneDeadTamLoMonsters, stepTamLoJungle } from './tamLo/jungleStep';
+import { handlePlaceWardCommand, stepTamLoWards } from './tamLo/wards';
 import {
   clearInvisibleTamLoTargets,
   recomputeTamLoVision,
@@ -615,6 +616,9 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
       case 'useItem':
         handleUseItemCommand(world, actor, cmd.kind, events);
         break;
+      case 'placeWard':
+        handlePlaceWardCommand(world, actor, cmd.x, cmd.z);
+        break;
     }
   }
 
@@ -633,6 +637,7 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
     stepTamLoWaveSpawn(world);
     stepTamLoMinions(world, events);
     stepTamLoJungle(world, events);
+    stepTamLoWards(world);
   }
 
   resolvePendingHits(world, events);
@@ -1494,6 +1499,17 @@ export function hashWorld(world: World): number {
         h = fnvMixU32(h, m.poisonTicks);
         h = fnvMixU32(h, m.suyNhuocTicks);
         h = fnvMixF64(h, m.suyNhuocHpCut);
+      }
+      // 24a Mắt canh wards.
+      h = fnvMixU32(h, world.tamLo.nextWardId);
+      h = fnvMixU32(h, world.tamLo.wards.length);
+      for (const w of world.tamLo.wards) {
+        h = fnvMixU32(h, w.id);
+        h = fnvMixU32(h, w.teamId);
+        h = fnvMixU32(h, w.ownerId);
+        h = fnvMixF64(h, w.x);
+        h = fnvMixF64(h, w.z);
+        h = fnvMixU32(h, w.expireTick);
       }
     }
   }

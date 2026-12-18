@@ -89,6 +89,8 @@ export interface MatchHudOptions {
   readonly onMinimapMove?: (x: number, z: number) => void;
   /** 16am Tam Lộ: shop / item commands (buy, sell, useItem) produced by the item bar and shop panel. */
   readonly onCommand?: (cmd: Command) => void;
+  /** 24a Tam Lộ: the Mắt canh slot of the item bar was clicked (enter ward targeting). */
+  readonly onWardAim?: () => void;
 }
 
 export interface MatchHudHandle {
@@ -1242,6 +1244,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         tamLoShop = createTamLoShop({
           localPlayerId: opts.localPlayerId,
           onCommand: (cmd) => opts.onCommand?.(cmd),
+          onWardAim: () => opts.onWardAim?.(),
         });
         const barRow = document.createElement('div');
         barRow.style.cssText = 'display:flex;align-items:flex-end;gap:8px;';
@@ -1388,7 +1391,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           tamLoBuffBar = createTamLoBuffBar();
           p1Hud.root.appendChild(tamLoBuffBar.element);
         }
-        tamLoBuffBar?.update(p0.inv, p0.state !== 'dead' && p0.state !== 'respawnHidden');
+        tamLoBuffBar?.update(p0, p0.state !== 'dead' && p0.state !== 'respawnHidden', {
+          balance: world.config.balance,
+          fighters: world.fighters,
+        });
         tamLoMinimap?.update(world, fighterPortraits);
         tamLoRoster?.update(world, localId, fighterPortraits);
         tamLoShop?.update(world);

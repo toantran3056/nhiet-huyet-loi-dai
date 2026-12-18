@@ -1181,6 +1181,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   let bossControllers: CharacterAnimController[] = [];
   let vfx: VfxSystemHandle | null = null;
   let tamLoEntities: TamLoEntitiesHandle | null = null;
+  let wardAimHintEl: HTMLDivElement | null = null;
   let presenter: ReturnType<typeof createMatchPresenter> | null = null;
   let portraitUrls: readonly [string | null, string | null] = [null, null];
   let fighterPortraitUrls: ReadonlyMap<number, string | null> = new Map();
@@ -1420,8 +1421,22 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         onCommand: (cmd) => {
           input.pushCommand(cmd);
         },
+        onWardAim: () => {
+          input.toggleWardAim();
+        },
       });
       matchHud.mount(container);
+      if (isTamLoMode) {
+        // 24a: Mắt canh targeting hint (shown while aiming with key 3 / the ward slot).
+        wardAimHintEl = document.createElement('div');
+        wardAimHintEl.setAttribute('data-testid', 'hud-tamlo-ward-hint');
+        wardAimHintEl.textContent = t('tamLo.ward.aimHint');
+        wardAimHintEl.style.cssText =
+          'position:absolute;left:50%;bottom:150px;transform:translateX(-50%);padding:5px 12px;border-radius:8px;' +
+          'background:rgba(14,9,6,.88);border:1.5px solid #4ade80;color:#dcfce7;font-size:13px;font-weight:700;' +
+          'pointer-events:none;z-index:34;display:none;white-space:nowrap';
+        container.appendChild(wardAimHintEl);
+      }
       matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
       matchHud.setFighterPortraits(fighterPortraitUrls);
       matchHud.setObjectPortraits(objectPortraitUrls);
@@ -2290,6 +2305,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           : 0,
       );
       markers.update(paused ? 0 : renderDt);
+      // 24a: Mắt canh targeting preview (key 3 / ward slot) follows the cursor.
+      if (isTamLoMode && tamLoEntities) tamLoEntities.setWardAim(paused ? null : input.getWardAim());
+      if (wardAimHintEl) {
+        const want = !paused && input.isWardAiming() ? 'block' : 'none';
+        if (wardAimHintEl.style.display !== want) wardAimHintEl.style.display = want;
+      }
 
       const _p2 = pNow();
       sceneHandle.update(paused ? 0 : renderDt, orbitCamera.getTarget());
@@ -2364,6 +2385,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       presenter?.dispose();
       tamLoEntities?.dispose();
       tamLoEntities = null;
+      wardAimHintEl?.remove();
+      wardAimHintEl = null;
       vfx?.dispose();
       vfx = null;
       for (const c of controllers) {

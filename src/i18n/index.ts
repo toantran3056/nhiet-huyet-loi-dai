@@ -54,6 +54,15 @@ export function t(key: string, params?: I18nParams): string {
 }
 
 /**
+ * 24b: display name of a sim proc id (`proc.<id>`), or '' when the locale has none, so callers can skip the floating
+ * text instead of showing the raw key.
+ */
+export function tProc(procId: string): string {
+  const key = `proc.${procId}`;
+  return locales[currentLocale]?.[key] !== undefined ? t(key) : '';
+}
+
+/**
  * 16r: balance-aware lookup. For 'v2' tries `prefix.v2.rest` first (e.g. `charinfo.v2.cungThu.pass`,
  * `skilldesc.v2.thanChuong`) and falls back to the plain key, so only changed lines need a v2 entry.
  */

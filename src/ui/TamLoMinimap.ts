@@ -379,6 +379,29 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         canvas.dataset.campTimers = String(campTimers);
       }
 
+      // 3c. 24a: Mắt canh của phe mình (chấm hình con mắt nhỏ)
+      let wardDots = 0;
+      for (const w of world.tamLo?.wards ?? []) {
+        if (w.teamId !== localTeamId) continue;
+        wardDots += 1;
+        const p = worldToMinimapPx(w.x, w.z, sizePx, half, localTeamId);
+        const rx = 3.4 * ui;
+        const ry = 2.1 * ui;
+        ctx.beginPath();
+        if (typeof ctx.ellipse === 'function') ctx.ellipse(p.px, p.py, rx, ry, 0, 0, Math.PI * 2);
+        else ctx.arc(p.px, p.py, ry, 0, Math.PI * 2);
+        ctx.fillStyle = '#ecfccb';
+        ctx.fill();
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = '#15803d';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, 1.3 * ui, 0, Math.PI * 2);
+        ctx.fillStyle = '#14532d';
+        ctx.fill();
+      }
+      canvas.dataset.wardDots = String(wardDots);
+
       // 4. Lính thấy được bởi đội người chơi (chấm nhỏ)
       for (const m of visibleMinions) {
         const p = worldToMinimapPx(m.x, m.z, sizePx, half, localTeamId);

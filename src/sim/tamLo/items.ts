@@ -76,6 +76,8 @@ export const TAM_LO_ITEMS: readonly TamLoItemDef[] = [
   d('congThanhChuy', 'complete', 'attack', 2000, ['doanDaoSat', 'doanDaoSat'], { dmg: 0.1 }),
   // Consumable (separate slot, stack 3)
   d('binhKimSang', 'consumable', 'consumable', 60, [], {}),
+  // 24a Mắt canh (vision ward): own counter `inv.wards`, max 2 carried.
+  d('matCanh', 'consumable', 'consumable', 75, [], {}),
 ];
 
 const ITEM_BY_ID: Readonly<Record<string, TamLoItemDef>> = (() => {
@@ -94,6 +96,13 @@ export const TAM_LO_POTION_MAX = 3;
 export const TAM_LO_SELL_RATIO = 0.6;
 export const TAM_LO_POTION_ID = 'binhKimSang';
 export const TAM_LO_ACTIVE_ITEM_ID = 'kimChungTrao';
+/** 24a Mắt canh (vision ward): carried max 2, planted within 7m of the hero on walkable ground, lights 8m for 45s. */
+export const TAM_LO_WARD_ID = 'matCanh';
+export const TAM_LO_WARD_MAX_HELD = 2;
+export const TAM_LO_WARD_MAX_ACTIVE = 2;
+export const TAM_LO_WARD_PLACE_RANGE = 7;
+export const TAM_LO_WARD_VISION_RADIUS = 8;
+export const TAM_LO_WARD_TICKS = 45 * TAM_LO_TICKS_PER_REAL_SEC;
 
 const T = TAM_LO_TICKS_PER_REAL_SEC;
 export const TAM_LO_DEF_CAP = 0.4;
@@ -174,6 +183,7 @@ export function createFighterItems(tamLo: boolean): FighterItemState {
     burnSrc: 0,
     burnIcd: 0,
     slowTicks: 0,
+    wards: 0,
   };
 }
 
@@ -242,6 +252,8 @@ export const INV_NUM_KEYS = [
   'burnSrc',
   'burnIcd',
   'slowTicks',
+  // 24a (appended).
+  'wards',
 ] as const;
 
 export type TamLoInvWire = readonly [gold: number, goldEarned: number, slots: readonly string[], potions: number, ...rest: number[]];
@@ -412,7 +424,7 @@ export function isFighterShopping(
 // --- Shop rules (pure) -------------------------------------------------------------------------------------------------
 export interface TamLoBuyQuote {
   readonly ok: boolean;
-  readonly reason?: 'unknown' | 'owned' | 'boots' | 'full' | 'potionMax' | 'gold';
+  readonly reason?: 'unknown' | 'owned' | 'boots' | 'full' | 'potionMax' | 'wardMax' | 'gold';
   /** Gold actually charged (price minus owned components). */
   readonly cost: number;
   /** Slot indices (into the current slots) consumed as components. */
@@ -429,7 +441,9 @@ export function quoteTamLoBuy(f: Pick<FighterState, 'inv'>, itemId: string): Tam
   if (!def) return { ok: false, reason: 'unknown', cost: 0, consumed: [] };
   const inv = f.inv;
   if (def.tier === 'consumable') {
-    if (inv.potions >= TAM_LO_POTION_MAX) return { ok: false, reason: 'potionMax', cost: def.price, consumed: [] };
+    if (itemId === TAM_LO_WARD_ID) {
+      if (inv.wards >= TAM_LO_WARD_MAX_HELD) return { ok: false, reason: 'wardMax', cost: def.price, consumed: [] };
+    } else if (inv.potions >= TAM_LO_POTION_MAX) return { ok: false, reason: 'potionMax', cost: def.price, consumed: [] };
     return inv.gold >= def.price
       ? { ok: true, cost: def.price, consumed: [] }
       : { ok: false, reason: 'gold', cost: def.price, consumed: [] };

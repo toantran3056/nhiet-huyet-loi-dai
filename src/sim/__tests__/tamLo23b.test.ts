@@ -468,10 +468,13 @@ describe('23b Tam Lộ jungle: rewards and buffs', () => {
 });
 
 describe('23b Tam Lộ jungle: neutrality, state, other modes', () => {
-  it('towers and lane minions ignore monsters (A1 sits inside the Blue bot outer tower ring)', () => {
+  it('towers and lane minions ignore monsters (a Cóc dragged into the Blue bot outer tower ring)', () => {
     const world = mkWorld();
     const [coc] = spawnNow(world, CAMP('A1'));
     const tower = world.structures.find((s) => s.id === 204)!;
+    // 24a: camp A no longer sits in the ring; put the monster there by hand (as if it chased a hero in).
+    coc!.x = 11.0;
+    coc!.z = -55.3;
     expect(Math.hypot(coc!.x - tower.x, coc!.z - tower.z)).toBeLessThan(tower.attackRange);
     const redMinion = createTamLoMinion(77002, 'melee', 'bot', 1, coc!.x + 1.5, coc!.z, 0, 0);
     redMinion.hp = 100000;

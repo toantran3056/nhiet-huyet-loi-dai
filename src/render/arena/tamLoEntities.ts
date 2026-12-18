@@ -30,6 +30,7 @@ import { getCharacterEnvMap } from '../character/textures';
 import { isMinionInIceAura } from '../../sim/tamLo/jungleStep';
 import { tamLoRecallProgress } from '../tamLoRecallChannel';
 import { createTamLoJungle, preloadTamLoJungleModels } from './tamLoJungle';
+import { createTamLoWardsRender, type TamLoWardAim } from './tamLoWards';
 
 export interface TamLoPickBounds {
   readonly x: number;
@@ -67,6 +68,8 @@ export interface TamLoEntitiesHandle {
   getActorPos(actorId: number): { readonly x: number; readonly z: number; readonly topY: number } | null;
   getActorPickBounds(actorId: number): TamLoPickBounds | null;
   getStats(): TamLoEntitiesStats;
+  /** 24a: Mắt canh targeting preview under the cursor (null = not aiming). */
+  setWardAim(aim: TamLoWardAim | null): void;
   dispose(): void;
 }
 
@@ -1210,6 +1213,8 @@ export function createTamLoEntities(
   let disposed = false;
   // 23d: jungle monsters (models, anims, HP bars, slam / burn effects).
   const jungle = createTamLoJungle(group, { skipAssetFetch });
+  // 24a: Mắt canh wards + targeting preview.
+  const wardsRender = createTamLoWardsRender(group);
 
   return {
     sync(
@@ -1456,6 +1461,12 @@ export function createTamLoEntities(
       }
 
       jungle.sync(w, dt, elapsedSeconds, camera, _frustum, focus, localTeamId);
+      wardsRender.sync(
+        w,
+        localTeamId,
+        localFighter && isFighterActive(localFighter) ? { x: localFighter.x, z: localFighter.z } : null,
+        elapsedSeconds,
+      );
 
       // 5. Cập nhật lính đang chạy clip chết rồi mờ dần
       for (let i = dyingMinions.length - 1; i >= 0; i -= 1) {
@@ -1601,6 +1612,9 @@ export function createTamLoEntities(
       return jungle.getActorPickBounds(actorId);
     },
 
+    setWardAim(aim: TamLoWardAim | null): void {
+      wardsRender.setAim(aim);
+    },
     getStats(): TamLoEntitiesStats {
       let visibleMinions = 0;
       activeMinions.forEach((mv) => {
@@ -1645,6 +1659,7 @@ export function createTamLoEntities(
         }
       }
       jungle.dispose();
+      wardsRender.dispose();
       for (const d of ownedDisposables) d.dispose();
       scene.remove(group);
     },

@@ -3,6 +3,7 @@ import type { FighterState, MinionKind, SimEvent, StructureState, World } from '
 import {
   TAM_LO_ITEM_SLOTS,
   TAM_LO_POTION_ID,
+  TAM_LO_WARD_ID,
   getTamLoItem,
   isFighterShopping,
   quoteTamLoBuy,
@@ -162,6 +163,7 @@ export function handleBuyCommand(world: World, f: FighterState, itemId: string, 
   f.inv.gold -= q.cost;
   if (def.tier === 'consumable') {
     if (itemId === TAM_LO_POTION_ID) f.inv.potions += 1;
+    else if (itemId === TAM_LO_WARD_ID) f.inv.wards += 1;
   } else {
     const keep = f.inv.slots.filter((_, i) => q.consumed.indexOf(i) < 0);
     keep.push(itemId);

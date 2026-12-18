@@ -164,6 +164,9 @@ function sameCommand(a: Command, b: Command): boolean {
   if (a.type === 'useItem' && b.type === 'useItem') {
     return a.kind === b.kind;
   }
+  if (a.type === 'placeWard' && b.type === 'placeWard') {
+    return a.x === b.x && a.z === b.z;
+  }
   return false;
 }
 

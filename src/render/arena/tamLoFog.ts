@@ -11,6 +11,7 @@ import {
   TAM_LO_VISION_INTERVAL_TICKS,
 } from '../../sim/tamLo/mapConfig';
 import { getTamLoBushIndex } from '../../sim/tamLo/vision';
+import { TAM_LO_WARD_VISION_RADIUS } from '../../sim/tamLo/items';
 import type { TeamId, World } from '../../sim/types';
 
 export const TAM_LO_FOG_GRID_SIZE = 128;
@@ -84,7 +85,7 @@ function stampCircleMask(
  * - Unoccupied stealth bushes remain darkened inside (0), while bushes occupied by an active ally hero/minion light up (255).
  */
 export function fillTamLoFogField(
-  world: Pick<World, 'fighters' | 'minions' | 'structures' | 'config'>,
+  world: Pick<World, 'fighters' | 'minions' | 'structures' | 'config'> & { readonly tamLo?: World['tamLo'] },
   viewerTeam: TeamId,
   outBytes: Uint8Array,
   size: number = TAM_LO_FOG_GRID_SIZE,
@@ -119,6 +120,14 @@ export function fillTamLoFogField(
     if (m.teamId !== viewerTeam || m.hp <= 0) continue;
     stampCircleMask(outBytes, size, halfSize, m.x, m.z, TAM_LO_MINION_VISION_RADIUS);
     const bi = getTamLoBushIndex(m.x, m.z);
+    if (bi >= 0) teamInBush[bi] = 1;
+  }
+
+  // 24a Mắt canh: 8m of vision per ward of the team; a ward inside a bush lights that bush like a unit standing there.
+  for (const w of world.tamLo?.wards ?? []) {
+    if (w.teamId !== viewerTeam) continue;
+    stampCircleMask(outBytes, size, halfSize, w.x, w.z, TAM_LO_WARD_VISION_RADIUS);
+    const bi = getTamLoBushIndex(w.x, w.z);
     if (bi >= 0) teamInBush[bi] = 1;
   }
 

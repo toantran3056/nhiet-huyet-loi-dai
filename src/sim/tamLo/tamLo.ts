@@ -28,6 +28,7 @@ import {
 } from './balance';
 import { awardTamLoStructureGold } from './economy';
 import { JUNGLE_MONSTER_ID_BASE, TAM_LO_JUNGLE_CAMPS } from './jungle';
+import { cloneTamLoWard } from './wards';
 import { awardTamLoStructureXp, recordTamLoAssist } from './levels';
 import {
   TAM_LO_FOUNTAINS,
@@ -164,6 +165,8 @@ export function createInitialTamLoState(): TamLoWorldState {
     camps: TAM_LO_JUNGLE_CAMPS.map((c): JungleCampState => ({ respawnTicks: c.spawnTicks, mode: 0, lastHitTick: 0 })),
     monsters: [],
     nextMonsterId: JUNGLE_MONSTER_ID_BASE,
+    wards: [],
+    nextWardId: 1,
   };
 }
 
@@ -200,6 +203,8 @@ export function cloneTamLoState(tl: TamLoWorldState | null): TamLoWorldState | n
     camps: tl.camps.map((c) => ({ ...c })),
     monsters: tl.monsters.map(cloneMonster),
     nextMonsterId: tl.nextMonsterId,
+    wards: tl.wards.map(cloneTamLoWard),
+    nextWardId: tl.nextWardId,
   };
 }
 

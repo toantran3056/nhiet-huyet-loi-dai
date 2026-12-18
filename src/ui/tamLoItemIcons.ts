@@ -23,6 +23,8 @@ const AMULET = '<circle cx="24" cy="26" r="13" fill="C" stroke="#fff" stroke-opa
 const WINGBOOT = '<path d="M19 12 H29 V27 L38 31 V38 H15 V12 Z" fill="C" stroke="#fff" stroke-opacity=".5"/><path d="M10 14 L19 18 M9 20 L18 23 M11 26 L18 28" stroke="#e0f2fe" stroke-width="2.4" stroke-linecap="round"/>';
 const LEAF = '<path d="M10 38 C10 18 22 8 38 10 C40 26 30 38 10 38 Z" fill="C" stroke="#fff" stroke-opacity=".5"/><path d="M12 36 L32 16" stroke="#dcfce7" stroke-width="2"/>';
 const POTION = '<path d="M20 8 H28 V16 L35 36 C36 40 33 42 30 42 H18 C15 42 12 40 13 36 L20 16 Z" fill="C" stroke="#fff" stroke-opacity=".5"/><rect x="19" y="6" width="10" height="5" rx="1.5" fill="#a16207"/><path d="M16 30 H32" stroke="#fff" stroke-opacity=".5" stroke-width="2"/>';
+/** 24a Mắt canh: a wooden totem post topped with an open eye. */
+const EYE = '<path d="M22 27 H26 L27 42 H21 Z" fill="#a16207" stroke="#fff" stroke-opacity=".35"/><path d="M8 19 Q24 5 40 19 Q24 33 8 19 Z" fill="#fefce8" stroke="C" stroke-width="2.2"/><circle cx="24" cy="19" r="6" fill="C"/><circle cx="24" cy="19" r="2.6" fill="#111827"/><circle cx="26" cy="17" r="1.2" fill="#fff"/>';
 const INGOT = '<path d="M7 28 L13 16 H35 L41 28 L37 34 H11 Z" fill="C" stroke="#fff" stroke-opacity=".6"/><path d="M13 16 L16 28 H32 L35 16" fill="#fff" fill-opacity=".25"/>';
 
 const SPECS: Readonly<Record<string, IconSpec>> = {
@@ -47,6 +49,7 @@ const SPECS: Readonly<Record<string, IconSpec>> = {
   hoiXuanNgoc: { glyph: LEAF, color: '#16a34a', star: true },
   congThanhChuy: { glyph: HAMMER, color: '#b45309', star: true },
   binhKimSang: { glyph: POTION, color: '#ef4444' },
+  matCanh: { glyph: EYE, color: '#16a34a' },
   gold: { glyph: INGOT, color: '#facc15' },
 };
 

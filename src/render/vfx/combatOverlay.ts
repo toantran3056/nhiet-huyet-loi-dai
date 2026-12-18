@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { t } from '../../i18n';
+import { t, tProc } from '../../i18n';
 import { maxShieldOf } from '../../sim/characters';
 import { isActorVisibleToTeam } from '../../sim/tamLo/vision';
 import { isTamLoActorShownToTeam, shouldShowTamLoGroundFx, shouldShowTamLoImpact } from '../tamLoFogGate';
@@ -33,6 +33,12 @@ export const KEP_POPUP_DURATION = 0.75;
 export const PROC_POPUP_DURATION = 1.1;
 /** Floating proc-text colours by proc id (generic: add new characters' procs here). */
 export const PROC_COLORS: Readonly<Record<string, string>> = {
+  // 24b Tam Lộ jungle buffs (same tints as the status icons).
+  buffBlue: '#60a5fa',
+  buffRed: '#f87171',
+  buffIce: '#67e8f9',
+  buffViking: '#fbbf24',
+  buffEye: '#c4b5fd',
   nguTinh: '#38bdf8',
   nhatDiem: '#e879f9',
   baoKich: '#fde047',
@@ -927,6 +933,8 @@ export function feedCombatOverlayEvents(
       case 'proc': {
         // 16an: shop buy/sell procs are silent (no floating text).
         if (ev.type === 'proc' && (ev.procId === 'itemBuy' || ev.procId === 'itemSell')) break;
+        // 24b: a proc id without a locale name shows nothing (never the raw `proc.<id>` key).
+        if (ev.type === 'proc' && !tProc(ev.procId)) break;
         if (isTamLo) {
           if (!shouldShowTamLoImpact(world, ev.actor, localTeamId)) {
             break;
@@ -962,7 +970,7 @@ export function feedCombatOverlayEvents(
         slot.badgeText = '';
         slot.text =
           ev.type === 'proc'
-            ? t(`proc.${ev.procId}`)
+            ? tProc(ev.procId)
             : ev.type === 'combo'
               ? t('combat.combo', { count: ev.count })
               : ev.type === 'nhietDan'

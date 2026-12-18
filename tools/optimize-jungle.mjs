@@ -161,7 +161,8 @@ const SPECS = [
       armGate: (x, y) => Math.abs(x) > 0.42 && y > 1.25,
       legGate: () => true,
       // kiếm tay phải: lưỡi (chắn kiếm -> mũi) + chuôi (đốc -> chắn kiếm)
-      lock: (x, y, z) => (nearSeg(x, y, z, [-0.76, 1.38, 0.12], [-1.25, 0.58, 0.84], 0.13) || nearSeg(x, y, z, [-0.54, 1.75, -0.05], [-0.76, 1.38, 0.12], 0.05) ? 'weapon' : null),
+      // 24b: vùng ngoài tay phải dưới chắn kiếm (x < -0.74, y < 1.34) chỉ có lưỡi kiếm -> khoá hết vào `weapon`.
+      lock: (x, y, z) => ((x < -0.74 && y < 1.34) || nearSeg(x, y, z, [-0.76, 1.38, 0.12], [-1.25, 0.58, 0.84], 0.13) || nearSeg(x, y, z, [-0.54, 1.75, -0.05], [-0.76, 1.38, 0.12], 0.05) ? 'weapon' : null),
     },
   },
   {
@@ -189,9 +190,11 @@ const SPECS = [
       radii: { hips: 0.25, spine: 0.25, chest: 0.27, neck: 0.12, head: 0.2, shoulder: 0.12, upperArm: 0.1, forearm: 0.09, hand: 0.06, thigh: 0.14, shin: 0.11, foot: 0.08 },
       armGate: (x, y) => Math.abs(x) > (y < 1.5 ? 0.45 : 0.28) && y > 1.1 && y < 2.1,
       legGate: () => true,
-      // đao tay phải + áo choàng (sau lưng, bên trái) -> chest
+      // đao tay phải + áo choàng (sau lưng, bên trái) -> chest.
+      // 24b: lưỡi đao cong rộng tới ~0.4m quanh trục: cả vùng ngoài tay phải dưới chắn đao (x < -0.62, y < 1.24) chỉ có
+      // lưỡi đao -> khoá hết vào `weapon` (trước đây mép lưỡi bị trộn với thigh_R nên lưỡi bị kéo rách theo đùi).
       lock: (x, y, z) =>
-        nearSeg(x, y, z, [-0.67, 1.26, 0.12], [-1.24, 0.57, 0.66], 0.12) || nearSeg(x, y, z, [-0.45, 1.52, -0.05], [-0.67, 1.26, 0.12], 0.05)
+        (x < -0.62 && y < 1.24) || nearSeg(x, y, z, [-0.67, 1.26, 0.12], [-1.24, 0.57, 0.66], 0.12) || nearSeg(x, y, z, [-0.45, 1.52, -0.05], [-0.67, 1.26, 0.12], 0.05)
           ? 'weapon'
           : z < -0.19 && x > 0.12 && y > 0.6 && y < 2.05 ? 'chest' : null,
     },

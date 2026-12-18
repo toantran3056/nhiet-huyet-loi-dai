@@ -6,6 +6,8 @@ import {
   TAM_LO_POTION_ID,
   TAM_LO_POTION_MAX,
   TAM_LO_SHOP_CATEGORIES,
+  TAM_LO_WARD_ID,
+  TAM_LO_WARD_MAX_HELD,
   getTamLoItem,
   isFighterShopping,
   quoteTamLoBuy,
@@ -29,6 +31,8 @@ export interface TamLoShopOptions {
   readonly localPlayerId: number;
   readonly onCommand: (cmd: Command) => void;
   readonly onOpenChange?: (open: boolean) => void;
+  /** 24a: the Mắt canh slot was clicked (enter ward targeting, like key 3). */
+  readonly onWardAim?: () => void;
 }
 
 export interface TamLoShopHandle {
@@ -287,9 +291,9 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
 
   const localFighter = (): FighterState | null => latest?.fighters.find((f) => f.id === opts.localPlayerId) ?? null;
 
-  const makeSlot = (index: number, isPotion: boolean): BarSlot => {
+  const makeSlot = (index: number, isPotion: boolean, isWard = false): BarSlot => {
     const el = mkEl('div', 'tls-slot');
-    el.setAttribute('data-testid', isPotion ? 'hud-tamlo-potion' : `hud-tamlo-slot-${index}`);
+    el.setAttribute('data-testid', isWard ? 'hud-tamlo-ward' : isPotion ? 'hud-tamlo-potion' : `hud-tamlo-slot-${index}`);
     const iconWrap = mkEl('span', 'tls-slot-icon');
     const key = mkEl('span', 'tls-key');
     const count = mkEl('span', 'tls-count');
@@ -297,7 +301,7 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
     el.append(iconWrap, key, count, cd);
     const slot: BarSlot = { el, iconWrap, key, count, cd, iconId: null };
     el.addEventListener('mouseenter', () => {
-      tipFor = isPotion ? '#potion' : `#${index}`;
+      tipFor = isWard ? '#ward' : isPotion ? '#potion' : `#${index}`;
       renderTip();
     });
     el.addEventListener('mouseleave', () => {
@@ -309,7 +313,8 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
       () => {
         const me = localFighter();
         if (!me) return;
-        if (isPotion) opts.onCommand({ actor: me.id, type: 'useItem', kind: 'potion' });
+        if (isWard) opts.onWardAim?.();
+        else if (isPotion) opts.onCommand({ actor: me.id, type: 'useItem', kind: 'potion' });
         else if (me.inv.slots[index] === TAM_LO_ACTIVE_ITEM_ID) opts.onCommand({ actor: me.id, type: 'useItem', kind: 'active' });
       },
       isPotion
@@ -333,7 +338,14 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
   potionSlot.iconId = TAM_LO_POTION_ID;
   setClassIfChanged(potionSlot.el, 'tls-slot has');
   grid.appendChild(potionSlot.el);
-  // 6 item slots + potion in a 4x2 grid (last cell free).
+  // 24a: Mắt canh in the last cell (key 3).
+  const wardSlot = makeSlot(-2, true, true);
+  wardSlot.key.textContent = '3';
+  wardSlot.iconWrap.appendChild(createTamLoItemIcon(TAM_LO_WARD_ID, 38));
+  wardSlot.iconId = TAM_LO_WARD_ID;
+  setClassIfChanged(wardSlot.el, 'tls-slot has');
+  grid.appendChild(wardSlot.el);
+  // 6 item slots + potion + ward in a 4x2 grid.
   box.append(topLine, grid);
   bar.append(tipEl, box);
 
@@ -348,6 +360,9 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
     if (tipFor === '#potion') {
       def = getTamLoItem(TAM_LO_POTION_ID);
       extra = `${t('tamLo.item.potionKey')} - ${me.inv.potions}/${TAM_LO_POTION_MAX}`;
+    } else if (tipFor === '#ward') {
+      def = getTamLoItem(TAM_LO_WARD_ID);
+      extra = `${t('tamLo.item.wardKey')} - ${me.inv.wards}/${TAM_LO_WARD_MAX_HELD}`;
     } else {
       const idx = Number(tipFor.slice(1));
       const id = me.inv.slots[idx];
@@ -583,6 +598,11 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
   const panelBagPotionCount = mkEl('span', 'tls-count', '0');
   panelBagPotion.append(panelBagPotionIcon, panelBagPotionCount);
   bagEl.appendChild(panelBagPotion);
+  const panelBagWard = mkEl('div', 'tls-slot has');
+  panelBagWard.setAttribute('data-testid', 'hud-tamlo-shop-bag-ward');
+  const panelBagWardCount = mkEl('span', 'tls-count', '0');
+  panelBagWard.append(createTamLoItemIcon(TAM_LO_WARD_ID, 40), panelBagWardCount);
+  bagEl.appendChild(panelBagWard);
 
   const recipeRow = (me: FighterState, def: TamLoItemDef): HTMLDivElement => {
     const row = mkEl('div', 'tls-recipe');
@@ -690,6 +710,8 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
       const defs = list.map((id) => getTamLoItem(id)).filter((d): d is TamLoItemDef => d !== undefined);
       const potion = getTamLoItem(TAM_LO_POTION_ID);
       if (potion && defs.length < 4) defs.push(potion);
+      const ward = getTamLoItem(TAM_LO_WARD_ID);
+      if (ward && defs.length < 5) defs.push(ward);
       return defs;
     }
     return TAM_LO_ITEMS.filter((d) => d.category === cat);
@@ -709,6 +731,7 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
       me.inv.gold,
       me.inv.slots.join(','),
       me.inv.potions,
+      me.inv.wards,
       trade ? 1 : 0,
       quoteSig,
     ].join('|');
@@ -782,6 +805,7 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
       }
     }
     setTextIfChanged(panelBagPotionCount, String(me.inv.potions));
+    setTextIfChanged(panelBagWardCount, String(me.inv.wards));
     setTextIfChanged(footGoldText, String(me.inv.gold));
     panel.dataset.selectedItem = selected?.id ?? '';
   }
@@ -854,6 +878,8 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
     }
     setTextIfChanged(potionSlot.count, String(inv.potions));
     potionSlot.el.style.opacity = inv.potions > 0 ? '1' : '0.5';
+    setTextIfChanged(wardSlot.count, String(inv.wards));
+    wardSlot.el.style.opacity = inv.wards > 0 ? '1' : '0.5';
     for (let i = 0; i < barSlots.length; i += 1) {
       const s = barSlots[i]!;
       if (s.iconId === TAM_LO_ACTIVE_ITEM_ID) {

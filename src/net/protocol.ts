@@ -11,6 +11,7 @@ import {
 } from '../sim/tamLo/items';
 import { TAM_LO_ARENA_HALF_SIZE, TAM_LO_BRUTE_SCALE, TAM_LO_OBSTACLES } from '../sim/tamLo/mapConfig';
 import { createInitialTamLoState, createTamLoStructures, minionStatsForKind } from '../sim/tamLo/tamLo';
+import { quantizeWardCoord } from '../sim/tamLo/wards';
 import {
   JUNGLE_KIND_ORDER,
   JUNGLE_MONSTERS,
@@ -193,7 +194,9 @@ export type WireCmd =
   | readonly [4, number]
   | readonly [5, number, string]
   | readonly [6, number, number]
-  | readonly [7, number, 0 | 1];
+  | readonly [7, number, 0 | 1]
+  /** 24a placeWard: [8, actor, x, z] on the 0.1m grid. */
+  | readonly [8, number, number, number];
 
 export interface WireFighterInit {
   readonly id: number;
@@ -385,7 +388,35 @@ export type WireTamLoState = readonly [
   firstBlood?: number,
   /** 23b jungle (omitted = initial jungle state). */
   jungle?: WireJungleState,
+  /** 24a Mắt canh wards (omitted = none). */
+  wards?: WireWardState,
 ];
+
+/** 24a: [nextWardId, flat [id, teamId, ownerId, x, z, expireTick] x ward count]. */
+export type WireWardState = readonly [nextWardId: number, wards: readonly number[]];
+
+function encodeWards(tl: TamLoWorldState): WireWardState {
+  const flat: number[] = [];
+  for (const w of tl.wards) flat.push(w.id, w.teamId, w.ownerId, normNum(w.x), normNum(w.z), w.expireTick);
+  return [tl.nextWardId, flat];
+}
+
+function decodeWards(w: WireWardState | undefined, into: TamLoWorldState): void {
+  if (!w) return;
+  into.nextWardId = w[0];
+  into.wards = [];
+  const flat = w[1];
+  for (let i = 0; i + 5 < flat.length; i += 6) {
+    into.wards.push({
+      id: flat[i]!,
+      teamId: flat[i + 1] === 1 ? 1 : 0,
+      ownerId: flat[i + 2]!,
+      x: normNum(flat[i + 3]!),
+      z: normNum(flat[i + 4]!),
+      expireTick: flat[i + 5]!,
+    });
+  }
+}
 
 /** 23b jungle monster: dynamic fields only (radius / reach / speed / home come from the kind + camp slot). */
 export interface WireMonsterSparse {
@@ -614,6 +645,9 @@ export function normalizeCommand(cmd: Command): Command {
       z: quantizeCoord(cmd.z),
     };
   }
+  if (cmd.type === 'placeWard') {
+    return { actor: cmd.actor, type: 'placeWard', x: quantizeWardCoord(cmd.x), z: quantizeWardCoord(cmd.z) };
+  }
   return cmd;
 }
 
@@ -648,6 +682,8 @@ export function encodeCommand(cmd: Command): WireCmd {
       return [6, cmd.actor, cmd.slot];
     case 'useItem':
       return [7, cmd.actor, cmd.kind === 'active' ? 0 : 1];
+    case 'placeWard':
+      return [8, cmd.actor, quantizeWardCoord(cmd.x), quantizeWardCoord(cmd.z)];
   }
 }
 
@@ -677,6 +713,12 @@ export function decodeCommand(raw: unknown): Command | null {
     const k = raw[2] === 0 ? 'active' : raw[2] === 1 ? 'potion' : null;
     if (!k) return null;
     return { actor, type: 'useItem', kind: k };
+  }
+  if (kind === 8) {
+    const x = raw[2];
+    const z = raw[3];
+    if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(x) || !Number.isFinite(z)) return null;
+    return { actor, type: 'placeWard', x: quantizeWardCoord(x), z: quantizeWardCoord(z) };
   }
 
   if (kind === 0 && raw.length >= 4) {
@@ -1010,6 +1052,7 @@ export function compressSnapshot(
       snap.tamLo.assistLog.map((a) => [a.attackerId, a.victimId, a.attackerTeam, a.tick] as const),
       snap.tamLo.firstBlood,
       encodeJungle(snap.tamLo),
+      encodeWards(snap.tamLo),
     ];
   }
   if (snap.pendingHits.length > 0) {
@@ -1353,6 +1396,7 @@ export function decompressSnapshot(
       ? createInitialTamLoState()
       : null;
   if (tamLoState && wire.tl) decodeJungle(wire.tl[6], tamLoState);
+  if (tamLoState && wire.tl) decodeWards(wire.tl[7], tamLoState);
 
   return {
     tick: wire.t,
