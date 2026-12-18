@@ -1890,6 +1890,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         recomputeTamLoVision(w);
         return w.minions.length;
       },
+      /** 29: render-side counters (minions drawn after fog + distance + frustum culling). */
+      entityStats() {
+        return tamLoEntities ? tamLoEntities.getStats() : null;
+      },
       setPose(pitchDeg: number, distance: number, yaw?: number): OrbitCameraPose {
         orbitCamera.setPose(yaw ?? initialYaw, pitchDeg, distance);
         orbitCamera.update(0);

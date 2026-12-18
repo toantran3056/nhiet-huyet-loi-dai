@@ -204,7 +204,7 @@ export const TAM_LO_TOWER_SAFE_MARGIN = 1.5;
 export const TAM_LO_TOWER_EXIT_MARGIN = 4.0;
 export const TAM_LO_TOWER_HOLD_TICKS = 120; // >= 2.0s sim (2.5s real) tower pullback lock
 export const TAM_LO_SURVIVE_COMMIT_TICKS = 90; // >= 1.5s sim (1.875s real) retreat commit
-export const TAM_LO_ENGAGE_MIN_COMMIT_TICKS = 36; // 0.6s sim (0.75s real) engage commit
+export const TAM_LO_ENGAGE_MIN_COMMIT_TICKS = 48; // 29: >= 1.0s real engage commit (was 36 = 0.75s)
 export const TAM_LO_DUEL_INITIATIVE_BONUS = 0.15;
 /** After leaving SỐNG CÒN, re-entering GIAO TRANH needs +25% (not +10%) for 3 real seconds: no retreat-then-turn-back. */
 export const TAM_LO_REENGAGE_COOLDOWN_TICKS = 144;
@@ -282,7 +282,7 @@ export const TAM_LO_TARGET_DAMAGE_WINDOW_TICKS = 2 * TAM_LO_TICKS_PER_REAL_SEC; 
 /** A new target must score >= 25% more than the current one ... */
 export const TAM_LO_TARGET_SWITCH_RATIO = 1.25;
 /** ... and the current one must have been held >= 0.75s real (anti-flip). */
-export const TAM_LO_TARGET_MIN_HOLD_TICKS = 36;
+export const TAM_LO_TARGET_MIN_HOLD_TICKS = 48; // 29: a locked hero target is held >= 1.0s real before a "better score" swap
 /** Current target this far outside our range while someone else hits us inside it -> switch at once. */
 export const TAM_LO_TARGET_OUT_OF_RANGE_SWITCH_M = 4.0;
 /** Losing more than this share of max HP in 2s to non-targets while chasing forces a re-evaluation. */
@@ -2786,6 +2786,8 @@ export interface TamLoHardDebug {
   readonly pushMode?: string | null;
   /** 22b: tower siege state (`siege_hit:<id>` while hitting, else the last exit reason). */
   readonly siege?: string | null;
+  /** 29: committed defense (`<source>:<structId>:<travel|site>`) or null. */
+  readonly defense?: string | null;
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -4045,6 +4047,48 @@ const TAM_LO_WAVE_WEIGHT_PER_DEFENDER = 5;
 const TAM_LO_DEFEND_URGENT_TTD_SEC = 25;
 
 /**
+ * 29: generic anti-dithering latch for a high-level decision. `enter` / `exit` are evaluated by the caller with
+ * DIFFERENT thresholds (hysteresis: e.g. enter at d <= R, exit at d > R + 5), and a flip is only accepted once the
+ * current state has been held `minHoldTicks` (commitment) unless `urgent` (CC, about to die, ally to save in range).
+ * Returns true when the state changed this call.
+ */
+export interface TamLoDecisionLatch {
+  on: boolean;
+  changedTick: number;
+}
+export function createTamLoDecisionLatch(on = false): TamLoDecisionLatch {
+  return { on, changedTick: -1e9 };
+}
+export function updateTamLoDecisionLatch(
+  latch: TamLoDecisionLatch,
+  opts: { readonly enter: boolean; readonly exit: boolean; readonly tick: number; readonly minHoldTicks: number; readonly urgent?: boolean },
+): boolean {
+  const held = opts.tick - latch.changedTick >= opts.minHoldTicks || opts.urgent === true;
+  if (!latch.on && opts.enter && held) {
+    latch.on = true;
+    latch.changedTick = opts.tick;
+    return true;
+  }
+  if (latch.on && opts.exit && held) {
+    latch.on = false;
+    latch.changedTick = opts.tick;
+    return true;
+  }
+  return false;
+}
+/** 29: minimum commitment of a high-level decision (strategic goal / attack target): 1 real second. */
+export const TAM_LO_DECISION_COMMIT_TICKS = TAM_LO_TICKS_PER_REAL_SEC;
+/** 29: a defense with no visible threat left ends after 1.5 real seconds (not on the first empty tick). */
+export const TAM_LO_DEFENSE_THREAT_GRACE_TICKS = Math.round(1.5 * TAM_LO_TICKS_PER_REAL_SEC);
+/** 29: defense zone = the structure's protected ring (tower range; 12m for barracks); threats count out to +4m. */
+export function tamLoDefenseLeash(s: Pick<StructureState, 'attackRange' | 'radius'>): number {
+  return s.attackRange > 0 ? effectiveStructureAttackRadius(s) : 12.0;
+}
+export const TAM_LO_DEFENSE_ZONE_EXTRA_M = 4.0;
+/** 29: on-site latch: on at <= leash, off only beyond leash + 7m (a zone minion is <= leash + 5.5m). */
+export const TAM_LO_DEFENSE_SITE_EXIT_EXTRA_M = 7.0;
+
+/**
  * 18d: the enemy minion wave on structure `s`: weighted count of enemy minions hitting it or standing within
  * reach of it, and the real seconds until their structure damage (1 hit / real second each, with the minion's
  * structure multiplier and the time-based structure multiplier) destroys it.
@@ -4069,6 +4113,99 @@ export function measureTamLoWaveThreat(
   return { weight, count, dpsPerSec: dps, ttdSec: dps > 0 ? Math.max(0, s.hp) / dps : Infinity };
 }
 
+export interface TamLoStructureThreat {
+  readonly triggered: boolean;
+  readonly basePriority: number;
+  readonly waveCap: number;
+  readonly enemiesNear15: number;
+  readonly nearestAttacker: FighterState | null;
+  readonly wave: ReturnType<typeof measureTamLoWaveThreat>;
+  readonly waveUrgent: boolean;
+}
+
+/**
+ * 29: THE "is this allied structure threatened" test. The team planner (which structure to defend, how many go) and
+ * the bot's own defense hold (whether a bot standing there keeps defending) both read this one function, so the
+ * two layers can never disagree about the same condition.
+ */
+export function evaluateTamLoStructureThreat(
+  world: Pick<World, 'tamLo' | 'tick'>,
+  s: StructureState,
+  visibleEnemyHeroes: readonly FighterState[],
+  visibleEnemyMinions: readonly MinionState[],
+  structLastDamagedTick: ReadonlyMap<number, number> | null,
+): TamLoStructureThreat {
+  const now = world.tick;
+  let enemiesNear15 = 0;
+  let nearestAttacker: FighterState | null = null;
+  let nearestAttackerDist = Infinity;
+  let heroAttacking = false;
+  for (let j = 0; j < visibleEnemyHeroes.length; j += 1) {
+    const e = visibleEnemyHeroes[j]!;
+    const d = Math.hypot(e.x - s.x, e.z - s.z);
+    if (d <= 15.0) {
+      enemiesNear15 += 1;
+      if (d < nearestAttackerDist) {
+        nearestAttackerDist = d;
+        nearestAttacker = e;
+      }
+    }
+    if (
+      e.targetId === s.id ||
+      e.cast?.targetId === s.id ||
+      (s.targetId === e.id && d <= 16.0) ||
+      d <= 12.5
+    ) {
+      heroAttacking = true;
+    }
+  }
+
+  let minionAttacking = false;
+  for (let j = 0; j < visibleEnemyMinions.length; j += 1) {
+    const m = visibleEnemyMinions[j]!;
+    if (m.targetId === s.id || Math.hypot(m.x - s.x, m.z - s.z) <= m.attackRange + s.radius + 1.5) {
+      minionAttacking = true;
+      break;
+    }
+  }
+
+  const towerFiring = s.targetId !== null;
+  const recentDmg = (structLastDamagedTick?.get(s.id) ?? -1e9) >= now - 96;
+  const isBeingHit = heroAttacking || minionAttacking || towerFiring || recentDmg;
+  const wave = measureTamLoWaveThreat(world, s, visibleEnemyMinions);
+  const waveUrgent = wave.count > 0 && wave.ttdSec < TAM_LO_DEFEND_URGENT_TTD_SEC;
+
+  let triggered = false;
+  let basePriority = 0;
+  // 18d: defenders a minion wave needs (heroes are counted separately below), capped per structure tier:
+  // nexus all 5 bots, barracks 4, inner tower 3, outer tower 2.
+  let waveCap = 2;
+  if (s.structureKind === 'nexus') {
+    triggered = isBeingHit || enemiesNear15 >= 1 || wave.weight >= 3;
+    basePriority = 300;
+    waveCap = 5;
+  } else if (s.structureKind === 'barracks') {
+    triggered = isBeingHit || enemiesNear15 >= 1 || wave.weight >= 3;
+    basePriority = 200;
+    waveCap = 4;
+  } else {
+    triggered =
+      enemiesNear15 >= 2 ||
+      (s.hp < s.maxHp * 0.4 && isBeingHit) ||
+      (s.tier === 'inner' && wave.weight >= 8) ||
+      (waveUrgent && wave.weight >= 4);
+    basePriority = s.tier === 'inner' ? 100 : 50;
+    waveCap = s.tier === 'inner' ? 3 : 2;
+  }
+  return { triggered, basePriority, waveCap, enemiesNear15, nearestAttacker, wave, waveUrgent };
+}
+
+/** 29: the structure already being defended keeps the plan unless another one is this much more urgent. */
+export const TAM_LO_DEFEND_STICKY_PRIORITY = 60;
+/** 29: defender HP hysteresis: joins a defense at >= 40% HP, an assigned defender stays down to 30%. */
+export const TAM_LO_DEFEND_JOIN_HP_FRAC = 0.4;
+export const TAM_LO_DEFEND_STAY_HP_FRAC = 0.3;
+
 function findDefendCandidate(
   world: World,
   teamId: TeamId,
@@ -4077,81 +4214,24 @@ function findDefendCandidate(
   visibleEnemyMinions: readonly MinionState[],
   allyStructs: readonly StructureState[],
   structLastDamagedTick: ReadonlyMap<number, number>,
+  prevDefense: { readonly structId: number; readonly assignedIds: readonly number[] } | null = null,
 ): DefendThreatCandidate | null {
-  const now = world.tick;
   let best: DefendThreatCandidate | null = null;
 
   for (let i = 0; i < allyStructs.length; i += 1) {
     const s = allyStructs[i]!;
-    let enemiesNear15 = 0;
-    let nearestAttacker: FighterState | null = null;
-    let nearestAttackerDist = Infinity;
-    let heroAttacking = false;
-    for (let j = 0; j < visibleEnemyHeroes.length; j += 1) {
-      const e = visibleEnemyHeroes[j]!;
-      const d = Math.hypot(e.x - s.x, e.z - s.z);
-      if (d <= 15.0) {
-        enemiesNear15 += 1;
-        if (d < nearestAttackerDist) {
-          nearestAttackerDist = d;
-          nearestAttacker = e;
-        }
-      }
-      if (
-        e.targetId === s.id ||
-        e.cast?.targetId === s.id ||
-        (s.targetId === e.id && d <= 16.0) ||
-        d <= 12.5
-      ) {
-        heroAttacking = true;
-      }
-    }
-
-    let minionAttacking = false;
-    for (let j = 0; j < visibleEnemyMinions.length; j += 1) {
-      const m = visibleEnemyMinions[j]!;
-      if (m.targetId === s.id || Math.hypot(m.x - s.x, m.z - s.z) <= m.attackRange + s.radius + 1.5) {
-        minionAttacking = true;
-        break;
-      }
-    }
-
-    const towerFiring = s.targetId !== null;
-    const recentDmg = (structLastDamagedTick.get(s.id) ?? -1e9) >= now - 96;
-    const isBeingHit = heroAttacking || minionAttacking || towerFiring || recentDmg;
-    const wave = measureTamLoWaveThreat(world, s, visibleEnemyMinions);
-    const waveUrgent = wave.count > 0 && wave.ttdSec < TAM_LO_DEFEND_URGENT_TTD_SEC;
-
-    let triggered = false;
-    let basePriority = 0;
-    // 18d: defenders a minion wave needs (heroes are counted separately below), capped per structure tier:
-    // nexus all 5 bots, barracks 4, inner tower 3, outer tower 2.
-    let waveCap = 2;
-    if (s.structureKind === 'nexus') {
-      triggered = isBeingHit || enemiesNear15 >= 1 || wave.weight >= 3;
-      basePriority = 300;
-      waveCap = 5;
-    } else if (s.structureKind === 'barracks') {
-      triggered = isBeingHit || enemiesNear15 >= 1 || wave.weight >= 3;
-      basePriority = 200;
-      waveCap = 4;
-    } else {
-      triggered =
-        enemiesNear15 >= 2 ||
-        (s.hp < s.maxHp * 0.4 && isBeingHit) ||
-        (s.tier === 'inner' && wave.weight >= 8) ||
-        (waveUrgent && wave.weight >= 4);
-      basePriority = s.tier === 'inner' ? 100 : 50;
-      waveCap = s.tier === 'inner' ? 3 : 2;
-    }
-    if (!triggered) continue;
+    const threat = evaluateTamLoStructureThreat(world, s, visibleEnemyHeroes, visibleEnemyMinions, structLastDamagedTick);
+    if (!threat.triggered) continue;
+    const { basePriority, waveCap, enemiesNear15, nearestAttacker, wave, waveUrgent } = threat;
+    const sticky = prevDefense !== null && prevDefense.structId === s.id;
 
     const priority =
       basePriority +
       enemiesNear15 * 10 +
       (1 - s.hp / Math.max(1, s.maxHp)) * 8 +
       Math.min(30, wave.weight * 1.5) +
-      (waveUrgent ? 40 : 0);
+      (waveUrgent ? 40 : 0) +
+      (sticky ? TAM_LO_DEFEND_STICKY_PRIORITY : 0);
     let waveLane: TamLoLaneId | null = null;
     let waveLaneD = Infinity;
     for (let j = 0; j < visibleEnemyMinions.length; j += 1) {
@@ -4180,9 +4260,19 @@ function findDefendCandidate(
         Math.ceil(wave.weight / TAM_LO_WAVE_WEIGHT_PER_DEFENDER) + (waveUrgent || s.structureKind !== 'tower' ? 1 : 0),
       );
       const needed = Math.max(1, heroNeed, wave.weight > 0 ? waveNeed : 0);
+      // 29: defenders already sent to this structure stay on it (down to 30% HP) before anyone new is picked:
+      // re-sorting by distance every replan swapped defenders mid-walk.
+      const prevSet = sticky ? new Set(prevDefense!.assignedIds) : null;
       const eligible = allyFighters
-        .filter((f) => f.tier !== 'human' && isFighterActive(f) && f.hp / Math.max(1, f.maxHp) >= 0.4)
+        .filter((f) => {
+          if (f.tier === 'human' || !isFighterActive(f)) return false;
+          const hpFrac = f.hp / Math.max(1, f.maxHp);
+          return hpFrac >= (prevSet?.has(f.id) ? TAM_LO_DEFEND_STAY_HP_FRAC : TAM_LO_DEFEND_JOIN_HP_FRAC);
+        })
         .sort((a, b) => {
+          const pa = prevSet?.has(a.id) ? 0 : 1;
+          const pb = prevSet?.has(b.id) ? 0 : 1;
+          if (pa !== pb) return pa - pb;
           const da = Math.hypot(a.x - s.x, a.z - s.z);
           const db = Math.hypot(b.x - s.x, b.z - s.z);
           if (Math.abs(da - db) > 1e-4) return da - db;
@@ -5037,7 +5127,14 @@ export function evaluateTamLoTeamPlan(params: {
     visibleEnemyMinions,
     allyStructs,
     nextDamagedTick,
+    prevPlan?.mode === 'DEFEND_LANE' && prevPlan.targetStructureId !== null
+      ? { structId: prevPlan.targetStructureId, assignedIds: prevPlan.assignedIds }
+      : null,
   );
+
+  // 29: a counter-push only starts once the defended structure is no longer threatened. Otherwise the plan swapped
+  // DEFEND_LANE -> PUSH_TOWER (enemy hero died) -> DEFEND_LANE (wave still on the base = major interrupt) every tick.
+  if (counterEngagePush !== null && defendCandidate !== null) counterEngagePush = null;
 
   // Determine whether a major interrupt ("biến lớn") overrides cadence / 8s hold
   let majorInterrupt = prevPlan === null || counterEngagePush !== null;
@@ -5202,9 +5299,10 @@ export function evaluateTamLoTeamPlan(params: {
     chosenLane = prevPlan.lane;
     chosenStructId = prevPlan.targetStructureId;
     chosenReason = prevPlan.reason;
+    // 29: an assigned bot stays assigned down to 30% HP (joins at 40%): HP hovering at 40% flipped it in and out.
     const aliveHealthy = new Set(
       allyFighters
-        .filter((f) => f.tier !== 'human' && isFighterActive(f) && f.hp / Math.max(1, f.maxHp) >= 0.4)
+        .filter((f) => f.tier !== 'human' && isFighterActive(f) && f.hp / Math.max(1, f.maxHp) >= TAM_LO_DEFEND_STAY_HP_FRAC)
         .map((f) => f.id),
     );
     chosenAssigned = prevPlan.assignedIds.filter((id) => aliveHealthy.has(id));
@@ -5508,6 +5606,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   let engageCommitUntil = -1;
   let lockedTargetId: number | null = null;
   let avoidTowerHoldUntil = new Map<number, number>();
+  // 29: committed base / tower defense (hard): the structure defended, the travel-vs-on-site latch and the minion
+  // being cleared. One state for every defense source (team plan, attacked structure, threatened structure we stand at).
+  let defStructId: number | null = null;
+  let defSinceTick = -1e9;
+  let defLastThreatTick = -1e9;
+  let defAssigned = false;
+  const defSiteLatch = createTamLoDecisionLatch(false);
+  let defMinionId: number | null = null;
+  let defTravelDest: TamLoPoint | null = null;
+  let defTravelDestTick = -1e9;
+  let defReason = '';
   let orbitSign: 1 | -1 = actorId % 2 === 0 ? 1 : -1;
   let combatMoveMode: 'kite' | 'approach' | 'hold' = 'hold';
   let lastMoveDirX = 0;
@@ -6507,9 +6616,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
     if (curId === null) return { target: best, switched: false, dropLock: false };
 
-    // (c) drained by non-targets while chasing
+    // (c) drained by non-targets while chasing. 29: only after the 1s target commitment, and only toward an enemy
+    // that out-damages the current target by 25% - two enemies both hitting us made the lock swap every tick.
     const nonTargetDmg = recentDamageTaken(now, -1, curId);
-    if (nonTargetDmg > self.maxHp * TAM_LO_TARGET_DRAIN_FRAC) {
+    const curTargetDmg = recentDamageTaken(now, curId);
+    if (nonTargetDmg > self.maxHp * TAM_LO_TARGET_DRAIN_FRAC && now - lockTrackSince >= TAM_LO_DECISION_COMMIT_TICKS) {
       let worst: FighterState | null = null;
       let worstDmg = 0;
       let hiddenWorse = false;
@@ -6522,7 +6633,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         worst = f;
         hiddenWorse = f === null;
       }
-      if (worst !== null && Math.hypot(worst.x - self.x, worst.z - self.z) <= Math.max(TAM_LO_TARGET_SCORE_RADIUS, scanRange)) {
+      if (
+        worst !== null &&
+        worstDmg > curTargetDmg * 1.25 &&
+        Math.hypot(worst.x - self.x, worst.z - self.z) <= Math.max(TAM_LO_TARGET_SCORE_RADIUS, scanRange)
+      ) {
         lastTargetSwitchReason = 'drained_by_other';
         return { target: worst, switched: true, dropLock: false };
       }
@@ -10717,6 +10832,298 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
   };
 
+  /** 29: visible enemy minions inside the defense zone of `s` (or hitting it). */
+  const defenseZoneMinions = (s: StructureState, out: MinionState[]): MinionState[] => {
+    out.length = 0;
+    const zoneR = tamLoDefenseLeash(s) + TAM_LO_DEFENSE_ZONE_EXTRA_M;
+    for (let i = 0; i < visibleMinionsScratch.length; i += 1) {
+      const m = visibleMinionsScratch[i]!;
+      if (m.targetId === s.id || Math.hypot(m.x - s.x, m.z - s.z) <= zoneR) out.push(m);
+    }
+    return out;
+  };
+  const defZoneScratch: MinionState[] = [];
+  const defenseHasThreat = (s: StructureState): boolean => {
+    if (defenseZoneMinions(s, defZoneScratch).length > 0) return true;
+    const zoneR = tamLoDefenseLeash(s) + TAM_LO_DEFENSE_ZONE_EXTRA_M;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (e.targetId === s.id || Math.hypot(e.x - s.x, e.z - s.z) <= zoneR) return true;
+    }
+    return false;
+  };
+  const clearHardDefense = (): void => {
+    defStructId = null;
+    defAssigned = false;
+    defSiteLatch.on = false;
+    defSiteLatch.changedTick = -1e9;
+    defMinionId = null;
+    defTravelDest = null;
+  };
+
+  /**
+   * 29: which allied structure this bot defends right now (or null). Sources, in order: the team plan assigned us
+   * (DEFEND_LANE), a visible hero attacks a structure we were picked to defend (selectTowerDefenseAssignment), or we
+   * stand at a structure that is threatened (evaluateTamLoStructureThreat - the planner's own test).
+   * Commitment: a defense is kept while assigned, or while a threat was seen <= 1.5s ago and we are still at it;
+   * switching to another structure needs >= 1s on the current one and is skipped while we are clearing a wave here
+   * (except a nexus / barracks call that outranks a tower).
+   */
+  const updateHardDefense = (
+    world: World,
+    self: FighterState,
+    teamPlan: TamLoTeamPlan | null,
+    inAssignedPlan: boolean,
+    defendInfo: VisibleEnemyStructAttack | null,
+  ): StructureState | null => {
+    const now = world.tick;
+    let cand: StructureState | null = null;
+    let candAssigned = false;
+    let candReason = '';
+    if (teamPlan !== null && inAssignedPlan && teamPlan.mode === 'DEFEND_LANE' && teamPlan.targetStructureId !== null) {
+      const ps = world.structures.find((x) => x.id === teamPlan.targetStructureId && isStructureActive(x));
+      if (ps) {
+        cand = ps;
+        candAssigned = true;
+        candReason = 'plan';
+      }
+    }
+    if (cand === null && defendInfo !== null && isStructureActive(defendInfo.structure) && defenseHasThreat(defendInfo.structure)) {
+      cand = defendInfo.structure;
+      candReason = 'attacked';
+    }
+    if (cand === null) {
+      let bestD = Infinity;
+      for (let i = 0; i < world.structures.length; i += 1) {
+        const st = world.structures[i]!;
+        if (st.teamId !== self.teamId || !isStructureActive(st)) continue;
+        const d = Math.hypot(st.x - self.x, st.z - self.z);
+        if (d > tamLoDefenseLeash(st) + TAM_LO_DEFENSE_ZONE_EXTRA_M || d >= bestD) continue;
+        const threat = evaluateTamLoStructureThreat(
+          world,
+          st,
+          visibleEnemiesScratch,
+          visibleMinionsScratch,
+          teamPlannerState?.structLastDamagedTick ?? null,
+        );
+        if (!threat.triggered) continue;
+        bestD = d;
+        cand = st;
+        candReason = 'local';
+      }
+    }
+
+    const cur = defStructId !== null ? world.structures.find((x) => x.id === defStructId && isStructureActive(x)) ?? null : null;
+    if (cur !== null) {
+      const leash = tamLoDefenseLeash(cur);
+      if (defenseHasThreat(cur)) defLastThreatTick = now;
+      const assignedHere = candAssigned && cand !== null && cand.id === cur.id;
+      const threatAlive = now - defLastThreatTick <= TAM_LO_DEFENSE_THREAT_GRACE_TICKS;
+      const atCur = Math.hypot(cur.x - self.x, cur.z - self.z) <= leash + TAM_LO_DEFENSE_SITE_EXIT_EXTRA_M + 3;
+      const committed = now - defSinceTick < TAM_LO_DECISION_COMMIT_TICKS;
+      const keep = assignedHere || (threatAlive && (atCur || (cand !== null && cand.id === cur.id) || committed));
+      if (keep) {
+        defAssigned = assignedHere;
+        if (cand === null || cand.id === cur.id || committed) return cur;
+        // another structure calls: move only for a plan / attacked call, and not while clearing a wave here unless the
+        // call is the nexus / a barracks and we hold a tower
+        const clearingHere = atCur && defenseZoneMinions(cur, defZoneScratch).length > 0;
+        const outranks = cur.structureKind === 'tower' && cand.structureKind !== 'tower';
+        if (candReason === 'local' || (clearingHere && !outranks)) return cur;
+      }
+    }
+    if (cand === null) {
+      if (defStructId !== null) clearHardDefense();
+      return null;
+    }
+    if (cur === null || cand.id !== cur.id) {
+      clearHardDefense();
+      defStructId = cand.id;
+      defSinceTick = now;
+      defLastThreatTick = defenseHasThreat(cand) ? now : -1e9;
+    }
+    defAssigned = candAssigned;
+    defReason = candReason;
+    return cand;
+  };
+
+  /**
+   * 29: defend structure `s`: walk to it (committed spot between it and the threat), then clear the wave from inside
+   * its protected ring - one committed minion at a time (kept until dead / out of the zone + 1.5m / unseen), AoE when
+   * >= 3 minions are bunched, never chasing out past the ring + 1m.
+   */
+  const executeHardDefense = (
+    world: World,
+    self: FighterState,
+    s: StructureState,
+    clampOpts: TamLoClampOpts,
+  ): Command[] => {
+    const now = world.tick;
+    const leash = tamLoDefenseLeash(s);
+    const zoneR = leash + TAM_LO_DEFENSE_ZONE_EXTRA_M;
+    const dS = Math.hypot(s.x - self.x, s.z - self.z);
+    updateTamLoDecisionLatch(defSiteLatch, {
+      enter: dS <= leash,
+      exit: dS > leash + TAM_LO_DEFENSE_SITE_EXIT_EXTRA_M,
+      tick: now,
+      minHoldTicks: Math.round(TAM_LO_DECISION_COMMIT_TICKS / 2),
+    });
+    macroMode = 'defend';
+    macroModeEnteredTick = now;
+    cachedTargetId = null;
+    const threats = defenseZoneMinions(s, defZoneScratch);
+    const cmds: Command[] = [];
+
+    // aim point: the wave's centre, else the nearest visible enemy hero near the structure, else our own side
+    let ax = 0;
+    let az = 0;
+    let an = 0;
+    for (let i = 0; i < threats.length; i += 1) {
+      ax += threats[i]!.x;
+      az += threats[i]!.z;
+      an += 1;
+    }
+    if (an === 0) {
+      let bestD = 24.0;
+      for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+        const e = visibleEnemiesScratch[i]!;
+        const d = Math.hypot(e.x - s.x, e.z - s.z);
+        if (d < bestD) {
+          bestD = d;
+          ax = e.x;
+          az = e.z;
+          an = 1;
+        }
+      }
+    }
+    const aimX = an > 0 ? ax / an : self.x;
+    const aimZ = an > 0 ? az / an : self.z;
+    const holdPoint = (): TamLoPoint => {
+      const dx = aimX - s.x;
+      const dz = aimZ - s.z;
+      const dl = Math.hypot(dx, dz);
+      const r = Math.min(Math.max(leash - 3.5, 3.0), Math.max(3.0, dl));
+      const px = dl > 0.5 ? s.x + (dx / dl) * r : s.x + 3.0;
+      const pz = dl > 0.5 ? s.z + (dz / dl) * r : s.z;
+      const w = nearestTamLoWalkablePoint(px, pz, TAM_LO_BODY_RADIUS);
+      return { x: w.x, z: w.z };
+    };
+
+    if (!defSiteLatch.on) {
+      // travel: committed destination, refreshed at most once a second and only when it moved > 3m
+      const fresh = holdPoint();
+      if (
+        defTravelDest === null ||
+        (now - defTravelDestTick >= TAM_LO_DECISION_COMMIT_TICKS &&
+          Math.hypot(fresh.x - defTravelDest.x, fresh.z - defTravelDest.z) > 3.0)
+      ) {
+        defTravelDest = fresh;
+        defTravelDestTick = now;
+      }
+      cachedDest = defTravelDest;
+      defMinionId = null;
+      issueSafeMove(self, world, defTravelDest.x, defTravelDest.z, cmds, clampOpts);
+      maybeAddKinhCong(self, world, cmds, true, Math.hypot(defTravelDest.x - self.x, defTravelDest.z - self.z));
+      return cmds;
+    }
+    defTravelDest = null;
+
+    // committed minion target
+    let tgt: MinionState | null = null;
+    if (defMinionId !== null) {
+      for (let i = 0; i < visibleMinionsScratch.length; i += 1) {
+        const m = visibleMinionsScratch[i]!;
+        if (m.id !== defMinionId) continue;
+        if (m.targetId === s.id || Math.hypot(m.x - s.x, m.z - s.z) <= zoneR + 1.5) tgt = m;
+        break;
+      }
+    }
+    const normalSk = getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL;
+    const normalRange = effectiveRange(self, normalSk, world.config.balance, world.config.mode);
+    if (tgt === null) {
+      const normalDmg = estimateNormalDamageV2(self, { suyNhuocTicks: 0, poisonTicks: 0 }, world);
+      let bestScore = Infinity;
+      for (let i = 0; i < threats.length; i += 1) {
+        const m = threats[i]!;
+        const score =
+          Math.hypot(m.x - self.x, m.z - self.z) -
+          (m.minionKind === 'siege' ? 4 : m.minionKind === 'brute' ? 2 : 0) -
+          (m.targetId === s.id ? 2 : 0) -
+          (m.hp <= normalDmg ? 3 : 0);
+        if (score < bestScore - 1e-6 || (Math.abs(score - bestScore) <= 1e-6 && tgt !== null && m.id < tgt.id)) {
+          bestScore = score;
+          tgt = m;
+        }
+      }
+    }
+    defMinionId = tgt?.id ?? null;
+    if (tgt === null) {
+      // no minion to clear: hold between the structure and the threat, inside the ring (deadband 2m)
+      cachedDest = holdPoint();
+      if (Math.hypot(cachedDest.x - self.x, cachedDest.z - self.z) > 2.0 && self.cast === null) {
+        issueSafeMove(self, world, cachedDest.x, cachedDest.z, cmds, clampOpts);
+      }
+      return cmds;
+    }
+    cachedTargetId = null;
+    cachedDest = { x: tgt.x, z: tgt.z };
+    if (self.targetId !== tgt.id) cmds.push({ actor: self.id, type: 'target', targetId: tgt.id, autoAttack: false });
+    if (self.cast !== null) return cmds;
+    const d = Math.hypot(tgt.x - self.x, tgt.z - self.z);
+
+    // AoE first: radius skills (poison / Suy Nhược) when >= 3 wave minions are inside the area
+    if (threats.length >= 3) {
+      const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
+      for (const sid of def.skills) {
+        if (!sid || (self.cooldowns[sid] ?? 0) > 0) continue;
+        const sk = getSkillFor(self, sid);
+        const eff = sk?.effect;
+        if (!sk || self.mp < sk.mpCost || (eff?.type !== 'poison' && eff?.type !== 'suyNhuoc')) continue;
+        const cx = sk.selfAoE ? self.x : tgt.x;
+        const cz = sk.selfAoE ? self.z : tgt.z;
+        let near = 0;
+        for (let i = 0; i < threats.length; i += 1) {
+          if (Math.hypot(threats[i]!.x - cx, threats[i]!.z - cz) <= eff.radius) near += 1;
+        }
+        if (near >= 3 && (sk.selfAoE || d <= effectiveRange(self, sk, world.config.balance, world.config.mode))) {
+          cmds.push({ actor: self.id, type: 'skill', skillId: sid });
+          return cmds;
+        }
+      }
+    }
+    let cluster = 0;
+    for (let i = 0; i < threats.length; i += 1) {
+      const o = threats[i]!;
+      if (o.id !== tgt.id && Math.hypot(o.x - tgt.x, o.z - tgt.z) <= 2.2) cluster += 1;
+    }
+    // damage skills on a big wave (>= 3 in the zone); a lone minion gets normal attacks
+    const pick =
+      threats.length >= 3
+        ? pickTamLoDamageSkill(self, world, d, { clusterExtra: cluster, lastHitHp: tgt.hp })
+        : { skillId: NORMAL_SKILL.id, range: normalRange };
+    const range = Math.max(normalRange, pick.range);
+    // the sim's own chase covers the last metres to a zone minion: re-issuing walk commands against it made the bot
+    // alternate "attack" / "step" every tick at the edge of its range
+    if (self.state === 'chase' && self.targetId === tgt.id) return cmds;
+    if (d <= range + 2.5) {
+      cmds.push({ actor: self.id, type: 'skill', skillId: pick.skillId });
+      return cmds;
+    }
+    // step to attack range, never past the ring + 1m
+    const dl = d || 1;
+    let px = tgt.x + ((self.x - tgt.x) / dl) * Math.max(0.4, normalRange - 0.25);
+    let pz = tgt.z + ((self.z - tgt.z) / dl) * Math.max(0.4, normalRange - 0.25);
+    const dps = Math.hypot(px - s.x, pz - s.z);
+    if (dps > leash + 1.0) {
+      px = s.x + ((px - s.x) / dps) * (leash + 1.0);
+      pz = s.z + ((pz - s.z) / dps) * (leash + 1.0);
+    }
+    const before = cmds.length;
+    issueSafeMove(self, world, px, pz, cmds, clampOpts);
+    if (cmds.length === before && d <= range + 1.5) cmds.push({ actor: self.id, type: 'skill', skillId: pick.skillId });
+    return cmds;
+  };
+
   const nextCommandsHard = (world: World, self: FighterState, tier: TamLoDifficultyTier, cfg: TamLoLevelConfig): Command[] => {
     const now = world.tick;
     if (hardRegime !== 'engage' && self.state === 'move' && self.rootTicks === 0 && self.cast === null && self.recallTicks === 0) {
@@ -11034,8 +11441,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return p;
     };
 
-    // 28: finish an engaged camp before any retreat / recall / regime switch (HP >= 20%, no enemy hero closing in)
-    {
+    // 28: finish an engaged camp before any retreat / recall / regime switch (HP >= 20%, no enemy hero closing in).
+    // 29: not when the team sent us to defend a structure (THỦ NHÀ outranks the jungle).
+    if (!(inAssignedPlan && teamPlan?.mode === 'DEFEND_LANE')) {
       const holdCmds = runCampHold(world, self, selfHpFrac, clampOpts);
       if (holdCmds !== null) {
         hardRegime = 'objective';
@@ -11535,9 +11943,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         return cmds;
       }
     }
+    // 29: THỦ NHÀ - a committed defense of a threatened own structure outranks siege / recall / shop / spacing /
+    // ambush / jungle / lane (only SỐNG CÒN and GIAO TRANH above, and the enemy-tower escape just below, come first).
+    const defenseStruct = updateHardDefense(world, self, teamPlan, inAssignedPlan, defendInfo);
     // 22b: hit the enemy tower while our minions tank it (before the generic pull-back out of held rings). A critical
     // team plan (DEFEND_LANE / PUSH_TOWER with its rally wait / AMBUSH) keeps the lead.
-    if (!inCriticalTeamPlan) {
+    if (!inCriticalTeamPlan && defenseStruct === null) {
       const siege = updateTowerSiege(world, self);
       if (siege !== null) return executeTowerSiege(world, self, cfg, siege);
     } else if (siegeStructId !== null) {
@@ -11553,6 +11964,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       issueSafeMove(self, world, pullDest.x, pullDest.z, cmds, clampOpts);
       return cmds;
     }
+    if (defenseStruct !== null) return executeHardDefense(world, self, defenseStruct, clampOpts);
 
     // Soft recall / shopping trip only when safely out of combat
     if (!inCriticalTeamPlan && cfg.safeRecall && cfg.softRecallHpFrac > 0 && self.cast === null) {
@@ -12611,6 +13023,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       awarenessReason,
       pushMode: pushModeSince >= 0 ? pushReason : null,
       siege: siegeStructId !== null ? `${siegeReason}:${siegeStructId}` : siegeReason || null,
+      defense: defStructId !== null ? `${defReason}:${defStructId}:${defSiteLatch.on ? 'site' : 'travel'}` : null,
     }),
     getIntent: () => {
       if (jActiveTick === world0Tick && jMode !== 'none') {

@@ -69,7 +69,7 @@ import {
   createTlcBotPersonality,
   type TlcBotPersonality,
 } from './aiTlc';
-import { createTamLoAiBrain, type ManagedCombatPolicy } from './aiTamLo';
+import { createTamLoAiBrain, type ManagedCombatPolicy, type TamLoAiBrain } from './aiTamLo';
 import type { AiDifficulty } from './flow';
 
 export {
@@ -209,6 +209,8 @@ export interface AiController {
   nextCommands(world: World): Command[];
   nextCommandsFromObs(obs: AiObservation): Command[];
   getMetrics(): AiDecisionMetrics;
+  /** 29: the Tam Lộ brain driving this controller (tests / debug read its decision layer). */
+  getTamLoBrain?(): TamLoAiBrain;
 }
 
 /**
@@ -2952,6 +2954,7 @@ export function createAiController(
       return cmds;
     },
     nextCommandsFromObs,
+    getTamLoBrain: () => tamLoBrain,
     getMetrics(): AiDecisionMetrics {
       return {
         kepAttempts,

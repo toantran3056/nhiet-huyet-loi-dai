@@ -170,6 +170,31 @@ function straightenMinionTorso(model: CharacterModelHandle, anim: string): void 
 }
 
 const MINION_CULL_DIST_SQ = 56 * 56;
+
+/**
+ * 29: centre of the distance cull = the ground point the camera looks at (minimap pan / death look-around move the
+ * camera away from the hero; culling around the hero hid every minion/monster at the panned spot).
+ * Ray from the camera along its view direction hits the plane y = planeY; falls back to `fallback` when the camera
+ * looks (nearly) level or the hit is absurdly far.
+ */
+const _cullDir = new THREE.Vector3();
+const _cullOrigin = new THREE.Vector3();
+export function resolveTamLoCullCenter(
+  camera: THREE.Camera,
+  fallback: THREE.Vector3,
+  out: THREE.Vector3
+): THREE.Vector3 {
+  camera.getWorldPosition(_cullOrigin);
+  camera.getWorldDirection(_cullDir);
+  if (_cullDir.y < -0.08) {
+    const t = (fallback.y - _cullOrigin.y) / _cullDir.y;
+    if (t > 0 && t < 400) {
+      out.set(_cullOrigin.x + _cullDir.x * t, fallback.y, _cullOrigin.z + _cullDir.z * t);
+      return out;
+    }
+  }
+  return out.copy(fallback);
+}
 const STRUCTURE_PROJECTILE_DURATION = 0.20;
 const MINION_DEATH_CLIP_SEC = 0.55;
 const MINION_DEATH_FADE_SEC = 0.42;
@@ -974,6 +999,7 @@ export function createTamLoEntities(
   const _frustum = new THREE.Frustum();
   const _projScreen = new THREE.Matrix4();
   const _cullPt = new THREE.Vector3();
+  const _cullCenter = new THREE.Vector3();
   const _beamStart = new THREE.Vector3();
   const _beamEnd = new THREE.Vector3();
   const _beamDir = new THREE.Vector3();
@@ -1236,6 +1262,8 @@ export function createTamLoEntities(
       camera.updateMatrixWorld();
       _projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       _frustum.setFromProjectionMatrix(_projScreen);
+      // 29: cull around where the camera looks, not around the hero (minimap pan / dead look-around).
+      const cullCenter = resolveTamLoCullCenter(camera, focus, _cullCenter);
 
       // 1. Sync 14 công trình (khiên bất tử, thanh máu, lún khi bị phá) + tia đỏ nhắm người chơi
       let activeBeamTower: StructureState | null = null;
@@ -1357,8 +1385,8 @@ export function createTamLoEntities(
         }
 
         const simVisible = m.teamId === localTeamId || isActorVisibleToTeam(w, m, localTeamId);
-        const dxF = m.x - focus.x;
-        const dzF = m.z - focus.z;
+        const dxF = m.x - cullCenter.x;
+        const dzF = m.z - cullCenter.z;
         const inDist = dxF * dxF + dzF * dzF <= MINION_CULL_DIST_SQ;
         _cullPt.set(m.x, mv.visY + 0.9, m.z);
         const visible = simVisible && inDist && _frustum.containsPoint(_cullPt);
@@ -1451,7 +1479,7 @@ export function createTamLoEntities(
         }
       }
 
-      jungle.sync(w, dt, elapsedSeconds, camera, _frustum, focus, localTeamId);
+      jungle.sync(w, dt, elapsedSeconds, camera, _frustum, cullCenter, localTeamId);
       wardsRender.sync(
         w,
         localTeamId,

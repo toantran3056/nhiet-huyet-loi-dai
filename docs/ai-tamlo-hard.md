@@ -398,3 +398,51 @@ Mã: `src/game/aiTamLoJungle.ts` (hàm thuần), lớp gọi trong `createTamLoA
 - **Mục tiêu lớn:** 45 s trước khi G/H (hồi) sinh, người đi rừng tới điểm chờ cạnh hố (7–10 m, có đường thẳng vào hố), cắm mắt; khó/siêu khó thêm 2 đồng minh gần nhất không bị ép (≤45 m, ≥50% máu). Đánh khi đồng minh ≥ số địch thấy, máu nhóm ≥50%, đủ người: Viking 2, Bắc Hải 3 (cuối trận 2). Thua quân số/máu nhóm <40% → bỏ 15 s.
 - **Cuối trận:** từ 12:00 hoặc sau lần hạ Bắc Hải đầu tiên: đi cùng nhóm đông nhất, chỉ dọn bãi ≤15 m quanh nhóm/mình. Bot đường được dọn bãi nhà ≤15 m khi hết lính quanh mình (≤20 m), không có tướng địch ≤15 m, ≥60% máu và không phải bãi người đi rừng đang tới.
 - **Mắt canh (thường trở lên):** cửa hàng mua khi ở suối (người đi rừng giữ 2, bot đường 1). Cắm: đuổi theo địch vừa biến vào bụi ≤7 m → cắm vào bụi; người đi rừng cắm quanh hố G/H và lối vào rừng địch khi xâm lăng; bot đường qua giữa đường cắm bụi sông/bên hông (cách đường 3–20 m) khi quanh mình 20 m chưa có mắt. Mỗi bot hồi 20 s, không cắm trong 10 m quanh mắt đồng minh, điểm cắm qua cùng hàm kiểm tra của sim (`isTamLoWardSpotValid`). Dễ: không mua, không cắm.
+
+## 29. Thủ nhà dứt khoát: thứ tự ưu tiên và quy tắc cam kết
+
+**Lỗi người chơi gặp**: đoàn lính lớn của địch đã sát nhà chính mà bot khó cứ đi tới đi lui.
+Dựng lại bằng tay (`src/game/__tests__/tamLoAi29.test.ts`): 8 lính đỏ (2 xe) trong 20 m quanh Tổng đàn xanh, đã vỡ trụ trong giữa và nhà lính giữa, 5 bot ở suối / cạnh nhà / trụ trong trên / trụ trong dưới / giữa bản đồ, ghi lệnh mỗi nhịp.
+
+**Nguyên nhân (trước khi sửa, 12 s)**: số lần quay > 90° là 3 / 20 / 167 / 267 / 1; các bot đứng cạnh nhà gần như không đánh lính.
+- **Nhánh MỤC TIÊU "thủ nhà" ↔ "farm lane" giành nhau mỗi nhịp.** Nhánh thủ (`DEFEND_LANE`) chỉ ra lệnh khi bot cách công trình > 10,5 m (chạy vào). Vào trong 10,5 m thì rơi xuống nhánh farm lane. Nhánh farm đuổi lính / đi về đường của mình và kéo bot ra ngoài 10,5 m, rồi nhánh thủ lại kéo vào. Ý định đổi `DEFEND` ↔ `FARM_LANE` từng nhịp.
+- **Nhánh `defendInfo`** (tướng địch đánh công trình) có ngưỡng riêng 12,5 m / 9,5 m, cũng rơi xuống farm lane.
+- **Kế hoạch đội đổi qua lại.**
+  - Đích thủ đổi giữa nhà lính trên và Tổng đàn. Cả hai đều là "công trình căn cứ" nên mỗi lần đổi là một ngắt lớn.
+  - Danh sách người thủ được xếp lại theo khoảng cách mỗi lần tính.
+  - Sau khi giết một tướng địch, kế hoạch lật `DEFEND_LANE` → `PUSH_TOWER` (phản công) → `DEFEND_LANE` (lính vẫn ở nhà) **mỗi nhịp**.
+- **Khoá mục tiêu tướng lật mỗi nhịp** (`drained_by_other`): hai tướng địch cùng đánh bot, nên kẻ "không phải mục tiêu" luôn gây > 15% máu. Bot đổi sang nó, nhịp sau đổi lại.
+- **Đứng ở mép tầm**: lệnh "đánh" (sim tự đuổi) xen lệnh "bước tới" mỗi nhịp.
+
+**Thứ tự ưu tiên (bot khó)**: SỐNG CÒN → GIAO TRANH → (MỤC TIÊU:) rời căn cứ địch → thoát vòng trụ địch → **THỦ NHÀ** → đánh trụ có lính đỡ → về thành mềm / mua đồ → phục kích / giữ khoảng cách → đẩy trụ → rừng → farm lane. Giữ bãi rừng (28) không chạy khi đã được giao thủ.
+
+**THỦ NHÀ** (`updateHardDefense` + `executeHardDefense`, một trạng thái chung cho mọi nguồn):
+- **Nguồn, theo thứ tự**:
+  1. kế hoạch đội giao `DEFEND_LANE`;
+  2. tướng địch đánh công trình mà bot được chọn đi thủ;
+  3. bot đang đứng trong vùng một công trình bị đe doạ.
+- **Một hàm đo đe doạ** `evaluateTamLoStructureThreat`: kế hoạch đội và bot cùng đọc hàm này, không còn hai cách ước tính cho cùng một điều kiện.
+- **Vùng thủ**: tầm bắn công trình (nhà lính 12 m), lính tính đe doạ tới +4 m.
+- **Đi tới**: điểm giữa công trình và tâm đoàn lính, trong vòng − 3,5 m. Điểm được cam kết, tính lại tối đa 1 lần/giây và chỉ khi lệch > 3 m.
+- **Tại chỗ**: bật khi ≤ vòng, tắt khi > vòng + 7 m (`TAM_LO_DEFENSE_SITE_EXIT_EXTRA_M`).
+- **Đánh lính**: ưu tiên xe / lính đang đánh công trình / lính sắp chết. Giữ một mục tiêu tới khi nó chết, ra khỏi vùng + 1,5 m hoặc khuất tầm nhìn.
+- **Chiêu**: dùng chiêu vùng (độc / Suy Nhược) khi ≥ 3 lính trong vùng ảnh hưởng. Chiêu sát thương dùng khi vùng có ≥ 3 lính.
+- **Không đuổi ra ngoài**: điểm đứng bị kẹp trong vòng + 1 m. Khi sim đang tự đuổi mục tiêu thì không ra lệnh bước.
+- **Kết thúc**: hết được giao và không còn đe doạ 1,5 s (`TAM_LO_DEFENSE_THREAT_GRACE_TICKS`).
+- **Đổi công trình**: cần ≥ 1 s trên công trình cũ. Không đổi khi đang dọn lính tại chỗ, trừ khi lời gọi là Tổng đàn / nhà lính còn mình đang giữ trụ.
+
+**Quy tắc cam kết / trễ (chung)**:
+- `updateTamLoDecisionLatch`: trạng thái bật/tắt với ngưỡng vào ≠ ngưỡng ra. Chỉ đổi sau `TAM_LO_DECISION_COMMIT_TICKS` (1 s thực), trừ lý do khẩn cấp.
+- **GIAO TRANH**:
+  - cam kết `TAM_LO_ENGAGE_MIN_COMMIT_TICKS` 36 → 48 nhịp (1 s thực);
+  - giữ mục tiêu trước khi đổi vì "điểm tốt hơn" `TAM_LO_TARGET_MIN_HOLD_TICKS` 36 → 48;
+  - đổi vì bị rút máu chỉ sau 1 s và chỉ khi kẻ kia gây sát thương > 1,25 lần mục tiêu hiện tại.
+- **Kế hoạch đội**:
+  - công trình đang thủ được cộng `TAM_LO_DEFEND_STICKY_PRIORITY` = 60 điểm;
+  - người đã được giao giữ chỗ trước người mới;
+  - ngưỡng máu: vào thủ ≥ 40%, đã thủ thì ở lại tới 30% (`TAM_LO_DEFEND_JOIN_HP_FRAC` / `TAM_LO_DEFEND_STAY_HP_FRAC`);
+  - phản công (`counter_engage`) chỉ khi không còn công trình nào bị đe doạ.
+- **Sau sửa** (cùng tình huống, 10 s):
+  - mỗi bot quay > 90° tối đa 2 lần;
+  - bot thủ tại chỗ đang ra đòn / trúng lính 88–100% thời gian;
+  - máu dao động 37–43% không làm bot rời vị trí thủ.
