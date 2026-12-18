@@ -61,6 +61,8 @@ export interface ParticipantStat {
   /** 16am Tam Lộ: final item ids and total gold earned. */
   readonly items?: readonly string[];
   readonly goldEarned?: number;
+  /** 26a Tam Lộ hero-kill assists. */
+  readonly assists?: number;
 }
 
 export interface MatchResultSummary {

@@ -9,7 +9,8 @@ Nguồn: `src/sim/characters.ts`, `skills.ts`, `config.ts`, `tamLo/levels.ts`. M
 - Thương Khách: Ngũ Tinh 33%, Nhất Điểm 22%, Bạo Kích 38%.
 - Quyền Sư: Khóa Chân khi Lướt 20%, trói 2s. Chưởng ghi đúng tầm 1,3m.
 - Đao Khách: Thiên Mã 500, +15%/Nhiệt đan (tối đa 6).
-- Đại Phu: Thần Chưởng 2,2s; Suy Nhược / Giải Độc / Hồi Xuân 6m; Hồi Xuân còn 8s sau khi rời vùng.
+- Đại Phu: Thần Chưởng 2,2s; Giải Độc / Hồi Xuân 6m; Hồi Xuân còn 8s sau khi rời vùng.
+- Đại Phu Suy Nhược (26a): **7m**, hiệu lực từ **0,8s** sau khi bắt đầu ra chiêu (38 tick; chiêu vẫn kéo dài 1,5s không bị ngắt).
 - Bách Phong F2: tự trừ 400 HP nhưng chỉ tính 300 vào sát thương.
 
 Các mục dưới đây là bộ nền trước 23a.

@@ -492,7 +492,7 @@ export interface TamLoWorldState {
   nextWardId: number;
 }
 
-/** 24a Mắt canh: a planted vision ward (cannot be attacked in v1). `expireTick` is a `world.tick` value. */
+/** 24a Mắt canh: a planted vision ward. `expireTick` is a `world.tick` value. 26a: `hp` = hits left (3; any enemy hero hit = 1). */
 export interface TamLoWardState {
   id: number;
   teamId: TeamId;
@@ -500,6 +500,7 @@ export interface TamLoWardState {
   x: number;
   z: number;
   expireTick: number;
+  hp: number;
 }
 
 /** 23b Tam Lộ jungle: team id of neutral monsters (enemy of both teams, never an index into per-team arrays). */
@@ -782,6 +783,8 @@ export interface FighterStats {
   bestKep: number;
   /** Contribution points earned from kills in Thế Lực Chiến. */
   contribution: number;
+  /** 26a Tam Lộ hero-kill assists. */
+  assists: number;
 }
 
 export interface PendingHit {

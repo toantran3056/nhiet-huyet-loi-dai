@@ -177,7 +177,7 @@ describe('16ak Tam Lộ levels', () => {
     expect(findFighter(world, a0)!.xp).toBe(0);
   });
 
-  it('hero kill XP: 120 + 25*victim level, killer 80% + share of 20% within 10m; assisters only in the feed', () => {
+  it('hero kill XP: 120 + 25*victim level, killer 80% + share of 20% within 10m; 26a: assisters (any distance) split 50% on top', () => {
     const world = makeWorld();
     const [a0, a1, a2] = ids(world, 0) as [number, number, number];
     const [b0] = ids(world, 1) as [number];
@@ -186,17 +186,18 @@ describe('16ak Tam Lộ levels', () => {
     place(world, b0, 0, 0);
     place(world, a0, 4, 0);
     place(world, a1, 9, 0);
-    place(world, a2, 30, 0); // damaged but too far
+    place(world, a2, 30, 0); // damaged from 30m: still an assist (26a: no distance limit)
     for (const id of [a0, a1, a2]) recordTamLoAssist(world, findFighter(world, id)!, victim);
     victim.hp = 0;
     const events: SimEvent[] = [];
     finalizeFighterDeath(world, victim, a0, events);
     const death = events.find((e) => e.type === 'death' && e.actor === b0);
-    expect(death && death.type === 'death' ? death.assists : null).toEqual([a1]);
+    expect(death && death.type === 'death' ? death.assists : null).toEqual([a1, a2]);
     const total = 120 + 25 * 3; // 195
+    const assistXp = Math.floor((total * 0.5) / 2);
     expect(findFighter(world, a0)!.xp).toBe(Math.round(total * 0.8 + (total * 0.2) / 2));
-    expect(findFighter(world, a1)!.xp).toBe(Math.round((total * 0.2) / 2));
-    expect(findFighter(world, a2)!.xp).toBe(0);
+    expect(findFighter(world, a1)!.xp).toBe(Math.round((total * 0.2) / 2) + assistXp);
+    expect(findFighter(world, a2)!.xp).toBe(assistXp);
     expect(world.tamLo!.assistLog.filter((r) => r.victimId === b0)).toHaveLength(0);
   });
 

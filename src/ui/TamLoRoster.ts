@@ -57,7 +57,8 @@ export function createTamLoRoster(): TamLoRosterHandle {
       const hpTrack = document.createElement('div');
       hpTrack.className = styles.tamLoCellHpTrack ?? '';
       const hpFill = document.createElement('div');
-      hpFill.className = cls(styles.tamLoCellHpFill, f.teamId === localTeam ? styles.tamLoCellHpAlly : styles.tamLoCellHpEnemy);
+      // 26b: colour by faction (Blue team = blue, Red team = red), not ally/enemy.
+      hpFill.className = cls(styles.tamLoCellHpFill, f.teamId === 1 ? styles.tamLoCellHpEnemy : styles.tamLoCellHpBlue);
       hpTrack.appendChild(hpFill);
       root.append(portrait, level, timer, hpTrack);
       cells.set(f.id, { root, portrait, level, timer, hpFill, portraitUrl: undefined, lastSeenPct: 100 });
@@ -92,7 +93,7 @@ export function createTamLoRoster(): TamLoRosterHandle {
         c.timer.textContent = dead ? String(Math.max(1, Math.ceil(f.respawnTicks / TAM_LO_TICKS_PER_REAL_SEC))) : '';
         c.root.className = cls(
           styles.tamLoCell,
-          ally ? styles.tamLoCellAlly : styles.tamLoCellEnemy,
+          f.teamId === 1 ? styles.tamLoCellEnemy : styles.tamLoCellAlly,
           f.id === localPlayerId && styles.tamLoCellSelf,
           dead && styles.tamLoCellDead,
           !dead && !seen && styles.tamLoCellUnseen

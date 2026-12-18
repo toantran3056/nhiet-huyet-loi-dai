@@ -308,7 +308,7 @@ describe('23a Tam Lộ character stats', () => {
   });
 
   it('6. Đại phu: Suy Nhược / Giải Độc 6m (enemy / ally at 5m) in Tam Lộ, not in Lôi đài', () => {
-    expect(getSkill('suyNhuoc', 'tamLo')!.range).toBe(6);
+    expect(getSkill('suyNhuoc', 'tamLo')!.range).toBe(7); // 26a: +1m
     expect(getSkill('giaiDoc', 'tamLo')!.range).toBe(6);
     expect(getSkill('suyNhuoc')!.range).toBe(4);
 

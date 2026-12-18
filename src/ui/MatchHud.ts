@@ -8,10 +8,14 @@ import {
   FKEY_SLOTS,
   HP_POTION_ACTION,
   NUM_SLOTS,
+  WARD_ACTION,
   getHotbarStore,
   slotLabel,
   swapSlots,
+  type HotbarMode,
 } from '../game/hotbar';
+import { createTamLoItemIcon } from './tamLoItemIcons';
+import { TAM_LO_POTION_ID, TAM_LO_WARD_ID } from '../sim/tamLo/items';
 import type { Command, FighterState, SimEvent, World } from '../sim/types';
 import { TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
 import { createTamLoMinimap, type TamLoMinimapHandle } from './TamLoMinimap';
@@ -409,26 +413,59 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let tipDescEl: HTMLDivElement | null = null;
   let hotbarKeyHandler: ((e: KeyboardEvent) => void) | null = null;
 
-  const actionName = (a: string): string => (a === HP_POTION_ACTION ? t('hud.potionHpTitle') : t(`skill.${a}`));
+  /** 26b: Tam Lộ keeps its own hotbar layout (Bình Kim Sang + Mắt canh). */
+  const hotMode = (): HotbarMode => (opts.mode === 'tamLo' || hudMode === 'tamLo' ? 'tamLo' : undefined);
+  const actionName = (a: string): string =>
+    a === WARD_ACTION
+      ? t('item.matCanh')
+      : a === HP_POTION_ACTION
+        ? hotMode() === 'tamLo'
+          ? t('item.binhKimSang')
+          : t('hud.potionHpTitle')
+        : t(`skill.${a}`);
+  const actionDesc = (a: string): string =>
+    a === WARD_ACTION
+      ? `${t('item.matCanh.desc')} (${t('tamLo.item.wardKey')})`
+      : a === HP_POTION_ACTION && hotMode() === 'tamLo'
+        ? t('item.binhKimSang.desc')
+        : tMode(`skilldesc.${a}`, hudBalance, hudMode);
   const refreshTip = (): void => {
     if (!tipEl || !tipNameEl || !tipDescEl) return;
-    const a = hoverSlot ? hotbarStore.get(hotCharId)[hoverSlot] : null;
+    const a = hoverSlot ? hotbarStore.get(hotCharId, hotMode())[hoverSlot] : null;
     if (!a) {
       setStyle(tipEl, 'display', 'none');
       return;
     }
     setText(tipNameEl, actionName(a));
-    setText(tipDescEl, tMode(`skilldesc.${a}`, hudBalance, hudMode));
+    setText(tipDescEl, actionDesc(a));
     setStyle(tipEl, 'display', 'block');
   };
+  /** 26b: drag-and-drop swap source (pointer pressed on a filled slot). */
+  let dragFromSlot: string | null = null;
+  let suppressClickUntil = 0;
+  const clearHotbarDrag = (): void => {
+    dragFromSlot = null;
+  };
+  const swapHotSlots = (a: string, b: string): void => {
+    const mode = hotMode();
+    hotbarStore.set(hotCharId, swapSlots(hotbarStore.get(hotCharId, mode), a, b), mode);
+  };
   const onHotSlotClick = (id: string): void => {
-    const layout = hotbarStore.get(hotCharId);
+    if (performance.now() < suppressClickUntil) return;
+    const mode = hotMode();
+    const layout = hotbarStore.get(hotCharId, mode);
     if (pickedSlot === null) {
-      if (layout[id]) pickedSlot = id;
+      const a = layout[id];
+      // 26b Tam Lộ: clicking the potion / ward uses it (rearrange them by drag-and-drop, or pick another slot first).
+      if (mode === 'tamLo' && (a === HP_POTION_ACTION || a === WARD_ACTION)) {
+        const me = lastWorldRef?.fighters.find((f) => f.id === (opts.localPlayerId ?? 0));
+        if (a === WARD_ACTION) opts.onWardAim?.();
+        else if (me) opts.onCommand?.({ actor: me.id, type: 'useItem', kind: 'potion' });
+      } else if (a) pickedSlot = id;
     } else if (pickedSlot === id) {
       pickedSlot = null;
     } else {
-      hotbarStore.set(hotCharId, swapSlots(layout, pickedSlot, id));
+      swapHotSlots(pickedSlot, id);
       pickedSlot = null;
     }
     refreshTip();
@@ -802,7 +839,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         tbodyTestId: team === 0 ? 'tlc-tab-tbody-blue' : 'tlc-tab-tbody-red',
         tableClassName: styles.tlcTabTable ?? '',
         wrapClassName: styles.tlcTabWrap ?? '',
-        ...(opts.mode === 'tamLo' ? { tierColKey: 'tamLo.level' } : {}),
+        ...(opts.mode === 'tamLo' ? { tierColKey: 'tamLo.level', contribColKey: 'score.colAssists' } : {}),
       });
       tlcTabScoreEls[team] = panelDom.scoreEl;
       tlcTabTbodies[team] = panelDom.tbody;
@@ -894,7 +931,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         deaths: f.stats.deaths,
         damage: f.stats.damage,
         contribution: f.stats.contribution,
-        ...(world.config.mode === 'tamLo' ? { level: f.level, goldEarned: f.inv.goldEarned, items: f.inv.slots } : {}),
+        ...(world.config.mode === 'tamLo' ? { level: f.level, goldEarned: f.inv.goldEarned, items: f.inv.slots, assists: f.stats.assists } : {}),
       };
       tlcTabScratch[f.teamId].push({ row, dom });
     }
@@ -1074,6 +1111,21 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           setClass(cd, styles.cooldownText ?? '');
           sweep.appendChild(cd);
           slot.addEventListener('click', () => onHotSlotClick(id));
+          // 26b: drag-and-drop swap (press on a filled slot, release on another).
+          slot.addEventListener('pointerdown', (e) => {
+            if (e.button !== 0) return;
+            dragFromSlot = hotbarStore.get(hotCharId, hotMode())[id] ? id : null;
+          });
+          slot.addEventListener('pointerup', (e) => {
+            const from = dragFromSlot;
+            dragFromSlot = null;
+            if (e.button !== 0 || from === null || from === id) return;
+            swapHotSlots(from, id);
+            pickedSlot = null;
+            suppressClickUntil = performance.now() + 250;
+            refreshTip();
+          });
+          slot.draggable = false;
           slot.addEventListener('mouseenter', () => {
             hoverSlot = id;
             refreshTip();
@@ -1106,7 +1158,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       resetBtn.title = t('hud.hotbarResetTitle');
       resetBtn.textContent = t('hud.hotbarReset');
       resetBtn.addEventListener('click', () => {
-        hotbarStore.reset(hotCharId);
+        hotbarStore.reset(hotCharId, hotMode());
         pickedSlot = null;
         refreshTip();
       });
@@ -1126,6 +1178,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         }
       };
       window.addEventListener('keydown', hotbarKeyHandler);
+      // 26b: a release outside the bar ends any hotbar drag (the bar itself stops pointerup propagation).
+      window.addEventListener('pointerup', clearHotbarDrag);
 
       // Corner Team Roster Panels (Team Blue left, Team Red right)
       blueRosterBox = document.createElement('div');
@@ -1763,18 +1817,28 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         hotCharId = p0.characterId;
         pickedSlot = null;
       }
-      const layout = hotbarStore.get(hotCharId);
+      const hotModeNow = hotMode();
+      const isTamLoBar = hotModeNow === 'tamLo';
+      const layout = hotbarStore.get(hotCharId, hotModeNow);
       for (const hs of hotSlots) {
         const action = layout[hs.id] ?? null;
         const isPotion = action === HP_POTION_ACTION;
-        const def = action && !isPotion ? getSkill(action) : undefined;
-        if (hs.shown !== action) {
-          hs.shown = action;
+        const isWard = action === WARD_ACTION && isTamLoBar;
+        const def = action && !isPotion && !isWard ? getSkill(action) : undefined;
+        const shownKey = action && isTamLoBar ? `tamLo:${action}` : action;
+        if (hs.shown !== shownKey) {
+          hs.shown = shownKey;
           hs.el.replaceChildren();
-          if (isPotion) {
+          if (isWard) {
+            // 26b: Mắt canh in the Tam Lộ hotbar (same as J / the item-bar slot).
+            setData(hs.sweep, 'testid', 'hotbar-ward-cooldown');
+            setData(hs.count, 'testid', 'hotbar-ward-count');
+            hs.el.append(createTamLoItemIcon(TAM_LO_WARD_ID, 34), hs.key, hs.count, hs.sweep);
+          } else if (isPotion) {
             setData(hs.sweep, 'testid', 'potion-1-cooldown');
             setData(hs.count, 'testid', 'potion-1-count');
-            hs.el.append(createHpPotionSvg(), hs.key, hs.count, hs.sweep);
+            // 26b: Tam Lộ uses the Bình Kim Sang (inventory potions, same as H).
+            hs.el.append(isTamLoBar ? createTamLoItemIcon(TAM_LO_POTION_ID, 34) : createHpPotionSvg(), hs.key, hs.count, hs.sweep);
           } else if (def && action) {
             setData(hs.sweep, 'testid', `skill-${hs.id}-cooldown`);
             hs.el.append(createSkillIcon(action) ?? createSkillGlyph(t(`skill.${action}`)), hs.key, hs.sweep);
@@ -1784,7 +1848,14 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           if (hoverSlot === hs.id) refreshTip();
         }
         const picked = pickedSlot === hs.id ? (styles.skillSlotPicked ?? '') : '';
-        if (isPotion) {
+        if (isWard || (isPotion && isTamLoBar)) {
+          const n = isWard ? p0.inv.wards : p0.inv.potions;
+          setText(hs.count, String(n));
+          const empty = n <= 0 ? (styles.skillSlotEmpty ?? '') : '';
+          setClass(hs.el, `${styles.skillSlot ?? ''} ${empty} ${picked}`);
+          setData(hs.el, 'empty', n <= 0 ? 'true' : 'false');
+          updateCooldownOverlay(hs.sweep, hs.cd, 0, 1);
+        } else if (isPotion) {
           setText(hs.count, Number.isFinite(p0.hpPotions) ? String(p0.hpPotions) : '∞');
           const empty = p0.hpPotions <= 0 ? (styles.skillSlotEmpty ?? '') : '';
           setClass(hs.el, `${styles.skillSlot ?? ''} ${empty} ${picked}`);
@@ -1885,6 +1956,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       p1GemEls = [];
       p2GemEls = [];
       if (hotbarKeyHandler) window.removeEventListener('keydown', hotbarKeyHandler);
+      window.removeEventListener('pointerup', clearHotbarDrag);
       hotbarKeyHandler = null;
       hotSlots.length = 0;
       pickedSlot = null;

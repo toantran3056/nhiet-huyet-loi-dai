@@ -124,12 +124,12 @@ describe('23b Tam Lộ jungle: camps', () => {
     }
   });
 
-  it('camps appear on time (I 30s, A-F 60s, H 3:00, G 5:00) and not before', () => {
+  it('camps appear on time (26a: A-F and I with the first wave 0:20, H 3:00, G 5:00) and not before', () => {
     const world = mkWorld();
     const tl = world.tamLo!;
     expect(tl.camps.map((c) => c.respawnTicks)).toEqual(TAM_LO_JUNGLE_CAMPS.map((c) => c.spawnTicks));
-    expect(tl.camps[CAMP('I1')]!.respawnTicks).toBe(sec(30));
-    expect(tl.camps[CAMP('A1')]!.respawnTicks).toBe(sec(60));
+    expect(tl.camps[CAMP('I1')]!.respawnTicks).toBe(sec(20));
+    expect(tl.camps[CAMP('A1')]!.respawnTicks).toBe(sec(20));
     expect(tl.camps[CAMP('H')]!.respawnTicks).toBe(sec(180));
     expect(tl.camps[CAMP('G')]!.respawnTicks).toBe(sec(300));
     // Fast-forward every timer to 3 ticks before its spawn (same as playing that long).
@@ -181,8 +181,10 @@ describe('23b Tam Lộ jungle: monster behaviour', () => {
     // The cóc chased a little way off its spot; now pull the hero out of the leash.
     const camp = TAM_LO_JUNGLE_CAMPS[coc!.camp]!;
     const home = slotHome(camp, coc!.slot);
-    coc!.x = home.x + (camp.x > 0 ? -3 : 3);
-    coc!.z = home.z;
+    // 26a: A moved again; take the first open spot 3m off home.
+    const off = [[camp.x > 0 ? -3 : 3, 0], [0, 3], [0, -3], [camp.x > 0 ? 3 : -3, 0]].find(([dx, dz]) => isTamLoBodyClearAt(home.x + dx!, home.z + dz!))!;
+    coc!.x = home.x + off[0]!;
+    coc!.z = home.z + off[1]!;
     expect(isTamLoBodyClearAt(coc!.x, coc!.z)).toBe(true);
     hero.targetId = null;
     hero.autoAttack = false;

@@ -285,7 +285,7 @@ describe('25 objectives', () => {
     if (preWard) {
       const h = TAM_LO_JUNGLE_CAMPS[TAM_LO_CAMP_H]!;
       pre = clearNear(h.x + 3, h.z - 3);
-      world.tamLo!.wards.push({ id: 900, teamId: 0, ownerId: 3, x: pre.x, z: pre.z, expireTick: world.tick + 45 * TPS });
+      world.tamLo!.wards.push({ id: 900, teamId: 0, ownerId: 3, x: pre.x, z: pre.z, expireTick: world.tick + 45 * TPS, hp: 3 });
     }
     recomputeTamLoVision(world);
     const d: Driver = { brain: brainFor(diff, 2531, 1), others: [] };
@@ -329,7 +329,7 @@ describe('25 objectives', () => {
       }
     }
     // pure helper: a point next to an allied ward is refused, a far one passes the sim validator
-    const wards = [{ id: 1, teamId: 0 as const, ownerId: 3, x: 0, z: -30, expireTick: 1e9 }];
+    const wards = [{ id: 1, teamId: 0 as const, ownerId: 3, x: 0, z: -30, expireTick: 1e9, hp: 3 }];
     const self = { x: 0, z: -34, teamId: 0 as const };
     expect(hasAlliedWardNear(wards, 0, 0, -32, 10)).toBe(true);
     expect(pickTamLoWardPoint(self, 0, -31, wards, 10)).toBeNull();
@@ -369,7 +369,7 @@ describe('25 tracking & invade', () => {
     const fc = TAM_LO_JUNGLE_CAMPS[far]!;
     const ep = clearNear(fc.x * 0.92, fc.z * 0.92);
     place(ej, ep.x, ep.z, 0.6);
-    world.tamLo!.wards.push({ id: 901, teamId: 0, ownerId: 3, x: Math.round(ep.x * 10) / 10, z: Math.round(ep.z * 10) / 10, expireTick: world.tick + 45 * TPS });
+    world.tamLo!.wards.push({ id: 901, teamId: 0, ownerId: 3, x: Math.round(ep.x * 10) / 10, z: Math.round(ep.z * 10) / 10, expireTick: world.tick + 45 * TPS, hp: 3 });
     recomputeTamLoVision(world);
     expect(Math.hypot(ep.x - c.x, ep.z - c.z)).toBeGreaterThanOrEqual(45);
     const d: Driver = { brain: brainFor(diff, 2541, 1), others: [] };

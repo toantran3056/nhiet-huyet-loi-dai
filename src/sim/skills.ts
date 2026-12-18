@@ -1,5 +1,6 @@
 import { getCharacter } from './characters';
 import { TOC_KICH_BASE_DMG_MULT, TOC_KICH_SPEED_MULT } from './config';
+import { TAM_LO_TICKS_PER_REAL_SEC } from './tamLo/mapConfig';
 import type { FighterState, SimConfig, SimMatchMode, SkillDef, SkillHitDef } from './types';
 
 export const NORMAL_SKILL: SkillDef = {
@@ -211,8 +212,12 @@ export const TAM_LO_DAI_PHU_RADIUS = 6;
 export const TAM_LO_HOI_XUAN_LINGER_TICKS = 384;
 /** 23a Tam Lộ: Thần Chưởng total cast 2.2s real (106 ticks); the hit stays at tick 36. */
 export const TAM_LO_THAN_CHUONG_DURATION = 106;
+/** 26a Tam Lộ: Suy Nhược radius 7m (Giải Độc / Hồi Xuân stay 6m). */
+export const TAM_LO_SUY_NHUOC_RADIUS = TAM_LO_DAI_PHU_RADIUS + 1;
+/** 26a Tam Lộ: the Suy Nhược debuff lands 0.8s real after cast start (0.8 x 48 ticks/s real, rounded down = 38 ticks). */
+export const TAM_LO_SUY_NHUOC_EFFECT_TICK = Math.floor(0.8 * TAM_LO_TICKS_PER_REAL_SEC);
 export function suyNhuocRadiusOf(mode: SimMatchMode | undefined): number {
-  return mode === 'tamLo' ? TAM_LO_DAI_PHU_RADIUS : SUY_NHUOC_RADIUS;
+  return mode === 'tamLo' ? TAM_LO_SUY_NHUOC_RADIUS : SUY_NHUOC_RADIUS;
 }
 export function giaiDocRadiusOf(mode: SimMatchMode | undefined): number {
   return mode === 'tamLo' ? TAM_LO_DAI_PHU_RADIUS : GIAI_DOC_RADIUS;
@@ -362,10 +367,11 @@ export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
   thanChuong: { ...THAN_CHUONG_SKILL, duration: TAM_LO_THAN_CHUONG_DURATION },
   suyNhuoc: {
     ...SUY_NHUOC_SKILL,
-    range: TAM_LO_DAI_PHU_RADIUS,
+    commitTick: TAM_LO_SUY_NHUOC_EFFECT_TICK,
+    range: TAM_LO_SUY_NHUOC_RADIUS,
     effect: {
       type: 'suyNhuoc',
-      radius: TAM_LO_DAI_PHU_RADIUS,
+      radius: TAM_LO_SUY_NHUOC_RADIUS,
       durationTicks: SUY_NHUOC_DURATION,
       dmgMult: SUY_NHUOC_DMG_MULT,
       vulnMult: SUY_NHUOC_VULN_MULT,

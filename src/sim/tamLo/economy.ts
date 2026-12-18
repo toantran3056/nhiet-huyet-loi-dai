@@ -15,7 +15,8 @@ import { TAM_LO_BARRACKS_GOLD, TAM_LO_FIRST_WAVE_TICKS, TAM_LO_FOUNTAINS, TAM_LO
 /**
  * 16am Tam Lộ economy ("ngân lượng").
  *
- * Income (all of it goes to a HERO's killing blow, 16al last-hit rule; a minion/tower/fountain kill pays nobody; no assist gold):
+ * Income (all of it goes to a HERO's killing blow, 16al last-hit rule; a minion/tower/fountain kill pays nobody;
+ * 26a: on a hero kill the assisters also split 50% of the kill gold, rounded down, reason 'assist'):
  *   start 500;  passive 3/s real from 0:20 (integer grid on ticks, speed 0.8 -> 48 ticks per real second)
  *   melee minion 20, ranged minion 15, siege minion 45
  *   hero kill 300 (+50 per victim kill-streak above 2, max +300) and +100 for the first kill of the match ("Khai Huyết")
@@ -127,8 +128,17 @@ export function awardTamLoStructureGold(world: World, structure: StructureState,
   awardTamLoGold(world, killerId, structure, amount, 'tower', events);
 }
 
-/** A hero died: pay the killing hero (if any), advance its streak, and reset the victim's streak. */
-export function awardTamLoKillGold(world: World, victim: FighterState, killerId: number, events: SimEvent[]): void {
+/** 26a: assisters split this share of the kill gold. */
+export const TAM_LO_GOLD_ASSIST_SHARE = 0.5;
+
+/** A hero died: pay the killing hero (if any) and its assisters, advance its streak, and reset the victim's streak. */
+export function awardTamLoKillGold(
+  world: World,
+  victim: FighterState,
+  killerId: number,
+  events: SimEvent[],
+  assists: readonly number[] = [],
+): void {
   if (world.config.mode !== 'tamLo' || !world.tamLo) return;
   const victimStreak = victim.inv.streak;
   victim.inv.streak = 0;
@@ -141,6 +151,15 @@ export function awardTamLoKillGold(world: World, victim: FighterState, killerId:
     amount += TAM_LO_GOLD_FIRST_BLOOD;
   }
   awardTamLoGold(world, killerId, victim, amount, 'hero', events);
+  if (assists.length === 0) return;
+  const each = Math.floor((amount * TAM_LO_GOLD_ASSIST_SHARE) / assists.length);
+  if (each <= 0) return;
+  for (const id of assists) {
+    const a = world.fighters.find((f) => f.id === id);
+    if (!a || a.teamId !== killer.teamId) continue;
+    addGold(a, each);
+    events.push({ type: 'gold', tick: world.tick, actor: a.id, amount: each, reason: 'assist', x: victim.x, z: victim.z });
+  }
 }
 
 // --- Shop commands ------------------------------------------------------------------------------------------------------

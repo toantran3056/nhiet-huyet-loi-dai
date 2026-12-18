@@ -31,6 +31,7 @@ import { isMinionInIceAura } from '../../sim/tamLo/jungleStep';
 import { tamLoRecallProgress } from '../tamLoRecallChannel';
 import { createTamLoJungle, preloadTamLoJungleModels } from './tamLoJungle';
 import { createTamLoWardsRender, type TamLoWardAim } from './tamLoWards';
+import { pickTeamBarColor } from '../teamColors';
 
 export interface TamLoPickBounds {
   readonly x: number;
@@ -340,16 +341,6 @@ export function createTamLoEntities(
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const allyHpMat = new THREE.MeshBasicMaterial({
-    color: 0x4ade80,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
-  const enemyHpMat = new THREE.MeshBasicMaterial({
-    color: 0xf87171,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-  });
   const blueStructHpMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     depthWrite: false,
@@ -360,6 +351,9 @@ export function createTamLoEntities(
     depthWrite: false,
     side: THREE.DoubleSide,
   });
+  // 26b: minion HP bars follow the faction (Blue team = blue, Red team = red), not ally/enemy.
+  const minionHpMat = (teamId: TeamId): THREE.MeshBasicMaterial =>
+    pickTeamBarColor({ mode: 'tamLo', teamId, isAlly: false }) === 'red' ? redStructHpMat : blueStructHpMat;
 
   const blueRingMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
@@ -474,8 +468,6 @@ export function createTamLoEntities(
     hpBgGeo,
     hpFillGeo,
     hpBgMat,
-    allyHpMat,
-    enemyHpMat,
     blueStructHpMat,
     redStructHpMat,
     blueRingMat,
@@ -715,7 +707,7 @@ export function createTamLoEntities(
   };
   triggerStaticLoadIfNeeded();
 
-  const createMinionSlot = (m: MinionState, localTeamId: TeamId): MinionVisual => {
+  const createMinionSlot = (m: MinionState): MinionVisual => {
     const root = new THREE.Group();
     root.name = `tam-lo-minion-${m.minionKind}`;
     const bodyHolder = new THREE.Group();
@@ -726,7 +718,6 @@ export function createTamLoEntities(
     ringMesh.position.y = 0.025;
     const shadowDisc = new THREE.Mesh(shadowDiscGeo, shadowDiscMat);
     shadowDisc.position.y = 0.014;
-    const isAlly = m.teamId === localTeamId;
     const hpW = m.minionKind === 'siege' ? 1.1 : m.minionKind === 'brute' ? 1.0 : 0.78;
     const hpY = m.minionKind === 'siege' ? 2.1 : m.minionKind === 'brute' ? 2.25 : 1.72;
     if (m.minionKind === 'brute') {
@@ -737,7 +728,7 @@ export function createTamLoEntities(
       hpW,
       0.10,
       hpY,
-      isAlly ? allyHpMat : enemyHpMat
+      minionHpMat(m.teamId)
     );
     root.add(bodyHolder, ringMesh, shadowDisc, hpGroup);
 
@@ -828,11 +819,11 @@ export function createTamLoEntities(
     return slot;
   };
 
-  const acquireMinionSlot = (m: MinionState, localTeamId: TeamId): MinionVisual => {
+  const acquireMinionSlot = (m: MinionState): MinionVisual => {
     const pool = freePools[m.teamId][m.minionKind];
     let slot = pool.pop();
     if (!slot) {
-      slot = createMinionSlot(m, localTeamId);
+      slot = createMinionSlot(m);
     }
     slot.id = m.id;
     slot.root.name = `tam-lo-minion-${m.id}`;
@@ -854,7 +845,7 @@ export function createTamLoEntities(
     slot.ringMesh.visible = true;
     slot.shadowDisc.visible = true;
     slot.hpGroup.visible = true;
-    slot.hpFill.material = m.teamId === localTeamId ? allyHpMat : enemyHpMat;
+    slot.hpFill.material = minionHpMat(m.teamId);
     slot.root.position.set(m.x, slot.visY, m.z);
     slot.root.rotation.y = m.facing;
     slot.root.visible = true;
@@ -1361,7 +1352,7 @@ export function createTamLoEntities(
         seenAliveIds.add(m.id);
         let mv = activeMinions.get(m.id);
         if (!mv) {
-          mv = acquireMinionSlot(m, localTeamId);
+          mv = acquireMinionSlot(m);
           activeMinions.set(m.id, mv);
         }
 

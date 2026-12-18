@@ -6,6 +6,7 @@ import { isTamLoActorShownToTeam, shouldShowTamLoGroundFx, shouldShowTamLoImpact
 import { tamLoGroundHeight } from '../arena/tamLoHeight';
 import type { SimEvent, World } from '../../sim/types';
 import styles from '../../ui/styles/ui.module.css';
+import { TEAM_BAR_GRADIENT, pickTeamBarColor } from '../teamColors';
 
 export const COMBAT_POPUP_POOL_SIZE = 40;
 export const NAMETAG_POOL_SIZE = 10;
@@ -1817,11 +1818,16 @@ export function createCombatOverlay(
           if (dom.hpBarEl.dataset.role !== role) {
             dom.hpBarEl.dataset.role = role;
           }
-          const hpGrad = isSelf
-            ? 'linear-gradient(90deg, #16a34a 0%, #4ade80 100%)'
-            : tag.isAlly
-              ? 'linear-gradient(90deg, #0284c7 0%, #38bdf8 100%)'
-              : 'linear-gradient(90deg, #dc2626 0%, #f87171 100%)';
+          // 26b: Tam Lộ colours by faction (Blue = blue, Red = red); other modes stay ally blue / enemy red.
+          const hpGrad =
+            TEAM_BAR_GRADIENT[
+              pickTeamBarColor({
+                mode: state.isTamLoMode ? 'tamLo' : undefined,
+                teamId: tag.teamId ?? 0,
+                isAlly: tag.isAlly,
+                isSelf,
+              })
+            ];
           if (dom.hpFillEl.style.background !== hpGrad) {
             dom.hpFillEl.style.background = hpGrad;
           }
@@ -1890,7 +1896,7 @@ export function createCombatOverlay(
         } else if (isBoss) {
           dom.nameEl.style.color = teamFlag === 0 ? '#7dd3fc' : '#fca5a5';
           dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
-        } else if (tag.isAlly) {
+        } else if (state.isTamLoMode ? teamFlag === 0 : tag.isAlly) {
           dom.nameEl.style.color = NAMETAG_ALLY_TEXT_COLOR;
           dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
         } else {
@@ -1898,7 +1904,7 @@ export function createCombatOverlay(
           dom.nameEl.style.textShadow = NAMETAG_OUTLINE_SHADOW;
         }
         dom.nameEl.style.filter = 'none';
-        applyNametagSelectionStyle(dom, !tag.isAlly && tag.isSelected, isBoss ? teamFlag === 0 : tag.isAlly, !tag.isAlly && tag.isHovered);
+        applyNametagSelectionStyle(dom, !tag.isAlly && tag.isSelected, isBoss || state.isTamLoMode ? teamFlag === 0 : tag.isAlly, !tag.isAlly && tag.isHovered);
       }
 
       if (visibleNametagOrder.length > 1) {

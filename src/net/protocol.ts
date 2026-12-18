@@ -297,8 +297,11 @@ export interface WireFighterSparse {
   readonly apc?: number;
   readonly mpc?: number;
   readonly hr?: number;
-  /** stats [kills, deaths, damage, bestKep, contribution?] */
-  readonly sk?: readonly [number, number, number, number] | readonly [number, number, number, number, number];
+  /** stats [kills, deaths, damage, bestKep, contribution?, assists? (26a)] */
+  readonly sk?:
+    | readonly [number, number, number, number]
+    | readonly [number, number, number, number, number]
+    | readonly [number, number, number, number, number, number];
   /** 16af Tam Lộ recall channel ticks (omitted when 0). */
   readonly rc?: number;
   /** 16ah Tam Lộ vision bitmask (omitted when 3). */
@@ -392,12 +395,12 @@ export type WireTamLoState = readonly [
   wards?: WireWardState,
 ];
 
-/** 24a: [nextWardId, flat [id, teamId, ownerId, x, z, expireTick] x ward count]. */
+/** 24a: [nextWardId, flat [id, teamId, ownerId, x, z, expireTick, hp (26a)] x ward count]. */
 export type WireWardState = readonly [nextWardId: number, wards: readonly number[]];
 
 function encodeWards(tl: TamLoWorldState): WireWardState {
   const flat: number[] = [];
-  for (const w of tl.wards) flat.push(w.id, w.teamId, w.ownerId, normNum(w.x), normNum(w.z), w.expireTick);
+  for (const w of tl.wards) flat.push(w.id, w.teamId, w.ownerId, normNum(w.x), normNum(w.z), w.expireTick, w.hp);
   return [tl.nextWardId, flat];
 }
 
@@ -406,7 +409,7 @@ function decodeWards(w: WireWardState | undefined, into: TamLoWorldState): void 
   into.nextWardId = w[0];
   into.wards = [];
   const flat = w[1];
-  for (let i = 0; i + 5 < flat.length; i += 6) {
+  for (let i = 0; i + 6 < flat.length; i += 7) {
     into.wards.push({
       id: flat[i]!,
       teamId: flat[i + 1] === 1 ? 1 : 0,
@@ -414,6 +417,7 @@ function decodeWards(w: WireWardState | undefined, into: TamLoWorldState): void 
       x: normNum(flat[i + 3]!),
       z: normNum(flat[i + 4]!),
       expireTick: flat[i + 5]!,
+      hp: flat[i + 6]!,
     });
   }
 }
@@ -929,10 +933,12 @@ export function compressSnapshot(
     if (f.anSat !== 0 || f.anSatTicks !== 0) sp.an = [f.anSat, f.anSatTicks];
     if (f.bpLowHp !== 0) sp.bl = f.bpLowHp;
     if (f.bpHpHist.length > 0) sp.bh = f.bpHpHist.slice();
-    if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep || f.stats.contribution) {
-      sp.sk = f.stats.contribution
-        ? [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep, f.stats.contribution]
-        : [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
+    if (f.stats.kills || f.stats.deaths || f.stats.damage || f.stats.bestKep || f.stats.contribution || f.stats.assists) {
+      sp.sk = f.stats.assists
+        ? [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep, f.stats.contribution, f.stats.assists]
+        : f.stats.contribution
+          ? [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep, f.stats.contribution]
+          : [f.stats.kills, f.stats.deaths, f.stats.damage, f.stats.bestKep];
     }
     if (f.recallTicks !== 0) sp.rc = f.recallTicks;
     if (f.visibleMask !== 3) sp.vm = f.visibleMask;
@@ -1197,8 +1203,9 @@ export function decompressSnapshot(
             damage: sp.sk[2],
             bestKep: sp.sk[3],
             contribution: sp.sk[4] ?? 0,
+            assists: sp.sk[5] ?? 0,
           }
-        : { kills: 0, deaths: 0, damage: 0, bestKep: 0, contribution: 0 },
+        : { kills: 0, deaths: 0, damage: 0, bestKep: 0, contribution: 0, assists: 0 },
       rootTicks: sp.fx?.[0] ?? 0,
       poisonTicks: sp.fx?.[1] ?? 0,
       storedBonus: sp.fx?.[2] ?? 0,

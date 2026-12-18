@@ -33,6 +33,8 @@ export interface TlcLeaderboardRowData {
   /** 16am Tam Lộ: item ids (small icons) and total gold earned. */
   readonly items?: readonly string[];
   readonly goldEarned?: number;
+  /** 26a Tam Lộ: assists (shown in the last column instead of the TLC contribution). */
+  readonly assists?: number;
 }
 
 export interface TlcLeaderboardRowDom {
@@ -58,6 +60,8 @@ export interface TlcFactionPanelOptions {
   readonly wrapClassName?: string;
   /** 16ak: i18n key of the tier column header (Tam Lộ uses the level column). */
   readonly tierColKey?: string;
+  /** 26a: i18n key of the last column header (Tam Lộ: assists instead of contribution). */
+  readonly contribColKey?: string;
 }
 
 export interface TlcFactionPanelDom {
@@ -78,12 +82,12 @@ export function compareTlcLeaderboardStats(a: TlcLeaderboardRowData, b: TlcLeade
   );
 }
 
-export function createTlcLeaderboardHead(tierColKey = 'tlc.colTier'): HTMLTableSectionElement {
+export function createTlcLeaderboardHead(tierColKey = 'tlc.colTier', contribColKey = 'tlc.colContribution'): HTMLTableSectionElement {
   const thead = document.createElement('thead');
   const hr = document.createElement('tr');
   for (const key of TLC_LEADERBOARD_COL_KEYS) {
     const th = document.createElement('th');
-    th.textContent = t(key === 'tlc.colTier' ? tierColKey : key);
+    th.textContent = t(key === 'tlc.colTier' ? tierColKey : key === 'tlc.colContribution' ? contribColKey : key);
     if (key === 'tlc.colName' || key === 'tlc.colChar' || key === 'tlc.colTier') {
       th.style.textAlign = 'left';
     }
@@ -122,7 +126,7 @@ export function createTlcFactionPanelDom(opts: TlcFactionPanelOptions): TlcFacti
   const tbody = document.createElement('tbody');
   tbody.dataset.testid = opts.tbodyTestId;
 
-  table.append(createTlcLeaderboardHead(opts.tierColKey), tbody);
+  table.append(createTlcLeaderboardHead(opts.tierColKey, opts.contribColKey), tbody);
   tableWrap.appendChild(table);
   panel.append(header, tableWrap);
   return { panel, header, scoreEl, tableWrap, table, tbody };
@@ -175,7 +179,7 @@ export function syncTlcLeaderboardRowDom(
   const isTarget = !me && selectedTargetId !== null && row.id === selectedTargetId;
   const charId = row.characterId ?? DEFAULT_CHARACTER_ID;
   const tier = row.tier ?? 'human';
-  const key = `${rank}|${row.teamId}|${row.name}|${charId}|${tier}|${row.kills}|${row.deaths}|${row.damage}|${row.contribution}|${row.level ?? 0}|${row.goldEarned ?? 0}|${row.items?.join(',') ?? ''}|${me ? 1 : 0}|${isTarget ? 1 : 0}`;
+  const key = `${rank}|${row.teamId}|${row.name}|${charId}|${tier}|${row.kills}|${row.deaths}|${row.damage}|${row.contribution}|${row.level ?? 0}|${row.goldEarned ?? 0}|${row.items?.join(',') ?? ''}|${row.assists ?? -1}|${me ? 1 : 0}|${isTarget ? 1 : 0}`;
   if (dom.lastKey === key) return;
   dom.lastKey = key;
 
@@ -220,7 +224,7 @@ export function syncTlcLeaderboardRowDom(
   dom.killsTd.textContent = String(row.kills);
   dom.deathsTd.textContent = String(row.deaths);
   dom.damageTd.textContent = String(row.damage);
-  dom.contribTd.textContent = String(row.contribution);
+  dom.contribTd.textContent = String(row.assists ?? row.contribution);
 }
 
 /** Order rows: my team first, then by damage descending (stable by id). */
@@ -265,7 +269,7 @@ export function buildTheLucChienLeaderboard(summary: MatchResultSummary): HTMLDi
       scoreTestId: team === 0 ? 'tlc-score-blue' : 'tlc-score-red',
       tableTestId: team === 0 ? 'tlc-leaderboard-table-blue' : 'tlc-leaderboard-table-red',
       tbodyTestId: team === 0 ? 'tlc-leaderboard-tbody-blue' : 'tlc-leaderboard-tbody-red',
-      ...(summary.mode === 'tamLo' ? { tierColKey: 'tamLo.level' } : {}),
+      ...(summary.mode === 'tamLo' ? { tierColKey: 'tamLo.level', contribColKey: 'score.colAssists' } : {}),
     });
     panelDom.scoreEl.textContent = t('tlc.panelScore', { score: summary.scores[team] });
 
@@ -286,6 +290,7 @@ export function buildTheLucChienLeaderboard(summary: MatchResultSummary): HTMLDi
           contribution: p.contribution ?? 0,
           ...(summary.mode === 'tamLo' && p.level !== undefined ? { level: p.level } : {}),
           ...(summary.mode === 'tamLo' && p.goldEarned !== undefined ? { goldEarned: p.goldEarned, items: p.items ?? [] } : {}),
+          ...(summary.mode === 'tamLo' ? { assists: p.assists ?? 0 } : {}),
         },
         localId,
         i + 1
@@ -309,9 +314,15 @@ export function buildScoreboardTable(summary: MatchResultSummary): HTMLTableElem
   table.className = `${styles.statsTable ?? ''} ${styles.scoreTable ?? ''}`;
   table.dataset.testid = 'score-table';
 
+  // 26a Tam Lộ: Hạ gục · Bại · Hỗ trợ · Vàng (gold earned) · Sát thương (no kẹp column); other modes unchanged.
+  const isTamLo = summary.mode === 'tamLo';
+  const colKeys = isTamLo
+    ? ['score.colName', 'score.colKills', 'score.colDeaths', 'score.colAssists', 'score.colGold', 'score.colDamage']
+    : ['score.colName', 'score.colKills', 'score.colDeaths', 'score.colKep', 'score.colDamage'];
+  table.dataset.cols = String(colKeys.length);
   const thead = document.createElement('thead');
   const hr = document.createElement('tr');
-  for (const key of ['score.colName', 'score.colKills', 'score.colDeaths', 'score.colKep', 'score.colDamage']) {
+  for (const key of colKeys) {
     const th = document.createElement('th');
     th.textContent = t(key);
     if (key === 'score.colName') th.style.textAlign = 'left';
@@ -327,7 +338,7 @@ export function buildScoreboardTable(summary: MatchResultSummary): HTMLTableElem
     head.className = `${styles.scoreTeamHead ?? ''} ${team === 0 ? (styles.scoreTeamHeadBlue ?? '') : (styles.scoreTeamHeadRed ?? '')}`;
     head.dataset.testid = `score-team-${team}`;
     const th = document.createElement('th');
-    th.colSpan = 5;
+    th.colSpan = colKeys.length;
     th.textContent = `${t(labelKey)} · ${t(team === 0 ? 'lobby.teamBlue' : 'lobby.teamRed')}`;
     head.appendChild(th);
     tbody.appendChild(head);
@@ -340,13 +351,22 @@ export function buildScoreboardTable(summary: MatchResultSummary): HTMLTableElem
         tr.className = styles.scoreMe ?? '';
         tr.dataset.me = '1';
       }
-      const cells: Array<[string, boolean]> = [
-        [me ? `${p.name} (${t('score.you')})` : p.name, true],
-        [String(p.kills), false],
-        [String(p.deaths), false],
-        [String(p.bestKep), false],
-        [String(p.damage), false],
-      ];
+      const cells: Array<[string, boolean]> = isTamLo
+        ? [
+            [me ? `${p.name} (${t('score.you')})` : p.name, true],
+            [String(p.kills), false],
+            [String(p.deaths), false],
+            [String(p.assists ?? 0), false],
+            [String(p.goldEarned ?? 0), false],
+            [String(p.damage), false],
+          ]
+        : [
+            [me ? `${p.name} (${t('score.you')})` : p.name, true],
+            [String(p.kills), false],
+            [String(p.deaths), false],
+            [String(p.bestKep), false],
+            [String(p.damage), false],
+          ];
       for (const [text, isName] of cells) {
         const td = document.createElement('td');
         td.textContent = text;

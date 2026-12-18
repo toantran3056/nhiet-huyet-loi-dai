@@ -1,5 +1,5 @@
 import type { JungleMonsterKind, MonsterState } from '../types';
-import { TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
+import { TAM_LO_FIRST_WAVE_REAL_SEC, TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
 
 /**
  * 23b Tam Lộ jungle ("quái rừng") - EVERY tunable number lives in this file (pure data, no logic).
@@ -124,8 +124,8 @@ export const BUFF_ICE_MINION_STRUCT_DMG = 0.5;
 export const BUFF_ICE_MINION_TAKEN = 0.3;
 /** Recall channel x0.5 while holding Hàn Băng. */
 export const BUFF_ICE_RECALL_MULT = 0.5;
-/** Buff Viking (Viking, 300s, whole team): +15% max HP (current HP raised by the same amount), +5% damage. */
-export const BUFF_VIKING_TICKS = sec(300);
+/** Buff Viking (Viking, 180s (26a, was 300s), whole team): +15% max HP (current HP raised by the same amount), +5% damage. */
+export const BUFF_VIKING_TICKS = sec(180);
 export const BUFF_VIKING_HP = 0.15;
 export const BUFF_VIKING_DMG = 0.05;
 /** Mắt soi sáng (Dã miêu, 90s, killer's team): vision of the river within 18m of that camp; allies inside run +15%. */
@@ -134,6 +134,8 @@ export const BUFF_EYE_RADIUS = 18;
 export const BUFF_EYE_SPEED = 0.15;
 
 // --- Camps -------------------------------------------------------------------------------------------------------------
+/** 26a: normal camps A-F and Dã miêu (I) first spawn together with the first minion wave (0:20); bosses G / H keep 5:00 / 3:00. */
+export const JUNGLE_FIRST_SPAWN_SEC = TAM_LO_FIRST_WAVE_REAL_SEC;
 export type JungleCampLetter = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I';
 
 export interface JungleSlotDef {
@@ -189,15 +191,19 @@ interface BlueCampSpec {
  * existing stone ring (CAMPS_BLUE); A has no ring (open ground). Every centre is >= 1.5m from walls.
  * 24a: A moved out of the Blue bot outer tower ring to the grass gap between the two tree clusters east of it
  * (19.2m from tower (9, -61) > range 11.5 + 3m; 2.0m wall clearance; 6.4m from B).
+ * 26a: A moved again (6.4m from B was too close) to the open grass south-west of that tree clump, where the user's
+ * Thương Khách stood in .agbridge/shots/26-coc-move.webp (matched with a same-camera render: Red (-20.2, 47.4)), nudged
+ * 1.6m into the open for >= 2m wall clearance: Blue (20.4, -45.8) / Red (-20.4, 45.8), 19.0m from the nearest tower
+ * (> 11.5 + 3m) and 15.2m from B.
  */
 const BLUE_CAMPS: readonly BlueCampSpec[] = [
-  { letter: 'A', x: 12.0, z: -42.0, spawnSec: 60, respawnSec: 100, slots: [{ kind: 'coc', dx: 0, dz: 0 }] },
-  { letter: 'B', x: 5.6, z: -42.3, spawnSec: 60, respawnSec: 120, slots: [{ kind: 'sonTac', dx: 0, dz: 0 }] },
+  { letter: 'A', x: 20.4, z: -45.8, spawnSec: JUNGLE_FIRST_SPAWN_SEC, respawnSec: 100, slots: [{ kind: 'coc', dx: 0, dz: 0 }] },
+  { letter: 'B', x: 5.6, z: -42.3, spawnSec: JUNGLE_FIRST_SPAWN_SEC, respawnSec: 120, slots: [{ kind: 'sonTac', dx: 0, dz: 0 }] },
   {
     letter: 'C',
     x: -9.3,
     z: -39.2,
-    spawnSec: 60,
+    spawnSec: JUNGLE_FIRST_SPAWN_SEC,
     respawnSec: 100,
     slots: [{ kind: 'huyetLang', dx: 0, dz: 0 }, ...ring('huyetLangNho', 2, 1.6, 135)],
   },
@@ -205,16 +211,16 @@ const BLUE_CAMPS: readonly BlueCampSpec[] = [
     letter: 'D',
     x: -23.4,
     z: -5.4,
-    spawnSec: 60,
+    spawnSec: JUNGLE_FIRST_SPAWN_SEC,
     respawnSec: 100,
     slots: [{ kind: 'ung', dx: 0, dz: 0 }, ...ring('ungNho', 5, 1.6, 90)],
   },
-  { letter: 'E', x: -37.6, z: 6.4, spawnSec: 60, respawnSec: 120, slots: [{ kind: 'thucNhanHoa', dx: 0, dz: 0 }] },
+  { letter: 'E', x: -37.6, z: 6.4, spawnSec: JUNGLE_FIRST_SPAWN_SEC, respawnSec: 120, slots: [{ kind: 'thucNhanHoa', dx: 0, dz: 0 }] },
   {
     letter: 'F',
     x: -52.1,
     z: 11.1,
-    spawnSec: 60,
+    spawnSec: JUNGLE_FIRST_SPAWN_SEC,
     respawnSec: 110,
     // Slots 0-1: the two large ones; 2-6 / 7-11: the small ones split from large 0 / large 1.
     slots: [
@@ -278,7 +284,7 @@ function buildCamps(): JungleCampDef[] {
       x: I1_POS.x * s,
       z: I1_POS.z * s,
       leash: JUNGLE_CAT_RUN_RADIUS,
-      spawnTicks: sec(30),
+      spawnTicks: sec(JUNGLE_FIRST_SPAWN_SEC),
       respawnTicks: sec(90),
       slots: [{ kind: 'daMieu', dx: 0, dz: 0 }],
     });

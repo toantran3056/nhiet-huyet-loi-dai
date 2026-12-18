@@ -1427,7 +1427,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       });
       matchHud.mount(container);
       if (isTamLoMode) {
-        // 24a: Mắt canh targeting hint (shown while aiming with key 3 / the ward slot).
+        // 24a: Mắt canh targeting hint (shown while aiming with key J / the ward slot).
         wardAimHintEl = document.createElement('div');
         wardAimHintEl.setAttribute('data-testid', 'hud-tamlo-ward-hint');
         wardAimHintEl.textContent = t('tamLo.ward.aimHint');
@@ -1866,8 +1866,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         recomputeTamLoVision(w);
         return w.minions.length;
       },
-      setPose(pitchDeg: number, distance: number): OrbitCameraPose {
-        orbitCamera.setPose(initialYaw, pitchDeg, distance);
+      setPose(pitchDeg: number, distance: number, yaw?: number): OrbitCameraPose {
+        orbitCamera.setPose(yaw ?? initialYaw, pitchDeg, distance);
         orbitCamera.update(0);
         return orbitCamera.getPose();
       },
@@ -2240,7 +2240,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
                 characterId: f.characterId,
                 tier: f.tier,
                 contribution: f.stats.contribution,
-                ...(isTamLoMode ? { level: f.level, items: [...f.inv.slots], goldEarned: f.inv.goldEarned } : {}),
+                ...(isTamLoMode ? { level: f.level, items: [...f.inv.slots], goldEarned: f.inv.goldEarned, assists: f.stats.assists } : {}),
               })),
               localFighterId: localPlayerId,
               winnerTeam: isTamLoMode
@@ -2305,7 +2305,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           : 0,
       );
       markers.update(paused ? 0 : renderDt);
-      // 24a: Mắt canh targeting preview (key 3 / ward slot) follows the cursor.
+      // 24a: Mắt canh targeting preview (key J / ward slot) follows the cursor.
       if (isTamLoMode && tamLoEntities) tamLoEntities.setWardAim(paused ? null : input.getWardAim());
       if (wardAimHintEl) {
         const want = !paused && input.isWardAiming() ? 'block' : 'none';

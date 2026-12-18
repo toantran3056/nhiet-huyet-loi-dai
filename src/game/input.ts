@@ -18,8 +18,8 @@ import { TLC_FIGHTER_RADIUS } from '../sim/config';
 import { getCharacter } from '../sim/characters';
 import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 import type { FighterPickBounds } from './presenter';
-import { HP_POTION_ACTION, actionForSlot, getHotbarStore, slotForKey } from './hotbar';
-import { isTamLoWardSpotValid, quantizeWardCoord } from '../sim/tamLo/wards';
+import { getHotbarStore, resolveHotbarKey } from './hotbar';
+import { isTamLoWardSpotValid, isTamLoWardVisibleToTeam, quantizeWardCoord, tamLoWardTargetId } from '../sim/tamLo/wards';
 
 export interface MatchInputOptions {
   readonly domElement: HTMLElement;
@@ -54,6 +54,35 @@ export interface MatchInputHandle {
 }
 
 export const RIGHT_CLICK_MAX_DURATION_MS = 250;
+
+/** 26a: how close (m) the click ray must pass to a ward's post (sampled at 3 heights) to pick it. */
+export const TAM_LO_WARD_PICK_RADIUS = 0.9;
+
+/**
+ * 26a: enemy Mắt canh under the cursor ray that `team` can see (nearest to the ray, ties by id), or null.
+ * The ray is tested against the ward post at heights 0.2 / 0.8 / 1.3m above its ground.
+ */
+export function pickTamLoEnemyWard(world: World, team: 0 | 1, ray: THREE.Ray): number | null {
+  if (world.config.mode !== 'tamLo' || !world.tamLo) return null;
+  let best: number | null = null;
+  let bestD = TAM_LO_WARD_PICK_RADIUS;
+  const dy = ray.direction.y;
+  if (Math.abs(dy) < 1e-5) return null;
+  for (const w of world.tamLo.wards) {
+    if (w.teamId === team || w.hp <= 0 || !isTamLoWardVisibleToTeam(world, w, team)) continue;
+    const gy = tamLoGroundHeight(w.x, w.z);
+    for (const h of [0.2, 0.8, 1.3]) {
+      const t = (gy + h - ray.origin.y) / dy;
+      if (t <= 0) continue;
+      const d = Math.hypot(ray.origin.x + ray.direction.x * t - w.x, ray.origin.z + ray.direction.z * t - w.z);
+      if (d < bestD - 1e-9) {
+        bestD = d;
+        best = tamLoWardTargetId(w);
+      }
+    }
+  }
+  return best;
+}
 export const RIGHT_CLICK_MAX_MOVE_PX = 6;
 
 /**
@@ -947,6 +976,15 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
           });
         } else if (pickRes.forbidden) {
           setHoveredTarget(null, true);
+        } else {
+          // 26a: right-click an enemy Mắt canh the team sees -> basic-attack it.
+          const w = getWorld();
+          const me = w.fighters.find((f) => f.id === playerId);
+          const rayInfo = me ? updateRayFromClient(e.clientX, e.clientY) : null;
+          const wardTarget = me && rayInfo ? pickTamLoEnemyWard(w, me.teamId === 1 ? 1 : 0, rayInfo.ray) : null;
+          if (wardTarget !== null) {
+            pendingCommands.push({ actor: playerId, type: 'target', targetId: wardTarget, autoAttack: true });
+          }
         }
       }
       if (hasPointerPos && e.target === domElement) {
@@ -986,12 +1024,6 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       return;
     }
 
-    // 24a: key 3 = Mắt canh targeting in Tam Lộ (overrides the hotbar slot 3).
-    if (world.config.mode === 'tamLo' && (e.code === 'Digit3' || e.code === 'Numpad3' || (!e.code && e.key === '3'))) {
-      if (wardAim) wardAim = false;
-      else if (canAimWard(world)) wardAim = true;
-      return;
-    }
 
     if (world.config.mode === 'tamLo' && (e.code === 'KeyB' || e.key === 'b' || e.key === 'B')) {
       pendingCommands.push({ actor: playerId, type: 'recall' });
@@ -1012,12 +1044,19 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         });
       }
     } else if (!isTabKey) {
-      const slot = slotForKey(e);
-      if (!slot) return;
-      const action = actionForSlot(getHotbarStore().get(me.characterId), slot);
-      if (action === HP_POTION_ACTION) {
-        pendingCommands.push({ actor: playerId, type: 'potion', kind: 'hp' });
-      } else if (action) {
+      // 26b: J = Mắt canh (Tam Lộ); F1–F10 / 1–0 = hotbar slot (Tam Lộ has its own layout with potion + ward).
+      const hotMode = world.config.mode === 'tamLo' ? 'tamLo' : undefined;
+      const hk = resolveHotbarKey(e, getHotbarStore().get(me.characterId, hotMode), hotMode);
+      if (!hk) return;
+      if (hk.kind === 'ward') {
+        if (wardAim) wardAim = false;
+        else if (canAimWard(world)) wardAim = true;
+      } else if (hk.kind === 'potion') {
+        pendingCommands.push(
+          hotMode === 'tamLo' ? { actor: playerId, type: 'useItem', kind: 'potion' } : { actor: playerId, type: 'potion', kind: 'hp' },
+        );
+      } else {
+        const action = hk.skillId;
         pendingCommands.push({ actor: playerId, type: 'skill', skillId: action });
         const ch = getCharacter(me.characterId);
         if (action === 'kinhCong') return; // instant buff: never cancels F1 auto-repeat / movement

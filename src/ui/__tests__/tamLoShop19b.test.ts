@@ -226,4 +226,18 @@ describe('19b TamLoShop click stability, pointerup purchase & leak blocking', ()
 
     shop.dispose();
   });
+  it('26b: H drinks the Bình Kim Sang; the ward slot shows key J', () => {
+    const world = createTamLoWorld({ seed: 12 });
+    world.phase = 'fighting';
+    const me = world.fighters[0]!;
+    const cmds: Command[] = [];
+    const shop = createTamLoShop({ localPlayerId: me.id, onCommand: (cmd) => cmds.push(cmd) });
+    shop.update(world);
+    winStub.dispatch('keydown', { key: 'h', code: 'KeyH', repeat: false });
+    expect(cmds).toEqual([{ actor: me.id, type: 'useItem', kind: 'potion' }]);
+    const ward = (shop.barElement as unknown as StubEl).querySelector('[data-testid="hud-tamlo-ward"]')!;
+    const keyText = (n: StubEl): string[] => [n.textContent, ...n.children.flatMap(keyText)];
+    expect(keyText(ward)).toContain('J');
+    shop.dispose();
+  });
 });

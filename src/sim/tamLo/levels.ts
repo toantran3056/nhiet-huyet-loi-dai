@@ -58,10 +58,16 @@ export const TAM_LO_XP_KILLER_SHARE = 0.8;
 export const TAM_LO_XP_SHARE_RADIUS = 10;
 export const TAM_LO_XP_KILL_BASE = 120;
 export const TAM_LO_XP_KILL_PER_LEVEL = 25;
-/** Assists are still tracked for the kill feed (no XP): a fighter alive within this radius of the victim. */
+/** 16ak (no longer used for assists since 26a, kept for reference): old assist radius around the victim. */
 export const TAM_LO_XP_KILL_RADIUS = 20;
-/** A fighter that damaged the victim within this many ticks (10s real) is an assister. */
+/**
+ * 26a assists: a hero of the killer's team that damaged the victim or put a debuff / CC on it within this many ticks
+ * (10s real) is an assister (any distance, dead or alive). So is any ally that healed / shielded / buffed the killer or
+ * another assister within those 10s. The killer is never its own assister.
+ */
 export const TAM_LO_ASSIST_WINDOW_TICKS = 10 * TAM_LO_TICKS_PER_REAL_SEC;
+/** 26a: assisters split this share of the kill gold and of the kill XP (equal shares, rounded down), on top of the normal payout. */
+export const TAM_LO_ASSIST_SHARE = 0.5;
 /** Tower destroyed by a hero's last hit: pool split by the last-hit rule above. */
 export const TAM_LO_XP_TOWER = 200;
 
@@ -188,6 +194,55 @@ export function recordTamLoAssist(
   list.sort((a, b) => (a.attackerId !== b.attackerId ? a.attackerId - b.attackerId : a.victimId - b.victimId));
 }
 
+/**
+ * 26a: record that `helper` healed / shielded / buffed its ally `helped` (assist support). Stored in the same log as
+ * damage with attackerTeam === the helped hero's team (damage records always have attackerTeam !== victim team).
+ */
+export function recordTamLoSupport(
+  world: World,
+  helper: Pick<FighterState, 'id' | 'teamId'>,
+  helped: Pick<FighterState, 'id' | 'teamId'>,
+): void {
+  if (world.config.mode !== 'tamLo' || !world.tamLo || helper.teamId !== helped.teamId || helper.id === helped.id) return;
+  const list = world.tamLo.assistLog;
+  for (let i = 0; i < list.length; i += 1) {
+    const rec = list[i]!;
+    if (rec.attackerId === helper.id && rec.victimId === helped.id) {
+      rec.tick = world.tick;
+      return;
+    }
+  }
+  list.push({ attackerId: helper.id, victimId: helped.id, attackerTeam: helper.teamId, tick: world.tick });
+  list.sort((a, b) => (a.attackerId !== b.attackerId ? a.attackerId - b.attackerId : a.victimId - b.victimId));
+}
+
+/**
+ * 26a: turn this tick's events into assist records: a debuff / CC ('status') from a hero on an enemy hero counts like
+ * damage; a cleanse or a heal proc from a hero on an ally counts as support. Safe to run more than once per tick.
+ */
+export function recordTamLoAssistEvents(world: World, events: readonly SimEvent[]): void {
+  if (world.config.mode !== 'tamLo' || !world.tamLo) return;
+  for (let i = 0; i < events.length; i += 1) {
+    const ev = events[i]!;
+    if (ev.tick !== world.tick) continue;
+    if (ev.type !== 'status' && ev.type !== 'cleanse' && !(ev.type === 'proc' && (ev.heal ?? 0) > 0)) continue;
+    if (ev.actor === ev.targetId) continue;
+    const a = findHero(world, ev.actor);
+    const b = a ? findHero(world, ev.targetId) : null;
+    if (!a || !b) continue;
+    if (ev.type === 'status') {
+      if (a.teamId !== b.teamId) recordTamLoAssist(world, a, b);
+    } else if (a.teamId === b.teamId) {
+      recordTamLoSupport(world, a, b);
+    }
+  }
+}
+
+function findHero(world: World, id: number): FighterState | null {
+  for (let i = 0; i < world.fighters.length; i += 1) if (world.fighters[i]!.id === id) return world.fighters[i]!;
+  return null;
+}
+
 export function pruneTamLoAssistLog(world: World): void {
   const list = world.tamLo?.assistLog;
   if (!list || list.length === 0) return;
@@ -196,18 +251,38 @@ export function pruneTamLoAssistLog(world: World): void {
   }
 }
 
-/** Fighters (never the killer) that damaged `victim` in the last 10s and are alive within 20m of it. Sorted by id. */
+/**
+ * 26a assisters of a hero kill (never the killer), sorted by id: heroes of the enemy team of `victim` that damaged or
+ * debuffed it in the last 10s, plus allies that healed / shielded / buffed the killer or another assister in the last 10s.
+ */
 export function collectTamLoAssists(world: World, victim: FighterState, killerId: number): number[] {
   const list = world.tamLo?.assistLog;
   const out: number[] = [];
   if (!list) return out;
+  const team = victim.teamId === 0 ? 1 : 0;
   for (const rec of list) {
     if (rec.victimId !== victim.id || rec.attackerId === killerId || rec.attackerTeam === victim.teamId) continue;
     if (world.tick - rec.tick > TAM_LO_ASSIST_WINDOW_TICKS) continue;
     const a = world.fighters.find((f) => f.id === rec.attackerId);
-    if (!a || a.teamId === victim.teamId || !isAliveFighter(a)) continue;
-    if (distanceBetween(a, victim) > TAM_LO_XP_KILL_RADIUS) continue;
+    if (!a || a.teamId === victim.teamId) continue;
     if (!out.includes(a.id)) out.push(a.id);
+  }
+  // Supporters of the killer / of an assister (repeat until nothing new: a healer of a healer of the killer counts too).
+  const helped = new Set<number>(out);
+  helped.add(killerId);
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const rec of list) {
+      if (rec.attackerTeam !== team || rec.attackerId === killerId || rec.victimId === rec.attackerId) continue;
+      if (!helped.has(rec.victimId) || helped.has(rec.attackerId)) continue;
+      if (world.tick - rec.tick > TAM_LO_ASSIST_WINDOW_TICKS) continue;
+      const a = world.fighters.find((f) => f.id === rec.attackerId);
+      const b = world.fighters.find((f) => f.id === rec.victimId);
+      if (!a || !b || a.teamId !== team || b.teamId !== team) continue;
+      helped.add(a.id);
+      out.push(a.id);
+      changed = true;
+    }
   }
   out.sort((a, b) => a - b);
   return out;
@@ -222,15 +297,29 @@ export function clearTamLoAssistsOfVictim(world: World, victimId: number): void 
   }
 }
 
-/** Hero kill XP = 120 + 25 * victim level by the last-hit rule; assisters get no XP (kill feed only). */
+/**
+ * Hero kill XP = 120 + 25 * victim level by the last-hit rule. 26a: when the killer is an enemy hero, the assisters
+ * also split 50% of that XP (equal shares, rounded down) on top.
+ */
 export function awardTamLoKillXp(
   world: World,
   victim: FighterState,
   killerId: number,
-  _assists: readonly number[],
+  assists: readonly number[],
   events: SimEvent[],
 ): void {
   if (world.config.mode !== 'tamLo') return;
-  awardTamLoLastHitXp(world, killerId, victim, TAM_LO_XP_KILL_BASE + TAM_LO_XP_KILL_PER_LEVEL * victim.level, events);
+  const total = TAM_LO_XP_KILL_BASE + TAM_LO_XP_KILL_PER_LEVEL * victim.level;
+  awardTamLoLastHitXp(world, killerId, victim, total, events);
+  const killer = world.fighters.find((f) => f.id === killerId);
+  if (killer && killer.teamId !== victim.teamId && assists.length > 0) {
+    const each = Math.floor((total * TAM_LO_ASSIST_SHARE) / assists.length);
+    if (each > 0) {
+      for (const id of assists) {
+        const a = world.fighters.find((f) => f.id === id);
+        if (a) grantTamLoXp(world, a, each, events);
+      }
+    }
+  }
   clearTamLoAssistsOfVictim(world, victim.id);
 }

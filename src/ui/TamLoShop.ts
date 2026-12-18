@@ -31,7 +31,7 @@ export interface TamLoShopOptions {
   readonly localPlayerId: number;
   readonly onCommand: (cmd: Command) => void;
   readonly onOpenChange?: (open: boolean) => void;
-  /** 24a: the Mắt canh slot was clicked (enter ward targeting, like key 3). */
+  /** 24a: the Mắt canh slot was clicked (enter ward targeting, like key J). */
   readonly onWardAim?: () => void;
 }
 
@@ -338,9 +338,9 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
   potionSlot.iconId = TAM_LO_POTION_ID;
   setClassIfChanged(potionSlot.el, 'tls-slot has');
   grid.appendChild(potionSlot.el);
-  // 24a: Mắt canh in the last cell (key 3).
+  // 24a: Mắt canh in the last cell (26b: key J).
   const wardSlot = makeSlot(-2, true, true);
-  wardSlot.key.textContent = '3';
+  wardSlot.key.textContent = 'J';
   wardSlot.iconWrap.appendChild(createTamLoItemIcon(TAM_LO_WARD_ID, 38));
   wardSlot.iconId = TAM_LO_WARD_ID;
   setClassIfChanged(wardSlot.el, 'tls-slot has');

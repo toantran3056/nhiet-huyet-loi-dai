@@ -3135,6 +3135,10 @@
   background: #f87171;
 }
 
+.tamLoCellHpBlue {
+  background: #38bdf8;
+}
+
 .tamLoCellDead {
   filter: grayscale(1) brightness(0.65);
   border-color: #6b7280;

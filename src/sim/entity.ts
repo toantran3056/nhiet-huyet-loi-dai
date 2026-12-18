@@ -738,7 +738,7 @@ export function createFighter(
     mpPotionCd: 0,
     autoPotionCd: 0,
     hitReactTicks: 0,
-    stats: { kills: 0, deaths: 0, damage: 0, bestKep: 0, contribution: 0 },
+    stats: { kills: 0, deaths: 0, damage: 0, bestKep: 0, contribution: 0, assists: 0 },
     rootTicks: 0,
     poisonTicks: 0,
     storedBonus: 0,

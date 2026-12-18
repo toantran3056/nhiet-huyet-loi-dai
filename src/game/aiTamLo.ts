@@ -113,6 +113,7 @@ import type {
   SkillDef,
   StructureState,
   TamLoLaneId,
+  TamLoWardState,
   TeamId,
   World,
 } from '../sim/types';
@@ -164,7 +165,11 @@ import {
   type TamLoTeamJungleIntel,
 } from './aiTamLoJungle';
 import { JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
-import { isTamLoWardSpotValid, quantizeWardCoord } from '../sim/tamLo/wards';
+import { isTamLoWardSpotValid, isTamLoWardVisibleToTeam, quantizeWardCoord, tamLoWardTargetId } from '../sim/tamLo/wards';
+
+/** 26a: bots break enemy wards within this radius when no enemy hero is visible within the safe distance. */
+const TAM_LO_AI_WARD_BREAK_RADIUS_M = 6;
+const TAM_LO_AI_WARD_BREAK_SAFE_ENEMY_M = 10;
 
 /** 23a: aiTamLo only runs in Tam Lộ, so every skill lookup uses the Tam Lộ skill table (Thần Chưởng / Đại phu radii / Thiên Mã). */
 function getSkillFor(fighter: Parameters<typeof getSkillForMode>[0], skillId: string): SkillDef | undefined {
@@ -7846,8 +7851,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           if (cur >= 0 && !isCampUp(world, cur)) jRoute.shift();
           if (jRoute.length === 0 || campReadyInTicks(world, jRoute[0]!) > jc.campWaitSlackTicks + 2 * TAM_LO_TICKS_PER_REAL_SEC) {
             jGankLane = jc.routeByGankLane ? pickTamLoGankLane(world, self, visibleEnemiesScratch) : null;
-            // first spawn: walk there and wait (camps open at 1:00)
-            const firstSpawn = elapsed < TAM_LO_JUNGLE_CAMPS[ownCampIndices(self.teamId)[0]!]!.spawnTicks;
+            // first spawn: walk there and wait (26a: camps open with the first minion wave, 0:20)
+            const firstSpawnTicks = TAM_LO_JUNGLE_CAMPS[ownCampIndices(self.teamId)[0]!]!.spawnTicks;
+            const firstSpawn = elapsed < firstSpawnTicks;
             jRoute = planTamLoJungleRoute({
               teamId: self.teamId,
               gankLane: jGankLane,
@@ -7855,7 +7861,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
               fromZ: self.z,
               readyIn: (idx) => campReadyInTicks(world, idx),
               maxCamps: jc.routeMaxCamps,
-              waitSlackTicks: firstSpawn ? 60 * TAM_LO_TICKS_PER_REAL_SEC : jc.campWaitSlackTicks,
+              waitSlackTicks: firstSpawn ? firstSpawnTicks : jc.campWaitSlackTicks,
               speedPerTick: jungleSpeedPerTick(world, self),
             });
           }
@@ -8044,6 +8050,39 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return runJungler(world, self, cfg, jc, intel, clampOpts);
     }
     return runLaneBotJungle(world, self, cfg, jc, intel, activeLane, clampOpts, nearestVisEnemyDist);
+  };
+
+  /** 26a: per enemy ward id, whether this bot decided to break it (normal bots roll once, 50%). */
+  const wardBreakDecision = new Map<number, boolean>();
+  const maybeBreakEnemyWard = (world: World, self: FighterState, tier: TamLoDifficultyTier): Command[] | null => {
+    if (world.config.mode !== 'tamLo' || !world.tamLo || world.tamLo.wards.length === 0 || !isFighterActive(self)) return null;
+    if (tier !== 'normal' && tier !== 'hard' && tier !== 'superHard') return null;
+    // not in a fight: not retreating / recalling / fighting, low HP excluded, no visible enemy hero within 10m
+    if (macroMode === 'fight' || macroMode === 'disengage' || macroMode === 'retreat_recall' || self.recallTicks > 0) return null;
+    if (self.hp < self.maxHp * 0.35) return null;
+    for (const e of world.fighters) {
+      if (e.teamId === self.teamId || !isFighterActive(e) || !isActorVisibleToTeam(world, e, self.teamId)) continue;
+      if (Math.hypot(e.x - self.x, e.z - self.z) <= TAM_LO_AI_WARD_BREAK_SAFE_ENEMY_M) return null;
+    }
+    let best: TamLoWardState | null = null;
+    let bestD = TAM_LO_AI_WARD_BREAK_RADIUS_M;
+    for (const w of world.tamLo.wards) {
+      if (w.teamId === self.teamId || w.hp <= 0 || !isTamLoWardVisibleToTeam(world, w, self.teamId)) continue;
+      const d = Math.hypot(w.x - self.x, w.z - self.z);
+      if (d > bestD + 1e-9) continue;
+      let want = wardBreakDecision.get(w.id);
+      if (want === undefined) {
+        want = tier === 'normal' ? rng.chance(0.5) : true;
+        wardBreakDecision.set(w.id, want);
+      }
+      if (!want) continue;
+      best = w;
+      bestD = d;
+    }
+    if (best === null) return null;
+    const tid = tamLoWardTargetId(best);
+    if (self.targetId === tid && self.autoAttack) return [];
+    return [{ actor: self.id, type: 'target', targetId: tid, autoAttack: true }];
   };
 
   /** 25 Mắt canh placement (normal+): bush chase, objective pit, invade entrance, laner river / side bush. */
@@ -8349,6 +8388,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         const dz = self.z - chosenMinion.z;
         const len = d || 1;
         const standR = Math.max(0.4, normalRange - 0.25);
+        const before = cmds.length;
         issueSafeMove(
           self,
           world,
@@ -8357,6 +8397,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           cmds,
           clampOpts,
         );
+        // 26a: the safe clamp left no step toward a minion just out of melee reach (bot froze ~14s next to the wave):
+        // attack it anyway, the sim's chase covers the last metre.
+        if (cmds.length === before && d <= minionRange + 1.5) cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
       }
       return cmds;
     }
@@ -12086,6 +12129,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const me = findFighterFast(world.fighters, actorId);
     if (!me) return core;
     const shop = shopper.commands(world, me);
+    // 26a: break a seen enemy Mắt canh within 6m while not fighting (hard / superHard always; normal 50% per ward).
+    const breakCmds = maybeBreakEnemyWard(world, me, resolveTamLoTier(me, difficulty));
+    if (breakCmds !== null) return [...shop, ...breakCmds];
     const ward = maybeWardCommand(world, me);
     if (shop.length === 0 && ward === null) return core;
     return ward === null ? [...shop, ...core] : [...shop, ...core, ward];

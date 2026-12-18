@@ -3,12 +3,15 @@ import { TAM_LO_WARD_PLACE_RANGE, TAM_LO_WARD_TICKS, TAM_LO_WARD_VISION_RADIUS }
 import { TAM_LO_TICKS_PER_REAL_SEC } from '../../sim/tamLo/mapConfig';
 import { isTamLoPointVisibleToTeam } from '../../sim/tamLo/vision';
 import type { TamLoWardState, TeamId, World } from '../../sim/types';
+import { TAM_LO_WARD_HP } from '../../sim/tamLo/wards';
 import { tamLoGroundHeight } from './tamLoHeight';
 
 /**
  * 24a Mắt canh render: a small procedural eye-totem per ward (own team always; enemy wards only where the local team
  * has vision), a faint 8m vision circle + a shrinking countdown ring for own-team wards, and the targeting preview
  * (7m range ring around the hero + ground circle at the cursor, green = valid / red = invalid).
+ * 26a: 3 HP pips above every visible ward (a camera-facing sprite) and a short break effect (totem topples and shrinks,
+ * shards fly out) when a ward is destroyed before it expires.
  */
 export interface TamLoWardAim {
   readonly x: number;
@@ -25,9 +28,38 @@ export interface TamLoWardsRenderHandle {
 const TEAM_COLORS: readonly [number, number] = [0x38bdf8, 0xf87171];
 const COUNTDOWN_SEGMENTS = 48;
 const LIFT = 0.06;
+const BREAK_SECONDS = 0.45;
+
+/** Canvas texture of `hp` filled pips out of TAM_LO_WARD_HP (team-coloured fill, dark outline). */
+function makePipTexture(hp: number, color: number): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const n = TAM_LO_WARD_HP;
+  const canvas = document.createElement('canvas');
+  canvas.width = 32 * n;
+  canvas.height = 32;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const hex = `#${color.toString(16).padStart(6, '0')}`;
+  for (let i = 0; i < n; i += 1) {
+    const cx = 16 + 32 * i;
+    ctx.beginPath();
+    ctx.arc(cx, 16, 10, 0, Math.PI * 2);
+    ctx.fillStyle = i < hp ? hex : 'rgba(15,23,42,0.55)';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = '#0f172a';
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
 
 interface WardVisual {
   readonly group: THREE.Group;
+  readonly pips: THREE.Sprite;
+  lastHp: number;
+  expireTick: number;
   readonly totem: THREE.Group;
   readonly eye: THREE.Mesh;
   readonly visionRing: THREE.Mesh;
@@ -76,6 +108,25 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
   const countdownMats = TEAM_COLORS.map(() => ringMat(0xfde68a, 0.9));
 
   const visuals = new Map<number, WardVisual>();
+  // pipMats[team][hp]
+  const pipMats = TEAM_COLORS.map((c) => {
+    const out: THREE.SpriteMaterial[] = [];
+    for (let hp = 0; hp <= TAM_LO_WARD_HP; hp += 1) {
+      const tex = makePipTexture(hp, c);
+      out.push(new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false, depthWrite: false }));
+    }
+    return out;
+  });
+  const shardGeo = new THREE.BoxGeometry(0.09, 0.09, 0.09);
+  interface Breaking {
+    readonly group: THREE.Group;
+    readonly totem: THREE.Group;
+    readonly shards: THREE.Mesh[];
+    readonly dirs: { x: number; z: number }[];
+    readonly countdownGeo: THREE.RingGeometry;
+    start: number;
+  }
+  const breaking: Breaking[] = [];
 
   const makeVisual = (w: TamLoWardState): WardVisual => {
     const team = w.teamId === 1 ? 1 : 0;
@@ -102,9 +153,13 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
     const countdownGeo = new THREE.RingGeometry(0.42, 0.56, COUNTDOWN_SEGMENTS, 1, Math.PI / 2, Math.PI * 2);
     const countdown = flat(new THREE.Mesh(countdownGeo, countdownMats[team]!));
     countdown.position.y = LIFT * 1.5;
-    group.add(totem, visionDisc, visionRing, countdown);
+    const pips = new THREE.Sprite(pipMats[team]![TAM_LO_WARD_HP]!);
+    pips.position.y = 1.85;
+    pips.scale.set(0.66, 0.22, 1);
+    pips.renderOrder = 6;
+    group.add(totem, visionDisc, visionRing, countdown, pips);
     root.add(group);
-    return { group, totem, eye, visionRing, visionDisc, countdown, countdownGeo };
+    return { group, pips, lastHp: w.hp, expireTick: w.expireTick, totem, eye, visionRing, visionDisc, countdown, countdownGeo };
   };
 
   // Targeting preview.
@@ -151,6 +206,10 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
         v.group.visible = seen;
         if (!seen) continue;
         v.group.position.set(w.x, tamLoGroundHeight(w.x, w.z), w.z);
+        v.lastHp = w.hp;
+        v.expireTick = w.expireTick;
+        const pipMat = pipMats[w.teamId === 1 ? 1 : 0]![Math.max(0, Math.min(TAM_LO_WARD_HP, w.hp))]!;
+        if (v.pips.material !== pipMat) v.pips.material = pipMat;
         v.eye.rotation.y = elapsedSeconds * 1.2;
         v.eye.position.y = 1.15 + Math.sin(elapsedSeconds * 2.4 + w.id) * 0.04;
         v.visionRing.visible = own;
@@ -168,9 +227,46 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
       }
       for (const [id, v] of visuals) {
         if (live.has(id)) continue;
+        visuals.delete(id);
+        // Destroyed (not expired / replaced at full HP) while visible -> break effect.
+        if (v.group.visible && world.tick < v.expireTick && v.lastHp < TAM_LO_WARD_HP) {
+          v.visionRing.visible = false;
+          v.visionDisc.visible = false;
+          v.countdown.visible = false;
+          v.pips.visible = false;
+          const shards: THREE.Mesh[] = [];
+          const dirs: { x: number; z: number }[] = [];
+          for (let i = 0; i < 6; i += 1) {
+            const a = (i / 6) * Math.PI * 2 + id;
+            const m = new THREE.Mesh(shardGeo, i % 2 === 0 ? woodMat : (v.eye.material as THREE.Material));
+            m.position.set(0, 1.1, 0);
+            v.group.add(m);
+            shards.push(m);
+            dirs.push({ x: Math.cos(a), z: Math.sin(a) });
+          }
+          breaking.push({ group: v.group, totem: v.totem, shards, dirs, countdownGeo: v.countdownGeo, start: elapsedSeconds });
+          continue;
+        }
         root.remove(v.group);
         v.countdownGeo.dispose();
-        visuals.delete(id);
+      }
+      for (let i = breaking.length - 1; i >= 0; i -= 1) {
+        const b = breaking[i]!;
+        const k = Math.max(0, Math.min(1, (elapsedSeconds - b.start) / BREAK_SECONDS));
+        b.totem.rotation.z = k * 1.3;
+        const s = Math.max(0.001, 1 - k);
+        b.totem.scale.set(s, s, s);
+        for (let j = 0; j < b.shards.length; j += 1) {
+          const sh = b.shards[j]!;
+          const d = b.dirs[j]!;
+          sh.position.set(d.x * k * 1.2, 1.1 + k * 0.8 - k * k * 1.6, d.z * k * 1.2);
+          sh.rotation.set(k * 6, k * 4, 0);
+        }
+        if (k >= 1) {
+          root.remove(b.group);
+          b.countdownGeo.dispose();
+          breaking.splice(i, 1);
+        }
       }
 
       if (aim && localHero) {
@@ -190,6 +286,13 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
       parent.remove(root);
       for (const v of visuals.values()) v.countdownGeo.dispose();
       visuals.clear();
+      for (const b of breaking) b.countdownGeo.dispose();
+      breaking.length = 0;
+      shardGeo.dispose();
+      for (const row of pipMats) for (const m of row) {
+        m.map?.dispose();
+        m.dispose();
+      }
       for (const g of [postGeo, capGeo, eyeGeo, pupilGeo, baseGeo, visionRingGeo, visionDiscGeo, aimDiscGeo, aimRingGeo, aimVisionGeo, rangeGeo]) g.dispose();
       for (const m of [woodMat, pupilMat, ...teamEyeMats, ...teamCapMats, ...visionRingMats, ...visionDiscMats, ...countdownMats, aimOk, aimBad, aimRingOk, aimRingBad, aimVisionOk, rangeMat]) m.dispose();
     },

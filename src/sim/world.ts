@@ -49,6 +49,7 @@ import { cloneFighterItems, encodeFighterItems } from './tamLo/items';
 import { handleUseItemCommand, tickTamLoItems } from './tamLo/itemsStep';
 import { pruneDeadTamLoMonsters, stepTamLoJungle } from './tamLo/jungleStep';
 import { handlePlaceWardCommand, stepTamLoWards } from './tamLo/wards';
+import { recordTamLoAssistEvents } from './tamLo/levels';
 import {
   clearInvisibleTamLoTargets,
   recomputeTamLoVision,
@@ -643,6 +644,8 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
   resolvePendingHits(world, events);
 
   if (world.config.mode === 'tamLo') {
+    // 26a: debuffs / CC on enemy heroes and heals / cleanses on allies this tick count toward assists.
+    recordTamLoAssistEvents(world, events);
     if (world.phase === 'fighting') {
       pruneDeadTamLoMinions(world);
       pruneDeadTamLoMonsters(world);
@@ -1258,6 +1261,7 @@ export function hashWorld(world: World): number {
     h = fnvMixF64(h, f.stats.damage);
     h = fnvMixF64(h, f.stats.bestKep);
     h = fnvMixF64(h, f.stats.contribution);
+    if (world.config.mode === 'tamLo') h = fnvMixF64(h, f.stats.assists); // 26a
     h = fnvMixF64(h, f.rootTicks);
     h = fnvMixF64(h, f.poisonTicks);
     h = fnvMixF64(h, f.storedBonus);
@@ -1510,6 +1514,7 @@ export function hashWorld(world: World): number {
         h = fnvMixF64(h, w.x);
         h = fnvMixF64(h, w.z);
         h = fnvMixU32(h, w.expireTick);
+        h = fnvMixU32(h, w.hp);
       }
     }
   }

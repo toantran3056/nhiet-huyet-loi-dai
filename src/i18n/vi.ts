@@ -52,7 +52,7 @@ export const vi: Record<string, string> = {
   'hud.controlsShortTlc':
     'Chuột trái: Chạy / Chọn · Chuột phải: Chọn / Xoay camera · Q: Đổi mục tiêu · Tab: Bảng xếp hạng · F1–F10, 1–0: Chiêu · Esc: Tạm dừng',
   'hud.controlsShortTamLo':
-    'Chuột trái: Chạy · Chuột phải: Nhắm đánh / Xoay camera · B: Về thành (6s) · Click bản đồ nhỏ: Chạy tới · Q: Đổi mục tiêu · F1–F10, 1–0: Chiêu',
+    'Chuột trái: Chạy · Chuột phải: Nhắm đánh / Xoay camera · B: Về thành (6s) · H: Bình máu · J: Mắt canh · Click bản đồ nhỏ: Chạy tới · Q: Đổi mục tiêu · F1–F10, 1–0: Chiêu',
   'nametag.player': 'Thương Khách',
   'nametag.opponent': 'Đối Thủ',
   'nametag.dummy': 'Người Nộm',
@@ -337,7 +337,7 @@ export const vi: Record<string, string> = {
   'skilldesc.tamLo.luot': 'Lướt tới địch trong 8m; Khóa Chân 20% trói địch 2s. Hồi chiêu 1 giây.',
   'skilldesc.tamLo.thienMaQuangHuyet': 'Phi thân bổ mạnh tầm 9m gây 500 (+15%/Nhiệt đan) sát thương, tiêu hao toàn bộ Nhiệt đan; Phá Giáp 30% (+30%), Bạo Kích 20% (+45%), Chân Vũ 15% (+60%), Long Nộ 15% (+50%, +75% khi Nộ). Hồi chiêu 6 giây.',
   'skilldesc.tamLo.thanChuong': 'Phóng Thần Chưởng tầm 6m gây 200 sát thương (2,2s, kẹp được); 20% Chân Vũ (+200%), 30% Diệu Thủ (+35%), khi nổ 25% Song Diệu nâng lên +70%.',
-  'skilldesc.tamLo.suyNhuoc': 'Ra chiêu ngay tại chỗ (1,5s, không bị ngắt): sau 1,5s mọi địch quanh 6m bị −10% sát thương, −10% phòng thủ (+10% sát thương nhận), −10% HP tối đa trong 8s. Hồi chiêu 15 giây.',
+  'skilldesc.tamLo.suyNhuoc': 'Ra chiêu ngay tại chỗ (1,5s, không bị ngắt): hiệu lực từ 0,8s sau khi ra chiêu, mọi địch quanh 7m bị −10% sát thương, −10% phòng thủ (+10% sát thương nhận), −10% HP tối đa trong 8s. Hồi chiêu 15 giây.',
   'skilldesc.tamLo.giaiDoc': 'Ra chiêu ngay tại chỗ (1,5s, không bị ngắt): sau 1,5s gỡ mọi hiệu ứng bất lợi (độc, Suy Nhược, trói, Cấm Dược, Phá Khí, Phá Thể, Chảy Máu) và hồi ngay 150 máu cho đồng đội (gồm bản thân) quanh 6m. Hồi chiêu 12 giây (không reset khi chết).',
   'skilldesc.tamLo.bachPhongF2': 'Tung chưởng tầm 6m (1,9s): nếu máu > 450 thì tự trừ 400 máu (không thể tự sát), rồi gây 250 + máu đã mất sát thương; trong 400 máu tự trừ chỉ 300 được tính vào sát thương. Chỉ đánh một lần. 30% Chân Vũ (+100%).',
 
@@ -387,6 +387,8 @@ export const vi: Record<string, string> = {
   'score.colKills': 'Hạ gục',
   'score.colDeaths': 'Bại',
   'score.colKep': 'Kẹp liên tiếp',
+  'score.colAssists': 'Hỗ trợ',
+  'score.colGold': 'Vàng',
   'score.colDamage': 'Sát thương',
   'score.back': 'Trở lại',
   'select.modeArenaGroup': 'Lôi đài',
@@ -691,6 +693,8 @@ export const vi: Record<string, string> = {
   'proc.buffRed': 'Buff Đỏ',
   'proc.buffIce': 'Hàn Băng',
   'proc.buffViking': 'Buff Viking',
+  'proc.wardKill': 'Phá Mắt canh',
+  'proc.wardHit': 'Mắt canh −1',
   'proc.buffEye': 'Mắt soi sáng',
   'proc.jungleSlam': 'Địa Chấn',
   'proc.itemBuy': 'Mua đồ',
@@ -814,7 +818,7 @@ export const vi: Record<string, string> = {
   'item.matCanh': 'Mắt canh',
   'item.matCanh.desc':
     'Cắm xuống đất trong 7m quanh mình: soi sáng vùng 8m trong 45 giây; cắm trong bụi thì thấy cả kẻ địch trong bụi đó. Mang tối đa 2.',
-  'tamLo.item.wardKey': 'Phím 3',
+  'tamLo.item.wardKey': 'Phím J',
   'tamLo.shop.reason.wardMax': 'Tối đa 2 mắt canh',
   'tamLo.ward.aimHint': 'Mắt canh: chuột trái để cắm (trong 7m, không cắm lên núi / rừng) · chuột phải hoặc Esc để huỷ',
 };

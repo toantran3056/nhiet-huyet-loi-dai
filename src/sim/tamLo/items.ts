@@ -103,6 +103,8 @@ export const TAM_LO_WARD_MAX_ACTIVE = 2;
 export const TAM_LO_WARD_PLACE_RANGE = 7;
 export const TAM_LO_WARD_VISION_RADIUS = 8;
 export const TAM_LO_WARD_TICKS = 45 * TAM_LO_TICKS_PER_REAL_SEC;
+/** 26a: target ids of wards = base + ward id (fighters < 200, structures 200.., minions 1000.., monsters 900000..). */
+export const TAM_LO_WARD_TARGET_BASE = 800000;
 
 const T = TAM_LO_TICKS_PER_REAL_SEC;
 export const TAM_LO_DEF_CAP = 0.4;

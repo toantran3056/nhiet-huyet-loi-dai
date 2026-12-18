@@ -19,8 +19,9 @@ export function createStatsOverlay(container: HTMLElement): StatsOverlayHandle {
   el.dataset.testid = 'stats-overlay';
   Object.assign(el.style, {
     position: 'absolute',
-    left: '8px',
-    bottom: '8px',
+    // 26b: stacked above the bottom-left mute pill (bottom 0.9rem, ~2.1rem tall) so they never overlap.
+    left: '1rem',
+    bottom: '3.5rem',
     padding: '3px 7px',
     font: '600 11px/1.35 ui-monospace, Consolas, monospace',
     color: '#e5e7eb',

@@ -568,7 +568,7 @@ describe('13k CombatOverlay overhead nametags, target glow frame & lethal damage
     overlay.update(cam, 0.016, 1600, 900);
     expect(slots[5]!.querySelector('[data-testid="nametag-hp-fill"]')!.style.width).toBe('20.0%');
 
-    // Verify viewer on Team 1 still gets self=green, team1=blue, team0=red!
+    // 26b: viewer on Team 1 (Red) gets self=green and colours by faction: Blue team (team 0) stays blue.
     const redOverlay = createCombatOverlay(host as unknown as HTMLElement, enemyVis.id, { nametagPoolSize: 10 });
     self.x = 0; self.z = 0;
     enemyVis.x = 2; enemyVis.z = 0;
@@ -579,7 +579,7 @@ describe('13k CombatOverlay overhead nametags, target glow frame & lethal damage
     expect(redPool.children[5]!.querySelector('[data-testid="nametag-hp-bar"]')!.dataset.role).toBe('self');
     expect(redPool.children[5]!.querySelector('[data-testid="nametag-hp-fill"]')!.style.background).toContain('#4ade80');
     expect(redPool.children[0]!.querySelector('[data-testid="nametag-hp-bar"]')!.dataset.role).toBe('enemy');
-    expect(redPool.children[0]!.querySelector('[data-testid="nametag-hp-fill"]')!.style.background).toContain('#f87171');
+    expect(redPool.children[0]!.querySelector('[data-testid="nametag-hp-fill"]')!.style.background).toContain('#38bdf8');
 
     redOverlay.dispose();
     overlay.dispose();

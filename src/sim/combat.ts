@@ -33,6 +33,8 @@ import {
   awardTamLoKillXp,
   awardTamLoMinionXp,
   collectTamLoAssists,
+  recordTamLoAssistEvents,
+  recordTamLoSupport,
   tamLoLevelDamageMult,
   tamLoLevelDefenseMult,
 } from './tamLo/levels';
@@ -69,6 +71,13 @@ import {
   tamLoItemSpeedMult,
 } from './tamLo/items';
 import { getTamLoBushIndex, isActorVisibleToTeam, revealActorToTeam } from './tamLo/vision';
+import {
+  TAM_LO_WARD_RADIUS,
+  canTamLoHeroTargetWard,
+  findTamLoWardByTargetId,
+  hitTamLoWard,
+  isTamLoWardTargetId,
+} from './tamLo/wards';
 import { applyDamageToMonster, applyTamLoRedBuffOnHit, isMonsterInvulnerable, tamLoMinionTakenDamage } from './tamLo/jungleStep';
 import {
   AN_SAT_BURST_PER_MARK,
@@ -207,6 +216,7 @@ import type {
   SimEvent,
   SkillDef,
   SkillEffect,
+  TamLoWardState,
   TeamId,
   World,
 } from './types';
@@ -811,6 +821,11 @@ export function getSkillCooldown(fighter: FighterState, skillId: string): number
 
 /** Resolve current alive enemy target, auto-acquiring nearest alive enemy when unset. */
 export function resolveTarget(world: World, fighter: FighterState): AnyCombatTarget | null {
+  if (isTamLoWardTargetId(fighter.targetId)) {
+    // 26a: a ward lock is handled by the ward branch of updateFighterAction; it is never a combat actor.
+    if (canTamLoHeroTargetWard(world, fighter, findTamLoWardByTargetId(world, fighter.targetId))) return null;
+    fighter.targetId = null;
+  }
   if (fighter.targetId !== null) {
     const target = findAnyCombatTarget(world, fighter.targetId);
     if (
@@ -1127,6 +1142,7 @@ export function updateHoiXuanAura(world: World): void {
         ally.hp = Math.min(ally.maxHp, ally.hp + bonus);
       }
       ally.hoiXuanTicks = hoiXuanLingerTicksOf(world.config.mode);
+      if (world.config.mode === 'tamLo') recordTamLoSupport(world, em, ally); // 26a: buff = assist support
     }
   }
 }
@@ -1150,6 +1166,15 @@ export function triggerCommit(
     targetId,
     skillId: skill.id,
   });
+
+  if (isTamLoWardTargetId(targetId)) {
+    // 26a: a cast aimed at a ward lands as exactly one ward hit (no damage / procs / kẹp).
+    const ward = findTamLoWardByTargetId(world, targetId);
+    if (ward && ward.teamId !== fighter.teamId && skill.hits.length > 0 && distanceBetween(fighter, ward) <= effectiveRange(fighter, skill, world.config.balance, world.config.mode) + TAM_LO_WARD_RADIUS + 1) {
+      hitTamLoWard(world, fighter, ward, events);
+    }
+    return;
+  }
 
   const earlyTarget = findAnyCombatTarget(world, targetId);
   const earlyIsStructure = earlyTarget !== undefined && isStructureActor(earlyTarget);
@@ -1878,6 +1903,22 @@ export function handleTargetCommand(
   if (!isFighterActive(fighter) || world.phase === 'tlcWait' || targetId === fighter.id) {
     return;
   }
+  if (isTamLoWardTargetId(targetId)) {
+    // 26a: right-click an enemy Mắt canh the team sees -> basic-attack it.
+    if (world.config.mode !== 'tamLo' || !canTamLoHeroTargetWard(world, fighter, findTamLoWardByTargetId(world, targetId))) return;
+    fighter.targetId = targetId;
+    fighter.autoAttack = autoAttack;
+    if (autoAttack) {
+      if (events) cancelRecall(world, fighter, events);
+      else fighter.recallTicks = 0;
+      fighter.rememberedMove = null;
+      if (fighter.cast === null && fighter.state === 'move') {
+        fighter.moveTarget = null;
+        fighter.state = 'idle';
+      }
+    }
+    return;
+  }
   const target = findAnyCombatTarget(world, targetId);
   if (
     !target ||
@@ -1973,6 +2014,21 @@ export function handleSkillCommand(
     return;
   }
 
+  if (!skill.selfAoE && isTamLoWardTargetId(fighter.targetId)) {
+    // 26a: a damaging targeted skill on a locked enemy ward = one ward hit.
+    const ward = findTamLoWardByTargetId(world, fighter.targetId);
+    if (!canTamLoHeroTargetWard(world, fighter, ward) || skill.hits.length === 0 || getSkillCooldown(fighter, skillId) > 0) return;
+    fighter.queuedSkillId = null;
+    fighter.moveTarget = null;
+    fighter.rememberedMove = null;
+    if (isWardInCastRange(world, fighter, ward, skill)) startWardCast(world, fighter, ward, skill, events);
+    else {
+      fighter.chaseSkillId = skillId;
+      fighter.state = 'chase';
+    }
+    return;
+  }
+
   const target = skill.selfAoE ? null : resolveTarget(world, fighter);
   if (!target && !skill.selfAoE) {
     return;
@@ -2003,6 +2059,67 @@ export function handleSkillCommand(
     fighter.chaseSkillId = skillId;
     fighter.state = 'chase';
   }
+}
+
+/** 26a: `skill` reaches the ward from the fighter's position (range + ward body). */
+function isWardInCastRange(world: World, fighter: FighterState, ward: TamLoWardState, skill: SkillDef): boolean {
+  return distanceBetween(fighter, ward) <= effectiveRange(fighter, skill, world.config.balance, world.config.mode) + TAM_LO_WARD_RADIUS + RANGE_EPSILON;
+}
+
+/** 26a: start a cast aimed at an enemy ward (no procs; the commit lands one ward hit). */
+function startWardCast(world: World, fighter: FighterState, ward: TamLoWardState, skill: SkillDef, events: SimEvent[]): void {
+  if (fighter.mp < skill.mpCost) return;
+  if (!world.config.unlimitedMp) fighter.mp -= skill.mpCost;
+  if (skill.cooldown > 0) fighter.cooldowns[skill.id] = tamLoItemCooldown(world, fighter, skill.cooldown);
+  fighter.facing = facingToward(fighter.x, fighter.z, ward.x, ward.z, fighter.facing);
+  fighter.moveTarget = null;
+  fighter.rememberedMove = null;
+  fighter.chaseSkillId = null;
+  const targetId = fighter.targetId!;
+  const commitTick = skillTiming(skill, 0).commitTick;
+  fighter.state = commitTick === 0 ? 'recovery' : 'startup';
+  fighter.cast = { skillId: skill.id, targetId, tick: 0, committed: false, procs: [], variant: 0 };
+  fighter.bpLowHp = 0;
+  events.push({ type: 'castStart', tick: world.tick, actor: fighter.id, targetId, skillId: skill.id });
+  if (getTamLoBushIndex(fighter.x, fighter.z) >= 0) revealActorToTeam(world, fighter, ward.teamId);
+  if (commitTick === 0) triggerCommit(world, fighter, skill, events);
+}
+
+/** 26a: chase / basic-attack (or finish a chased skill on) the locked enemy ward. */
+function updateWardAttack(world: World, fighter: FighterState, stepDist: number, events: SimEvent[]): void {
+  const ward = findTamLoWardByTargetId(world, fighter.targetId);
+  if (!canTamLoHeroTargetWard(world, fighter, ward)) {
+    fighter.targetId = null;
+    fighter.autoAttack = false;
+    fighter.chaseSkillId = null;
+    fighter.state = 'idle';
+    return;
+  }
+  const skillId = fighter.state === 'chase' && fighter.chaseSkillId !== null ? fighter.chaseSkillId : normalSkillIdOf(fighter, world.config.balance);
+  const skill = getSkillFor(fighter, skillId, undefined, undefined, world.config.mode);
+  if (!skill || skill.hits.length === 0) {
+    fighter.chaseSkillId = null;
+    fighter.state = 'idle';
+    return;
+  }
+  if (!isWardInCastRange(world, fighter, ward, skill)) {
+    fighter.state = 'chase';
+    fighter.chaseSkillId = skill.id;
+    stepFighterToward(world, fighter, ward.x, ward.z, stepDist);
+    if (!isWardInCastRange(world, fighter, ward, skill)) return;
+  }
+  if (getSkillCooldown(fighter, skill.id) > 0) {
+    fighter.chaseSkillId = null;
+    fighter.state = 'idle';
+    return;
+  }
+  if (fighter.mp < skill.mpCost) {
+    fighter.chaseSkillId = null;
+    fighter.state = 'idle';
+    events.push({ type: 'noMp', tick: world.tick, actor: fighter.id, skillId: skill.id });
+    return;
+  }
+  startWardCast(world, fighter, ward, skill, events);
 }
 
 function attemptCastOrStop(
@@ -2126,6 +2243,11 @@ export function updateFighterAction(
     return;
   }
 
+  if (isTamLoWardTargetId(fighter.targetId) && (fighter.state === 'chase' || (fighter.state === 'idle' && fighter.autoAttack))) {
+    updateWardAttack(world, fighter, stepDist, events);
+    return;
+  }
+
   if (fighter.state === 'chase' && fighter.chaseSkillId !== null) {
     const skill = getSkillFor(fighter, fighter.chaseSkillId, undefined, undefined, world.config.mode);
     const target = resolveTarget(world, fighter);
@@ -2222,7 +2344,12 @@ export function finalizeFighterDeath(
   victim.recallTicks = 0;
   clearV2Effects(victim);
   if (world.config.mode === 'tamLo') clearTamLoItemTimers(victim);
+  if (world.config.mode === 'tamLo') recordTamLoAssistEvents(world, events);
   const assists = world.config.mode === 'tamLo' ? collectTamLoAssists(world, victim, attackerId) : [];
+  for (const id of assists) {
+    const a = findFighter(world, id);
+    if (a) a.stats.assists += 1;
+  }
   events.push({
     type: 'death',
     tick: world.tick,
@@ -2232,7 +2359,7 @@ export function finalizeFighterDeath(
   });
   if (world.config.mode === 'tamLo') {
     awardTamLoKillXp(world, victim, attackerId, assists, events);
-    awardTamLoKillGold(world, victim, attackerId, events);
+    awardTamLoKillGold(world, victim, attackerId, events, assists);
   }
   if (world.config.mode !== 'theLucChien') {
     if (victim.rageTicks > 0) {
@@ -2567,6 +2694,7 @@ function onCastLanded(
         for (const ally of alliesWithin(world, attacker, CHIEN_HON_RADIUS)) {
           if (ally.rageTicks <= 0) continue;
           ally.chienHonTicks = CHIEN_HON_TICKS;
+          recordTamLoSupport(world, attacker, ally);
           n += 1;
         }
         if (n > 0) events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: 'chienHon', targetId: attacker.id });
@@ -2578,6 +2706,7 @@ function onCastLanded(
           if (ally.rageTicks > 0) continue;
           if (n >= NO_TAM_MAX_ALLIES) break;
           ally.noTamTicks = NO_TAM_TICKS;
+          recordTamLoSupport(world, attacker, ally);
           n += 1;
         }
         if (n > 0) events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: 'khichNo', targetId: attacker.id });

@@ -10,7 +10,7 @@ import {
   TAM_LO_TOWER_VISION_RADIUS,
 } from './mapConfig';
 import { BUFF_EYE_RADIUS, JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from './jungle';
-import { TAM_LO_WARD_VISION_RADIUS } from './items';
+import { TAM_LO_WARD_TARGET_BASE, TAM_LO_WARD_VISION_RADIUS } from './items';
 
 export type TamLoVisionUnit = FighterState | MinionState;
 
@@ -336,6 +336,21 @@ export function clearInvisibleTamLoTargets(world: World): void {
   for (let i = 0; i < world.fighters.length; i += 1) {
     const f = world.fighters[i]!;
     if (f.targetId === null || !isUnitActive(f)) continue;
+    if (f.targetId >= TAM_LO_WARD_TARGET_BASE && f.targetId < TAM_LO_WARD_TARGET_BASE + 100000) {
+      // 26a: a targeted enemy ward stays locked only while it lives and the hero's team sees it.
+      const wid = f.targetId - TAM_LO_WARD_TARGET_BASE;
+      const w = world.tamLo?.wards.find((o) => o.id === wid && o.hp > 0);
+      if (!w || w.teamId === f.teamId || !isTamLoPointVisibleToTeam(world, w.x, w.z, f.teamId)) {
+        f.targetId = null;
+        f.autoAttack = false;
+        f.queuedSkillId = null;
+        if (f.state === 'chase') {
+          f.chaseSkillId = null;
+          f.state = 'idle';
+        }
+      }
+      continue;
+    }
     const t = findUnitOrStruct(f.targetId);
     if (!t || (t.teamId !== f.teamId && !isActorVisibleToTeam(world, t, f.teamId))) {
       f.targetId = null;
