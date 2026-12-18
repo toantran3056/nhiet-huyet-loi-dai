@@ -2,7 +2,8 @@ import { TAM_LO_ARENA_HALF_SIZE } from '../sim/tamLo/mapConfig';
 import { isMinionActive, isStructureActive } from '../sim/tamLo/tamLo';
 import { TAM_LO_TICKS_PER_REAL_SEC, TAM_LO_VISION_INTERVAL_TICKS } from '../sim/tamLo/mapConfig';
 import { isActorVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
-import { TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
+import { BUFF_EYE_RADIUS, JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
+import { tamLoEyeBuffAlpha, tamLoTeamEyeTicks } from '../render/arena/tamLoEyeBuff';
 import { TAM_LO_FOG_GRID_SIZE, fillTamLoFogField } from '../render/arena/tamLoFog';
 import { assetUrl } from '../assetUrl';
 import type { TeamId, World } from '../sim/types';
@@ -401,6 +402,40 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         ctx.fill();
       }
       canvas.dataset.wardDots = String(wardDots);
+
+      // 3d. 27: Mắt soi sáng (Dã miêu buff) of our team: 18m ring + eye icon at the lit den (fades in the last 5s).
+      let eyeBuffs = 0;
+      for (const which of [1, 2] as const) {
+        const alpha = tamLoEyeBuffAlpha(tamLoTeamEyeTicks(world, localTeamId, which));
+        if (alpha <= 0) continue;
+        eyeBuffs += 1;
+        const c = TAM_LO_JUNGLE_CAMPS[which === 1 ? JUNGLE_CAMP_I1 : JUNGLE_CAMP_I2]!;
+        const p = worldToMinimapPx(c.x, c.z, sizePx, half, localTeamId);
+        const rr = (BUFF_EYE_RADIUS / half) * (sizePx / 2);
+        const col = localTeamId === 0 ? '56,189,248' : '248,113,113';
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, rr, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${col},${(0.12 * alpha).toFixed(3)})`;
+        ctx.fill();
+        ctx.lineWidth = 1.4 * ui;
+        ctx.strokeStyle = `rgba(${col},${(0.8 * alpha).toFixed(3)})`;
+        ctx.stroke();
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        if (typeof ctx.ellipse === 'function') ctx.ellipse(p.px, p.py, 4.6 * ui, 2.9 * ui, 0, 0, Math.PI * 2);
+        else ctx.arc(p.px, p.py, 2.9 * ui, 0, Math.PI * 2);
+        ctx.fillStyle = '#fefce8';
+        ctx.fill();
+        ctx.lineWidth = 1.3 * ui;
+        ctx.strokeStyle = `rgb(${col})`;
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(p.px, p.py, 1.6 * ui, 0, Math.PI * 2);
+        ctx.fillStyle = '#111827';
+        ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      canvas.dataset.eyeBuffs = String(eyeBuffs);
 
       // 4. Lính thấy được bởi đội người chơi (chấm nhỏ)
       for (const m of visibleMinions) {

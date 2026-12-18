@@ -1,13 +1,13 @@
 import { CHARACTERS_V2_TAM_LO } from '../sim/characters';
 import { isFighterActive } from '../sim/entity';
-import { getSkill, skillBaseTotal } from '../sim/skills';
+import { getSkill, skillBaseTotal, skillTiming } from '../sim/skills';
 import { TAM_LO_JUNGLE_CAMPS, sec, type JungleCampDef } from '../sim/tamLo/jungle';
 import { TAM_LO_HOMES, TAM_LO_STRUCTURES, type TamLoPoint } from '../sim/tamLo/mapConfig';
 import { nearestPointOnLane } from '../sim/tamLo/tamLo';
 import { isTamLoNavSegmentClear } from '../sim/tamLo/nav';
 import { getTamLoBushIndex } from '../sim/tamLo/vision';
 import { isTamLoWardGroundOk, isTamLoWardSpotValid, quantizeWardCoord } from '../sim/tamLo/wards';
-import type { FighterState, MonsterState, TamLoLaneId, TamLoWardState, TeamId, World } from '../sim/types';
+import type { FighterState, MonsterState, SkillDef, TamLoLaneId, TamLoWardState, TeamId, World } from '../sim/types';
 
 /**
  * 25 Tam Lộ bot jungling + wards: pure, deterministic helpers (no RNG, no clocks). The brain in aiTamLo.ts calls them on
@@ -590,4 +590,166 @@ export const TAM_LO_JUNGLE_LATE_TICKS_DEFAULT = sec(720);
 /** Own structures of `teamId` (static map data) - used to keep lane fallback points behind the middle. */
 export function ownTowerPoints(teamId: TeamId): readonly TamLoPoint[] {
   return TAM_LO_STRUCTURES.filter((s) => s.teamId === teamId && s.structureKind === 'tower').map((s) => ({ x: s.x, z: s.z }));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 27: "rình cướp" — last-hit steal of an enemy-contested buff / boss monster. Pure helpers (state lives in the brain).
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Monster kinds worth stealing: the two buffs (Sơn tặc / Thực nhân hoa) and the bosses (Bắc hải G / Viking H). */
+export function isTamLoStealKind(kind: MonsterState['monsterKind']): boolean {
+  return kind === 'sonTac' || kind === 'thucNhanHoa' || kind === 'bacHai' || kind === 'viking';
+}
+
+export function isTamLoBossKind(kind: MonsterState['monsterKind']): boolean {
+  return kind === 'bacHai' || kind === 'viking';
+}
+
+/** Start a steal only within this distance of the monster (m). */
+export const TAM_LO_STEAL_START_M = 14;
+/** Enemies within this distance of the monster count as the team taking it (m). */
+export const TAM_LO_STEAL_ENEMY_NEAR_M = 12;
+/** Allies (self included) that can reach the monster within this time count as defenders (real seconds). */
+export const TAM_LO_STEAL_ALLY_REACH_SEC = 3;
+/** Lurk ring around the monster (m). */
+export const TAM_LO_STEAL_LURK_MIN_M = 8;
+export const TAM_LO_STEAL_LURK_MAX_M = 11;
+/** No steal below this HP fraction (and the strike is aborted). */
+export const TAM_LO_STEAL_MIN_HP_FRAC = 0.35;
+/** Burst window: damage the bot can land within ~1.0s real. */
+export const TAM_LO_STEAL_BURST_SEC = 1.0;
+/** "Recently seen losing HP" window (real seconds) for an unseen monster. */
+export const TAM_LO_STEAL_HP_MEMORY_SEC = 5;
+
+/** Nearest own living tower, else the fountain: where a stealer runs after the last hit. */
+export function tamLoStealRetreatPoint(world: Pick<World, 'structures'>, self: Pick<FighterState, 'teamId' | 'x' | 'z'>): TamLoPoint {
+  let best: TamLoPoint = TAM_LO_HOMES[self.teamId];
+  let bestD = Math.hypot(best.x - self.x, best.z - self.z);
+  for (const s of world.structures) {
+    if (s.teamId !== self.teamId || s.hp <= 0 || s.structureKind !== 'tower') continue;
+    const d = Math.hypot(s.x - self.x, s.z - self.z);
+    if (d < bestD) {
+      bestD = d;
+      best = { x: s.x, z: s.z };
+    }
+  }
+  return best;
+}
+
+/**
+ * True when no visible enemy hero stands on the way from (fromX, fromZ) toward `retreat`: an enemy ahead along the
+ * first `lookM` metres of the straight path within `lateralM` of it blocks the way home.
+ */
+export function isTamLoRetreatClear(
+  fromX: number,
+  fromZ: number,
+  retreat: TamLoPoint,
+  visibleEnemies: readonly Pick<FighterState, 'x' | 'z'>[],
+  lookM = 25,
+  lateralM = 6,
+): boolean {
+  const dx = retreat.x - fromX;
+  const dz = retreat.z - fromZ;
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-6) return true;
+  const ux = dx / len;
+  const uz = dz / len;
+  const look = Math.min(lookM, len + 4);
+  for (const e of visibleEnemies) {
+    const ex = e.x - fromX;
+    const ez = e.z - fromZ;
+    const t = ex * ux + ez * uz;
+    if (t < 1.5 || t > look) continue;
+    const lat = Math.abs(ex * uz - ez * ux);
+    if (lat <= lateralM) return false;
+  }
+  return true;
+}
+
+export interface TamLoStealCheck {
+  /** Enemy heroes taking the monster (seen within 12m, or guessed). */
+  readonly enemiesNear: number;
+  /** Allies (self included) able to reach the monster within 3s. */
+  readonly alliesReach: number;
+  readonly selfHpFrac: number;
+  readonly distToMonster: number;
+  readonly retreatClear: boolean;
+}
+
+/** Steal start rule: outnumbered at the pit (no fair fight), in range, healthy enough and a clear way home. */
+export function shouldStartTamLoSteal(c: TamLoStealCheck): boolean {
+  return (
+    c.enemiesNear >= 1 &&
+    c.enemiesNear > c.alliesReach &&
+    c.distToMonster <= TAM_LO_STEAL_START_M &&
+    c.selfHpFrac >= TAM_LO_STEAL_MIN_HP_FRAC &&
+    c.retreatClear
+  );
+}
+
+/**
+ * Strike when the monster's HP at our arrival (HP now minus the observed damage rate over the travel time) fits in our
+ * ~1s burst. `travelTicks` = time to get into reach; `dpsPerTick` = observed HP loss per tick (>= 0).
+ */
+export function shouldStrikeTamLoSteal(hp: number, dpsPerTick: number, travelTicks: number, burst: number): boolean {
+  if (hp <= 0 || burst <= 0) return false;
+  const atArrival = hp - Math.max(0, dpsPerTick) * Math.max(0, travelTicks);
+  return atArrival <= burst;
+}
+
+/**
+ * Lurk spot on the 8–11m ring around the monster: body-clear ground, preferring (1) a bush, (2) out of sight of the
+ * seen enemies (> `enemyVisionM`), (3) the side facing `retreat`, (4) close to the bot. Deterministic scan.
+ */
+export function pickTamLoStealLurkSpot(
+  mx: number,
+  mz: number,
+  self: Pick<FighterState, 'x' | 'z'>,
+  retreat: TamLoPoint,
+  visibleEnemies: readonly Pick<FighterState, 'x' | 'z'>[],
+  enemyVisionM: number,
+  isClear: (x: number, z: number) => boolean,
+): TamLoPoint | null {
+  const rdx = retreat.x - mx;
+  const rdz = retreat.z - mz;
+  const rl = Math.hypot(rdx, rdz) || 1;
+  let best: TamLoPoint | null = null;
+  let bestScore = -Infinity;
+  for (const r of [TAM_LO_STEAL_LURK_MIN_M, (TAM_LO_STEAL_LURK_MIN_M + TAM_LO_STEAL_LURK_MAX_M) / 2, TAM_LO_STEAL_LURK_MAX_M]) {
+    for (let k = 0; k < 16; k += 1) {
+      const a = (k * Math.PI) / 8;
+      const ux = Math.cos(a);
+      const uz = Math.sin(a);
+      const x = mx + ux * r;
+      const z = mz + uz * r;
+      if (!isClear(x, z)) continue;
+      let score = ((ux * rdx + uz * rdz) / rl) * 3;
+      if (getTamLoBushIndex(x, z) >= 0) score += 4;
+      let nearE = Infinity;
+      for (const e of visibleEnemies) nearE = Math.min(nearE, Math.hypot(e.x - x, e.z - z));
+      if (nearE > enemyVisionM) score += 2;
+      else score -= (enemyVisionM - nearE) * 0.15;
+      score -= Math.hypot(x - self.x, z - self.z) * 0.08;
+      if (score > bestScore + 1e-9) {
+        bestScore = score;
+        best = { x, z };
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Damage a skill lands within `windowTicks` of its start, for the worst of its animation variants (the sim picks the
+ * variant): the part of a cast that can still beat the enemy team's next hit to the last HP.
+ */
+export function tamLoEarlyBurst(sk: SkillDef, windowTicks: number): number {
+  const n = Math.max(1, sk.variants?.length ?? 0);
+  let worst = Infinity;
+  for (let v = 0; v < n; v += 1) {
+    let sum = 0;
+    for (const h of skillTiming(sk, v).hits) if (h.tick <= windowTicks) sum += h.damage;
+    worst = Math.min(worst, sum);
+  }
+  return Number.isFinite(worst) ? worst : 0;
 }

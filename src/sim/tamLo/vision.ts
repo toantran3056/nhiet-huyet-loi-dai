@@ -1,4 +1,4 @@
-import type { FighterState, MinionState, TeamId, World } from '../types';
+import type { FighterState, MinionState, MonsterState, TeamId, World } from '../types';
 import {
   TAM_LO_BUSHES,
   TAM_LO_FOUNTAIN_VISION_RADIUS,
@@ -55,8 +55,7 @@ export function isActorVisibleToTeam(
 ): boolean {
   if (world.config?.mode !== 'tamLo') return true;
   if ('structureKind' in actor) return true;
-  // 23b: neutral jungle monsters are always visible (like structures).
-  if ('monsterKind' in actor) return true;
+  // 27: jungle monsters follow the fog through their own `visibleMask` (see computeTamLoMonsterVisibleMask).
   const mask = (actor as { readonly visibleMask?: number }).visibleMask ?? 3;
   return (mask & (1 << teamId)) !== 0;
 }
@@ -263,8 +262,40 @@ function computeBushOccupancy(world: World): Uint8Array {
   return occupied;
 }
 
+/** 27: true while monster `m` is swinging at (locked on) an active hero of `team`. */
+function isMonsterFightingTeamHero(world: Pick<World, 'fighters'>, m: MonsterState, team: TeamId): boolean {
+  if (m.targetId === null) return false;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.id === m.targetId) return f.teamId === team && isUnitActive(f);
+  }
+  return false;
+}
+
 /**
- * Deterministically recompute `visibleMask` for all Tam Lộ fighters and minions.
+ * 27 fog for a jungle monster, computed from the current state (no cache): `team` sees it when it stands in a bush the
+ * team has a unit / ward in, or (outside bushes) inside the team's open vision (wards and the Dã miêu eye included), or
+ * while it is attacking one of the team's heroes. Dead monsters are seen by nobody. Non-tamLo: always true.
+ */
+export function isTamLoMonsterVisibleNow(world: World, m: MonsterState, team: TeamId, bushOccupied?: Uint8Array): boolean {
+  if (world.config.mode !== 'tamLo') return true;
+  if (m.hp <= 0) return false;
+  if (isMonsterFightingTeamHero(world, m, team)) return true;
+  const bi = getTamLoBushIndex(m.x, m.z);
+  if (bi >= 0) {
+    return bushOccupied ? (bushOccupied[bi]! & (1 << team)) !== 0 : teamHasUnitInBush(world, team, bi);
+  }
+  return isPointInTeamOpenVision(world, m.x, m.z, team);
+}
+
+/** 27: the sim visibility mask of monster `m` (bit per team), from {@link isTamLoMonsterVisibleNow}. */
+export function computeTamLoMonsterVisibleMask(world: World, m: MonsterState, bushOccupied?: Uint8Array): number {
+  if (world.config.mode !== 'tamLo') return 3;
+  return (isTamLoMonsterVisibleNow(world, m, 0, bushOccupied) ? 1 : 0) | (isTamLoMonsterVisibleNow(world, m, 1, bushOccupied) ? 2 : 0);
+}
+
+/**
+ * Deterministically recompute `visibleMask` for all Tam Lộ fighters and minions (27: and jungle monsters).
  * Runs at tick 0 and every `TAM_LO_VISION_INTERVAL_TICKS` (15 ticks = 0.25s).
  */
 export function recomputeTamLoVision(world: World): void {
@@ -307,6 +338,13 @@ export function recomputeTamLoVision(world: World): void {
   }
   for (let i = 0; i < world.minions.length; i += 1) {
     updateUnit(world.minions[i]!);
+  }
+  const monsters = world.tamLo?.monsters;
+  if (monsters) {
+    for (let i = 0; i < monsters.length; i += 1) {
+      const m = monsters[i]!;
+      m.visibleMask = computeTamLoMonsterVisibleMask(world, m, bushOccupied);
+    }
   }
 }
 

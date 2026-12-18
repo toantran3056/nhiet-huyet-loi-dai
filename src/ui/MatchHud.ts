@@ -1,4 +1,6 @@
 import { formatOpponentDisplayName, t, tMode } from '../i18n';
+import { BUFF_EYE_RADIUS, BUFF_EYE_SPEED, BUFF_EYE_TICKS } from '../sim/tamLo/jungle';
+import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../game/flow';
 import type { CharacterVariant } from '../render/character';
 import { RAGE_DURATION_TICKS, RAGE_HIT_THRESHOLD, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed } from '../sim/config';
@@ -1355,6 +1357,20 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           if (announceQueue.length > 3) announceQueue.shift();
         }
         for (const ev of events) {
+          if (ev.type === 'proc' && ev.procId === 'buffEye') {
+            // 27: explain the Dã miêu buff to the team that took it (the floating "Mắt soi sáng" alone was missed).
+            const killer = world.fighters.find((f) => f.id === ev.actor);
+            if (killer && killer.teamId === localTeam) {
+              pushFeed(
+                t('tamLo.feed.buffEye', {
+                  r: BUFF_EYE_RADIUS,
+                  pct: Math.round(BUFF_EYE_SPEED * 100),
+                  sec: Math.round(BUFF_EYE_TICKS / TAM_LO_TICKS_PER_REAL_SEC),
+                }),
+                localTeam === 1 ? 1 : 0,
+              );
+            }
+          }
           if (ev.type === 'hit') {
             const st = world.structures.find((s) => s.id === ev.targetId && s.structureKind === 'nexus');
             if (st && elapsedSec - nexusAlertLastSec[st.teamId] >= 6.0) {
@@ -1578,7 +1594,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
                 maxHp: selectedStructure.maxHp,
                 portrait: { kind: 'structure', tier: selectedStructure.tier, teamId: selectedStructure.teamId },
               }
-            : selectedMonster && selectedMonster.hp > 0
+            : selectedMonster && selectedMonster.hp > 0 && isActorVisibleToTeam(world, selectedMonster, p0.teamId)
               ? {
                   // 23d: neutral jungle monster (team colour: the enemy frame of the local player).
                   id: selectedMonster.id,

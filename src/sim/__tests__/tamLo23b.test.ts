@@ -158,6 +158,7 @@ describe('23b Tam Lộ jungle: monster behaviour', () => {
     const big = ms.find((m) => m.monsterKind === 'huyetLang')!;
     const hero = blue(world);
     placeNear(hero, big);
+    recomputeTamLoVision(world); // 27: monsters follow the fog (the teleport needs a vision pass)
     let hitByMonster = false;
     for (let t = 0; t < 240 && !hitByMonster; t += 1) {
       const evs = step(world, t === 0 ? [{ actor: hero.id, type: 'target', targetId: big.id }] : []);
@@ -176,6 +177,7 @@ describe('23b Tam Lộ jungle: monster behaviour', () => {
     const [coc] = spawnNow(world, CAMP('A1'));
     const hero = blue(world);
     placeNear(hero, coc!);
+    recomputeTamLoVision(world); // 27: monsters follow the fog (the teleport needs a vision pass)
     for (let t = 0; t < 120; t += 1) step(world, t === 0 ? [{ actor: hero.id, type: 'target', targetId: coc!.id }] : []);
     expect(coc!.hp).toBeLessThan(coc!.maxHp);
     // The cóc chased a little way off its spot; now pull the hero out of the leash.
@@ -209,6 +211,7 @@ describe('23b Tam Lộ jungle: monster behaviour', () => {
     const [st] = spawnNow(world, CAMP('B1'));
     const hero = blue(world);
     placeNear(hero, st!);
+    recomputeTamLoVision(world); // 27: monsters follow the fog (the teleport needs a vision pass)
     applyDamageToMonster(world, st!, hero.id, 100, []);
     hero.hp = 1e6;
     hero.maxHp = 1e6;
@@ -231,6 +234,7 @@ describe('23b Tam Lộ jungle: rewards and buffs', () => {
     const [coc] = spawnNow(world, CAMP('A1'));
     const hero = blue(world);
     placeNear(hero, coc!);
+    recomputeTamLoVision(world); // 27: monsters follow the fog (the teleport needs a vision pass)
     hero.hp = Math.round(hero.maxHp * 0.5);
     const xp0 = hero.xp;
     const hp0 = hero.hp;
@@ -248,6 +252,7 @@ describe('23b Tam Lộ jungle: rewards and buffs', () => {
     const [coc] = spawnNow(world, CAMP('A1'));
     const hero = blue(world);
     placeNear(hero, coc!);
+    recomputeTamLoVision(world); // 27: monsters follow the fog (the teleport needs a vision pass)
     coc!.hp = 40;
     const gold0 = hero.inv.gold;
     let died = false;
@@ -425,6 +430,7 @@ describe('23b Tam Lộ jungle: rewards and buffs', () => {
     const camp = TAM_LO_JUNGLE_CAMPS[JUNGLE_CAMP_I1]!;
     const hero = blue(world);
     placeNear(hero, cat!, 2.5);
+    recomputeTamLoVision(world); // 27: monsters follow the fog (the teleport needs a vision pass)
     const heroHp = hero.hp;
     applyDamageToMonster(world, cat!, hero.id, 50, []);
     expect(cat!.state).toBe('flee');
@@ -498,6 +504,7 @@ describe('23b Tam Lộ jungle: neutrality, state, other modes', () => {
     spawnNow(world, CAMP('G'));
     const hero = blue(world);
     placeNear(hero, ms[0]!);
+    recomputeTamLoVision(world); // 27: monsters follow the fog (the teleport needs a vision pass)
     for (let t = 0; t < 60; t += 1) step(world, t === 0 ? [{ actor: hero.id, type: 'target', targetId: ms[0]!.id }] : []);
     const cat = world.tamLo!.monsters.find((m) => m.monsterKind === 'daMieu')!;
     applyDamageToMonster(world, cat, red(world).id, 10, []);

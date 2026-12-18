@@ -441,6 +441,8 @@ export interface WireMonsterSparse {
   readonly pt?: number;
   readonly sn?: number;
   readonly sh?: number;
+  /** 27: fog visibility mask (omitted when 0). */
+  readonly vm?: number;
 }
 
 export type WireMonsterEntry =
@@ -486,6 +488,7 @@ function encodeJungle(tl: TamLoWorldState): WireJungleState {
     if (m.poisonTicks !== 0) sp.pt = m.poisonTicks;
     if (m.suyNhuocTicks !== 0) sp.sn = m.suyNhuocTicks;
     if (m.suyNhuocHpCut !== 0) sp.sh = m.suyNhuocHpCut;
+    if (m.visibleMask !== 0) sp.vm = m.visibleMask;
     const base = [
       m.id,
       JUNGLE_KIND_ORDER.indexOf(m.monsterKind),
@@ -554,6 +557,7 @@ function decodeJungle(w: WireJungleState | undefined, into: TamLoWorldState): vo
       poisonTicks: sp.pt ?? 0,
       suyNhuocTicks: sp.sn ?? 0,
       suyNhuocHpCut: sp.sh ?? 0,
+      visibleMask: sp.vm ?? 0,
     };
     into.monsters.push(monster);
   }

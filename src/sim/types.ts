@@ -566,6 +566,11 @@ export interface MonsterState {
   poisonTicks: number;
   suyNhuocTicks: number;
   suyNhuocHpCut: number;
+  /**
+   * 27 fog: bit t set = team t sees this monster (bit 0 Blue, bit 1 Red). Recomputed with hero/minion vision every
+   * TAM_LO_VISION_INTERVAL_TICKS (and on spawn); a monster swinging at a team's hero is always seen by that team.
+   */
+  visibleMask: number;
 }
 
 /** 23b per-camp state (index = TAM_LO_JUNGLE_CAMPS index). */

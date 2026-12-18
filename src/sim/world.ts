@@ -1493,6 +1493,7 @@ export function hashWorld(world: World): number {
         h = fnvMixF64(h, m.slamTick);
         h = fnvMixF64(h, m.fleeX);
         h = fnvMixF64(h, m.fleeZ);
+        h = fnvMixU32(h, m.visibleMask);
         h = fnvMixU32(h, m.damagers.length);
         for (const d of m.damagers) {
           h = fnvMixU32(h, d.id);

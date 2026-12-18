@@ -704,6 +704,7 @@ export const vi: Record<string, string> = {
   'tamLo.recallBar': 'Đang về thành... {sec}s (Phím B)',
   'tamLo.alert.towerDestroyed': 'Tháp {team} ({lane}) bị phá!',
   'tamLo.alert.nexusUnderAttack': 'Tổng đàn {team} đang bị tấn công!',
+  'tamLo.feed.buffEye': 'Mắt soi sáng (Dã Miêu): tầm nhìn {r}m quanh hang, +{pct}% tốc chạy trong vùng ({sec}s)',
   'tamLo.winReasonNexus': 'Phá Tổng đàn',
   'tamLo.minimapTitle': 'Bản đồ thu nhỏ (click để di chuyển)',
   'tamLo.level': 'Cấp',

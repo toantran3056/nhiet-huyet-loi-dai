@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 import { generateTamLoObjectPortraits } from '../render/portraits/objectPortraits';
 import { getSharedAudioEngine } from '../audio';
 import { formatOpponentDisplayName, formatTeamBotDisplayName, t } from '../i18n';
@@ -100,6 +101,7 @@ import {
   type OrbitCameraPose,
 } from './camera';
 import { isActorVisibleToTeam } from '../sim/tamLo/vision';
+import { findTamLoWardByTargetId } from '../sim/tamLo/wards';
 import { createMatchDebugHud, type MatchDebugHudHandle } from './debugHud';
 import { createStatsOverlay } from './statsOverlay';
 import { createRoundStatsTracker, type RoundStatsSnapshot } from './roundStats';
@@ -1891,6 +1893,18 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       getWorld(): unknown {
         return getWorld();
       },
+      /** Debug: project a world point (`yAboveGround` metres over the Tam Lộ ground) to CSS pixels of the canvas. */
+      worldToScreen(x: number, yAboveGround: number, z: number): { x: number; y: number } {
+        const cam = sceneHandle.camera;
+        cam.updateMatrixWorld();
+        const v = new THREE.Vector3(x, tamLoGroundHeight(x, z) + yAboveGround, z).project(cam);
+        const rect = sceneHandle.renderer.domElement.getBoundingClientRect();
+        return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
+      },
+      /** Debug (27): what a click at canvas client point (x, y) would pick, with the pick metrics. */
+      pickAt(x: number, y: number): unknown {
+        return input.debugPickAt(x, y);
+      },
       /** Debug: queue a local-player command exactly like the HUD / keyboard does. */
       pushCommand(cmd: Command): void {
         input.pushCommand(cmd);
@@ -2284,6 +2298,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           : { x: targetActor.x, z: targetActor.z };
         const extra = bossExtraRadius(targetActor);
         markers.setTargetIndicator(true, tPos.x, tPos.z, extra > 0 ? 1 + extra * 0.9 : 1);
+      } else if (isTamLoMode && activeTargetId !== null && findTamLoWardByTargetId(world, activeTargetId)) {
+        // 27: a locked enemy Mắt canh gets the same target ring (smaller).
+        const wd = findTamLoWardByTargetId(world, activeTargetId)!;
+        markers.setTargetIndicator(true, wd.x, wd.z, 0.6);
       } else {
         markers.setTargetIndicator(false, 0, 0);
       }
@@ -2296,6 +2314,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         const hBounds = getFighterPickBounds(hoveredActor.id);
         const extra = bossExtraRadius(hoveredActor);
         markers.setHoverIndicator(true, hBounds.x, hBounds.z, extra > 0 ? 1 + extra * 0.9 : 1);
+      } else if (isTamLoMode && hoveredId !== null && findTamLoWardByTargetId(world, hoveredId)) {
+        const wd = findTamLoWardByTargetId(world, hoveredId)!;
+        markers.setHoverIndicator(true, wd.x, wd.z, 0.6);
       } else {
         markers.setHoverIndicator(false, 0, 0);
       }

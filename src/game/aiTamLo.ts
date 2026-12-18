@@ -42,6 +42,7 @@ import {
   TAM_LO_BUSHES,
   TAM_LO_FOUNTAIN_RADIUS,
   TAM_LO_FOUNTAINS,
+  TAM_LO_HERO_VISION_RADIUS,
   TAM_LO_HOMES,
   TAM_LO_LANE_POLYLINES,
   TAM_LO_MINION_SPEED,
@@ -137,6 +138,19 @@ import {
 } from './aiTlc';
 import type { AiDifficulty } from './flow';
 import {
+  tamLoEarlyBurst,
+  isTamLoBossKind,
+  isTamLoRetreatClear,
+  isTamLoStealKind,
+  pickTamLoStealLurkSpot,
+  shouldStartTamLoSteal,
+  shouldStrikeTamLoSteal,
+  tamLoStealRetreatPoint,
+  TAM_LO_STEAL_ALLY_REACH_SEC,
+  TAM_LO_STEAL_ENEMY_NEAR_M,
+  TAM_LO_STEAL_HP_MEMORY_SEC,
+  TAM_LO_STEAL_MIN_HP_FRAC,
+  TAM_LO_STEAL_START_M,
   campMonstersOf,
   campNearEnemyTower,
   campReadyInTicks,
@@ -2726,6 +2740,19 @@ export interface TamLoAiBrain {
   getJungleDebug?(): TamLoJungleDebug;
   /** 20b: hard decision-layer snapshot (regime, locked target, target switches, retreat goal) for tests / debug. */
   getHardDebug?(): TamLoHardDebug;
+  /** 27: last-hit steal state (phase, monster, reason) for tests / debug. */
+  getStealDebug?(): TamLoStealDebug;
+}
+
+export interface TamLoStealDebug {
+  readonly phase: 'none' | 'lurk' | 'strike' | 'flee';
+  readonly monsterId: number | null;
+  readonly reason: string;
+  /** Monster ids this bot finished with the last hit during a steal. */
+  readonly stolen: readonly number[];
+  /** Last lurk evaluation: our ~1s burst and the monster HP predicted at our arrival. */
+  readonly burst: number;
+  readonly hpAtArrival: number;
 }
 
 export interface TamLoJungleDebug {
@@ -5606,6 +5633,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     for (let i = 0; i < events.length; i += 1) {
       const ev = events[i]!;
       if (ev.type === 'death') {
+        // 27: a steal target that died by our hand
+        if (ev.actor === stealMonsterId && ev.killerId === actorId && !stolenIds.includes(ev.actor)) stolenIds.push(ev.actor);
         lastSeenEnemies.delete(ev.actor);
         recentHitSources.delete(ev.actor);
         if (ev.actor < 200) {
@@ -7666,6 +7695,19 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return { allies, enemies, groupHp: allies > 0 ? hpSum / allies : 0 };
   };
 
+  /**
+   * 27: we are finishing this boss / buff: it is fighting, low (<= 2 of our ~1s bursts or <= 15% HP) and we stand at it.
+   * Enemies arriving then do not make us walk away and leave the last hit to them.
+   */
+  const objectiveFinishing = (world: World, self: FighterState, idx: number): boolean => {
+    if ((world.tamLo?.camps[idx]?.mode ?? 0) !== 1) return false;
+    for (const m of campMonstersOf(world, idx)) {
+      if (Math.hypot(m.x - self.x, m.z - self.z) > 10 || !isActorVisibleToTeam(world, m, self.teamId)) continue;
+      if (m.hp <= m.maxHp * 0.15 || m.hp <= 2 * stealBurst(world, self, m).burst) return true;
+    }
+    return false;
+  };
+
   const objectiveMinAllies = (idx: number, jc: TamLoJungleLevelConfig): number =>
     idx === TAM_LO_CAMP_H ? jc.vikingMinAllies : jLate ? jc.bacHaiMinAlliesLate : jc.bacHaiMinAllies;
 
@@ -7722,7 +7764,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const obj = now >= jObjAbortUntil ? pickObjectiveCamp(world, jc) : null;
       if (obj !== null && hpFrac >= 0.4) {
         const f = pitForces(world, self, obj.idx);
-        if (obj.state === 'up' && (f.enemies > f.allies || (f.allies > 0 && f.groupHp < 0.4))) {
+        if (obj.state === 'up' && (f.enemies > f.allies || (f.allies > 0 && f.groupHp < 0.4)) && !objectiveFinishing(world, self, obj.idx)) {
           jObjAbortUntil = now + 15 * TAM_LO_TICKS_PER_REAL_SEC; // losing fight at the pit: leave it
         } else {
           jMode = 'objective';
@@ -7928,7 +7970,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         f.allies >= objectiveMinAllies(jCamp, jc) &&
         f.allies >= f.enemies &&
         f.groupHp >= jc.objectiveMinGroupHp;
-      const fighting = st === 'up' && (tl.camps[jCamp]?.mode ?? 0) === 1 && f.allies >= f.enemies;
+      const fighting = st === 'up' && (tl.camps[jCamp]?.mode ?? 0) === 1 && (f.allies >= f.enemies || objectiveFinishing(world, self, jCamp));
       if (canTake || fighting) return execCampFight(world, self, jCamp, jc, clampOpts);
       const stage = waitSpot(world, objectiveStagePoint(jCamp, self.teamId), 0);
       if (Math.hypot(stage.x - self.x, stage.z - self.z) > 0.8) issueSafeMove(self, world, stage.x, stage.z, cmds, clampOpts, true, { cfg });
@@ -8083,6 +8125,288 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const tid = tamLoWardTargetId(best);
     if (self.targetId === tid && self.autoAttack) return [];
     return [{ actor: self.id, type: 'target', targetId: tid, autoAttack: true }];
+  };
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // 27: "rình cướp" — last-hit steal of a buff / boss the enemy team is taking while we cannot contest it.
+  // Uses only what our team sees (fog mask) plus guesses (an enemy hero lost from sight near the pit, or the monster seen
+  // losing HP in the last 5s). Phases: lurk on the 8–11m ring (bush / fog first) -> strike when the HP left at our
+  // arrival fits in our ~1s burst -> flee toward our nearest tower. hard / superHard: buffs + bosses; normal: bosses with
+  // a 50% roll per monster; easy: never.
+  // -------------------------------------------------------------------------------------------------------------------
+  type StealPhase = 'none' | 'lurk' | 'strike' | 'flee';
+  let stealPhase: StealPhase = 'none';
+  let stealMonsterId: number | null = null;
+  let stealSince = -1;
+  let stealReason = '';
+  let stealCooldownUntil = -1;
+  let stealCheckTick = -1_000_000;
+  let stealLurk: TamLoPoint | null = null;
+  let stealLurkTick = -1_000_000;
+  let stealRetreat: TamLoPoint | null = null;
+  const stealDecision = new Map<number, boolean>();
+  const stolenIds: number[] = [];
+  let stealLastEval = { burst: 0, atArrival: 0 };
+  /**
+   * Observed monster HP while seen: samples (tick, hp) of the last 2s (HP loss rate over that window = the enemy team's
+   * damage on it) and the last tick it was seen losing HP.
+   */
+  const monsterHpSeen = new Map<number, { samples: { tick: number; hp: number }[]; dropTick: number; dps: number; chunk: number }>();
+  const STEAL_DPS_WINDOW_TICKS = 2 * TAM_LO_TICKS_PER_REAL_SEC;
+
+  const observeStealMonsters = (world: World, self: FighterState): void => {
+    const now = world.tick;
+    for (const m of world.tamLo!.monsters) {
+      if (m.hp <= 0 || !isTamLoStealKind(m.monsterKind) || !isActorVisibleToTeam(world, m, self.teamId)) continue;
+      let rec = monsterHpSeen.get(m.id);
+      if (rec === undefined) {
+        rec = { samples: [], dropTick: m.hp < m.maxHp ? now : -1_000_000, dps: 0, chunk: 0 };
+        monsterHpSeen.set(m.id, rec);
+      }
+      const last = rec.samples.length > 0 ? rec.samples[rec.samples.length - 1]! : null;
+      if (last !== null && last.tick === now) continue;
+      if (last !== null && now - last.tick > 30) rec.samples.length = 0; // lost sight for a while: restart the window
+      if (last !== null && m.hp < last.hp) rec.dropTick = now;
+      rec.samples.push({ tick: now, hp: m.hp });
+      while (rec.samples.length > 1 && now - rec.samples[0]!.tick > STEAL_DPS_WINDOW_TICKS) rec.samples.shift();
+      const first = rec.samples[0]!;
+      const span = now - first.tick;
+      rec.dps = span >= 24 ? Math.max(0, first.hp - m.hp) / span : 0;
+      // biggest single-tick HP loss in the window: the size of the enemy team's hits we race against
+      let chunk = 0;
+      for (let i = 1; i < rec.samples.length; i += 1) chunk = Math.max(chunk, rec.samples[i - 1]!.hp - rec.samples[i]!.hp);
+      rec.chunk = chunk;
+    }
+  };
+
+  /** Enemy heroes taking monster `m`: seen within 12m (or lost from sight there in the last 3s). */
+  const stealEnemiesNear = (world: World, m: MonsterState): number => {
+    const now = world.tick;
+    let n = 0;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (Math.hypot(e.x - m.x, e.z - m.z) <= TAM_LO_STEAL_ENEMY_NEAR_M) n += 1;
+    }
+    for (const [id, rec] of lastSeenEnemies) {
+      if (rec.tick >= now || now - rec.tick > 3 * TAM_LO_TICKS_PER_REAL_SEC) continue;
+      const e = findFighterFast(world.fighters, id);
+      if (!e || !isFighterActive(e)) continue;
+      if (Math.hypot(rec.x - m.x, rec.z - m.z) <= TAM_LO_STEAL_ENEMY_NEAR_M) n += 1;
+    }
+    return n;
+  };
+
+  /** Unseen monster: enemy heroes guessed at it (lost from sight within 15m in the last 8s), or 1 if it was seen losing HP. */
+  const stealGuessEnemies = (world: World, self: FighterState, m: MonsterState): number => {
+    const now = world.tick;
+    let n = 0;
+    for (const [id, rec] of lastSeenEnemies) {
+      if (now - rec.tick > 8 * TAM_LO_TICKS_PER_REAL_SEC) continue;
+      const e = findFighterFast(world.fighters, id);
+      // only heroes we lost from sight (a seen one is counted by stealEnemiesNear)
+      if (!e || !isFighterActive(e) || e.teamId === self.teamId || isActorVisibleToTeam(world, e, self.teamId)) continue;
+      if (Math.hypot(rec.x - m.x, rec.z - m.z) <= 15) n += 1;
+    }
+    const seen = monsterHpSeen.get(m.id);
+    if (n === 0 && seen !== undefined && now - seen.dropTick <= TAM_LO_STEAL_HP_MEMORY_SEC * TAM_LO_TICKS_PER_REAL_SEC) n = 1;
+    return n;
+  };
+
+  const stealAlliesReach = (world: World, self: FighterState, m: MonsterState): number => {
+    const reach = jungleSpeedPerTick(world, self) * TAM_LO_STEAL_ALLY_REACH_SEC * TAM_LO_TICKS_PER_REAL_SEC;
+    let n = 0;
+    for (const a of world.fighters) {
+      if (a.teamId !== self.teamId || !isFighterActive(a)) continue;
+      if (a.id === self.id || Math.hypot(a.x - m.x, a.z - m.z) <= reach + TAM_LO_STEAL_ENEMY_NEAR_M * 0.5) n += 1;
+    }
+    return n;
+  };
+
+  /** Damage the bot can land on `m` within ~1s (one normal hit + the best ready damage skill) and its reach. */
+  const stealBurst = (world: World, self: FighterState, m: MonsterState): { burst: number; reach: number; skillId: string; skillRange: number } => {
+    const ext = bossExtraRadius(m as unknown as StructureState);
+    const normalSk = getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL;
+    const normalRange = effectiveRange(self, normalSk, world.config.balance, world.config.mode) + ext + m.radius;
+    const normal = estimateNormalDamageV2(self, { suyNhuocTicks: m.suyNhuocTicks, poisonTicks: m.poisonTicks }, world);
+    const pick = pickTamLoDamageSkill(self, world, 0, { extraRadius: ext + m.radius });
+    const sk = pick.skillId !== NORMAL_SKILL.id ? getSkillFor(self, pick.skillId) : null;
+    // what lands in the first ~0.5s of the cast (the last hit is a race against the enemy team's swings)
+    const skillDmg = sk && self.mp >= sk.mpCost && (self.cooldowns[sk.id] ?? 0) <= 0 ? tamLoEarlyBurst(sk, 24) : 0;
+    const normalEarly = Math.min(normal, tamLoEarlyBurst(normalSk, 24) > 0 ? normal : 0);
+    return {
+      burst: skillDmg > 0 ? skillDmg : normalEarly,
+      reach: normalRange,
+      skillId: skillDmg > 0 ? pick.skillId : NORMAL_SKILL.id,
+      skillRange: pick.range,
+    };
+  };
+
+  const endSteal = (now: number, reason: string, cooldownSec: number): void => {
+    stealPhase = 'none';
+    stealMonsterId = null;
+    stealLurk = null;
+    stealReason = reason;
+    stealCooldownUntil = now + Math.round(cooldownSec * TAM_LO_TICKS_PER_REAL_SEC);
+  };
+
+  const startFlee = (world: World, self: FighterState, reason: string): void => {
+    stealPhase = 'flee';
+    stealSince = world.tick;
+    stealReason = reason;
+    stealRetreat = tamLoStealRetreatPoint(world, self);
+  };
+
+  const maybeStealMonster = (world: World, self: FighterState, tier: TamLoDifficultyTier): Command[] | null => {
+    if (world.config.mode !== 'tamLo' || !world.tamLo || world.phase !== 'fighting') return null;
+    if (tier !== 'normal' && tier !== 'hard' && tier !== 'superHard') return null;
+    const now = world.tick;
+    if (!isFighterActive(self)) {
+      if (stealPhase !== 'none') endSteal(now, 'dead', 0);
+      return null;
+    }
+    observeStealMonsters(world, self);
+    const hpFrac = self.hp / Math.max(1, self.maxHp);
+    const cmds: Command[] = [];
+    if (stealPhase === 'flee') {
+      const r = stealRetreat ?? tamLoStealRetreatPoint(world, self);
+      const el = now - stealSince;
+      const near = nearestVisEnemyHeroDist(self);
+      if (el >= 10 * TAM_LO_TICKS_PER_REAL_SEC || Math.hypot(r.x - self.x, r.z - self.z) <= 6 || (el >= 4 * TAM_LO_TICKS_PER_REAL_SEC && near > 18)) {
+        endSteal(now, 'safe', 6);
+        return null;
+      }
+      issueSafeMove(self, world, r.x, r.z, cmds, undefined, true);
+      maybeAddKinhCong(self, world, cmds, near <= 12, 0);
+      return cmds;
+    }
+    if (stealPhase === 'none') {
+      if (now < stealCooldownUntil || now - stealCheckTick < 12) return null;
+      stealCheckTick = now;
+      if (self.recallTicks > 0 || macroMode === 'fight' || hpFrac < TAM_LO_STEAL_MIN_HP_FRAC) return null;
+      let best: MonsterState | null = null;
+      let bestD = TAM_LO_STEAL_START_M;
+      for (const m of world.tamLo.monsters) {
+        if (m.hp <= 0 || !isTamLoStealKind(m.monsterKind)) continue;
+        if (tier === 'normal' && !isTamLoBossKind(m.monsterKind)) continue;
+        const d = Math.hypot(m.x - self.x, m.z - self.z);
+        if (d > bestD) continue;
+        const visible = isActorVisibleToTeam(world, m, self.teamId);
+        // a monster at full HP nobody is hitting is not being taken
+        if (visible && m.hp >= m.maxHp && (m.targetId === null || findFighterFast(world.fighters, m.targetId)?.teamId === self.teamId)) continue;
+        const enemiesNear = visible ? stealEnemiesNear(world, m) : stealGuessEnemies(world, self, m);
+        const retreat = tamLoStealRetreatPoint(world, self);
+        const ok = shouldStartTamLoSteal({
+          enemiesNear,
+          alliesReach: stealAlliesReach(world, self, m),
+          selfHpFrac: hpFrac,
+          distToMonster: d,
+          retreatClear: isTamLoRetreatClear(self.x, self.z, retreat, visibleEnemiesScratch),
+        });
+        if (!ok) continue;
+        let want = stealDecision.get(m.id);
+        if (want === undefined) {
+          want = tier === 'normal' ? rng.chance(0.5) : true;
+          stealDecision.set(m.id, want);
+        }
+        if (!want) continue;
+        best = m;
+        bestD = d;
+      }
+      if (best === null) return null;
+      stealPhase = 'lurk';
+      stealMonsterId = best.id;
+      stealSince = now;
+      stealReason = isActorVisibleToTeam(world, best, self.teamId) ? 'lurk_seen' : 'lurk_guess';
+      stealLurk = null;
+      stealLurkTick = -1_000_000;
+    }
+    const m = stealMonsterId !== null ? world.tamLo.monsters.find((o) => o.id === stealMonsterId) : undefined;
+    const fleeNow = (reason: string): Command[] => {
+      startFlee(world, self, reason);
+      const r = stealRetreat ?? tamLoStealRetreatPoint(world, self);
+      const out: Command[] = [];
+      issueSafeMove(self, world, r.x, r.z, out, undefined, true);
+      maybeAddKinhCong(self, world, out, true, 0);
+      return out;
+    };
+    if (stealPhase === 'strike') {
+      if (!m || m.hp <= 0) return fleeNow('strike_done');
+      if (hpFrac < TAM_LO_STEAL_MIN_HP_FRAC || now - stealSince > 4 * TAM_LO_TICKS_PER_REAL_SEC) return fleeNow('strike_abort');
+      if (!isActorVisibleToTeam(world, m, self.teamId)) {
+        issueSafeMove(self, world, m.x, m.z, cmds, undefined, true, { bypassSafeNav: true });
+        return cmds;
+      }
+      const b = stealBurst(world, self, m);
+      const dist = Math.hypot(m.x - self.x, m.z - self.z);
+      if (dist <= b.reach + 0.3 && m.hp > b.burst && self.cast === null) {
+        // at the monster but its HP is still above our burst: hold (a swing now only softens it for them)
+        if (self.state === 'chase' || self.state === 'move' || self.autoAttack) cmds.push({ actor: self.id, type: 'move', x: self.x, z: self.z });
+        stealReason = 'strike_hold';
+        return cmds;
+      }
+      if (self.targetId !== m.id || !self.autoAttack) cmds.push({ actor: self.id, type: 'target', targetId: m.id, autoAttack: true });
+      if (self.cast === null && b.skillId !== NORMAL_SKILL.id && dist <= b.skillRange + 0.05) cmds.push({ actor: self.id, type: 'skill', skillId: b.skillId });
+      return cmds;
+    }
+    // lurk
+    if (!m || m.hp <= 0) {
+      endSteal(now, 'gone', 4);
+      return null;
+    }
+    const visible = isActorVisibleToTeam(world, m, self.teamId);
+    const retreat = tamLoStealRetreatPoint(world, self);
+    const enemiesNear = visible ? stealEnemiesNear(world, m) : stealGuessEnemies(world, self, m);
+    const stillOk =
+      now - stealSince <= 25 * TAM_LO_TICKS_PER_REAL_SEC &&
+      shouldStartTamLoSteal({
+        enemiesNear,
+        alliesReach: stealAlliesReach(world, self, m),
+        selfHpFrac: hpFrac,
+        distToMonster: Math.min(Math.hypot(m.x - self.x, m.z - self.z), TAM_LO_STEAL_START_M),
+        retreatClear: isTamLoRetreatClear(self.x, self.z, retreat, visibleEnemiesScratch),
+      });
+    if (!stillOk) {
+      endSteal(now, 'lurk_abort', 5);
+      return null;
+    }
+    if (visible) {
+      const b = stealBurst(world, self, m);
+      const dist = Math.hypot(m.x - self.x, m.z - self.z);
+      const travel = Math.max(0, dist - b.reach) / Math.max(1e-3, jungleSpeedPerTick(world, self));
+      const seen = monsterHpSeen.get(m.id);
+      stealLastEval = { burst: b.burst, atArrival: m.hp - (seen?.dps ?? 0) * travel };
+      // our burst must be worth the race: at least ~their single hit (else a normal-attack-only bot just gets caught)
+      if (seen !== undefined && seen.chunk > 0 && b.burst < seen.chunk * 0.8) {
+        endSteal(now, 'burst_too_small', 8);
+        return null;
+      }
+      if (shouldStrikeTamLoSteal(m.hp, seen?.dps ?? 0, travel, b.burst)) {
+        stealPhase = 'strike';
+        stealSince = now;
+        stealReason = 'strike';
+        cmds.push({ actor: self.id, type: 'target', targetId: m.id, autoAttack: true });
+        if (b.skillId !== NORMAL_SKILL.id && dist <= b.skillRange + 0.05 && self.cast === null) cmds.push({ actor: self.id, type: 'skill', skillId: b.skillId });
+        maybeAddKinhCong(self, world, cmds, false, dist);
+        return cmds;
+      }
+    }
+    if (stealLurk === null || now - stealLurkTick >= 24) {
+      stealLurkTick = now;
+      // a spot with a straight walkable dash to the monster (the strike must not path around the pit walls)
+      const clear = (x: number, z: number): boolean => {
+        if (!isTamLoBodyClearAt(x, z, TAM_LO_BODY_RADIUS)) return false;
+        const d = Math.hypot(x - m.x, z - m.z) || 1;
+        return isTamLoNavSegmentClear(x, z, m.x + ((x - m.x) / d) * 1.5, m.z + ((z - m.z) / d) * 1.5);
+      };
+      stealLurk = pickTamLoStealLurkSpot(m.x, m.z, self, retreat, visibleEnemiesScratch, TAM_LO_HERO_VISION_RADIUS, clear) ?? { x: self.x, z: self.z };
+    }
+    const lurk = stealLurk!;
+    if (Math.hypot(lurk.x - self.x, lurk.z - self.z) > 0.8) {
+      issueSafeMove(self, world, lurk.x, lurk.z, cmds, undefined, true, { bypassSafeNav: true });
+    } else if (self.targetId !== null && self.autoAttack) {
+      cmds.push({ actor: self.id, type: 'move', x: self.x, z: self.z });
+    }
+    return cmds;
   };
 
   /** 25 Mắt canh placement (normal+): bush chase, objective pit, invade entrance, laner river / side bush. */
@@ -12129,6 +12453,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const me = findFighterFast(world.fighters, actorId);
     if (!me) return core;
     const shop = shopper.commands(world, me);
+    // 27: last-hit steal of an enemy-contested buff / boss (overrides the plan while lurking / striking / fleeing).
+    const stealCmds = maybeStealMonster(world, me, resolveTamLoTier(me, difficulty));
+    if (stealCmds !== null) return [...shop, ...stealCmds];
     // 26a: break a seen enemy Mắt canh within 6m while not fighting (hard / superHard always; normal 50% per ward).
     const breakCmds = maybeBreakEnemyWard(world, me, resolveTamLoTier(me, difficulty));
     if (breakCmds !== null) return [...shop, ...breakCmds];
@@ -12153,6 +12480,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       late: jLate,
       reason: jReason,
       lastWardReason,
+    }),
+    getStealDebug: () => ({
+      phase: stealPhase,
+      monsterId: stealMonsterId,
+      reason: stealReason,
+      stolen: stolenIds.slice(),
+      burst: stealLastEval.burst,
+      hpAtArrival: stealLastEval.atArrival,
     }),
     getHardDebug: () => ({
       regime: hardRegime,

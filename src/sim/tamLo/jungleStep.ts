@@ -56,6 +56,7 @@ import { TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
 import { isTamLoBodyClearAt } from './nav';
 import { clearTamLoReferencesToTarget, isMonsterActive } from './tamLo';
 import { stepMinionToward } from './tamLoStep';
+import { computeTamLoMonsterVisibleMask } from './vision';
 
 /**
  * 23b Tam Lộ jungle simulation: camp (re)spawn timers, neutral monster AI (aggro, leash, walk home), Dã miêu running,
@@ -79,7 +80,7 @@ function createMonster(world: World, campIdx: number, slot: number, x: number, z
   const st = monsterStaticOf(def.kind);
   // Face the camp mouth: toward the map centre.
   const facing = facingToward(x, z, 0, 0, 0);
-  return {
+  const m: MonsterState = {
     id: tl.nextMonsterId++,
     monsterKind: def.kind,
     camp: campIdx,
@@ -108,7 +109,11 @@ function createMonster(world: World, campIdx: number, slot: number, x: number, z
     poisonTicks: 0,
     suyNhuocTicks: 0,
     suyNhuocHpCut: 0,
+    visibleMask: 0,
   };
+  // 27: fogged from the first tick (no full-vision flash until the next vision pass).
+  m.visibleMask = computeTamLoMonsterVisibleMask(world, m);
+  return m;
 }
 
 

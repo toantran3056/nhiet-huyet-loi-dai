@@ -841,7 +841,8 @@ export function createTamLoJungle(
         v.root.rotation.y = v.visFacing;
         if (v.telegraph) v.telegraph.position.set(v.visX, v.visY + 0.05, v.visZ);
 
-        const shownByFog = isTamLoPointVisibleToTeam(w, m.x, m.z, localTeamId);
+        // 27: the sim fog mask (bush / open vision, or the monster is swinging at one of our heroes), like minions.
+        const shownByFog = isActorVisibleToTeam(w, m, localTeamId);
         const dxF = m.x - focus.x;
         const dzF = m.z - focus.z;
         _cull.set(m.x, v.visY + v.spec.height * 0.5, m.z);

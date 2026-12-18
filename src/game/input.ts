@@ -12,7 +12,7 @@ import {
   isStructureActor,
   isStructureInvulnerable,
 } from '../sim/tamLo/tamLo';
-import { isActorVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
+import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import { TAM_LO_AUTO_TARGET_RANGE } from '../sim/tamLo/mapConfig';
 import { TLC_FIGHTER_RADIUS } from '../sim/config';
 import { getCharacter } from '../sim/characters';
@@ -48,6 +48,8 @@ export interface MatchInputHandle {
   getWardAim(): { readonly x: number; readonly z: number; readonly valid: boolean } | null;
   refreshHover(): void;
   getHoveredTargetId(): number | null;
+  /** 27 debug: what a click at (clientX, clientY) would pick (unit id / enemy ward target id + the pick metrics). */
+  debugPickAt(clientX: number, clientY: number): unknown;
   setDisabled(disabled: boolean): void;
   isDisabled(): boolean;
   dispose(): void;
@@ -55,33 +57,63 @@ export interface MatchInputHandle {
 
 export const RIGHT_CLICK_MAX_DURATION_MS = 250;
 
-/** 26a: how close (m) the click ray must pass to a ward's post (sampled at 3 heights) to pick it. */
-export const TAM_LO_WARD_PICK_RADIUS = 0.9;
+/**
+ * 27: how close (m) the click ray must pass to a ward's drawn body (post + eye + HP pips, ground to 1.95m) to pick it.
+ * Measured perpendicular to the ray (≈ screen distance), so the radius means the same at every camera pitch.
+ */
+export const TAM_LO_WARD_PICK_RADIUS = 1.2;
+/** 27: a ray this close (m) to a ward's body goes through the drawn ward itself (beats a unit standing behind it). */
+const TAM_LO_WARD_SOLID_PICK_M = 0.45;
+/** 27: height (m above its ground) of the top of a drawn ward: HP pips sprite at 1.85m. */
+const TAM_LO_WARD_PICK_TOP = 1.95;
+const TAM_LO_WARD_PICK_SAMPLES = 14;
+
+/** 27: enemy-ward pick result: ward target id + perpendicular ray distance to its body (m). */
+export interface TamLoWardPick {
+  readonly targetId: number;
+  readonly dist: number;
+  /** Distance along the ray to the closest point (m): which of the ward / a unit is in front. */
+  readonly depth: number;
+}
 
 /**
- * 26a: enemy Mắt canh under the cursor ray that `team` can see (nearest to the ray, ties by id), or null.
- * The ray is tested against the ward post at heights 0.2 / 0.8 / 1.3m above its ground.
+ * 26a/27: enemy Mắt canh under the cursor ray that `team` can see (nearest to the ray, ties by plant order), or null.
+ * The ray is tested against the ward's vertical body from its ground up to the HP pips (perpendicular 3D distance).
  */
-export function pickTamLoEnemyWard(world: World, team: 0 | 1, ray: THREE.Ray): number | null {
+export function pickTamLoEnemyWardHit(world: World, team: 0 | 1, ray: THREE.Ray): TamLoWardPick | null {
   if (world.config.mode !== 'tamLo' || !world.tamLo) return null;
-  let best: number | null = null;
+  let best: TamLoWardPick | null = null;
   let bestD = TAM_LO_WARD_PICK_RADIUS;
-  const dy = ray.direction.y;
-  if (Math.abs(dy) < 1e-5) return null;
+  const o = ray.origin;
+  const d = ray.direction;
+  const dLen2 = d.x * d.x + d.y * d.y + d.z * d.z;
+  if (dLen2 < 1e-12) return null;
   for (const w of world.tamLo.wards) {
     if (w.teamId === team || w.hp <= 0 || !isTamLoWardVisibleToTeam(world, w, team)) continue;
     const gy = tamLoGroundHeight(w.x, w.z);
-    for (const h of [0.2, 0.8, 1.3]) {
-      const t = (gy + h - ray.origin.y) / dy;
+    for (let i = 0; i <= TAM_LO_WARD_PICK_SAMPLES; i += 1) {
+      const py = gy + (TAM_LO_WARD_PICK_TOP * i) / TAM_LO_WARD_PICK_SAMPLES;
+      const vx = w.x - o.x;
+      const vy = py - o.y;
+      const vz = w.z - o.z;
+      const t = (vx * d.x + vy * d.y + vz * d.z) / dLen2;
       if (t <= 0) continue;
-      const d = Math.hypot(ray.origin.x + ray.direction.x * t - w.x, ray.origin.z + ray.direction.z * t - w.z);
-      if (d < bestD - 1e-9) {
-        bestD = d;
-        best = tamLoWardTargetId(w);
+      const cx = vx - d.x * t;
+      const cy = vy - d.y * t;
+      const cz = vz - d.z * t;
+      const dist = Math.sqrt(cx * cx + cy * cy + cz * cz);
+      if (dist < bestD - 1e-9) {
+        bestD = dist;
+        best = { targetId: tamLoWardTargetId(w), dist, depth: t * Math.sqrt(dLen2) };
       }
     }
   }
   return best;
+}
+
+/** 26a: enemy ward target id under the cursor ray (see `pickTamLoEnemyWardHit`), or null. */
+export function pickTamLoEnemyWard(world: World, team: 0 | 1, ray: THREE.Ray): number | null {
+  return pickTamLoEnemyWardHit(world, team, ray)?.targetId ?? null;
 }
 export const RIGHT_CLICK_MAX_MOVE_PX = 6;
 
@@ -457,7 +489,7 @@ export function selectNextEnemyTarget(world: World, playerId: number): AnyCombat
     }
     for (const m of world.tamLo?.monsters ?? []) {
       // 23d: monsters hidden in the fog cannot be cycled to.
-      if (isMonsterActive(m) && isTamLoPointVisibleToTeam(world, m.x, m.z, player.teamId)) enemies.push(m);
+      if (isMonsterActive(m) && isActorVisibleToTeam(world, m, player.teamId)) enemies.push(m);
     }
   }
   if (world.config.mode === 'tamLo') {
@@ -536,6 +568,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   /** 24a Mắt canh targeting mode (key 3 / ward slot click): left click plants, right click / Esc cancels. */
   let wardAim = false;
   let hoveredForbidden = false;
+  let lastPickDebug: unknown = null;
   /** Ninja F1 auto-repeat (client-side input generation): re-sends the skill each time its cast ends. */
   let repeat: { skillId: string; phase: 'pending' | 'casting'; since: number } | null = null;
 
@@ -605,9 +638,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   const pickOpponentDetailsAt = (
     clientX: number,
     clientY: number
-  ): { target: AnyCombatTarget | null; forbidden: boolean } => {
+  ): { target: AnyCombatTarget | null; forbidden: boolean; wardId: number | null } => {
     const rayInfo = updateRayFromClient(clientX, clientY);
-    if (!rayInfo) return { target: null, forbidden: false };
+    if (!rayInfo) return { target: null, forbidden: false, wardId: null };
     const { ray, viewport } = rayInfo;
 
     const world = getWorld();
@@ -618,9 +651,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       localPlayer.state === 'respawnHidden' ||
       localPlayer.hp <= 0
     ) {
-      return { target: null, forbidden: false };
+      return { target: null, forbidden: false, wardId: null };
     }
-    if (world.phase === 'tlcWait') return { target: null, forbidden: false };
+    if (world.phase === 'tlcWait') return { target: null, forbidden: false, wardId: null };
     const localTeamId = localPlayer.teamId;
     const nametagRects = getOpponentNametagRects ? getOpponentNametagRects() : [];
     const candidates: PickCandidateMetrics[] = [];
@@ -766,12 +799,27 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       }
       for (const m of world.tamLo?.monsters ?? []) {
         // 23d: like minions, a monster in the fog (not drawn) cannot be clicked / hovered.
-        if (isMonsterActive(m) && isTamLoPointVisibleToTeam(world, m.x, m.z, localTeamId)) evaluateCandidate(m);
+        if (isMonsterActive(m) && isActorVisibleToTeam(world, m, localTeamId)) evaluateCandidate(m);
       }
     }
 
     const chosen = selectBestPickCandidate(candidates);
-    return { target: chosen, forbidden: chosen === null && invulnerableHit };
+    // 27: an enemy Mắt canh under the cursor competes with units. A unit whose body the ray really goes through keeps
+    // the click unless the ward stands in front of it and the ray goes right through the ward too; a unit caught only by
+    // its screen rect / name tag (ray outside its body) loses to a ward the ray passes closer to.
+    const wardHit = world.config.mode === 'tamLo' ? pickTamLoEnemyWardHit(world, localTeamId === 1 ? 1 : 0, ray) : null;
+    const c = chosen ? candidates.find((o) => o.fighter === chosen) : undefined;
+    lastPickDebug = { unit: chosen?.id ?? null, unitDepth: c?.depth ?? null, unitRayDist: c?.rayPerpDist ?? null, ward: wardHit };
+    if (wardHit) {
+      let wardWins: boolean;
+      if (!c) wardWins = true;
+      else if (c.rayPerpDist <= PICK_CAPSULE_RADIUS) {
+        const wardDepth = wardHit.depth;
+        wardWins = wardHit.dist <= TAM_LO_WARD_SOLID_PICK_M && wardDepth < c.depth;
+      } else wardWins = wardHit.dist < c.rayPerpDist;
+      if (wardWins) return { target: null, forbidden: false, wardId: wardHit.targetId };
+    }
+    return { target: chosen, forbidden: chosen === null && invulnerableHit, wardId: null };
   };
 
   const refreshHoverInternal = (): void => {
@@ -780,7 +828,8 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       return;
     }
     const res = pickOpponentDetailsAt(lastClientX, lastClientY);
-    setHoveredTarget(res.target ? res.target.id : null, res.forbidden);
+    // 27: an enemy ward under the cursor shows the attack cursor too.
+    setHoveredTarget(res.target ? res.target.id : res.wardId, res.forbidden);
   };
 
   const raycastGround = (ray: THREE.Ray): { x: number; z: number } | null => {
@@ -883,6 +932,13 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       isLeftDragging = false;
       return;
     }
+    if (pickRes.wardId !== null) {
+      // 27: left click on a visible enemy Mắt canh attacks it at once (a ward has no target card to inspect first).
+      setHoveredTarget(pickRes.wardId, false);
+      pendingCommands.push({ actor: playerId, type: 'target', targetId: pickRes.wardId, autoAttack: true });
+      isLeftDragging = false;
+      return;
+    }
     if (pickRes.forbidden) {
       setHoveredTarget(null, true);
       isLeftDragging = false;
@@ -974,17 +1030,12 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
               isMonsterActor(hitOpponent) ||
               isStructureActor(hitOpponent),
           });
+        } else if (pickRes.wardId !== null) {
+          // 26a/27: right-click an enemy Mắt canh the team sees -> basic-attack it.
+          setHoveredTarget(pickRes.wardId, false);
+          pendingCommands.push({ actor: playerId, type: 'target', targetId: pickRes.wardId, autoAttack: true });
         } else if (pickRes.forbidden) {
           setHoveredTarget(null, true);
-        } else {
-          // 26a: right-click an enemy Mắt canh the team sees -> basic-attack it.
-          const w = getWorld();
-          const me = w.fighters.find((f) => f.id === playerId);
-          const rayInfo = me ? updateRayFromClient(e.clientX, e.clientY) : null;
-          const wardTarget = me && rayInfo ? pickTamLoEnemyWard(w, me.teamId === 1 ? 1 : 0, rayInfo.ray) : null;
-          if (wardTarget !== null) {
-            pendingCommands.push({ actor: playerId, type: 'target', targetId: wardTarget, autoAttack: true });
-          }
         }
       }
       if (hasPointerPos && e.target === domElement) {
@@ -1182,6 +1233,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     },
     refreshHover(): void {
       refreshHoverInternal();
+    },
+    debugPickAt(clientX: number, clientY: number): unknown {
+      const r = pickOpponentDetailsAt(clientX, clientY);
+      return { target: r.target?.id ?? null, wardId: r.wardId, ...(lastPickDebug as object) };
     },
     getHoveredTargetId(): number | null {
       return hoveredTargetId;
