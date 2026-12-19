@@ -579,6 +579,9 @@ export interface TamLoTeamJungleIntel {
   warnUntil: number;
   /** Last enemy-jungler sighting outside its base. */
   sighting: TamLoJunglerSighting | null;
+  /** 31: the jungler gave up waiting at this objective pit (-1 none) until `objGiveUpUntil`: helpers leave too. */
+  objGiveUpCamp: number;
+  objGiveUpUntil: number;
 }
 
 const TEAM_INTEL = new WeakMap<object, [TamLoTeamJungleIntel, TamLoTeamJungleIntel]>();
@@ -588,7 +591,15 @@ export function tamLoTeamJungleIntel(world: Pick<World, 'tamLo'>, teamId: TeamId
   if (!key) return null;
   let pair = TEAM_INTEL.get(key);
   if (!pair) {
-    const mk = (): TamLoTeamJungleIntel => ({ junglerId: null, junglerCamp: -1, warnLane: null, warnUntil: -1, sighting: null });
+    const mk = (): TamLoTeamJungleIntel => ({
+      junglerId: null,
+      junglerCamp: -1,
+      warnLane: null,
+      warnUntil: -1,
+      sighting: null,
+      objGiveUpCamp: -1,
+      objGiveUpUntil: -1,
+    });
     pair = [mk(), mk()];
     TEAM_INTEL.set(key, pair);
   }
@@ -853,4 +864,73 @@ export function shouldHoldTamLoCamp(p: {
   if (p.enemyClose || p.selfHpFrac < TAM_LO_CAMP_HOLD_MIN_SELF_HP_FRAC) return false;
   if (p.est.campHpFrac <= TAM_LO_CAMP_HOLD_CAMP_HP_FRAC) return true;
   return shouldStartTamLoCamp(p.est, p.selfHp, p.potionHeal);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 31: boss fights are group fights (the whole side at the pit, human players included) + no idle waiting at a pit
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** Allies (any tier, self included) within this distance of the boss, or hitting / tanking it, take part (m). */
+export const TAM_LO_BOSS_PARTICIPANT_M = 10;
+/** Recent damage on the boss (real s) still counts a fighter as a participant. */
+export const TAM_LO_BOSS_DAMAGER_RECENT_SEC = 3;
+/** The commitment breaks below this HP fraction. */
+export const TAM_LO_BOSS_COMMIT_MIN_HP_FRAC = 0.2;
+/** Enemy heroes outnumbering our side within this distance of the bot break the commitment (m). */
+export const TAM_LO_BOSS_COMMIT_ENEMY_M = 15;
+/** Participants (self included) that make a boss fight a group fight the bot commits to. */
+export const TAM_LO_BOSS_COMMIT_MIN_GROUP = 2;
+/** Waiting at a pit for allies: give up after this long when nobody arrives within the horizon (real s). */
+export const TAM_LO_OBJ_WAIT_MAX_SEC = 4;
+export const TAM_LO_OBJ_ARRIVE_HORIZON_SEC = 10;
+/** A given-up objective stays off the plan this long (real s). */
+export const TAM_LO_OBJ_GIVE_UP_SEC = 20;
+
+export interface TamLoBossGroupEstimate {
+  /** Ticks until the group kills the boss. */
+  readonly killTicks: number;
+  /** Damage this bot is expected to take meanwhile (after its defence). */
+  readonly selfDmgTaken: number;
+}
+
+/**
+ * Boss fight estimate for the whole group: the boss dies at the summed DPS of every participant; this bot takes the
+ * boss's swings only while it is the boss's target (the boss keeps its target), plus Bắc Hải's slam (area) when in it.
+ */
+export function estimateTamLoBossGroupFight(
+  m: Pick<MonsterState, 'monsterKind' | 'hp' | 'power'>,
+  groupDpsPerTick: number,
+  selfIsTarget: boolean,
+  selfInSlam: boolean,
+  defMult: number,
+): TamLoBossGroupEstimate {
+  const def = JUNGLE_MONSTERS[m.monsterKind];
+  const killTicks = Math.max(0, m.hp) / Math.max(1e-6, groupDpsPerTick);
+  let dmgPerTick = selfIsTarget && def.dmg > 0 ? jungleScaledDmg(m.monsterKind, m.power) / Math.max(1, def.intervalTicks) : 0;
+  if (m.monsterKind === 'bacHai' && selfInSlam) dmgPerTick += (JUNGLE_SLAM_DMG * m.power) / JUNGLE_SLAM_TICKS;
+  return { killTicks, selfDmgTaken: dmgPerTick * killTicks * Math.max(0, defMult) };
+}
+
+/**
+ * Commit to a boss fight already engaged: a group of >= 2 of our side (human players count), or a fight the group
+ * estimate says this bot survives (expected damage < 70% of HP + potion heals). Never below 20% HP.
+ */
+export function shouldCommitTamLoBoss(p: {
+  readonly participants: number;
+  readonly est: TamLoBossGroupEstimate;
+  readonly selfHp: number;
+  readonly selfHpFrac: number;
+  readonly potionHeal: number;
+}): boolean {
+  if (p.selfHpFrac < TAM_LO_BOSS_COMMIT_MIN_HP_FRAC) return false;
+  if (p.participants >= TAM_LO_BOSS_COMMIT_MIN_GROUP) return true;
+  return p.est.selfDmgTaken < TAM_LO_CAMP_START_MAX_TAKEN * (Math.max(0, p.selfHp) + Math.max(0, p.potionHeal));
+}
+
+/**
+ * Waiting at a pit: give up when the bot has waited longer than TAM_LO_OBJ_WAIT_MAX_SEC and no ally is expected
+ * within TAM_LO_OBJ_ARRIVE_HORIZON_SEC (`soonestArrivalSec` = Infinity when nobody is on the way).
+ */
+export function shouldGiveUpTamLoObjectiveWait(waitedSec: number, soonestArrivalSec: number): boolean {
+  return waitedSec > TAM_LO_OBJ_WAIT_MAX_SEC && !(soonestArrivalSec <= TAM_LO_OBJ_ARRIVE_HORIZON_SEC);
 }

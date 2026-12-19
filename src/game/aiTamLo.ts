@@ -154,6 +154,15 @@ import {
   TAM_LO_CAMP_DPS_EFFICIENCY,
   TAM_LO_CAMP_SKIP_TICKS,
   TAM_LO_CAMP_HOLD_ENEMY_M,
+  TAM_LO_BOSS_COMMIT_ENEMY_M,
+  TAM_LO_BOSS_COMMIT_MIN_HP_FRAC,
+  TAM_LO_BOSS_DAMAGER_RECENT_SEC,
+  TAM_LO_BOSS_PARTICIPANT_M,
+  TAM_LO_OBJ_ARRIVE_HORIZON_SEC,
+  TAM_LO_OBJ_GIVE_UP_SEC,
+  estimateTamLoBossGroupFight,
+  shouldCommitTamLoBoss,
+  shouldGiveUpTamLoObjectiveWait,
   estimateTamLoCampFight,
   shouldHoldTamLoCamp,
   shouldStartTamLoCamp,
@@ -186,7 +195,8 @@ import {
   type TamLoObjectiveState,
   type TamLoTeamJungleIntel,
 } from './aiTamLoJungle';
-import { JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
+import { JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, JUNGLE_SLAM_RADIUS, TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
+import { shouldSwitchTamLoTask, type TamLoTaskKind, type TamLoTaskOption } from './aiTamLoPriority';
 import { isTamLoWardSpotValid, isTamLoWardTargetId, isTamLoWardVisibleToTeam, quantizeWardCoord, tamLoWardTargetId } from '../sim/tamLo/wards';
 
 /** 26a: bots break enemy wards within this radius when no enemy hero is visible within the safe distance. */
@@ -2788,6 +2798,10 @@ export interface TamLoHardDebug {
   readonly siege?: string | null;
   /** 29: committed defense (`<source>:<structId>:<travel|site>`) or null. */
   readonly defense?: string | null;
+  /** 31: boss commitment `camp:reason` while committed (null otherwise). */
+  readonly bossCommit?: string | null;
+  /** 31: team-plan assignment declined for the local boss (`boss:camp>call`), null otherwise. */
+  readonly planDecline?: string | null;
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -7697,6 +7711,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   let jGroupPt: TamLoPoint | null = null;
   /** 28: camps the start rule refused, per camp index: skipped by the route planner until this tick. */
   const jCampSkipUntil = new Map<number, number>();
+  /** 31: waiting at an objective pit for allies: camp and first tick at the waiting spot (-1 = not waiting). */
+  let jObjWaitCamp = -1;
+  let jObjWaitSince = -1;
+  /** 31: last distance sample of each ally to the pit we wait at (who is on the way). */
+  const jAllyPitDist = new Map<number, { d: number; tick: number; approaching: boolean }>();
+  /** 31: a helper keeps its helper job for this camp once chosen (no list reshuffle pulling it away). */
+  let jHelperCamp = -1;
+  let jHelperGiveUpUntil = -1;
 
   const resetJungleState = (): void => {
     jMode = 'none';
@@ -7944,6 +7966,77 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   const objectiveMinAllies = (idx: number, jc: TamLoJungleLevelConfig): number =>
     idx === TAM_LO_CAMP_H ? jc.vikingMinAllies : jLate ? jc.bacHaiMinAlliesLate : jc.bacHaiMinAllies;
 
+  /**
+   * 31: soonest arrival (real s) of an ally of any tier (human players included) not yet at pit `idx` (16m): allies
+   * walking toward it (distance down >= 0.5m since the last sample) or the team's objective helpers; Infinity if none.
+   */
+  const soonestAllyArrivalSec = (world: World, self: FighterState, idx: number, jc: TamLoJungleLevelConfig, intel: TamLoTeamJungleIntel): number => {
+    const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+    const helpers =
+      jc.objectiveGroupAllies > 0
+        ? pickTamLoObjectiveHelpers(world, self.teamId, intel.junglerId, c, jc.objectiveGroupAllies, jc.objectiveGroupMaxDistM, (e) =>
+            isActorVisibleToTeam(world, e, self.teamId),
+          )
+        : [];
+    let best = Infinity;
+    for (const a of world.fighters) {
+      if (a.teamId !== self.teamId || a.id === self.id || !isFighterActive(a)) continue;
+      const d = Math.hypot(a.x - c.x, a.z - c.z);
+      // walking at the pit: closing at >= 85% of its run speed over the last ~0.5s sample (kept between samples)
+      const speedTick = jungleSpeedPerTick(world, a);
+      let rec = jAllyPitDist.get(a.id);
+      if (rec === undefined || world.tick < rec.tick || world.tick - rec.tick > 72) {
+        rec = { d, tick: world.tick, approaching: false };
+        jAllyPitDist.set(a.id, rec);
+      } else if (world.tick - rec.tick >= 24) {
+        rec = { d, tick: world.tick, approaching: (rec.d - d) / (world.tick - rec.tick) >= 0.85 * speedTick };
+        jAllyPitDist.set(a.id, rec);
+      }
+      if (d <= 16) continue;
+      if (!rec.approaching && !helpers.includes(a.id)) continue;
+      const speed = speedTick * TAM_LO_TICKS_PER_REAL_SEC;
+      best = Math.min(best, (d - 16) / Math.max(0.5, speed));
+    }
+    return best;
+  };
+
+  /**
+   * 31: our side at the pit (16m, human players included) can take the boss now: the configured head count, or >= 2
+   * ("có đồng đội tới thì vào đánh ngay cùng") when the group estimate says the bot tanking it survives.
+   */
+  const pitGroupCanTake = (world: World, self: FighterState, idx: number, allies: number, jc: TamLoJungleLevelConfig): boolean => {
+    if (allies >= objectiveMinAllies(idx, jc)) return true;
+    if (allies < 2) return false;
+    const boss = campMonstersOf(world, idx)[0];
+    if (!boss) return false;
+    const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+    let dps = 0;
+    for (const a of world.fighters) {
+      if (a.teamId !== self.teamId || !isFighterActive(a) || Math.hypot(a.x - c.x, a.z - c.z) > 16) continue;
+      dps += heroDpsPerTick(a.characterId) * fighterDmgMult(a) * TAM_LO_CAMP_DPS_EFFICIENCY;
+    }
+    const est = estimateTamLoBossGroupFight(boss, dps, true, true, fighterDefMult(self));
+    return est.selfDmgTaken < 0.7 * (self.hp + self.shield + tamLoPotionHealOver(self, est.killTicks));
+  };
+
+  /** 31: an own camp up within 25m of objective pit `idx` (closest to the bot), or -1: farmed while allies walk in. */
+  const nearPitCamp = (world: World, self: FighterState, idx: number): number => {
+    const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+    let best = -1;
+    let bestD = Infinity;
+    for (const ci of ownCampIndices(self.teamId)) {
+      if (!isCampUp(world, ci) || world.tick < (jCampSkipUntil.get(ci) ?? -1)) continue;
+      const cc = TAM_LO_JUNGLE_CAMPS[ci]!;
+      if (Math.hypot(cc.x - c.x, cc.z - c.z) > 25) continue;
+      const d = Math.hypot(cc.x - self.x, cc.z - self.z);
+      if (d < bestD) {
+        bestD = d;
+        best = ci;
+      }
+    }
+    return best;
+  };
+
   /** Tracking (hard / superHard): last enemy-jungler sighting + lane warnings for our laners. */
   const updateJungleTracking = (world: World, self: FighterState, jc: TamLoJungleLevelConfig, intel: TamLoTeamJungleIntel): void => {
     if (!jc.tracking) return;
@@ -7994,7 +8087,21 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const prevMode = jMode;
       jMode = 'none';
       // 1. objectives (45s before G / H): go, ward, take it when the numbers are right
-      const obj = now >= jObjAbortUntil ? pickObjectiveCamp(world, jc) : null;
+      let obj = now >= jObjAbortUntil ? pickObjectiveCamp(world, jc) : null;
+      // 31: near first: a camp being cleared right here is finished before walking to a far objective, unless the
+      // objective outscores it (value x distance, +40% for the camp in progress)
+      if (obj !== null && hardBrain && prevMode === 'clear' && jCamp >= 0 && isCampUp(world, jCamp) && (tl.camps[jCamp]?.mode ?? 0) === 1) {
+        const cc = TAM_LO_JUNGLE_CAMPS[jCamp]!;
+        const oc = TAM_LO_JUNGLE_CAMPS[obj.idx]!;
+        const keep = !shouldSwitchTamLoTask(
+          { kind: campTaskKind(jCamp), distM: Math.hypot(cc.x - self.x, cc.z - self.z) },
+          { kind: campTaskKind(obj.idx), distM: Math.hypot(oc.x - self.x, oc.z - self.z) },
+        );
+        if (keep) {
+          obj = null;
+          jReason = 'near_camp_first';
+        }
+      }
       if (obj !== null && hpFrac >= 0.4) {
         const f = pitForces(world, self, obj.idx);
         if (obj.state === 'up' && (f.enemies > f.allies || (f.allies > 0 && f.groupHp < 0.4)) && !objectiveFinishing(world, self, obj.idx)) {
@@ -8200,12 +8307,48 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const f = pitForces(world, self, jCamp);
       const canTake =
         st === 'up' &&
-        f.allies >= objectiveMinAllies(jCamp, jc) &&
+        (hardBrain ? pitGroupCanTake(world, self, jCamp, f.allies, jc) : f.allies >= objectiveMinAllies(jCamp, jc)) &&
         f.allies >= f.enemies &&
         f.groupHp >= jc.objectiveMinGroupHp;
       const fighting = st === 'up' && (tl.camps[jCamp]?.mode ?? 0) === 1 && (f.allies >= f.enemies || objectiveFinishing(world, self, jCamp));
-      if (canTake || fighting) return execCampFight(world, self, jCamp, jc, clampOpts) ?? cmds;
+      if (canTake || fighting) {
+        jObjWaitCamp = -1;
+        return execCampFight(world, self, jCamp, jc, clampOpts) ?? cmds;
+      }
       const stage = waitSpot(world, objectiveStagePoint(jCamp, self.teamId), 0);
+      const stage0 = objectiveStagePoint(jCamp, self.teamId);
+      const atStage = Math.hypot(stage0.x - self.x, stage0.z - self.z) <= 5;
+      if (st === 'up' && hardBrain) {
+        // 31: no idle waiting. At the pit for > 4s with nobody (human players included) due within 10s: give the
+        // objective up for 20s (helpers leave too) and do something else.
+        if (jObjWaitCamp !== jCamp || !atStage) {
+          jObjWaitCamp = atStage ? jCamp : -1;
+          jObjWaitSince = now;
+        }
+        const arrival = soonestAllyArrivalSec(world, self, jCamp, jc, intel);
+        if (jObjWaitCamp === jCamp && shouldGiveUpTamLoObjectiveWait((now - jObjWaitSince) / TAM_LO_TICKS_PER_REAL_SEC, arrival)) {
+          jObjAbortUntil = now + TAM_LO_OBJ_GIVE_UP_SEC * TAM_LO_TICKS_PER_REAL_SEC;
+          intel.objGiveUpCamp = jCamp;
+          intel.objGiveUpUntil = jObjAbortUntil;
+          jObjWaitCamp = -1;
+          jMode = 'none';
+          jReason = 'objective_no_allies';
+          jPlanTick = -1_000_000;
+          return null;
+        }
+        // waiting for someone on the way: farm a camp next to the pit meanwhile (back in time for the boss)
+        if (arrival > 5) {
+          const farm = nearPitCamp(world, self, jCamp);
+          if (farm >= 0) {
+            const farmCmds = execCampFight(world, self, farm, jc, clampOpts, true);
+            if (farmCmds !== null) {
+              jReason = 'objective_wait_farm';
+              return farmCmds;
+            }
+          }
+        }
+        jReason = Number.isFinite(arrival) ? 'objective_wait_ally' : 'objective_wait';
+      }
       if (Math.hypot(stage.x - self.x, stage.z - self.z) > 0.8) issueSafeMove(self, world, stage.x, stage.z, cmds, clampOpts, true, { cfg });
       return cmds;
     }
@@ -8245,17 +8388,32 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       // objective group-up (hard / superHard): nearest 1-2 allies not under pressure
       if (jc.objectiveGroupAllies > 0 && jungler && isFighterActive(jungler)) {
         const obj = pickObjectiveCamp(world, jc);
-        if (obj !== null) {
+        // 31: the jungler (or this bot) gave the pit up: nobody waits there
+        const gaveUp =
+          obj !== null && hardBrain && ((intel.objGiveUpCamp === obj.idx && now < intel.objGiveUpUntil) || now < jHelperGiveUpUntil);
+        if (obj !== null && !gaveUp) {
           const c = TAM_LO_JUNGLE_CAMPS[obj.idx]!;
-          const helpers = pickTamLoObjectiveHelpers(world, self.teamId, jungler.id, c, jc.objectiveGroupAllies, jc.objectiveGroupMaxDistM, (e) =>
-            isActorVisibleToTeam(world, e, self.teamId),
-          );
+          // 31: a chosen helper keeps the job (>= 30% HP, no enemy hero within 12m): the nearest-2 list reshuffling as
+          // bots walk around no longer sends a helper back to its lane half-way
+          let sticky = hardBrain && jHelperCamp === obj.idx && self.hp >= self.maxHp * 0.3;
+          if (sticky) {
+            for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+              const e = visibleEnemiesScratch[i]!;
+              if (Math.hypot(e.x - self.x, e.z - self.z) <= 12) sticky = false;
+            }
+          }
+          const helpers = sticky
+            ? [self.id]
+            : pickTamLoObjectiveHelpers(world, self.teamId, jungler.id, c, jc.objectiveGroupAllies, jc.objectiveGroupMaxDistM, (e) =>
+                isActorVisibleToTeam(world, e, self.teamId),
+              );
           if (helpers.includes(self.id)) {
             jMode = 'helper';
             jCamp = obj.idx;
           }
         }
       }
+      jHelperCamp = jMode === 'helper' ? jCamp : -1;
       // enemy jungler likely near my lane: play safer (back behind the middle of the lane) for a while
       if (jMode === 'none' && jc.tracking && intel.warnLane === activeLane && now < intel.warnUntil && nearestVisEnemyDist > 10) {
         if (!isOnTeamHalf(self.teamId, self.x, self.z)) jMode = 'warnBack';
@@ -8300,6 +8458,29 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       macroMode = 'lane';
       if (st === 'up' && (world.tamLo?.camps[jCamp]?.mode ?? 0) === 1) return execCampFight(world, self, jCamp, jc, clampOpts) ?? cmds;
       const stage = waitSpot(world, objectiveStagePoint(jCamp, self.teamId), ((self.id % 3) - 1) * 2);
+      if (st === 'up' && hardBrain) {
+        // 31: allies at the pit (human players included) enough to take it: start with them right away
+        const f = pitForces(world, self, jCamp);
+        if (pitGroupCanTake(world, self, jCamp, f.allies, jc) && f.allies >= f.enemies && f.groupHp >= jc.objectiveMinGroupHp) {
+          jObjWaitCamp = -1;
+          return execCampFight(world, self, jCamp, jc, clampOpts) ?? cmds;
+        }
+        // 31: no idle waiting (same rule as the jungler): > 4s at the pit and nobody due within 10s -> back to the lane
+        const stage0 = objectiveStagePoint(jCamp, self.teamId);
+        const atStage = Math.hypot(stage0.x - self.x, stage0.z - self.z) <= 7;
+        if (jObjWaitCamp !== jCamp || !atStage) {
+          jObjWaitCamp = atStage ? jCamp : -1;
+          jObjWaitSince = now;
+        }
+        const arrival = soonestAllyArrivalSec(world, self, jCamp, jc, intel);
+        if (jObjWaitCamp === jCamp && shouldGiveUpTamLoObjectiveWait((now - jObjWaitSince) / TAM_LO_TICKS_PER_REAL_SEC, arrival)) {
+          jHelperGiveUpUntil = now + TAM_LO_OBJ_GIVE_UP_SEC * TAM_LO_TICKS_PER_REAL_SEC;
+          jObjWaitCamp = -1;
+          jMode = 'none';
+          jHelperCamp = -1;
+          return null;
+        }
+      }
       const sx = stage.x;
       const sz = stage.z;
       if (Math.hypot(sx - self.x, sz - self.z) > 0.8) issueSafeMove(self, world, sx, sz, cmds, clampOpts, true, { cfg });
@@ -8381,6 +8562,314 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     macroMode = 'lane';
     jReason = 'camp_hold';
     return cmds;
+  };
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // 31: "việc gần trước, việc xa sau". A job elsewhere only pulls the bot off its local job (a boss fight, an engaged
+  // camp) when its score (aiTamLoPriority.ts: value x distance factor, urgent = x3 without distance) beats the local
+  // job's score with its +40% "đang làm dở" bonus.
+  // -------------------------------------------------------------------------------------------------------------------
+  type FarJob = TamLoTaskOption & { readonly reason: string };
+  const RECENT_DAMAGER_TICKS = Math.round(TAM_LO_BOSS_DAMAGER_RECENT_SEC * TAM_LO_TICKS_PER_REAL_SEC);
+
+  /**
+   * The most pressing job away from (hereX, hereZ) for this bot, or null:
+   * - the defense the team plan gave it (urgent: nexus / barracks / inner tower threatened per evaluateTamLoStructureThreat);
+   * - an ally about to die (< 25% HP, a visible enemy hero within 8m of it) within 25m (urgent);
+   * - an own buff / a boss seen being taken by enemy heroes with nobody of ours there, within 45m (urgent).
+   */
+  const findFarJob = (
+    world: World,
+    self: FighterState,
+    teamPlan: TamLoTeamPlan | null,
+    inAssignedPlan: boolean,
+    hereCamp: number,
+  ): FarJob | null => {
+    const out: { best: FarJob | null } = { best: null };
+    const consider = (o: FarJob): void => {
+      const b = out.best;
+      if (b === null || (o.urgent === true && b.urgent !== true) || (o.urgent === b.urgent && o.distM < b.distM)) out.best = o;
+    };
+    if (teamPlan !== null && inAssignedPlan && teamPlan.mode === 'DEFEND_LANE') {
+      const call = planCallOption(world, self, teamPlan);
+      if (call !== null) consider(call);
+    }
+    for (const a of world.fighters) {
+      if (a.teamId !== self.teamId || a.id === self.id || !isFighterActive(a) || a.hp >= a.maxHp * 0.25) continue;
+      const d = Math.hypot(a.x - self.x, a.z - self.z);
+      if (d > 25) continue;
+      let threatened = false;
+      for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+        const e = visibleEnemiesScratch[i]!;
+        if (e.targetId === a.id || Math.hypot(e.x - a.x, e.z - a.z) <= 8) {
+          threatened = true;
+          break;
+        }
+      }
+      if (threatened) consider({ kind: 'rescueAlly', distM: d, urgent: true, reason: `rescue:${a.id}` });
+    }
+    if (world.tamLo) {
+      const own = ownCampIndices(self.teamId);
+      for (const m of world.tamLo.monsters) {
+        if (m.hp <= 0 || m.camp === hereCamp || !isTamLoStealKind(m.monsterKind)) continue;
+        if (!isTamLoBossKind(m.monsterKind) && !own.includes(m.camp)) continue;
+        if ((world.tamLo.camps[m.camp]?.mode ?? 0) !== 1 || !isActorVisibleToTeam(world, m, self.teamId)) continue;
+        const d = Math.hypot(m.x - self.x, m.z - self.z);
+        if (d > 45) continue;
+        let enemyOn = false;
+        for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+          const e = visibleEnemiesScratch[i]!;
+          if (e.targetId === m.id || m.targetId === e.id || Math.hypot(e.x - m.x, e.z - m.z) <= 6) {
+            enemyOn = true;
+            break;
+          }
+        }
+        if (!enemyOn) continue;
+        let oursThere = false;
+        for (const a of world.fighters) {
+          if (a.teamId === self.teamId && isFighterActive(a) && Math.hypot(a.x - m.x, a.z - m.z) <= TAM_LO_BOSS_PARTICIPANT_M) {
+            oursThere = true;
+            break;
+          }
+        }
+        if (!oursThere) consider({ kind: 'bossContested', distM: d, urgent: true, reason: `contested:${m.camp}` });
+      }
+    }
+    return out.best;
+  };
+
+  /**
+   * 31: the job a team-plan assignment asks of this bot, as a scored option: DEFEND_LANE (urgent for a really threatened
+   * nexus / barracks / inner tower, evaluateTamLoStructureThreat), PUSH_TOWER, AMBUSH. Null for other plans.
+   */
+  const planCallOption = (world: World, self: FighterState, teamPlan: TamLoTeamPlan): FarJob | null => {
+    if (teamPlan.mode === 'DEFEND_LANE' && teamPlan.targetStructureId !== null) {
+      const s = world.structures.find((x) => x.id === teamPlan.targetStructureId && isStructureActive(x));
+      if (!s) return null;
+      const base = s.structureKind !== 'tower' || s.tier === 'inner';
+      const minions = world.minions.filter((m) => m.teamId !== self.teamId && isMinionActive(m) && isActorVisibleToTeam(world, m, self.teamId));
+      const threat = evaluateTamLoStructureThreat(world, s, visibleEnemiesScratch, minions, teamPlannerState?.structLastDamagedTick ?? null);
+      return {
+        kind: base ? 'defendBase' : 'defendTower',
+        distM: Math.hypot(s.x - self.x, s.z - self.z),
+        urgent: base && threat.triggered,
+        reason: `defend:${s.id}`,
+      };
+    }
+    if (teamPlan.mode === 'PUSH_TOWER' && teamPlan.targetStructureId !== null) {
+      const s = world.structures.find((x) => x.id === teamPlan.targetStructureId);
+      const p = teamPlan.rallyPoint ?? (s ? { x: s.x, z: s.z } : null);
+      return p === null ? null : { kind: 'pushTower', distM: Math.hypot(p.x - self.x, p.z - self.z), reason: `push:${teamPlan.targetStructureId}` };
+    }
+    if (teamPlan.mode === 'AMBUSH' && teamPlan.ambush) {
+      const p = teamPlan.ambush.spot;
+      return { kind: 'ambush', distM: Math.hypot(p.x - self.x, p.z - self.z), reason: `ambush:${teamPlan.ambush.targetId}` };
+    }
+    return null;
+  };
+
+  /**
+   * 31: the boss this bot is about to fight / fighting right here (a boss up within 20m: its fight is on, it is the
+   * bot's objective / helper job, or >= 2 of our side, human players included, stand at the pit). Null if none.
+   */
+  const localBossJob = (world: World, self: FighterState): { idx: number; distM: number } | null => {
+    if (!world.tamLo) return null;
+    for (const idx of [TAM_LO_CAMP_H, TAM_LO_CAMP_G]) {
+      if (!isCampUp(world, idx)) continue;
+      const c = TAM_LO_JUNGLE_CAMPS[idx]!;
+      const d = Math.hypot(c.x - self.x, c.z - self.z);
+      if (d > 20) continue;
+      if ((world.tamLo.camps[idx]?.mode ?? 0) === 1 || ((jMode === 'objective' || jMode === 'helper') && jCamp === idx)) return { idx, distM: d };
+      let here = 0;
+      for (const a of world.fighters) {
+        if (a.teamId === self.teamId && isFighterActive(a) && Math.hypot(a.x - c.x, a.z - c.z) <= 16) here += 1;
+      }
+      if (here >= 2) return { idx, distM: d };
+    }
+    return null;
+  };
+
+  /** 31: plan assignment declined in favour of the local boss job (latched: >= 1s, urgent calls skip the wait). */
+  const planDeclineLatch = createTamLoDecisionLatch(false);
+  let planDeclineReason = '';
+  const declinesPlanCall = (world: World, self: FighterState, teamPlan: TamLoTeamPlan | null, assigned: boolean): boolean => {
+    let decline = false;
+    let urgent = false;
+    if (teamPlan !== null && assigned && isFighterActive(self)) {
+      const call = planCallOption(world, self, teamPlan);
+      const local = call !== null ? localBossJob(world, self) : null;
+      if (call !== null && local !== null) {
+        decline = !shouldSwitchTamLoTask({ kind: campTaskKind(local.idx), distM: local.distM }, call);
+        urgent = call.urgent === true;
+        planDeclineReason = decline ? `boss:${local.idx}>${call.reason}` : `${call.reason}>boss:${local.idx}`;
+      }
+    }
+    updateTamLoDecisionLatch(planDeclineLatch, {
+      enter: decline,
+      exit: !decline,
+      tick: world.tick,
+      minHoldTicks: TAM_LO_DECISION_COMMIT_TICKS,
+      urgent: urgent || teamPlan === null || !assigned,
+    });
+    return planDeclineLatch.on;
+  };
+
+  /** 31: task kind of jungle camp `campIdx` (boss / buff / camp). */
+  const campTaskKind = (campIdx: number): TamLoTaskKind => {
+    if (campIdx === TAM_LO_CAMP_G) return 'bossBacHai';
+    if (campIdx === TAM_LO_CAMP_H) return 'bossViking';
+    const c = TAM_LO_JUNGLE_CAMPS[campIdx];
+    return c !== undefined && c.slots.some((s) => s.kind === 'sonTac' || s.kind === 'thucNhanHoa') ? 'buffCamp' : 'camp';
+  };
+
+  /** 31: our side's participants in the fight on boss `m` (any tier incl. human players, self included) + their DPS. */
+  const bossParticipants = (world: World, self: FighterState, m: MonsterState): { n: number; dpsPerTick: number } => {
+    let n = 0;
+    let dps = 0;
+    for (const a of world.fighters) {
+      if (a.teamId !== self.teamId || !isFighterActive(a)) continue;
+      let part = a.targetId === m.id || m.targetId === a.id || Math.hypot(a.x - m.x, a.z - m.z) <= TAM_LO_BOSS_PARTICIPANT_M + m.radius;
+      if (!part) {
+        for (const d of m.damagers) {
+          if (d.id === a.id && world.tick - d.tick <= RECENT_DAMAGER_TICKS) {
+            part = true;
+            break;
+          }
+        }
+      }
+      if (!part) continue;
+      n += 1;
+      dps += heroDpsPerTick(a.characterId) * fighterDmgMult(a) * TAM_LO_CAMP_DPS_EFFICIENCY;
+    }
+    return { n, dpsPerTick: dps };
+  };
+
+  const bossCommitLatch = createTamLoDecisionLatch(false);
+  let bossCommitCamp = -1;
+  /** Last tick the commitment drove the bot (intent OBJECTIVE, no steal / ward-break overlay that tick). */
+  let bossCommitTick = -1_000_000;
+  let bossCommitReason = '';
+
+  /**
+   * 31: boss commitment (hard / superHard). Once the bot is in a boss fight that is a group fight (>= 2 of our side,
+   * human players included) or that the group estimate says it survives, it stays until the boss dies. Exits: HP < 20%,
+   * enemy heroes outnumbering us within 15m, the boss resetting / gone, or an urgent job elsewhere (findFarJob). Runs
+   * before every other objective branch (retreat / soft recall / shopping / team plan / steal), which used to pull bots
+   * off a boss half-way ("đánh 1–2 chiêu rồi quay đi").
+   */
+  const runBossCommit = (
+    world: World,
+    self: FighterState,
+    selfHpFrac: number,
+    teamPlan: TamLoTeamPlan | null,
+    inAssignedPlan: boolean,
+    clampOpts: TamLoClampOpts,
+  ): Command[] | null => {
+    const now = world.tick;
+    const tl = world.tamLo;
+    let m: MonsterState | null = null;
+    if (tl && isFighterActive(self) && self.recallTicks === 0) {
+      for (const o of tl.monsters) {
+        if (o.hp <= 0 || !isTamLoBossKind(o.monsterKind) || (tl.camps[o.camp]?.mode ?? 0) !== 1) continue;
+        let engaged = self.targetId === o.id || o.targetId === self.id;
+        if (!engaged) {
+          for (const d of o.damagers) {
+            if (d.id === self.id && now - d.tick <= RECENT_DAMAGER_TICKS) {
+              engaged = true;
+              break;
+            }
+          }
+        }
+        if (!engaged && bossCommitLatch.on && bossCommitCamp === o.camp) {
+          const camp = TAM_LO_JUNGLE_CAMPS[o.camp]!;
+          engaged = Math.hypot(o.x - self.x, o.z - self.z) <= camp.leash + 4;
+        }
+        if (engaged) {
+          m = o;
+          break;
+        }
+      }
+    }
+    let want = false;
+    let hardExit = false;
+    let reason = '';
+    if (m === null || !isActorVisibleToTeam(world, m, self.teamId)) {
+      hardExit = true;
+      reason = 'no_boss';
+    } else if (selfHpFrac < TAM_LO_BOSS_COMMIT_MIN_HP_FRAC) {
+      hardExit = true;
+      reason = 'low_hp';
+    } else {
+      let enemies = 0;
+      for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+        const e = visibleEnemiesScratch[i]!;
+        if (Math.hypot(e.x - self.x, e.z - self.z) <= TAM_LO_BOSS_COMMIT_ENEMY_M) enemies += 1;
+      }
+      let allies = 0;
+      if (enemies > 0) {
+        for (const a of world.fighters) {
+          if (a.teamId === self.teamId && isFighterActive(a) && Math.hypot(a.x - self.x, a.z - self.z) <= TAM_LO_BOSS_COMMIT_ENEMY_M) allies += 1;
+        }
+      }
+      if (enemies > allies) {
+        hardExit = true;
+        reason = 'outnumbered';
+      } else {
+        const part = bossParticipants(world, self, m);
+        const d = Math.hypot(m.x - self.x, m.z - self.z);
+        const est = estimateTamLoBossGroupFight(m, part.dpsPerTick, m.targetId === self.id, d <= JUNGLE_SLAM_RADIUS + m.radius + 0.5, fighterDefMult(self));
+        want = shouldCommitTamLoBoss({
+          participants: part.n,
+          est,
+          selfHp: self.hp + self.shield,
+          selfHpFrac,
+          potionHeal: tamLoPotionHealOver(self, est.killTicks),
+        });
+        reason = want ? `group:${part.n}` : 'solo_too_strong';
+        const far = findFarJob(world, self, teamPlan, inAssignedPlan, m.camp);
+        if (far !== null && shouldSwitchTamLoTask({ kind: campTaskKind(m.camp), distM: d }, far)) {
+          want = false;
+          hardExit = far.urgent === true;
+          reason = `far:${far.reason}`;
+        }
+      }
+    }
+    updateTamLoDecisionLatch(bossCommitLatch, {
+      enter: want,
+      exit: !want,
+      tick: now,
+      minHoldTicks: TAM_LO_DECISION_COMMIT_TICKS,
+      urgent: hardExit,
+    });
+    if (reason !== bossCommitReason && (bossCommitLatch.on || want || bossCommitCamp >= 0)) bossCommitReason = reason;
+    if (!bossCommitLatch.on || m === null) {
+      if (!bossCommitLatch.on) bossCommitCamp = -1;
+      return null;
+    }
+    bossCommitCamp = m.camp;
+    const jc = TAM_LO_JUNGLE_CONFIG[resolveTamLoTier(self, difficulty)];
+    const cmds = execCampFight(world, self, m.camp, jc, clampOpts) ?? [];
+    bossCommitTick = now;
+    macroMode = 'lane';
+    return cmds;
+  };
+
+  /** 31: the bot holds an engaged camp unless the defense the team gave it outscores that camp (camp it is in now). */
+  const campHoldYieldsToDefense = (world: World, self: FighterState, teamPlan: TamLoTeamPlan | null, inAssignedPlan: boolean): boolean => {
+    if (!world.tamLo) return true;
+    let campIdx = -1;
+    let campD = Infinity;
+    for (const m of world.tamLo.monsters) {
+      if (m.hp <= 0) continue;
+      if (self.targetId === m.id || m.targetId === self.id) {
+        campIdx = m.camp;
+        campD = Math.hypot(m.x - self.x, m.z - self.z);
+        if (self.targetId === m.id) break;
+      }
+    }
+    if (campIdx < 0) return true;
+    const far = findFarJob(world, self, teamPlan, inAssignedPlan, campIdx);
+    return far === null || shouldSwitchTamLoTask({ kind: campTaskKind(campIdx), distM: campD }, far);
   };
 
   /** 26a: per enemy ward id, whether this bot decided to break it (normal bots roll once, 50%). */
@@ -11271,11 +11760,13 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       teamPlannerState = null;
     }
     const teamPlan = cfg.teamMacroPlan ? (teamPlannerState?.plan ?? null) : null;
-    const inAssignedPlan = teamPlan !== null && teamPlan.assignedIds.includes(self.id);
+    // 31: an assignment that does not outscore the boss fight the bot is at right now is declined (near first)
+    const declinedPlan = declinesPlanCall(world, self, teamPlan, teamPlan !== null && teamPlan.assignedIds.includes(self.id));
+    const inAssignedPlan = teamPlan !== null && teamPlan.assignedIds.includes(self.id) && !declinedPlan;
     const isLaneCover = teamPlan?.laneCover?.fighterId === self.id;
     const ambushPlan = teamPlan?.mode === 'AMBUSH' ? (teamPlan.ambush ?? null) : null;
-    const isAmbushBait = ambushPlan !== null && ambushPlan.baitId === self.id;
-    const isAmbushAmbusher = ambushPlan !== null && ambushPlan.ambusherIds.includes(self.id);
+    const isAmbushBait = ambushPlan !== null && ambushPlan.baitId === self.id && !declinedPlan;
+    const isAmbushAmbusher = ambushPlan !== null && ambushPlan.ambusherIds.includes(self.id) && !declinedPlan;
     const inActiveAmbush = isAmbushBait || isAmbushAmbusher;
     const ambushRoleTag = isAmbushBait ? 'b' : isAmbushAmbusher ? 'a' : '';
     const inCriticalTeamPlan =
@@ -11542,9 +12033,19 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return p;
     };
 
+    // 31: a group boss fight is finished before anything but HP < 20%, enemies outnumbering us or an urgent job elsewhere.
+    {
+      const commitCmds = runBossCommit(world, self, selfHpFrac, teamPlan, inAssignedPlan, clampOpts);
+      if (commitCmds !== null) {
+        hardRegime = 'objective';
+        lockedTargetId = null;
+        return commitCmds;
+      }
+    }
     // 28: finish an engaged camp before any retreat / recall / regime switch (HP >= 20%, no enemy hero closing in).
-    // 29: not when the team sent us to defend a structure (THỦ NHÀ outranks the jungle).
-    if (!(inAssignedPlan && teamPlan?.mode === 'DEFEND_LANE')) {
+    // 29 / 31: a defense the team sent us to only pulls us out when it outscores the camp (urgent base defense always,
+    // an outer tower only when close: "việc gần trước, việc xa sau").
+    if (!(inAssignedPlan && teamPlan?.mode === 'DEFEND_LANE') || !campHoldYieldsToDefense(world, self, teamPlan, inAssignedPlan)) {
       const holdCmds = runCampHold(world, self, selfHpFrac, clampOpts);
       if (holdCmds !== null) {
         hardRegime = 'objective';
@@ -13162,6 +13663,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const me = findFighterFast(world.fighters, actorId);
     if (!me) return core;
     const shop = shopper.commands(world, me);
+    // 31: a committed boss fight is not interrupted by the steal / ward-break overlays.
+    if (bossCommitTick === world.tick) return [...shop, ...core];
     // 27: last-hit steal of an enemy-contested buff / boss (overrides the plan while lurking / striking / fleeing).
     const stealCmds = maybeStealMonster(world, me, resolveTamLoTier(me, difficulty));
     if (stealCmds !== null) return [...shop, ...stealCmds];
@@ -13208,8 +13711,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       pushMode: pushModeSince >= 0 ? pushReason : null,
       siege: siegeStructId !== null ? `${siegeReason}:${siegeStructId}` : siegeReason || null,
       defense: defStructId !== null ? `${defReason}:${defStructId}:${defSiteLatch.on ? 'site' : 'travel'}` : null,
+      bossCommit: bossCommitLatch.on ? `${bossCommitCamp}:${bossCommitReason}` : null,
+      planDecline: planDeclineLatch.on ? planDeclineReason : null,
     }),
     getIntent: () => {
+      if (bossCommitTick === world0Tick) return 'OBJECTIVE';
       if (jActiveTick === world0Tick && jMode !== 'none') {
         if (jMode === 'gank') return 'ROAM_GANK';
         if (jMode === 'invade') return 'INVADE';

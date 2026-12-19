@@ -518,3 +518,118 @@ và đánh thường, (c2) 1v1 với bot khó, (d) 2v2, (e) bãi C1 (người đ
 - (c)/(c2)/(d): ≤ 15% tick bỏ phí và có tung chiêu.
 - (e)/(f): ≤ 15% tick bỏ phí.
 - Kiểm thử đơn vị cho bộ chọn chiêu: kết liễu, sàn MP, giữ chiêu vùng khi có tướng gần.
+
+## 31. Đánh boss dứt khoát + ưu tiên việc gần trước việc xa
+
+**Lỗi người chơi gặp**:
+- bot khó (người đi rừng) đứng đờ trước Viking / Bắc Hải;
+- người chơi vào phụ thì bot bỏ đi;
+- người + 2 bot cùng đánh boss, bot đánh 1–2 chiêu rồi quay đi.
+
+**Tái hiện** (`src/game/__tests__/tamLoAi31.harness.ts`, dựng tay ≤ 14 s, tướng cấp 8):
+- đội xanh có 1 "người chơi" (tier `human`, script: đi tới boss, khoá boss và đánh thường) và 4 bot khó;
+- đội đỏ còn sống, đứng trong căn cứ;
+- ghi intent / regime / chế độ rừng / lý do / kế hoạch đội của từng bot mỗi khi đổi. Bản ghi đầy đủ: `AI31_TRACE=1 npx vitest run src/game/__tests__/tamLoAi31.diag.test.ts --silent=false`.
+
+**Nguyên nhân** (đo trên HEAD trước khi sửa):
+1. **Giữ bãi 28 tính boss như đánh một mình** (`runCampHold` → `campFightEstimate`): chỉ lấy DPS của chính bot, và coi mọi đòn của boss đều trúng nó. Với boss, luật này hầu như không bao giờ qua, nên trận boss chỉ được giữ bởi lớp rừng (`runJungleLayer`). Lớp này chạy **cuối cùng** trong MỤC TIÊU, sau các nhánh:
+   - về thành mềm (45%);
+   - SỐNG CÒN (30%);
+   - về mua đồ;
+   - thủ nhà;
+   - đẩy trụ / phục kích của kế hoạch đội.
+
+   Nhánh nào bật cũng kéo bot khỏi boss.
+2. **Kế hoạch đội gọi đi xa không cân nhắc khoảng cách.** Khi bot được giao `DEFEND_LANE` / `PUSH_TOWER` / `AMBUSH` (`inCriticalTeamPlan`), lớp rừng bị bỏ qua hoàn toàn. Tái hiện: 2 tướng đỏ đánh trụ ngoài Dưới cách 75 m. Bot đứng ở Viking (helper) bỏ boss ngay nhịp đầu, chạy đi thủ và không đánh boss phát nào.
+3. **`runJungler` bỏ boss giữa trận**:
+   - chỉ giữ mục tiêu lớn khi máu bot ≥ 40% (xét lại mỗi chu kỳ);
+   - bỏ boss 15 s khi máu trung bình nhóm < 40%. Trung bình này **tính cả người chơi đang đỡ đòn**, nên người chơi vào phụ, mất máu, là bot bỏ đi.
+
+   Trước khi sửa, Bắc Hải: người đi rừng còn 32% → RECALL khi boss còn sống.
+4. **Danh sách helper tính lại mỗi chu kỳ** (`pickTamLoObjectiveHelpers`: ≥ 50% máu, 2 bot gần nhất ≤ 45 m). Helper bị loại khi:
+   - máu xuống dưới 50%; hoặc
+   - một bot khác đi ngang qua gần hơn.
+
+   Bị loại thì nó về đường.
+5. **Đứng đờ**:
+   - Viking cần 2 người, Bắc Hải cần 3. Người chơi chỉ được đếm khi đã vào trong 16 m.
+   - Không có giới hạn thời gian chờ: trước khi sửa, khi không ai tới, bot đứng ở điểm chờ suốt 12 s.
+6. **Lớp phủ cướp last-hit (27) và đập mắt (26a)** chạy sau bộ quyết định nên vẫn có thể chen vào. Đã chặn trong lúc cam kết boss (phòng ngừa).
+
+**Điểm ưu tiên theo khoảng cách** (`src/game/aiTamLoPriority.ts`, hàm thuần):
+- `điểm = giá trị × hệ số khoảng cách × (1,4 nếu là việc đang làm dở)`.
+- Hệ số khoảng cách: 1,0 trong 12 m, giảm tuyến tính còn 0,5 ở 60 m, sau đó giữ 0,5.
+- Việc cấp bách: `giá trị × 3`, không giảm theo khoảng cách.
+- Chỉ đổi việc khi việc mới có điểm cao hơn việc đang làm (đã cộng 40%), qua latch 29 (≥ 1 s; việc cấp bách không phải chờ).
+
+| Việc (`TamLoTaskKind`) | Giá trị | Cấp bách khi |
+|---|---|---|
+| `defendBase` (Tổng đàn / nhà lính / trụ trong) | 100 | `evaluateTamLoStructureThreat(...).triggered` |
+| `rescueAlly` | 90 | đồng đội < 25% máu, có tướng địch ≤ 8 m quanh nó, mình cách ≤ 25 m |
+| `bossContested` (boss / bãi buff phe mình bị tướng địch đánh, không ai của ta ở đó, ≤ 45 m) | 85 | luôn |
+| `bossBacHai` | 80 | — |
+| `bossViking` | 70 | — |
+| `defendTower` (trụ ngoài) | 45 | — |
+| `pushTower` | 45 | — |
+| `gank` / `ambush` | 40 | — |
+| `buffCamp` | 35 | — |
+| `camp` | 25 | — |
+| `laneFarm` | 20 | — |
+| `shopRecall` | 15 | — |
+
+Ví dụ:
+- Đang đánh Viking ngay tại chỗ: 70 × 1,4 = 98.
+- Trụ ngoài bị đánh ở 75 m: 45 × 0,5 = 22,5, nên bot ở lại.
+- Tổng đàn bị đoàn lính lớn đánh: 300, nên bot đi ngay.
+- Đang dọn bãi thường (25 × 1,4 = 35) mà trụ ngoài cách 5 m bị gọi thủ (45): bot đi thủ. Trụ đó cách 40 m (45 × 0,71 = 32): bot dọn bãi xong rồi mới đi.
+
+Áp dụng ở các chỗ:
+- cam kết boss (dưới);
+- giữ bãi 28 khi được giao thủ: trước đây bỏ bãi ngay, giờ chỉ bỏ khi lệnh thủ có điểm cao hơn bãi (`campHoldYieldsToDefense`);
+- nhận / từ chối lệnh kế hoạch đội khi đang ở boss (`declinesPlanCall`);
+- người đi rừng chọn giữa bãi đang đánh dở và mục tiêu lớn ở xa (`near_camp_first`).
+
+**Sửa** (chỉ hard/superHard, sim không đổi):
+- **Đếm người tham gia boss** (`bossParticipants`): mọi đồng minh còn sống, gồm cả người chơi thật, thoả một trong các điều kiện:
+  - ở trong 10 m quanh boss;
+  - đang khoá boss;
+  - đang bị boss đánh;
+  - gây sát thương lên boss trong 3 s gần nhất.
+
+  **Ước tính theo nhóm** (`estimateTamLoBossGroupFight`):
+  - boss chết theo tổng DPS của cả nhóm;
+  - bot chỉ nhận đòn khi đang là mục tiêu của boss (boss giữ mục tiêu), cộng cú dậm vùng của Bắc Hải khi đứng trong vùng.
+- **Cam kết boss** (`runBossCommit`): chạy trước mọi nhánh rút lui / về thành / mua đồ / kế hoạch đội / cướp last-hit.
+  - **Vào cam kết** khi bot đã vào trận boss và:
+    - nhóm ≥ 2 người phe mình; hoặc
+    - ước tính nhóm cho thấy bot chịu được (< 70% máu + bình).
+  - **Ra cam kết** khi:
+    - máu < 20%;
+    - tướng địch đông hơn phe mình trong 15 m;
+    - boss reset / chết;
+    - có việc ở xa thắng điểm (`findFarJob`).
+
+    Lối ra "mềm" giữ ít nhất 1 s (latch 29), lối ra cấp bách thì ra ngay.
+- **Lệnh kế hoạch đội khi đang ở boss**: bot đứng trong 20 m quanh một boss đang sống. Boss đó phải thoả một trong các điều kiện:
+  - đang bị đánh;
+  - là việc objective / helper của bot;
+  - có ≥ 2 người phe mình ở hố.
+
+  Khi đó lệnh `DEFEND_LANE` / `PUSH_TOWER` / `AMBUSH` chỉ được nhận nếu có điểm cao hơn boss. Từ chối thì có latch 1 s, và lệnh cấp bách vẫn được nhận ngay.
+- **Không đứng đờ** (người đi rừng và helper):
+  - Đã ở điểm chờ > 4 s mà không ai (kể cả người chơi) dự kiến tới trong 10 s: bỏ boss 20 s và làm việc khác. Người đi rừng bỏ thì helper cũng bỏ (`intel.objGiveUpCamp`).
+  - "Đang tới" nghĩa là đồng minh đang tiến về hố với tốc độ ≥ 85% tốc chạy, hoặc là helper được chọn. ETA = (khoảng cách − 16 m) / tốc chạy.
+  - Người đi rừng, trong lúc chờ người còn > 5 s nữa mới tới: dọn bãi phe mình trong 25 m quanh hố.
+  - **Có đồng đội tới thì vào đánh ngay**: bắt đầu khi đủ số người cấu hình, hoặc khi có ≥ 2 người ở hố mà ước tính nhóm cho thấy bot đỡ đòn chịu được. Helper cũng tự bắt đầu theo cùng luật, không cần chờ người đi rừng.
+- **Helper giữ việc** một khi đã được chọn (≥ 30% máu, không có tướng địch trong 12 m). Danh sách 2 bot gần nhất đổi cũng không kéo helper đi nữa.
+
+**Kiểm thử** (`tamLoAi31.test.ts`, seed 3101 / 3117):
+- đơn vị: hệ số khoảng cách, cộng 40%, cấp bách, luật cam kết, luật bỏ chờ;
+- (a) Viking: người đi rừng đánh trong ≤ 1,5 s sau khi người chơi tới (thực tế đánh trước cú đánh đầu của người chơi) và không rời;
+- (a) Bắc Hải: đánh ≤ 1,5 s sau cú đánh đầu của người chơi, không rời;
+- (a) không ai tới: bỏ chờ ở 5,9 s (trước khi sửa: đứng suốt);
+- (b) Viking / (c) Bắc Hải đủ máu: cả 2 bot ở lại tới khi boss chết hoặc ≥ 12 s đánh liên tục;
+- (b) có trụ ngoài xa bị đánh: không bot nào rời boss (trước khi sửa: helper bỏ đi ngay ở 0 s);
+- (b) bot 60% máu: ở lại tới khi boss chết (sàn 20%);
+- (d) đồng đội ở đường xa bị đánh nhẹ: ở lại;
+- (e) Tổng đàn bị đoàn 8 lính: bot rời đi thủ ngay khi được giao (0 s sau lệnh, ≤ 1,5 s).
