@@ -446,3 +446,75 @@ Dựng lại bằng tay (`src/game/__tests__/tamLoAi29.test.ts`): 8 lính đỏ 
   - mỗi bot quay > 90° tối đa 2 lần;
   - bot thủ tại chỗ đang ra đòn / trúng lính 88–100% thời gian;
   - máu dao động 37–43% không làm bot rời vị trí thủ.
+
+## 30. Dùng chiêu thay vì đánh thường (lính, quái, trụ, tướng)
+
+**Lỗi người chơi gặp**: thủ trụ, lính địch đang đánh trụ, bot khó Cung thủ chỉ bắn đánh thường vào lính.
+
+**Đo** (`src/game/__tests__/tamLoAi30.harness.ts`, dựng tay ≤ 12 s, seed cố định, không AI đấu AI dài): mỗi nhân vật × kịch bản
+(a) trụ ngoài giữa đủ máu + 7 lính đỏ đang đánh, (a2) như (a) nhưng trụ còn 35% máu (nhánh THỦ NHÀ 29), (b) farm đường giữa, (c) 1v1 với tướng chỉ khoá
+và đánh thường, (c2) 1v1 với bot khó, (d) 2v2, (e) bãi C1 (người đi rừng), (f) Viking cùng đồng đội.
+"Tick bỏ phí" = tick đang đánh thường trong khi có chiêu hồi xong, đủ MP, mục tiêu trong tầm (chiêu vùng: ≥ 3 lính/quái hoặc 1 tướng); đòn
+đánh thường kết liễu lính/quái và chiêu tốn MP khi MP < 25% không tính. Bảng đầy đủ: `AI30_AUDIT=1 npx vitest run src/game/__tests__/tamLoAi30.audit.test.ts`.
+
+**Nguyên nhân**:
+- **Chuỗi đánh thường tự động của sim** (rừng, mục tiêu lớn, cướp last-hit, đánh trụ): các nhánh này khoá mục tiêu với `autoAttack: true`
+  và chỉ ra lệnh chiêu khi `self.cast === null`. Sim kết thúc một đòn rồi bắt đầu ngay đòn đánh thường kế tiếp **trong cùng tick**
+  (`advanceCast` → lệnh → `updateFighterAction`), nên AI hầu như không bao giờ thấy lúc rảnh. Bỏ phí 67–93% ở (e)/(f).
+- **Farm đường**: chọn chiêu theo khoảng cách hiện tại. Lính chỉ cách tầm chiêu 0,5 m thì rơi về đánh thường, rồi nhánh 26a
+  "bước không được thì đánh" ra lệnh `normal`, sim tự đuổi và đánh thường. Lệnh bước và lệnh đánh còn xen kẽ từng tick ở mép tầm.
+- **Farm đường dưới trụ nhà**: chỉ nhận lính trong 6,5 m. Đoàn lính đang đánh trụ ở 7–10 m thì bot đứng sau trụ chờ khoảng 5 s.
+- **`executeHardDefense` (29)**:
+  - chỉ dùng chiêu sát thương khi vùng có ≥ 3 lính, ít hơn thì đánh thường;
+  - đã đuổi bằng đánh thường (`state === 'chase'`) thì không bao giờ đổi sang chiêu. Đây là đúng trường hợp Cung thủ: 14% tick bỏ phí ở (a2).
+- **Tướng tầm xa (ra đòn khoá mục tiêu)**: chế độ giãn cách `approach` giữ chiêu tới khi khoảng cách ≤ 94% tầm. Tướng địch lùi cùng tốc độ thì
+  Cung thủ bám ở 8,2 m (tầm 8,25) suốt 10 s mà không bắn phát nào (c2). `emitManagedSkill` cũng chỉ ra chiêu khi khoảng cách ≤ tầm − 0,05.
+
+**Sửa (chỉ hard/superHard, sim không đổi)**:
+- `upgradeNonHeroAttacks` chạy cuối mỗi tick của bot khó. Mục tiêu là lính, quái hoặc công trình (tướng vẫn do lớp giao tranh xử lý: combo, kẹp).
+  - Lệnh `normal`, hoặc sim đang bật tự đánh, được đổi thành chiêu tốt nhất (`pickTamLoNonHeroAttackSkill`).
+  - Khi tự đánh đang bật, chiêu được **xếp hàng** trong 2 tick cuối của đòn hiện tại, để sim không kịp nối đòn thường.
+  - Chiêu đơn do nhánh khác chọn được đổi thành chiêu vùng khi đủ mục tiêu.
+  - Không động vào tick có lệnh đi / B / cắm mắt / chiêu khác.
+  - Không động vào tick nhánh cố ý giữ chiêu (`skillHoldTick`): giữ buff/boss khi có địch, `strike_hold` lúc cướp last-hit.
+  - Khi đánh trụ, bước đuổi cuối vẫn dùng đòn thường nhanh (22b), các đòn sau dùng chiêu.
+- `pickTamLoNonHeroAttackSkill` chọn theo thứ tự:
+  1. đòn thường kết liễu được thì giữ đòn thường;
+  2. chiêu vùng (độc, Suy Nhược) khi ≥ 3 mục tiêu, ≥ 2 khi thủ trụ hoặc có lính xe. Có tướng địch ≤ 12 m (`TAM_LO_SKILL_KEEP_CC_HERO_M`) thì giữ chiêu vùng cho tướng;
+  3. chiêu sát thương đơn tốt nhất (không bao giờ là lướt, nhảy hay buff), chọn cho mục tiêu chứ không cho khoảng cách hiện tại (dư 2,5 m, sim tự đuổi);
+  4. chiêu tốn MP không dùng khi MP < 25%, trừ khi đang giữ nhà lính hoặc Tổng đàn.
+- **Farm đường (khó)**:
+  - lính đang đánh công trình của ta được nhận từ cả bán kính tìm (11,5 m);
+  - chiêu chọn có dư tầm;
+  - trong tầm + 1,5 m thì ra lệnh chiêu một lần và để sim đuổi (không còn xen bước/đánh).
+- **Thủ nhà (29)**:
+  - chiêu sát thương cho mọi lính trong vùng;
+  - chiêu vùng khi ≥ 2 lính và không có tướng địch ≤ 12 m;
+  - chỉ bỏ qua lệnh khi sim đang đuổi bằng **đúng** chiêu đã chọn.
+- **Tầm xa**:
+  - `approach` chỉ giữ chiêu khi mục tiêu ngoài tầm + 0,6 m;
+  - `emitManagedSkill` ra chiêu tầm xa (≥ 5 m) khi khoảng cách ≤ tầm + 0,6 m, sim tự đuổi phần còn lại.
+
+**Trước → sau** (% tick bỏ phí; seed 3001):
+
+| Nhân vật | a | a2 | b | c | c2 | d | e | f |
+|---|---|---|---|---|---|---|---|---|
+| ninja | 30 → 0 | 10 → 0 | 40 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 73 → 0 | 93 → 0 |
+| quyenSu | 42 → 0 | 16 → 0 | 38 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 68 → 0 | 87 → 0 |
+| daoKhach | 36 → 0 | 16 → 0 | 38 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 68 → 0 | 83 → 0 |
+| daiPhu | 21 → 0 | 14 → 0 | 34 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | không đánh bãi | 82 → 0 |
+| kiemKhach | 30 → 0 | 16 → 0 | 39 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 67 → 0 | 81 → 0 |
+| thietThuong | 0 → 0 | 16 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 0 → 0 | 38 → 0 | 0 → 0 |
+| cungThu | 0 → 0 | 14 → 0 | 1 → 0 | 0 → 0 | 0 → 0 (trước: 0 phát bắn) | 0 → 0 | 18 → 0 | 78 → 0 |
+| bachPhong | 0 (đánh thường = F1) | 0 | 0 | 0 | 0 | 0 | 0 | 0 |
+
+- **Chiêu đầu tiên**: ở (a) chậm nhất 6,1 s → 1,2 s (5 nhân vật cận chiến/Đại phu trước đây phải chờ 4,5–6,1 s); ở (a2) chậm nhất 3,3 s → 2,0 s.
+- **Tick rảnh khi có chiêu sẵn sàng với tướng trong tầm** (cột i của bảng audit) vẫn còn ở hai trường hợp, đều là cố ý:
+  - Cung thủ / Đại phu thả diều né cận chiến ((c) 46% / 32%);
+  - Đao khách đuổi tướng địch đang chạy về phía trụ địch mà không dùng Thiên Mã (c2 30%). Đây là luật lặn trụ của chiêu áp sát, không phải lỗi đánh thường.
+
+**Kiểm thử**: `tamLoAi30.test.ts` chạy cả 8 nhân vật.
+- (a)/(a2): ≤ 15% tick bỏ phí, có chiêu trong 3 s. Riêng Cung thủ: 0 tick bỏ phí.
+- (c)/(c2)/(d): ≤ 15% tick bỏ phí và có tung chiêu.
+- (e)/(f): ≤ 15% tick bỏ phí.
+- Kiểm thử đơn vị cho bộ chọn chiêu: kết liễu, sàn MP, giữ chiêu vùng khi có tướng gần.

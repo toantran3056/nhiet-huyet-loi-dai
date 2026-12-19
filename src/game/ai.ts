@@ -1600,7 +1600,9 @@ export function createAiController(
         return cmds;
       }
       const effR = effectiveRange(self, sk, balance, obs.mode);
-      if (dist <= effR - 0.05) {
+      // 30: a ranged skill (lock-on) within 0.6m of its reach is cast: the sim's chase closes the rest. Re-planning a
+      // spacing step instead kept a ranged bot trailing a retreating hero at its range edge without ever shooting.
+      if (dist <= effR - 0.05 || (obs.mode === 'tamLo' && effR >= 5 && dist <= effR + 0.6)) {
         cmds.push({ actor: self.id, type: 'skill', skillId });
       } else {
         const mv = managed.pickSpacingMoveDest(obs);

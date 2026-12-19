@@ -187,7 +187,7 @@ import {
   type TamLoTeamJungleIntel,
 } from './aiTamLoJungle';
 import { JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
-import { isTamLoWardSpotValid, isTamLoWardVisibleToTeam, quantizeWardCoord, tamLoWardTargetId } from '../sim/tamLo/wards';
+import { isTamLoWardSpotValid, isTamLoWardTargetId, isTamLoWardVisibleToTeam, quantizeWardCoord, tamLoWardTargetId } from '../sim/tamLo/wards';
 
 /** 26a: bots break enemy wards within this radius when no enemy hero is visible within the safe distance. */
 const TAM_LO_AI_WARD_BREAK_RADIUS_M = 6;
@@ -3758,6 +3758,80 @@ export function pickTamLoDamageSkill(
   return best ?? fallback;
 }
 
+/** 30: the skill id the sim runs for an AI 'skill' command (`normal` is Bách Phong's F1). */
+function normalSkillIdOfTamLo(self: FighterState, skillId: string): string {
+  if (skillId !== NORMAL_SKILL.id) return skillId;
+  const def = getCharacter(self.characterId, undefined, 'tamLo');
+  return def.normalIsF1 ? (def.skills[0] ?? NORMAL_SKILL.id) : NORMAL_SKILL.id;
+}
+
+/** 30: an enemy hero this close keeps the area crowd-control skills (poison / Suy Nhược) out of minion / monster use. */
+export const TAM_LO_SKILL_KEEP_CC_HERO_M = 12;
+/** 30: no MP-costing skill on minions / monsters / structures below this MP fraction (except a last-stand defense). */
+export const TAM_LO_MINION_SKILL_MIN_MP_FRAC = 0.25;
+/** 30: a skill whose range is this much shorter than the target distance is still picked (the sim's chase closes it). */
+export const TAM_LO_SKILL_CHASE_SLACK_M = 2.5;
+
+/**
+ * 30: the skill a hard bot uses instead of a basic attack on a minion / monster / structure, or null when the basic
+ * attack is right (the hit last-hits a unit, nothing ready / affordable, Bách Phong's basic attack already is F1).
+ * Area debuffs (poison / Suy Nhược) when >= `aoeMin` enemy units are inside the area and no enemy hero is within
+ * `TAM_LO_SKILL_KEEP_CC_HERO_M`; else the best single damage skill (`pickTamLoDamageSkill`: never a dash / leap / buff).
+ */
+export function pickTamLoNonHeroAttackSkill(
+  self: FighterState,
+  world: World,
+  target: MinionState | MonsterState | StructureState,
+  opts: { readonly lastStand: boolean; readonly heroNear: boolean; readonly aoeMin: number; readonly areaOnly?: boolean },
+): string | null {
+  const balance = world.config.balance;
+  const def = getCharacter(self.characterId, balance, world.config.mode);
+  if (def.normalIsF1) return null;
+  const isStructure = 'structureKind' in target;
+  if (!isStructure && !opts.areaOnly && target.hp <= estimateNormalDamageV2(self, { suyNhuocTicks: 0, poisonTicks: 0 }, world)) return null;
+  const dist = Math.hypot(target.x - self.x, target.z - self.z);
+  const ext = bossExtraRadius(target as unknown as StructureState);
+  const enemyUnitsNear = (cx: number, cz: number, r: number): number => {
+    let n = 0;
+    for (let i = 0; i < world.minions.length; i += 1) {
+      const o = world.minions[i]!;
+      if (o.teamId === self.teamId || !isMinionActive(o) || !isActorVisibleToTeam(world, o, self.teamId)) continue;
+      if (Math.hypot(o.x - cx, o.z - cz) <= r) n += 1;
+    }
+    const ms = world.tamLo?.monsters;
+    if (ms) {
+      for (let i = 0; i < ms.length; i += 1) {
+        const o = ms[i]!;
+        if (o.hp <= 0 || !isActorVisibleToTeam(world, o, self.teamId)) continue;
+        if (Math.hypot(o.x - cx, o.z - cz) <= r) n += 1;
+      }
+    }
+    return n;
+  };
+  if (!isStructure && !opts.heroNear) {
+    for (let i = 0; i < def.skills.length; i += 1) {
+      const sid = def.skills[i];
+      if (!sid || (self.cooldowns[sid] ?? 0) > 0) continue;
+      const sk = getSkillFor(self, sid);
+      const eff = sk?.effect;
+      if (!sk || self.mp < sk.mpCost || (eff?.type !== 'poison' && eff?.type !== 'suyNhuoc')) continue;
+      if (!sk.selfAoE && dist > effectiveRange(self, sk, balance, world.config.mode) + ext + 0.5) continue;
+      if (enemyUnitsNear(sk.selfAoE ? self.x : target.x, sk.selfAoE ? self.z : target.z, eff.radius) >= opts.aoeMin) return sid;
+    }
+  }
+  if (opts.areaOnly) return null;
+  const cluster = isStructure ? 0 : Math.max(0, enemyUnitsNear(target.x, target.z, 2.2) - 1);
+  const pick = pickTamLoDamageSkill(self, world, Math.max(0, dist - TAM_LO_SKILL_CHASE_SLACK_M), {
+    extraRadius: ext,
+    clusterExtra: cluster,
+    lastHitHp: isStructure ? null : target.hp,
+  });
+  if (pick.skillId === NORMAL_SKILL.id) return null;
+  const sk = getSkillFor(self, pick.skillId);
+  if (sk && sk.mpCost > 0 && !opts.lastStand && self.mp < self.maxMp * TAM_LO_MINION_SKILL_MIN_MP_FRAC) return null;
+  return pick.skillId;
+}
+
 /** Nearest walkable point that lies inside bush `bi`, pulled from (x, z) toward the closest lobe centre. */
 function pointInsideBush(bi: number, x: number, z: number): TamLoPoint {
   const bush = TAM_LO_BUSHES[bi];
@@ -5600,6 +5674,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
 
   // 18b unified hard-AI state (hard / superHard only)
   const hardBrain = difficulty === 'hard';
+  // 30: a branch that deliberately holds its skills this tick (buff / boss secure) sets this to world.tick
+  let skillHoldTick = -1;
   type HardRegime = 'survive' | 'engage' | 'objective';
   let hardRegime: HardRegime = 'objective';
   let surviveCommitUntil = -1;
@@ -7769,6 +7845,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         const sk = getSkillFor(self, pick.skillId);
         const burst = sk ? skillBaseTotal(sk, 0) * 1.3 + estimateNormalDamageV2(self, { suyNhuocTicks: 0, poisonTicks: 0 }, world) : 0;
         jReason = m.hp <= burst ? 'secure_cast' : 'secure_hold';
+        skillHoldTick = world.tick;
         if (pick.skillId !== NORMAL_SKILL.id && m.hp <= burst && dist <= pick.range + 0.05) {
           cmds.push({ actor: self.id, type: 'skill', skillId: pick.skillId });
         }
@@ -8554,6 +8631,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         // at the monster but its HP is still above our burst: hold (a swing now only softens it for them)
         if (self.state === 'chase' || self.state === 'move' || self.autoAttack) cmds.push({ actor: self.id, type: 'move', x: self.x, z: self.z });
         stealReason = 'strike_hold';
+        skillHoldTick = now;
         return cmds;
       }
       if (self.targetId !== m.id || !self.autoAttack) cmds.push({ actor: self.id, type: 'target', targetId: m.id, autoAttack: true });
@@ -8889,7 +8967,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         }
       }
 
-      if (d <= Math.max(normalRange + 3.0, 6.5) && d < nearestSafeMinionDist) {
+      // 30 (hard): a minion hitting one of our structures is engaged from the whole search radius (the bot used to wait
+      // ~5s behind its tower for the wave to walk into 6.5m)
+      const hitsOurs =
+        hardBrain && m.targetId !== null && world.structures.some((st) => st.id === m.targetId && st.teamId === self.teamId);
+      if (d <= (hitsOurs ? searchCap : Math.max(normalRange + 3.0, 6.5)) && d < nearestSafeMinionDist) {
         nearestSafeMinion = m;
         nearestSafeMinionDist = d;
       }
@@ -8913,11 +8995,22 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           const o = visibleMinionsScratch[i]!;
           if (o.id !== chosenMinion.id && Math.hypot(o.x - chosenMinion.x, o.z - chosenMinion.z) <= 2.2) cluster += 1;
         }
-        const pick = pickTamLoDamageSkill(self, world, d, { clusterExtra: cluster, lastHitHp: chosenMinion.hp });
+        // 30: the skill is picked for the minion, not for this exact distance: a target 0.5m out of F1 reach used to
+        // fall back to a basic attack that the sim's chase then carried out
+        const pick = pickTamLoDamageSkill(self, world, hardBrain ? Math.max(0, d - TAM_LO_SKILL_CHASE_SLACK_M) : d, {
+          clusterExtra: cluster,
+          lastHitHp: chosenMinion.hp,
+        });
         minionSkill = pick.skillId;
         minionRange = Math.max(normalRange, pick.range);
       }
-      if (d <= minionRange) {
+      // 30 (hard): within 1.5m of reach the sim's chase closes the gap; re-issuing "step" / "attack" on alternate ticks
+      // (the step had a deadband) is gone, and a chase already running this skill is left alone
+      if (hardBrain && d <= minionRange + 1.5) {
+        if (!(self.state === 'chase' && self.targetId === chosenMinion.id && self.chaseSkillId === normalSkillIdOfTamLo(self, minionSkill))) {
+          cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
+        }
+      } else if (d <= minionRange) {
         cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
       } else {
         const dx = self.x - chosenMinion.x;
@@ -11071,8 +11164,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (self.cast !== null) return cmds;
     const d = Math.hypot(tgt.x - self.x, tgt.z - self.z);
 
-    // AoE first: radius skills (poison / Suy Nhược) when >= 3 wave minions are inside the area
-    if (threats.length >= 3) {
+    // AoE first: radius skills (poison / Suy Nhược) when >= 2 wave minions are inside the area (30: was 3), kept for
+    // heroes when an enemy hero is within 12m
+    let heroNear = false;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (Math.hypot(e.x - self.x, e.z - self.z) <= TAM_LO_SKILL_KEEP_CC_HERO_M) heroNear = true;
+    }
+    if (threats.length >= 2 && !heroNear) {
       const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
       for (const sid of def.skills) {
         if (!sid || (self.cooldowns[sid] ?? 0) > 0) continue;
@@ -11085,7 +11184,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         for (let i = 0; i < threats.length; i += 1) {
           if (Math.hypot(threats[i]!.x - cx, threats[i]!.z - cz) <= eff.radius) near += 1;
         }
-        if (near >= 3 && (sk.selfAoE || d <= effectiveRange(self, sk, world.config.balance, world.config.mode))) {
+        if (near >= 2 && (sk.selfAoE || d <= effectiveRange(self, sk, world.config.balance, world.config.mode))) {
           cmds.push({ actor: self.id, type: 'skill', skillId: sid });
           return cmds;
         }
@@ -11096,15 +11195,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const o = threats[i]!;
       if (o.id !== tgt.id && Math.hypot(o.x - tgt.x, o.z - tgt.z) <= 2.2) cluster += 1;
     }
-    // damage skills on a big wave (>= 3 in the zone); a lone minion gets normal attacks
-    const pick =
-      threats.length >= 3
-        ? pickTamLoDamageSkill(self, world, d, { clusterExtra: cluster, lastHitHp: tgt.hp })
-        : { skillId: NORMAL_SKILL.id, range: normalRange };
+    // 30: the best damage skill on every wave minion (the basic attack only last-hits / fills cooldowns; MP-costing
+    // skills keep 25% MP except at the nexus / a barracks). Was: skills only with >= 3 minions in the zone.
+    let pick = pickTamLoDamageSkill(self, world, Math.max(0, d - TAM_LO_SKILL_CHASE_SLACK_M), { clusterExtra: cluster, lastHitHp: tgt.hp });
+    const pickSk = pick.skillId !== NORMAL_SKILL.id ? getSkillFor(self, pick.skillId) : undefined;
+    if (pickSk && pickSk.mpCost > 0 && s.structureKind === 'tower' && self.mp < self.maxMp * TAM_LO_MINION_SKILL_MIN_MP_FRAC) {
+      pick = { skillId: NORMAL_SKILL.id, range: normalRange };
+    }
     const range = Math.max(normalRange, pick.range);
     // the sim's own chase covers the last metres to a zone minion: re-issuing walk commands against it made the bot
-    // alternate "attack" / "step" every tick at the edge of its range
-    if (self.state === 'chase' && self.targetId === tgt.id) return cmds;
+    // alternate "attack" / "step" every tick at the edge of its range (30: unless the chase runs another attack)
+    if (self.state === 'chase' && self.targetId === tgt.id && self.chaseSkillId === normalSkillIdOfTamLo(self, pick.skillId)) return cmds;
     if (d <= range + 2.5) {
       cmds.push({ actor: self.id, type: 'skill', skillId: pick.skillId });
       return cmds;
@@ -11647,7 +11748,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             if (selfR < 5.0) return false;
             const oppHpFrac = curObs.opponent.hp / Math.max(1, curObs.opponent.maxHp);
             if (oppHpFrac <= 0.22) return false; // finishing shot beats spacing
-            return updateRangedSpacingMode(self, target, selfR) !== 'hold';
+            const spacing = updateRangedSpacingMode(self, target, selfR);
+            // 30: 'approach' only closes in on a target out of reach. Inside it the shot locks on: a ranged bot used to
+            // follow a retreating hero at 8.2m (range 8.25) for seconds without ever shooting.
+            if (spacing === 'approach') return Math.hypot(target.x - self.x, target.z - self.z) > selfR + 0.6;
+            return spacing !== 'hold';
           },
           shouldAbortCastForSafety: (curObs) => {
             if (towers.mustEscapeTower !== null) return 'urgent';
@@ -12303,6 +12408,84 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     );
   };
 
+  /**
+   * 30 (hard / superHard): every branch that attacks a minion / monster / structure ends here. A basic attack it asked
+   * for (an explicit 'normal', or the sim's auto-attack it switched on) becomes the best ready skill
+   * (`pickTamLoNonHeroAttackSkill`). With auto-attack on, the sim starts the next basic attack in the same tick a cast
+   * ends (before the AI can answer), so the skill is queued in the last 2 ticks of the current cast. Hero fights stay
+   * with the combat layer (combo / kẹp); a tick with a move / other skill, or a deliberate hold (`skillHoldTick`), is
+   * left alone.
+   */
+  const upgradeNonHeroAttacks = (world: World, self: FighterState, cmds: Command[]): void => {
+    if (skillHoldTick === world.tick || self.recallTicks > 0) return;
+    let normalIdx = -1;
+    // a single-target damage skill a branch picked may still become an area skill (lane farm has no area pick)
+    let damageIdx = -1;
+    let tgtCmd: Extract<Command, { type: 'target' }> | null = null;
+    for (let i = 0; i < cmds.length; i += 1) {
+      const c = cmds[i]!;
+      if (c.type === 'move' || c.type === 'recall' || c.type === 'placeWard') return;
+      if (c.type === 'skill') {
+        if (c.skillId === NORMAL_SKILL.id) normalIdx = i;
+        else if (c.skillId === 'kinhCong') continue;
+        else if (damageIdx < 0 && (getSkillFor(self, c.skillId)?.hits.length ?? 0) > 0) damageIdx = i;
+        else return;
+      } else if (c.type === 'target') {
+        tgtCmd = c;
+      }
+    }
+    if (normalIdx >= 0 && damageIdx >= 0) return;
+    const tid = tgtCmd !== null ? tgtCmd.targetId : self.targetId;
+    if (tid === null || isTamLoWardTargetId(tid)) return;
+    const auto = tgtCmd !== null ? tgtCmd.autoAttack !== false : self.autoAttack;
+    if (normalIdx < 0 && damageIdx < 0 && !auto) return;
+    if (findFighterFast(world.fighters, tid) !== undefined) return; // heroes: the combat layer
+    let target: MinionState | MonsterState | StructureState | undefined;
+    for (let i = 0; i < world.minions.length && target === undefined; i += 1) if (world.minions[i]!.id === tid) target = world.minions[i];
+    const monsters = world.tamLo?.monsters;
+    if (target === undefined && monsters) for (let i = 0; i < monsters.length && target === undefined; i += 1) if (monsters[i]!.id === tid) target = monsters[i];
+    if (target === undefined) target = world.structures.find((s) => s.id === tid);
+    if (target === undefined || target.hp <= 0 || target.teamId === self.teamId) return;
+    if (normalIdx < 0 && damageIdx < 0) {
+      if (self.cast !== null) {
+        if (self.cast.targetId !== tid || self.queuedSkillId !== null) return;
+        const cur = getSkillForMode(self, self.cast.skillId, self.cast.targetId, self.cast.tocKich, 'tamLo');
+        if (!cur || cur.duration - self.cast.tick > 2) return;
+      } else if (self.state === 'chase') {
+        if (self.chaseSkillId !== null && self.chaseSkillId !== NORMAL_SKILL.id) return;
+        // the tower siege (22b) walks the last metres with the sim's chase for a quick first basic hit under minion
+        // cover; the following attacks become skills at the end of each cast
+        if ('structureKind' in target) return;
+      } else if (self.state !== 'idle') {
+        return;
+      }
+    }
+    let heroNear = false;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (Math.hypot(e.x - self.x, e.z - self.z) <= TAM_LO_SKILL_KEEP_CC_HERO_M) {
+        heroNear = true;
+        break;
+      }
+    }
+    const defended = defStructId !== null ? world.structures.find((s) => s.id === defStructId) : undefined;
+    const holdingTower =
+      defended !== undefined ||
+      ('targetId' in target && target.targetId !== null && world.structures.some((s) => s.id === (target as MinionState).targetId && s.teamId === self.teamId));
+    const siegeWave = 'minionKind' in target && target.minionKind === 'siege';
+    const lastStand = defended !== undefined && defended.structureKind !== 'tower';
+    const want = pickTamLoNonHeroAttackSkill(self, world, target, {
+      lastStand,
+      heroNear,
+      aoeMin: holdingTower || siegeWave ? 2 : 3,
+      areaOnly: damageIdx >= 0,
+    });
+    if (want === null) return;
+    if (damageIdx >= 0) cmds[damageIdx] = { actor: self.id, type: 'skill', skillId: want };
+    else if (normalIdx >= 0) cmds[normalIdx] = { actor: self.id, type: 'skill', skillId: want };
+    else cmds.push({ actor: self.id, type: 'skill', skillId: want });
+  };
+
   let world0Tick = 0;
   const nextCommandsCore = (world: World): Command[] => {
     world0Tick = world.tick;
@@ -12354,6 +12537,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (tier === 'hard' || tier === 'superHard') {
       const cmds = nextCommandsHard(world, self, tier, cfg);
       if (hardRegime === 'objective' && lastHomeTowerHold) leashToOwnTower(world, self, cmds);
+      upgradeNonHeroAttacks(world, self, cmds);
       // Outside GIAO TRANH nobody may keep the sim's auto-chase of an enemy hero running (it would walk the bot
       // after the hero, e.g. into its tower): stop it unless this tick already gave a new order.
       if (
