@@ -25,6 +25,7 @@
 **Đang tạm mượn / dựng bằng code** (nên có file riêng, prompt ở mục D):
 - Dị nhân (F) lớn và nhỏ: mượn `boss-to.glb` / `boss-nho.glb` của chế độ khác.
 - Mắt canh (ward): khối hình dựng bằng code.
+- Cây trên map: dựng bằng code, trông thô — prompt ở mục E.
 
 **Không còn cần:** mục A (texture mặt đất) và mục B (tường, cây, đá, đèn…). Map hiện dùng ảnh nền vẽ sẵn + cây/đá/bụi dựng bằng code, nên các file `tl-tex-*`, `tl-sprite-*`, `tl-tuong`… `tl-dinh-dong` không phải làm nữa. Giữ lại hai mục này để tham khảo nếu sau này muốn thay cảnh.
 
@@ -55,7 +56,7 @@ Sprite sheet on a pure solid black background (#000000), no shadows, no gradient
 Đoạn chung:
 ```
 Orthographic 3-view turnaround sheet of ONE object, for 3D model reconstruction. Three views side by side on a single image, left to right: FRONT view, exact SIDE view (90° left profile), BACK view. Same scale, same height, aligned on the same ground line, evenly spaced, not overlapping. Pure flat white background, even soft studio lighting, no cast shadows, no ground plane, no perspective distortion. No text, no labels, no watermark, no extra objects. Consistent design in all views.
-Art direction (keep identical across the whole set): semi-realistic ornate Chinese wuxia game art; materials are weathered grey granite, dark aged brown wood, dark charcoal-grey ceramic roof tiles, bronze fittings, light green moss at the base. Any flags/cloth/lantern glass in plain white/light grey (team color, tinted in game). Original design, not copied from any existing game.
+Art direction (keep identical across the whole set): semi-realistic ornate Chinese wuxia game art; materials are weathered grey granite, dark aged brown wood, dark charcoal-grey ceramic roof tiles, bronze fittings, light green moss at the base. Any flags/cloth/lantern glass in plain white/light grey (team color, tinted in game).
 ```
 
 | # | File | Prompt riêng |
@@ -86,7 +87,7 @@ Mức trong game (Quản lý tự giảm): tường/cổng 6–10k tam giác, c�
 
 Dùng lại "Đoạn chung" của mục B, **nhưng với nhân vật/quái** thay câu "Art direction…" bằng:
 ```
-Art direction: semi-realistic stylized Chinese wuxia game character, matching chibi-leaning proportions of the existing heroes (slightly large head and hands). Character stands in a relaxed A-pose (arms 30–40° away from the body, legs slightly apart, fingers straight) so it can be auto-rigged. No weapon in the hands unless stated, no cape touching the ground, no loose hair covering the face. Original design, not copied from any existing game.
+Art direction: semi-realistic stylized Chinese wuxia game character, matching chibi-leaning proportions of the existing heroes (slightly large head and hands). Character stands in a relaxed A-pose (arms 30–40° away from the body, legs slightly apart, fingers straight) so it can be auto-rigged. No weapon in the hands unless stated, no cape touching the ground, no loose hair covering the face.
 ```
 
 | # | File nguồn | Dùng cho | Prompt riêng |
@@ -96,3 +97,26 @@ Art direction: semi-realistic stylized Chinese wuxia game character, matching ch
 | 3 | `mat-canh.glb` | Mắt canh (ward), cao ~0,9m, cắm xuống đất | `Subject: a small wooden spirit-watch totem staked into the ground, 0.9 tall, 0.35 wide: a carved dark wooden post with a pointed bottom spike, a bronze ring band, and on top one large carved open eye with a pale jade iris inside a round bronze frame, two short white paper talisman strips hanging from the sides. Static object, no character.` |
 
 Quản lý tự xử lý sau khi có file: giảm tam giác (quái 10–15k, mắt canh ≤ 2k), gắn khung xương 33 xương cho Dị nhân (mượn clip Quyền Sư), đổi tên thành `tl-quai-di-nhan.glb`, `tl-quai-di-nhan-nho.glb`, `tl-mat-canh.glb` trong `public/models/`. Không commit file nguồn trong `docs/models-src/`.
+
+## E. Cây (thay cây dựng bằng code — ảnh 3 mặt → Hunyuan3D → .glb, đặt vào `docs/models-src/`)
+
+Cây hiện dựng bằng code (khối nón xanh, tán tròn đỏ/cam) trông thô cứng. Cần 6 loại dưới đây. Cây được lặp lại hàng trăm lần trên map nên
+mỗi cây phải **đơn giản, ít chi tiết nhỏ lẻ**, tán thành từng mảng khối rõ ràng (nhìn từ trên cao xuống vẫn đẹp), không dây leo/lá rời lơ lửng.
+
+Dùng "Đoạn chung" của mục B, thay câu "Art direction…" bằng:
+```
+Art direction: stylized hand-painted low-poly game tree in a Chinese wuxia mountain valley, late autumn. Clean chunky shapes, foliage grouped into a few large soft clumps with painted color variation (no individual leaves, no thin floating parts), simple sturdy trunk and 2–4 main branches, flat painterly colors with gentle light-to-dark gradient from top to bottom. The tree must read clearly from a high top-down 45° game camera. Single tree only, standing upright on a flat ground point, no grass base, no rocks, no pot.
+```
+
+| # | File nguồn | Dùng cho | Prompt riêng |
+|---|---|---|---|
+| 1 | `cay-thong.glb` | Thông núi cao — cây chính trong rừng, mép map | `Subject: a tall Chinese mountain pine, 9 tall, slightly leaning trunk with reddish-brown flaky bark, 4–5 flat layered foliage pads stacked up the trunk like an ink-painting pine, deep blue-green needles in soft clumps, crown narrower at the top.` |
+| 2 | `cay-thong-non.glb` | Thông non thấp — xen kẽ cho rừng đỡ đều | `Subject: a young conical fir/pine, 5 tall, dense rounded tiers of dark green foliage forming a soft cone, short straight brown trunk visible only at the base.` |
+| 3 | `cay-phong-do.glb` | Phong đỏ — điểm màu trong rừng | `Subject: an autumn Japanese maple tree, 6 tall, dark curved trunk splitting into 3 branches, wide umbrella crown made of 5–7 big soft clumps of crimson-red leaves, slightly darker red underneath.` |
+| 4 | `cay-ngan-hanh.glb` | Ngân hạnh vàng cam — điểm màu ấm | `Subject: an autumn ginkgo tree, 7 tall, straight grey-brown trunk, rounded oval crown of large soft clumps of golden-yellow to orange leaves.` |
+| 5 | `cay-lieu.glb` | Liễu rủ bờ suối — dọc sông giữa map | `Subject: a riverside weeping willow, 6 tall, thick gnarled short trunk, long drooping curtains of yellow-green foliage grouped into a few thick hanging masses that stop well above the ground.` |
+| 6 | `cay-bui.glb` | Cây bụi thấp — mép bụi cỏ, chân vách đá | `Subject: a low round shrub, 1.4 tall, 2 wide, dense soft foliage clumps in olive green with a few orange-tinted leaves, no visible trunk.` |
+
+Quản lý tự xử lý sau khi có file: giảm tam giác (mỗi cây ≤ 1 500, bụi ≤ 600), gộp vật liệu, xoay đứng thẳng, đặt gốc tại (0,0,0),
+đổi tên thành `tl-cay-*.glb` trong `public/models/`, thay cây code bằng instancing các model này (giữ nguyên vị trí/va chạm/bụi ẩn nấp),
+xem bằng mắt trước/sau. Không commit file nguồn trong `docs/models-src/`.

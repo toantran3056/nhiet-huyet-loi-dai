@@ -2,6 +2,15 @@ import * as THREE from 'three';
 import type { SimMatchMode } from '../../sim/types';
 import { PALETTE } from '../palette';
 import {
+  TAM_LO_TREE_KINDS,
+  createTamLoTreeField,
+  loadTamLoTreeModels,
+  tamLoTreeHash,
+  tamLoTreeTint,
+  type TamLoTreeInstance,
+  type TamLoTreeKind,
+} from './tamLoTrees';
+import {
   createSurfaceMaterial,
   patchSurfaceToonShader,
   type ArenaTextureSet,
@@ -599,12 +608,43 @@ float mNoise(vec2 p) {
     shrubMat,
   );
 
+  // Task 32: swap the code-built outer trees / shrubs for the tree models once loaded (fallback = the meshes above).
+  let disposed = false;
+  void loadTamLoTreeModels().then((models) => {
+    if (!models || disposed) return;
+    const specs: TamLoTreeInstance[] = [];
+    for (const tr of trees) {
+      const h = tamLoTreeHash(tr.x, tr.z, 5);
+      const accent = tr.isBroadleaf && (LEAF_ACCENT_TINTS as readonly number[]).includes(tr.tintHex);
+      const kind: TamLoTreeKind = accent ? (h < 0.5 ? 'phongDo' : 'nganHanh') : h < 0.55 ? 'thong' : 'thongNon';
+      specs.push({ kind, x: tr.x, y: tr.y, z: tr.z, ry: tr.ry, radius: tr.radius * 1.2, heightScale: tr.heightScale, tint: tamLoTreeTint(tr.x, tr.z) });
+    }
+    for (const sh of shrubs) {
+      specs.push({ kind: 'bui', x: sh.x, y: sh.y, z: sh.z, ry: sh.ry, radius: sh.scaleXZ * 0.8, heightScale: sh.scaleY, tint: tamLoTreeTint(sh.x, sh.z) });
+    }
+    const kindMats = {} as Record<TamLoTreeKind, THREE.Material>;
+    for (const k of TAM_LO_TREE_KINDS) {
+      const m = createSurfaceMaterial('generic', { map: models[k].map, normalMap: null, color: 0xffffff, rimStrength: 0.05, specularStrength: 0 });
+      kindMats[k] = m;
+      resources.push(m);
+    }
+    const field = createTamLoTreeField(models, specs, kindMats, 'outer-meadow-tree');
+    group.remove(trunkInst, pineInst, broadleafInst, shrubInst);
+    trunkInst.dispose();
+    pineInst.dispose();
+    broadleafInst.dispose();
+    shrubInst.dispose();
+    group.add(field.group);
+    resources.push({ dispose: () => field.dispose() });
+  });
+
   return {
     group,
     update(elapsedSeconds: number): void {
       cloudTimeUniform.value = elapsedSeconds;
     },
     dispose(): void {
+      disposed = true;
       for (const r of resources) {
         r.dispose();
       }

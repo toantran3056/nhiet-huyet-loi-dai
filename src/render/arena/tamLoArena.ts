@@ -41,8 +41,18 @@ import {
   buildTamLoPineGeometry,
   createTamLoTerrainMasks,
   makeTamLoRng,
+  tamLoRiverSignedDistance,
 } from './tamLoTerrainData';
-import { loadTamLoArenaTexturesAsync } from './tamLoTextures';
+import { TAM_LO_DETAIL_KEYS, TAM_LO_GROUND_TEX_AVG, loadTamLoArenaTexturesAsync, type TamLoDetailTexKey } from './tamLoTextures';
+import {
+  TAM_LO_TREE_KINDS,
+  createTamLoTreeField,
+  loadTamLoTreeModels,
+  tamLoTreeHash,
+  tamLoTreeTint,
+  type TamLoTreeInstance,
+  type TamLoTreeKind,
+} from './tamLoTrees';
 
 /**
  * Opacity of the bush the local hero stands in (the whole tuft group of that bush is drawn with `bushFadedMat`).
@@ -51,10 +61,17 @@ import { loadTamLoArenaTexturesAsync } from './tamLoTextures';
  */
 export const TAM_LO_BUSH_FADE_OPACITY = 0.35;
 
+/** Strength of the ground detail layer (0 = off, 1 = full texture contrast). */
+const TAM_LO_DETAIL_STRENGTH = 0.75;
+/** Per-texture contrast gain: the flagstone texture is kept faint so it does not fight the painted herringbone paving. */
+const TAM_LO_DETAIL_GAIN: Readonly<Record<TamLoDetailTexKey, number>> = { co: 1, rung: 1, duong: 1, daLat: 0.22, vachDa: 0.9, soiSuoi: 0.8, boSuoi: 0.8 };
+
 export interface TamLoSceneEnv {
   readonly fogUniforms: TamLoFogUniforms;
   readonly occlusionUniforms: TamLoOcclusionUniforms;
   syncVision(world: World, viewerTeam: TeamId, localBushIdx: number, deltaSeconds: number): void;
+  /** Ground detail texture layer on/off (off on the 'low' render quality). */
+  setDetailLayer?(enabled: boolean): void;
   updateOcclusion(
     heroPos: { readonly x: number; readonly y: number; readonly z: number } | null,
     isAlive: boolean,
@@ -249,6 +266,7 @@ export function createTamLoArena(
   const materials: THREE.Material[] = [];
   const ownedTextures: THREE.Texture[] = [];
   let disposed = false;
+  const disposers: Array<() => void> = [];
 
   const placeholderMacro = new THREE.DataTexture(new Uint8Array([128, 128, 128, 255]), 1, 1, THREE.RGBAFormat);
   placeholderMacro.colorSpace = THREE.SRGBColorSpace;
@@ -277,16 +295,20 @@ export function createTamLoArena(
     uTerrainSubTex: { value: terrainMasks.subMaskTex },
     uMacroMap: { value: placeholderMacro as THREE.Texture },
     uMacroReady: { value: 0.0 },
-    uTexGrass: { value: textures.pine.map as THREE.Texture },
-    uTexDirt: { value: textures.snow.map as THREE.Texture },
     uTexPlaza: { value: textures.stone.map as THREE.Texture },
-    uTexRiverbed: { value: textures.snow.map as THREE.Texture },
-    uTexForest: { value: textures.pine.map as THREE.Texture },
-    uHasGrass: { value: 0.0 },
-    uHasDirt: { value: 0.0 },
     uHasPlaza: { value: 0.0 },
-    uHasRiverbed: { value: 0.0 },
-    uHasForest: { value: 0.0 },
+    // Task 32 detail layer: 7 repeating textures, loaded lazily (a missing one keeps strength 0 for that region).
+    uDetCo: { value: placeholderMacro as THREE.Texture },
+    uDetRung: { value: placeholderMacro as THREE.Texture },
+    uDetDuong: { value: placeholderMacro as THREE.Texture },
+    uDetDaLat: { value: placeholderMacro as THREE.Texture },
+    uDetVachDa: { value: placeholderMacro as THREE.Texture },
+    uDetSoiSuoi: { value: placeholderMacro as THREE.Texture },
+    uDetBoSuoi: { value: placeholderMacro as THREE.Texture },
+    uDetHas: { value: [0, 0, 0, 0, 0, 0, 0] as number[] },
+    uDetAvg: { value: TAM_LO_DETAIL_KEYS.map((k) => new THREE.Vector3(...TAM_LO_GROUND_TEX_AVG[k])) },
+    uDetGain: { value: TAM_LO_DETAIL_KEYS.map((k) => TAM_LO_DETAIL_GAIN[k]) },
+    uDetStrength: { value: TAM_LO_DETAIL_STRENGTH },
   };
   groundMat.userData.terrainUniforms = terrainUniforms;
 
@@ -299,16 +321,19 @@ export function createTamLoArena(
     shader.uniforms.uTerrainSubTex = terrainUniforms.uTerrainSubTex;
     shader.uniforms.uMacroMap = terrainUniforms.uMacroMap;
     shader.uniforms.uMacroReady = terrainUniforms.uMacroReady;
-    shader.uniforms.uTexGrass = terrainUniforms.uTexGrass;
-    shader.uniforms.uTexDirt = terrainUniforms.uTexDirt;
     shader.uniforms.uTexPlaza = terrainUniforms.uTexPlaza;
-    shader.uniforms.uTexRiverbed = terrainUniforms.uTexRiverbed;
-    shader.uniforms.uTexForest = terrainUniforms.uTexForest;
-    shader.uniforms.uHasGrass = terrainUniforms.uHasGrass;
-    shader.uniforms.uHasDirt = terrainUniforms.uHasDirt;
     shader.uniforms.uHasPlaza = terrainUniforms.uHasPlaza;
-    shader.uniforms.uHasRiverbed = terrainUniforms.uHasRiverbed;
-    shader.uniforms.uHasForest = terrainUniforms.uHasForest;
+    shader.uniforms.uDetCo = terrainUniforms.uDetCo;
+    shader.uniforms.uDetRung = terrainUniforms.uDetRung;
+    shader.uniforms.uDetDuong = terrainUniforms.uDetDuong;
+    shader.uniforms.uDetDaLat = terrainUniforms.uDetDaLat;
+    shader.uniforms.uDetVachDa = terrainUniforms.uDetVachDa;
+    shader.uniforms.uDetSoiSuoi = terrainUniforms.uDetSoiSuoi;
+    shader.uniforms.uDetBoSuoi = terrainUniforms.uDetBoSuoi;
+    shader.uniforms.uDetHas = terrainUniforms.uDetHas;
+    shader.uniforms.uDetAvg = terrainUniforms.uDetAvg;
+    shader.uniforms.uDetGain = terrainUniforms.uDetGain;
+    shader.uniforms.uDetStrength = terrainUniforms.uDetStrength;
 
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec2 vTamLoXZ;')
@@ -324,16 +349,28 @@ uniform sampler2D uTerrainMaskTex;
 uniform sampler2D uTerrainSubTex;
 uniform sampler2D uMacroMap;
 uniform float uMacroReady;
-uniform sampler2D uTexGrass;
-uniform sampler2D uTexDirt;
 uniform sampler2D uTexPlaza;
-uniform sampler2D uTexRiverbed;
-uniform sampler2D uTexForest;
-uniform float uHasGrass;
-uniform float uHasDirt;
 uniform float uHasPlaza;
-uniform float uHasRiverbed;
-uniform float uHasForest;
+uniform sampler2D uDetCo;
+uniform sampler2D uDetRung;
+uniform sampler2D uDetDuong;
+uniform sampler2D uDetDaLat;
+uniform sampler2D uDetVachDa;
+uniform sampler2D uDetSoiSuoi;
+uniform sampler2D uDetBoSuoi;
+uniform float uDetHas[7];
+uniform vec3 uDetAvg[7];
+uniform float uDetGain[7];
+uniform float uDetStrength;
+
+// Detail modulation of one texture: ratio to its mean (mean = 1), two samples (5m and rotated 3.3m tiles) so the
+// repeat does not show; the two zero-mean parts are added and softened.
+vec3 tlDetail(sampler2D t, vec2 p, vec3 avg, float gain) {
+  vec3 a = texture2D(t, p * 0.2).rgb / avg;
+  vec2 q = vec2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y) * 0.3 + vec2(0.37, 0.71);
+  vec3 b = texture2D(t, q).rgb / avg;
+  return clamp(vec3(1.0) + ((a - 1.0) + (b - 1.0)) * 0.55 * gain, vec3(0.35), vec3(2.2));
+}
 
 float tlHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 float tlNoise(vec2 p) {
@@ -367,31 +404,14 @@ float tlNoise(vec2 p) {
   float wWater = maskW.b;
   float wPlaza = maskW.a;
 
-  vec3 rawDirt = texture2D(uTexDirt, detailUv).rgb;
-  vec3 rawGrass = texture2D(uTexGrass, detailUv).rgb;
-  vec3 rawForest = texture2D(uTexForest, detailUv).rgb;
-  vec3 rawRiver = texture2D(uTexRiverbed, detailUv).rgb;
   vec3 rawPlaza = texture2D(uTexPlaza, detailUv).rgb;
 
-  float dirtGrain = dot(rawDirt, vec3(0.333));
-  float dirtL = clamp((dirtGrain - 0.92) * 7.5 + 0.5, 0.0, 1.0);
-  vec3 dirtFallback = vec3(0.205, 0.155, 0.095) * mix(0.80, 1.20, dirtL);
-  vec3 dirtCol = mix(dirtFallback, rawDirt, uHasDirt);
-
-  float grassPat = dot(rawGrass, vec3(0.28, 0.58, 0.14));
-  float grassL = clamp((grassPat - 0.07) * 8.5, 0.0, 1.0);
-  vec3 grassFallback = vec3(0.098, 0.112, 0.056) * mix(0.76, 1.24, grassL);
-  vec3 grassCol = mix(grassFallback, rawGrass, uHasGrass);
-
-  float forestPat = dot(rawForest, vec3(0.28, 0.58, 0.14));
-  float forestL = clamp((forestPat - 0.07) * 8.5, 0.0, 1.0);
-  vec3 forestFallback = vec3(0.048, 0.066, 0.036) * mix(0.72, 1.22, forestL);
-  vec3 forestCol = mix(forestFallback, rawForest, uHasForest);
-
-  float riverGrain = dot(rawRiver, vec3(0.333));
-  float riverL = clamp((riverGrain - 0.92) * 7.5 + 0.5, 0.0, 1.0);
-  vec3 riverFallback = vec3(0.050, 0.098, 0.092) * mix(0.76, 1.20, riverL);
-  vec3 riverCol = mix(riverFallback, rawRiver, uHasRiverbed);
+  // Base colours per region (the old procedural grain is replaced by the detail textures applied at the end).
+  float dirtL = 0.5;
+  vec3 dirtCol = vec3(0.205, 0.155, 0.095);
+  vec3 grassCol = vec3(0.098, 0.112, 0.056);
+  vec3 forestCol = vec3(0.048, 0.066, 0.036);
+  vec3 riverCol = vec3(0.050, 0.098, 0.092);
 
   vec3 plazaFallback = rawPlaza * vec3(0.55, 0.54, 0.49);
   vec3 plazaCol = mix(plazaFallback, rawPlaza, uHasPlaza);
@@ -420,11 +440,47 @@ float tlNoise(vec2 p) {
   vec3 macroCol = texture2D(uMacroMap, artUv).rgb;
   float macroW = 0.42 * uMacroReady * (1.0 - 0.8 * max(damp, underWater));
   diffuseColor.rgb = mix(detailCol, macroCol, macroW);
+
+  // Task 32 detail layer: final = map colour x (detail / mean detail) blended by uDetStrength, so the map keeps its
+  // colours and only gains close-up texture. Regions follow the terrain masks: road -> dirt, open ground -> meadow,
+  // forest floor -> forest litter, rock floor -> cliff stone, base plaza -> flagstones, river bed -> pebbles,
+  // river bank (0-3.5m from the shore) -> bank sand.
+  if (uDetStrength > 0.001) {
+    float rockShare = smoothstep(0.30, 0.70, subW.g);
+    float wBank = (1.0 - smoothstep(0.4, 3.6, shoreM)) * (1.0 - underWater);
+    float wBed = max(wWater, underWater);
+    float k = 1.0 - wBank;
+    float wCo = wGrass * k * (1.0 - wBed);
+    float wRu = wForest * (1.0 - rockShare) * k * (1.0 - wBed);
+    float wVa = wForest * rockShare * k * (1.0 - wBed);
+    float wDu = wDirt * k * (1.0 - wBed);
+    float wDa = wPlaza * k * (1.0 - wBed);
+    float wSo = wBed;
+    float wBo = wBank * (1.0 - wBed) * (1.0 - wPlaza);
+    wCo *= uDetHas[0]; wRu *= uDetHas[1]; wDu *= uDetHas[2]; wDa *= uDetHas[3]; wVa *= uDetHas[4]; wSo *= uDetHas[5]; wBo *= uDetHas[6];
+    float wAll = wCo + wRu + wDu + wDa + wVa + wSo + wBo;
+    if (wAll > 0.001) {
+      vec3 dm = vec3(0.0);
+      if (wCo > 0.002) dm += tlDetail(uDetCo, p, uDetAvg[0], uDetGain[0]) * wCo;
+      if (wRu > 0.002) dm += tlDetail(uDetRung, p, uDetAvg[1], uDetGain[1]) * wRu;
+      if (wDu > 0.002) dm += tlDetail(uDetDuong, p, uDetAvg[2], uDetGain[2]) * wDu;
+      if (wDa > 0.002) dm += tlDetail(uDetDaLat, p, uDetAvg[3], uDetGain[3]) * wDa;
+      if (wVa > 0.002) dm += tlDetail(uDetVachDa, p, uDetAvg[4], uDetGain[4]) * wVa;
+      if (wSo > 0.002) dm += tlDetail(uDetSoiSuoi, p, uDetAvg[5], uDetGain[5]) * wSo;
+      if (wBo > 0.002) dm += tlDetail(uDetBoSuoi, p, uDetAvg[6], uDetGain[6]) * wBo;
+      float wSum2 = max(wAll, 0.0001);
+      dm /= wSum2;
+      float lum = dot(dm, vec3(0.299, 0.587, 0.114));
+      vec3 mm = mix(vec3(lum), dm, 0.6);
+      float cover = clamp(wAll, 0.0, 1.0);
+      diffuseColor.rgb *= mix(vec3(1.0), mm, uDetStrength * cover);
+    }
+  }
 }
 `
       );
   };
-  groundMat.customProgramCacheKey = () => 'tam-lo-ground-v5';
+  groundMat.customProgramCacheKey = () => 'tam-lo-ground-v7';
   attachTamLoFogToMaterial(groundMat, fog.uniforms, 'ground');
 
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
@@ -737,22 +793,19 @@ uniform float uMacroReady;
     },
     onDetailLoaded: (key, tex) => {
       ownedTextures.push(tex);
-      if (key === 'grass') {
-        terrainUniforms.uTexGrass.value = tex;
-        terrainUniforms.uHasGrass.value = 1.0;
-      } else if (key === 'dirt') {
-        terrainUniforms.uTexDirt.value = tex;
-        terrainUniforms.uHasDirt.value = 1.0;
-      } else if (key === 'plaza') {
-        terrainUniforms.uTexPlaza.value = tex;
-        terrainUniforms.uHasPlaza.value = 1.0;
-      } else if (key === 'riverbed') {
-        terrainUniforms.uTexRiverbed.value = tex;
-        terrainUniforms.uHasRiverbed.value = 1.0;
-      } else if (key === 'forest') {
-        terrainUniforms.uTexForest.value = tex;
-        terrainUniforms.uHasForest.value = 1.0;
-      }
+      const idx = TAM_LO_DETAIL_KEYS.indexOf(key);
+      const uni = [
+        terrainUniforms.uDetCo,
+        terrainUniforms.uDetRung,
+        terrainUniforms.uDetDuong,
+        terrainUniforms.uDetDaLat,
+        terrainUniforms.uDetVachDa,
+        terrainUniforms.uDetSoiSuoi,
+        terrainUniforms.uDetBoSuoi,
+      ][idx];
+      if (!uni) return;
+      uni.value = tex;
+      terrainUniforms.uDetHas.value[idx] = 1;
     },
   });
 
@@ -1036,6 +1089,53 @@ float tlNoise(vec2 p) {
   geometries.push(trunkGeo, pineGeo, autumnGeo);
   materials.push(trunkMat, pineMat, autumnMat);
   totalInstances += trunkInst.count + pineInst.count + autumnInst.count;
+  const codeTreeInstances = trunkInst.count + pineInst.count + autumnInst.count;
+
+  // 4a'. Task 32: once the six tree models are loaded (one swap, no flicker) they replace the code-built trees above,
+  // which stay as the fallback when the models cannot be loaded. Same placements, canopy radii and height scale.
+  void loadTamLoTreeModels().then((models) => {
+    if (!models || disposed) return;
+    const kindOf = (tr: (typeof gridProps.trees)[number]): TamLoTreeKind => {
+      const h = tamLoTreeHash(tr.x, tr.z, 7);
+      if (!tr.isBorder && tamLoRiverSignedDistance(tr.x, tr.z) < 6) return 'lieu';
+      if (tr.isAutumn) return h < 0.5 ? 'phongDo' : 'nganHanh';
+      return h < 0.6 ? 'thong' : 'thongNon';
+    };
+    const specs: TamLoTreeInstance[] = gridProps.trees.map((tr) => ({
+      kind: kindOf(tr),
+      x: tr.x,
+      y: tamLoGroundHeight(tr.x, tr.z),
+      z: tr.z,
+      ry: tr.ry,
+      radius: tr.canopyRadius,
+      heightScale: tr.heightScale,
+      tint: tamLoTreeTint(tr.x, tr.z),
+    }));
+    const kindMats = {} as Record<TamLoTreeKind, THREE.Material>;
+    for (const k of TAM_LO_TREE_KINDS) {
+      const m = createSurfaceMaterial('generic', {
+        map: models[k].map,
+        normalMap: null,
+        color: 0xffffff,
+        rimStrength: 0.05,
+        specularStrength: 0,
+      });
+      attachTamLoFogToMaterial(m, fog.uniforms, `tree-${k}`);
+      attachTamLoOcclusionToMaterial(m, occlusion.uniforms, `tree-${k}`);
+      kindMats[k] = m;
+      materials.push(m);
+    }
+    const field = createTamLoTreeField(models, specs, kindMats, 'tam-lo-tree');
+    group.remove(trunkInst, pineInst, autumnInst);
+    trunkInst.dispose();
+    pineInst.dispose();
+    autumnInst.dispose();
+    group.add(field.group);
+    disposers.push(() => field.dispose());
+    group.userData.tamLoTreeField = field;
+    group.userData.tamLoInstanceCount = (group.userData.tamLoInstanceCount as number) - codeTreeInstances + field.instanceCount;
+    group.userData.tamLoTreeModelsReady = true;
+  });
 
   // 4b. Đá góc cạnh xám (class 2 + vách núi viền ngoài): triplanar thế giới + trung hoà sắc xám đá
   const rockGeo = buildTamLoBoulderGeometry();
@@ -1801,6 +1901,9 @@ varying float vFlamePhase;
       fog.update(world, viewerTeam, deltaSeconds);
       setLocalPlayerBush(localBushIdx);
     },
+    setDetailLayer(enabled: boolean): void {
+      terrainUniforms.uDetStrength.value = enabled ? TAM_LO_DETAIL_STRENGTH : 0;
+    },
     updateOcclusion(heroPos, isAlive, camera, deltaSeconds): void {
       occlusion.update({
         heroPos,
@@ -1832,6 +1935,7 @@ varying float vFlamePhase;
       for (const t of ownedTextures) t.dispose();
       for (const g of geometries) g.dispose();
       for (const m of materials) m.dispose();
+      for (const d of disposers) d();
     },
   };
 }

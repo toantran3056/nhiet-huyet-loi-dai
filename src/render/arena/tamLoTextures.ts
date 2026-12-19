@@ -2,16 +2,35 @@ import * as THREE from 'three';
 import { assetUrl } from '../../assetUrl';
 import { getTextureMaxAnisotropy } from '../texgen';
 
-export type TamLoDetailTexKey = 'grass' | 'dirt' | 'plaza' | 'riverbed' | 'forest';
+/** Ground detail textures (task 32): meadow, forest floor, dirt road, flagstones, cliff rock, riverbed, riverbank. */
+export type TamLoDetailTexKey = 'co' | 'rung' | 'duong' | 'daLat' | 'vachDa' | 'soiSuoi' | 'boSuoi';
+
+/**
+ * Mean linear RGB of each texture file (printed by tools/optimize-ground-tex.mjs). The ground shader divides the texture by
+ * this, so the detail layer only adds contrast around the map-art colours and never shifts them.
+ */
+export const TAM_LO_GROUND_TEX_AVG: Readonly<Record<TamLoDetailTexKey, readonly [number, number, number]>> = {
+  co: [0.1222, 0.1333, 0.0362],
+  rung: [0.0632, 0.0338, 0.0173],
+  duong: [0.354, 0.2094, 0.0963],
+  daLat: [0.2233, 0.2034, 0.1572],
+  vachDa: [0.2194, 0.1881, 0.1416],
+  soiSuoi: [0.1713, 0.1416, 0.1021],
+  boSuoi: [0.2843, 0.2198, 0.1299],
+};
+
+export const TAM_LO_DETAIL_KEYS: readonly TamLoDetailTexKey[] = ['co', 'rung', 'duong', 'daLat', 'vachDa', 'soiSuoi', 'boSuoi'];
 
 export const TAM_LO_MACRO_ART_URL = '/tamlo/map-art.webp';
 
 export const TAM_LO_DETAIL_TEX_URLS: Readonly<Record<TamLoDetailTexKey, string>> = {
-  grass: '/tamlo/tex/grass.webp',
-  dirt: '/tamlo/tex/dirt.webp',
-  plaza: '/tamlo/tex/plaza.webp',
-  riverbed: '/tamlo/tex/riverbed.webp',
-  forest: '/tamlo/tex/forest.webp',
+  co: '/tamlo/tex/co.webp',
+  rung: '/tamlo/tex/rung.webp',
+  duong: '/tamlo/tex/duong.webp',
+  daLat: '/tamlo/tex/da-lat.webp',
+  vachDa: '/tamlo/tex/vach-da.webp',
+  soiSuoi: '/tamlo/tex/soi-suoi.webp',
+  boSuoi: '/tamlo/tex/bo-suoi.webp',
 };
 
 export interface TamLoLoadedTextures {
@@ -81,7 +100,7 @@ export async function loadOptionalTamLoImageTexture(
 }
 
 /**
- * Loads `public/tamlo/map-art.webp` and any user-provided textures in `public/tamlo/tex/*.webp`,
+ * Loads `public/tamlo/map-art.webp` and the ground detail textures in `public/tamlo/tex/*.webp`,
  * invoking callbacks as textures become ready. Missing files resolve cleanly to `null`.
  */
 export function loadTamLoArenaTexturesAsync(callbacks: {

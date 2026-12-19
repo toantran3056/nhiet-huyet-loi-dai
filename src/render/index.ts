@@ -180,6 +180,13 @@ export function createArenaScene(
     setBodyLodThresholds(q === 'low' ? { d1: 4, d2: 9.5 } : q === 'medium' ? { d1: 5.5, d2: 13 } : { d1: 6.5, d2: 16 });
   };
   applyCharacterQuality(options.quality ?? 'high');
+  // Tam Lo ground detail texture layer: skipped on the 'low' quality preset.
+  const applyArenaDetailQuality = (root: THREE.Object3D, q: RenderQuality): void => {
+    root.traverse((o) => {
+      const env = o.userData?.tamLoEnv as { setDetailLayer?: (on: boolean) => void } | undefined;
+      env?.setDetailLayer?.(q !== 'low');
+    });
+  };
   const sharedArenaTextures = createArenaTextures();
   let currentArenaMode: SimMatchMode = options.arenaMode ?? 'loiDai';
   post.setArenaMode(currentArenaMode);
@@ -187,6 +194,7 @@ export function createArenaScene(
   let arena = createSnowCitadelArena(post.sunDirection, currentArenaMode, sharedArenaTextures);
   arenaCache.set(currentArenaMode, arena);
   scene.add(arena.group);
+  applyArenaDetailQuality(arena.group, options.quality ?? 'high');
   // The root scene is never transformed; skipping its per-frame matrix flag stops the whole static arena from being recomputed.
   scene.matrixAutoUpdate = false;
 
@@ -294,6 +302,7 @@ export function createArenaScene(
       if (quality === post.getQuality()) return;
       post.setQuality(quality);
       applyCharacterQuality(quality);
+      applyArenaDetailQuality(scene, quality);
       resetAdaptive();
       if (!options.disableAutoResize) setSize(window.innerWidth || 1, window.innerHeight || 1);
       syncDiagDataset();
@@ -310,6 +319,7 @@ export function createArenaScene(
       }
       arena = next;
       scene.add(arena.group);
+      applyArenaDetailQuality(arena.group, post.getQuality());
     },
     preloadArenaMode(mode: SimMatchMode): void {
       if (!arenaCache.has(mode)) {
