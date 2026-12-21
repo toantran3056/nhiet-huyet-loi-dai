@@ -280,7 +280,7 @@ describe('25 objectives', () => {
     jungler.inv.wards = 2;
     const lp = clearNear(-50, -60);
     place(laner, lp.x, lp.z);
-    world.tamLo!.camps[TAM_LO_CAMP_H]!.respawnTicks = sec(44); // Viking in 44s (< 45s)
+    world.tamLo!.camps[TAM_LO_CAMP_H]!.respawnTicks = sec(14); // 33b: Viking in 14s (< 15s jungler lead)
     let pre: TamLoPoint | null = null;
     if (preWard) {
       const h = TAM_LO_JUNGLE_CAMPS[TAM_LO_CAMP_H]!;
@@ -304,7 +304,7 @@ describe('25 objectives', () => {
     return { placed, world, minStage, pre };
   }
 
-  it('45s before Viking spawns the jungler walks to H and wards the pit', () => {
+  it('15s before Viking spawns the jungler walks to H and wards the pit', () => {
     const r = vikingScenario('hard', false);
     const h = TAM_LO_JUNGLE_CAMPS[TAM_LO_CAMP_H]!;
     console.log(`25-viking minStage=${r.minStage.toFixed(1)} wards=${JSON.stringify(r.placed.map((c) => (c.type === 'placeWard' ? [c.x, c.z] : 0)))}`);

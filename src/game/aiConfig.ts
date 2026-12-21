@@ -390,6 +390,10 @@ export interface TamLoJungleLevelConfig {
   /** Objectives G / H: go this long before (re)spawn; nearest allies grouping (0 = the jungler only). */
   readonly objectives: boolean;
   readonly objectiveLeadTicks: number;
+  /** 33b: helpers time departure to arrive <= this long before boss spawn (when no enemies gather visibly). */
+  readonly objectiveHelperArriveLeadTicks: number;
+  /** 33b: early lead allowed when >= 2 enemy heroes are visibly gathering at the pit. */
+  readonly objectiveContestedLeadTicks: number;
   readonly objectiveGroupAllies: number;
   readonly objectiveGroupMaxDistM: number;
   readonly vikingMinAllies: number;
@@ -430,7 +434,9 @@ const JUNGLE_HARD: TamLoJungleLevelConfig = {
   warnLaneDistM: 18,
   warnTicks: 10 * 48,
   objectives: true,
-  objectiveLeadTicks: 45 * 48,
+  objectiveLeadTicks: 15 * 48,
+  objectiveHelperArriveLeadTicks: 5 * 48,
+  objectiveContestedLeadTicks: 45 * 48,
   objectiveGroupAllies: 2,
   objectiveGroupMaxDistM: 45,
   vikingMinAllies: 2,
@@ -468,6 +474,7 @@ export const TAM_LO_JUNGLE_CONFIG: Readonly<Record<TamLoDifficultyTier, TamLoJun
   },
   normal: {
     ...JUNGLE_HARD,
+    objectiveLeadTicks: 45 * 48,
     gankMaxDistM: 30,
     gankCooldownTicks: 35 * 48,
     tracking: false,

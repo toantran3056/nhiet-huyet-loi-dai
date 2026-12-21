@@ -1430,8 +1430,12 @@ export function createAiController(
         castKepAttemptRecorded = false;
 
         if (castSkill && castSkill.canKep) {
+          const forceImmediate = managed?.preferImmediateRelease?.(obs) === true;
           const canExecuteKep =
-            intendedKepNextCast && !(managed?.ambushBurstActive && self.kepBank === null) && self.mp >= castSkill.mpCost;
+            intendedKepNextCast &&
+            !forceImmediate &&
+            !(managed?.ambushBurstActive && self.kepBank === null) &&
+            self.mp >= castSkill.mpCost;
           if (canExecuteKep && cfg.canKep) {
             const winStart = Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, { kepWindowTicks: obs.kepWindowTicks }));
             const winEnd = Math.max(winStart, castSkill.commitTick - 1);
@@ -1803,6 +1807,7 @@ export function createAiController(
         return emitManagedSkill(DAO_PHAP_SKILL.id);
       }
 
+      const forceImmediate = managed?.preferImmediateRelease?.(obs) === true;
       // Check F2 Thiên Mã Quang Huyết (range 9m, consumes Nhiệt đan)
       if (
         f2Cd === 0 &&
@@ -1817,13 +1822,14 @@ export function createAiController(
           nhietDan >= (oppProfile.hasDodge ? playbook.highNhietDanThreshold + 1 : playbook.highNhietDanThreshold);
         const midRangeSnipe = dist > 2.3 && nhietDan >= playbook.snipeNhietDanThreshold;
         const lowSelfDump = selfHpFrac <= 0.45 && nhietDan >= 2;
+        const teamJoinLeap = forceImmediate && dist > 3.0;
 
-        if (oppLowHp || highNhietDan || midRangeSnipe || lowSelfDump) {
+        if (oppLowHp || highNhietDan || midRangeSnipe || lowSelfDump || teamJoinLeap) {
           return emitManagedSkill(THIEN_MA_QUANG_HUYET_SKILL.id);
         }
       }
 
-      if (wantRelease) {
+      if (wantRelease || forceImmediate) {
         intendedKepNextCast = false;
         return emitManagedSkill(DAO_PHAP_SKILL.id);
       }
@@ -2039,10 +2045,11 @@ export function createAiController(
         if (d < nearestEnemyDist) nearestEnemyDist = d;
       }
 
+      const forceImmediate = managed?.preferImmediateRelease?.(obs) === true;
       const wantRelease = shouldHardReleaseKepBank(obs, LIEN_TIEN_SKILL.id, opponent);
       const avoidLongCommit = managed?.shouldAvoidLongCommit?.(obs) ?? false;
       const lienTienRange = effectiveRange(self, LIEN_TIEN_SKILL, balance, obs.mode);
-      if (wantRelease && dist <= lienTienRange && !avoidLongCommit) {
+      if ((wantRelease || forceImmediate) && dist <= lienTienRange && (!avoidLongCommit || forceImmediate)) {
         intendedKepNextCast = false;
         return emitManagedSkill(LIEN_TIEN_SKILL.id);
       }
@@ -2070,7 +2077,7 @@ export function createAiController(
       }
 
       if (self.kepBank !== null) {
-        intendedKepNextCast = true;
+        intendedKepNextCast = managed ? !forceImmediate && self.kepBank.count < 2 : true;
         return emitManagedSkill(LIEN_TIEN_SKILL.id);
       }
 
@@ -2081,7 +2088,7 @@ export function createAiController(
       }
 
       // Direct cast finishes <= 480 HP targets quickly using Liên Tiễn's strong proc bonuses
-      intendedKepNextCast = avoidLongCommit || opponent.hp > 480;
+      intendedKepNextCast = !forceImmediate && (avoidLongCommit || opponent.hp > 480);
       return emitManagedSkill(LIEN_TIEN_SKILL.id);
     }
 
@@ -2133,9 +2140,10 @@ export function createAiController(
         return emitManagedSkill(SUY_NHUOC_SKILL.id);
       }
 
+      const forceImmediate = managed?.preferImmediateRelease?.(obs) === true;
       const wantRelease = shouldHardReleaseKepBank(obs, THAN_CHUONG_SKILL.id, opponent);
       const avoidLongCommit = managed?.shouldAvoidLongCommit?.(obs) ?? false;
-      if (wantRelease && dist <= 6.0 && !avoidLongCommit) {
+      if ((wantRelease || forceImmediate) && dist <= 6.0 && (!avoidLongCommit || forceImmediate)) {
         intendedKepNextCast = false;
         return emitManagedSkill(THAN_CHUONG_SKILL.id);
       }
@@ -2167,14 +2175,15 @@ export function createAiController(
       }
 
       if (self.kepBank !== null) {
-        intendedKepNextCast = true;
+        intendedKepNextCast = managed ? !forceImmediate && self.kepBank.count < 2 : true;
         return emitManagedSkill(THAN_CHUONG_SKILL.id);
       }
 
       intendedKepNextCast =
-        avoidLongCommit ||
-        (opponent.hp > THAN_CHUONG_BASE_DAMAGE + 20 &&
-          (!oppProfile.hasReflect || selfHpFrac >= playbook.cautiousVsReflectHpFraction));
+        !forceImmediate &&
+        (avoidLongCommit ||
+          (opponent.hp > THAN_CHUONG_BASE_DAMAGE + 20 &&
+            (!oppProfile.hasReflect || selfHpFrac >= playbook.cautiousVsReflectHpFraction)));
       return emitManagedSkill(THAN_CHUONG_SKILL.id);
     }
 
