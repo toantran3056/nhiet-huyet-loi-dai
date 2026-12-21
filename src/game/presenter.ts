@@ -11,6 +11,7 @@ import { isBossActive, isBossActor } from '../sim/boss';
 import { findAnyCombatTarget, isActorActive } from '../sim/entity';
 import { isFighterActor, isMinionActor, isStructureActor } from '../sim/tamLo/tamLo';
 import { getTamLoBushIndex, isActorVisibleToTeam, isTamLoFighterBodyVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
+import { findTamLoWardByTargetId, isTamLoWardTargetId } from '../sim/tamLo/wards';
 import {
   shouldShowTamLoCasterAtPoint,
   shouldShowTamLoCasterFx,
@@ -53,6 +54,8 @@ export function resolveActorPos(
   if (tamLoPos) return { x: tamLoPos.x, z: tamLoPos.z };
   const actor = findAnyCombatTarget(world, id);
   if (actor) return { x: actor.x, z: actor.z };
+  const ward = findTamLoWardByTargetId(world, id);
+  if (ward) return { x: ward.x, z: ward.z };
   if (cachedPos) return { x: cachedPos.x, z: cachedPos.z };
   return null;
 }
@@ -898,15 +901,19 @@ export function createMatchPresenter(
             if (ev.skillId === 'phongLoi') {
               // 16y/16as: fire-spear rain at the target from commit until the slam hit; skip if no known position or unseen in fog.
               const pend = world.pendingHits.find((h) => h.attackerId === ev.actor && h.skillId === 'phongLoi');
-              const targetPos = pend ? resolveTrackedActorPos(world, ev.targetId, ev.actor) : null;
-              if (pend && targetPos && shouldShowTamLoTargetAtPoint(world, ev.targetId, targetPos.x, targetPos.z, localTeam)) {
-                const spanTicks = Math.max(1, pend.triggerTick - ev.tick);
+              const wardTarget = !pend ? findTamLoWardByTargetId(world, ev.targetId) : null;
+              const targetPos = pend || wardTarget ? resolveTrackedActorPos(world, ev.targetId, ev.actor) : null;
+              if (targetPos && shouldShowTamLoTargetAtPoint(world, ev.targetId, targetPos.x, targetPos.z, localTeam)) {
+                const plSkill = getSkill(ev.skillId, world.config.mode);
+                const spanTicks = pend
+                  ? Math.max(1, pend.triggerTick - ev.tick)
+                  : Math.max(1, ((plSkill?.hits[plSkill.hits.length - 1]?.tick ?? plSkill?.commitTick ?? 30) - (plSkill?.commitTick ?? 30)));
                 vfx.triggerPhongLoiRain(
                   ev.actor,
                   targetPos.x,
                   targetPos.z,
                   spanTicks / SIM_TICK_RATE,
-                  pend.multiplier
+                  pend ? pend.multiplier : 1
                 );
               }
             }
@@ -916,9 +923,13 @@ export function createMatchPresenter(
               if (casterVisible) {
                 _fxFrom.set(cv.renderX, cv.renderY + 1.3, cv.renderZ);
                 const tv = findVisual(ev.targetId);
+                const ward = !tv ? findTamLoWardByTargetId(world, ev.targetId) : null;
                 if (tv) {
                   // lienTien arrows are released from the animated hands at the clip's release ticks (see anim sync).
                   _fxChest.set(tv.renderX, tv.renderY + 1.2 * tv.model.group.scale.y, tv.renderZ);
+                  skillFx.spawnBeam(_fxFrom, _fxChest, 0.35, ev.skillId === 'thanChuong' ? 0x2dd4bf : 0xffb35c);
+                } else if (ward) {
+                  _fxChest.set(ward.x, (isTamLoMode ? tamLoGroundHeight(ward.x, ward.z) : 0) + 0.9, ward.z);
                   skillFx.spawnBeam(_fxFrom, _fxChest, 0.35, ev.skillId === 'thanChuong' ? 0x2dd4bf : 0xffb35c);
                 }
               }
@@ -1087,6 +1098,7 @@ export function createMatchPresenter(
               !world.bosses.some((b) => b.id === ev.actor);
             const targetIsNonHero =
               world.config.mode === 'tamLo' &&
+              !isTamLoWardTargetId(ev.targetId) &&
               !world.fighters.some((f) => f.id === ev.targetId) &&
               !world.bosses.some((b) => b.id === ev.targetId);
             if (
@@ -1787,8 +1799,8 @@ export function createMatchPresenter(
             f.id !== localPlayerId
           );
           activeSkillTick = skillTick;
-          // 16v: Phong Lôi plays at native speed (clip 150 ticks, cast 96) so hit frames stay put.
-          const castDur = skillAnim === 'phongLoi'
+          // 16v/33a: Phong Lôi (clip 150t, cast 72t) & Liên Tiễn (clip 120t, cast 94t) play at native speed so release/hit frames stay put.
+          const castDur = skillAnim === 'phongLoi' || skillAnim === 'lienTien'
             ? v.controller.getTickLength(skillAnim)
             : Math.max(1, castSkill?.duration ?? v.controller.getTickLength(skillAnim));
           const clipLen = v.controller.getTickLength(skillAnim);

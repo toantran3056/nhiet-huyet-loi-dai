@@ -77,6 +77,8 @@ import {
   findTamLoWardByTargetId,
   hitTamLoWard,
   isTamLoWardTargetId,
+  isTamLoWardVisibleToTeam,
+  tamLoWardTargetId,
 } from './tamLo/wards';
 import { applyDamageToMonster, applyTamLoRedBuffOnHit, isMonsterInvulnerable, tamLoMinionTakenDamage } from './tamLo/jungleStep';
 import {
@@ -660,6 +662,44 @@ function applyPoisonEffect(
   victim.poisonTicks = ccTicksFor(victim, effect.durationTicks);
 }
 
+/** Task 33a: AoE / splash hit on visible enemy wards within `radius` (each hit removes 1 ward HP and emits a `hit` event). */
+function hitVisibleEnemyWardsInRadius(
+  world: World,
+  attacker: FighterState,
+  radius: number,
+  skillId: string,
+  events: SimEvent[],
+  hitIndex = 0,
+  proc?: string,
+): void {
+  const wards = world.tamLo?.wards;
+  if (!wards || wards.length === 0) return;
+  const targets = wards
+    .filter(
+      (w) =>
+        w.hp > 0 &&
+        w.teamId !== attacker.teamId &&
+        isTamLoWardVisibleToTeam(world, w, attacker.teamId) &&
+        distanceBetween(attacker, w) <= radius + TAM_LO_WARD_RADIUS + RANGE_EPSILON,
+    )
+    .sort((a, b) => a.id - b.id);
+  for (const w of targets) {
+    events.push({
+      type: 'hit',
+      tick: world.tick,
+      actor: attacker.id,
+      targetId: tamLoWardTargetId(w),
+      skillId,
+      dmg: 1,
+      evaded: false,
+      hitIndex,
+      multiplier: 1,
+      ...(proc ? { proc } : {}),
+    });
+    hitTamLoWard(world, attacker, w, events);
+  }
+}
+
 /** Bạo Độc AoE: poisons every alive enemy within `effect.radius` of `caster` at cast start, rolling Phản đòn per victim. */
 function resolveBaoDoc(
   world: World,
@@ -741,6 +781,7 @@ function resolveBaoDoc(
       }
     }
   }
+  hitVisibleEnemyWardsInRadius(world, caster, effect.radius, 'baoDoc', events);
 }
 function applyDodgeReward(
   world: World,
@@ -1037,6 +1078,7 @@ function resolveSuyNhuoc(
     if (distanceBetween(caster, minion) > effect.radius + RANGE_EPSILON) continue;
     applyVictim(minion);
   }
+  hitVisibleEnemyWardsInRadius(world, caster, effect.radius, 'suyNhuoc', events);
 }
 
 function resolveGiaiDoc(
@@ -1218,9 +1260,26 @@ export function triggerCommit(
   });
 
   if (isTamLoWardTargetId(targetId)) {
-    // 26a: a cast aimed at a ward lands as exactly one ward hit (no damage / procs / kẹp).
+    // 26a/33a: a cast aimed at a visible enemy ward lands as one ward hit and emits a `hit` event for skill VFX/SFX.
     const ward = findTamLoWardByTargetId(world, targetId);
-    if (ward && ward.teamId !== fighter.teamId && skill.hits.length > 0 && distanceBetween(fighter, ward) <= effectiveRange(fighter, skill, world.config.balance, world.config.mode) + TAM_LO_WARD_RADIUS + 1) {
+    if (
+      ward &&
+      ward.teamId !== fighter.teamId &&
+      isTamLoWardVisibleToTeam(world, ward, fighter.teamId) &&
+      skill.hits.length > 0 &&
+      distanceBetween(fighter, ward) <= effectiveRange(fighter, skill, world.config.balance, world.config.mode) + TAM_LO_WARD_RADIUS + 1
+    ) {
+      events.push({
+        type: 'hit',
+        tick: world.tick,
+        actor: fighter.id,
+        targetId,
+        skillId: skill.id,
+        dmg: 1,
+        evaded: false,
+        hitIndex: Math.max(0, skill.hits.length - 1),
+        multiplier: 1,
+      });
       hitTamLoWard(world, fighter, ward, events);
     }
     return;
@@ -2065,9 +2124,18 @@ export function handleSkillCommand(
   }
 
   if (!skill.selfAoE && isTamLoWardTargetId(fighter.targetId)) {
-    // 26a: a damaging targeted skill on a locked enemy ward = one ward hit.
+    // 26a/33a: a damaging targeted skill on a locked enemy ward = one ward hit (queues on cooldown like normal targets).
     const ward = findTamLoWardByTargetId(world, fighter.targetId);
-    if (!canTamLoHeroTargetWard(world, fighter, ward) || skill.hits.length === 0 || getSkillCooldown(fighter, skillId) > 0) return;
+    if (!canTamLoHeroTargetWard(world, fighter, ward) || skill.hits.length === 0) return;
+    if (getSkillCooldown(fighter, skillId) > 0) {
+      fighter.queuedSkillId = skillId;
+      fighter.moveTarget = null;
+      fighter.rememberedMove = null;
+      fighter.chaseSkillId = null;
+      fighter.state = 'idle';
+      events.push({ type: 'queued', tick: world.tick, actor: fighter.id, skillId });
+      return;
+    }
     fighter.queuedSkillId = null;
     fighter.moveTarget = null;
     fighter.rememberedMove = null;
@@ -2246,6 +2314,19 @@ export function updateFighterAction(
           if (qSkill.selfAoE) {
             startCast(world, fighter, fighter, qSkill, events);
             return;
+          }
+          if (isTamLoWardTargetId(fighter.targetId)) {
+            const ward = findTamLoWardByTargetId(world, fighter.targetId);
+            if (canTamLoHeroTargetWard(world, fighter, ward) && qSkill.hits.length > 0) {
+              if (isWardInCastRange(world, fighter, ward, qSkill)) {
+                startWardCast(world, fighter, ward, qSkill, events);
+                return;
+              }
+              fighter.state = 'chase';
+              fighter.chaseSkillId = qSkill.id;
+              fighter.moveTarget = null;
+              return;
+            }
           }
           const target = resolveTarget(world, fighter, qSkill);
           if (target) {
@@ -3516,6 +3597,9 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
       markHutMauSideExcluded(world, hit, f.id);
     }
   });
+  if (hit.hitIndex === 0) {
+    hitVisibleEnemyWardsInRadius(world, attacker, NGU_TINH_RADIUS, hit.skillId, events, 0, 'nguTinh');
+  }
 }
 
 /** Đao Pháp F1 2m splash: hits all other alive enemies within 2m of Đao khách at 60% base + procs; kẹp release multiplier applies to at most 2 nearest splash targets; non-kẹp grants +1 Nhiệt đan once per landed splash target per cast. */
@@ -3527,6 +3611,9 @@ function resolveDaoPhapSplash(world: World, hit: PendingHit, events: SimEvent[])
     (castSkill ? skillBaseTotal(castSkill, 0) : hit.baseDamage) * DAO_PHAP_SPLASH_MULT,
   );
   const candidates = collectSplashCandidates(world, attacker, hit.targetId, DAO_PHAP_SPLASH_RADIUS);
+  if (hit.hitIndex === 0) {
+    hitVisibleEnemyWardsInRadius(world, attacker, DAO_PHAP_SPLASH_RADIUS, hit.skillId, events, 0, DAO_PHAP_SPLASH_PROC);
+  }
   if (candidates.length === 0) return;
 
   const splashBase = hit.baseDamage * DAO_PHAP_SPLASH_MULT;

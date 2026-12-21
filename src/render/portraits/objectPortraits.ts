@@ -3,13 +3,16 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { assetUrl } from '../../assetUrl';
 import { TAM_LO_BRUTE_SCALE } from '../../sim/tamLo/mapConfig';
-import type { TamLoStructureTier, TeamId } from '../../sim/types';
+import type { JungleMonsterKind, TamLoStructureTier, TeamId } from '../../sim/types';
 import { createCharacterAnimController } from '../character/anims';
 import { createCharacterModel } from '../character/model';
 import { renderObjectPortrait } from '../character/portrait';
 import { getCharacterEnvMap } from '../character/textures';
 import {
+  MONSTER_PORTRAIT_PATHS,
   minionPortraitKey,
+  monsterPortraitKey,
+  monsterPortraitUrl,
   structurePortraitKey,
   STRUCTURE_PORTRAIT_TIERS,
   type ObjectPortraitMap,
@@ -73,6 +76,10 @@ export interface ObjectPortraitResult {
  */
 export async function generateTamLoObjectPortraits(renderer: THREE.WebGLRenderer): Promise<ObjectPortraitResult> {
   const out = new Map<string, string>();
+  // Task 33a: register all pre-rendered static WebP jungle monster portraits immediately.
+  for (const kind of Object.keys(MONSTER_PORTRAIT_PATHS) as JungleMonsterKind[]) {
+    out.set(monsterPortraitKey(kind), monsterPortraitUrl(kind));
+  }
   const timings: ObjectPortraitTiming[] = [];
   const record = (key: string, t0: number): void => {
     const ms = performance.now() - t0;

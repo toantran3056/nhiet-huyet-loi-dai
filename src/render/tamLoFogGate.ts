@@ -4,6 +4,7 @@ import {
   isTamLoFighterBodyVisibleToTeam,
   isTamLoPointVisibleToTeam,
 } from '../sim/tamLo/vision';
+import { findTamLoWardByTargetId, isTamLoWardVisibleToTeam } from '../sim/tamLo/wards';
 
 /**
  * 16ap Tam Lộ fog gate for every render-only cue (VFX, floating text, SFX). Pure + render-only: never mutates the sim.
@@ -78,6 +79,8 @@ export function shouldShowTamLoTargetAtPoint(
   viewerTeam: TeamId,
 ): boolean {
   if (world.config?.mode !== 'tamLo') return true;
+  const ward = findTamLoWardByTargetId(world as World, targetId);
+  if (ward) return isTamLoWardVisibleToTeam(world as World, ward, viewerTeam);
   const a = lookupFogActor(world, targetId);
   if (a) return isTamLoActorShownToTeam(world, a, viewerTeam);
   return isTamLoPointShownToTeam(world, x, z, viewerTeam);

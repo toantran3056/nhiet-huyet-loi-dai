@@ -12,9 +12,11 @@ import {
 import type { ArenaSceneHandle } from '../render';
 import { renderCharacterFullBodyPortrait } from '../render/character/portrait';
 import {
+  createConfirmModal,
   createLoadingScreen,
   createOnlineLobbyScreen,
   createScoreboardScreen,
+  type ConfirmModalHandle,
   type ScoreboardScreenHandle,
   createOnlineNickScreen,
   createOnlineRoomScreen,
@@ -147,6 +149,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
   let loadingScreen: LoadingScreenHandle | null = null;
   let overlay: HTMLDivElement | null = null;
   let leaveMatchBtn: HTMLButtonElement | null = null;
+  let leaveConfirmModal: ConfirmModalHandle | null = null;
   let scoreboard: ScoreboardScreenHandle | null = null;
 
   let matchSession: MatchSessionHandle | null = null;
@@ -202,6 +205,8 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
     matchSeq += 1;
     loadingScreen?.unmount();
     loadingScreen = null;
+    leaveConfirmModal?.unmount();
+    leaveConfirmModal = null;
     leaveMatchBtn?.remove();
     leaveMatchBtn = null;
     scoreboard?.unmount();
@@ -385,7 +390,22 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
           btn.textContent = t('online.leaveMatch');
           btn.addEventListener('click', () => {
             uiAudio.playClick();
-            lc?.leaveRoom();
+            if (leaveConfirmModal) return;
+            leaveConfirmModal = createConfirmModal({
+              message: t('online.confirmLeaveMatch'),
+              testId: 'confirm-leave-match-modal',
+              uiAudio,
+              onConfirm: () => {
+                leaveConfirmModal?.unmount();
+                leaveConfirmModal = null;
+                lc?.leaveRoom();
+              },
+              onCancel: () => {
+                leaveConfirmModal?.unmount();
+                leaveConfirmModal = null;
+              },
+            });
+            leaveConfirmModal.mount(document.body);
           });
           document.body.appendChild(btn);
           leaveMatchBtn = btn;

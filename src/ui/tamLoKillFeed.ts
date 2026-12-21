@@ -1,5 +1,5 @@
 import { TAM_LO_MINION_ID_BASE } from '../sim/tamLo/mapConfig';
-import { minionPortraitKey, structurePortraitKey } from '../render/portraits/objectPortraitKeys';
+import { minionPortraitKey, monsterPortraitKey, structurePortraitKey } from '../render/portraits/objectPortraitKeys';
 import { JUNGLE_MONSTER_ID_BASE } from '../sim/tamLo/jungle';
 import type { JungleMonsterKind, SimEvent, TamLoLaneId, TamLoStructureTier, TeamId, World } from '../sim/types';
 
@@ -164,11 +164,14 @@ export function createTamLoFeedTracker(): TamLoFeedTracker {
           const killerStruct = ev.killerId !== null ? world.structures.find((s) => s.id === ev.killerId) : undefined;
           const killerTeam: TeamId = killerStruct ? killerStruct.teamId : victim.teamId === 0 ? 1 : 0;
           const killerMinion = byMinion ? world.minions.find((m) => m.id === ev.killerId) : undefined;
-          const killerObjectKey = killerMinion
-            ? minionPortraitKey(killerMinion.minionKind, killerMinion.teamId)
-            : killerStruct
-              ? structurePortraitKey(killerStruct.tier, killerStruct.teamId)
-              : null;
+          const killerMonster = byMonster ? world.tamLo?.monsters.find((m) => m.id === ev.killerId) : undefined;
+          const killerObjectKey = killerMonster
+            ? monsterPortraitKey(killerMonster.monsterKind)
+            : killerMinion
+              ? minionPortraitKey(killerMinion.minionKind, killerMinion.teamId)
+              : killerStruct
+                ? structurePortraitKey(killerStruct.tier, killerStruct.teamId)
+                : null;
           rows.push({
             kind: 'kill',
             killerId: ev.killerId ?? -1,

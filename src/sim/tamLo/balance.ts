@@ -104,13 +104,13 @@ export function computeCharacterBaseDpsV2(characterId: string, durationRealSec =
  * Results at 48 ticks/real sec (DEFAULT_GAME_SPEED = 0.8), 60s real span:
  * - thietThuong (950 HP): phongLoi 280 / 72t = 186.67 dps
  * - kiemKhach   (950 HP): kiemPhap 200 / 108t = 88.89 dps
- * - cungThu     (750 HP): lienTien 300 / 120t = 120.00 dps
+ * - cungThu     (750 HP): lienTien 300 / 94t = 153.19 dps (33a: was 120t / 120.00 dps)
  * - ninja       (850 HP): nhatKich 160 / 38t = 202.11 dps
  * - quyenSu    (1150 HP): chuong 250 / 76t = 157.89 dps
  * - daoKhach   (1200 HP): 3*daoPhap + thienMa rotation (60s real sim) = 165.13 dps
  * - daiPhu      (900 HP): thanChuong 200 / 180t = 53.33 dps
  * - bachPhong   (850 HP): bachPhongF1 300 / 114t = 126.32 dps
- * Average maxHp = 7600 / 8 = 950; Average base DPS ≈ 137.54 dmg/real s.
+ * Average maxHp = 7600 / 8 = 950; Average base DPS ≈ 141.69 dmg/real s (was 137.54).
  */
 export function computeHeroAvgDps(): HeroAvgDpsReport {
   const perHero: Record<string, number> = {};

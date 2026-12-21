@@ -607,16 +607,49 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
   const recipeRow = (me: FighterState, def: TamLoItemDef): HTMLDivElement => {
     const row = mkEl('div', 'tls-recipe');
     const have = me.inv.slots.slice();
-    for (const c of def.components) {
+    def.components.forEach((c, compIdx) => {
       const idx = have.indexOf(c);
       const owned = idx >= 0;
       if (owned) have.splice(idx, 1);
       const cell = mkEl('div');
-      cell.style.cssText = `display:flex;flex-direction:column;align-items:center;gap:1px;opacity:${owned ? 1 : 0.75}`;
+      cell.setAttribute('data-testid', `hud-tamlo-shop-recipe-${c}-${compIdx}`);
+      cell.dataset.componentId = c;
+      cell.title = me.inv.slots.includes(c)
+        ? t('tamLo.shop.componentOwned', { name: t(`item.${c}`) })
+        : t('tamLo.shop.componentDblHint', { name: t(`item.${c}`) });
+      cell.style.cssText = `display:flex;flex-direction:column;align-items:center;gap:1px;opacity:${owned ? 1 : 0.75};cursor:pointer`;
       cell.append(createTamLoItemIcon(c, 34), mkEl('div', 'tls-sub', `${t(`item.${c}`)}${owned ? ' ✓' : ''}`));
+      const buyComponentIfMissing = (): void => {
+        const cur = localFighter();
+        if (!cur) return;
+        if (cur.inv.slots.includes(c)) {
+          recordShopFeedback('warn', 'component_owned', t('tamLo.shop.componentOwned', { name: t(`item.${c}`) }), c);
+          return;
+        }
+        buy(c);
+      };
+      let lastCompTapAt = -1;
+      let lastCompDblAt = -1;
+      bindPointerPress(cell, () => {
+        const now = nowMs();
+        if (lastCompTapAt >= 0 && now - lastCompTapAt <= DBL_TAP_WINDOW_MS) {
+          lastCompTapAt = -1;
+          lastCompDblAt = now;
+          buyComponentIfMissing();
+        } else {
+          lastCompTapAt = now;
+        }
+      });
+      cell.addEventListener('dblclick', () => {
+        const now = nowMs();
+        if (lastCompDblAt >= 0 && now - lastCompDblAt < 180) return;
+        lastCompDblAt = now;
+        lastCompTapAt = -1;
+        buyComponentIfMissing();
+      });
       row.appendChild(cell);
       row.appendChild(mkEl('span', '', '+'));
-    }
+    });
     if (row.children.length > 0) row.removeChild(row.children[row.children.length - 1]!);
     return row;
   };

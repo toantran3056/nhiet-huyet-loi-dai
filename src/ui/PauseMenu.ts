@@ -1,4 +1,5 @@
 import { t } from '../i18n';
+import { createConfirmModal, type ConfirmModalHandle } from './ConfirmModal';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
@@ -14,14 +15,42 @@ export interface PauseMenuOptions {
 export interface PauseMenuHandle {
   mount(container: HTMLElement): void;
   unmount(): void;
+  dismissConfirm(): boolean;
 }
 
 /**
  * Esc pause menu overlay: Resume, Settings, Rematch, Exit to Character Select.
+ * Leaving the match (Restart / Exit to Select) asks for OK / Cancel confirmation first.
  */
 export function createPauseMenu(opts: PauseMenuOptions): PauseMenuHandle {
   let root: HTMLDivElement | null = null;
+  let confirmModal: ConfirmModalHandle | null = null;
   const cleanups: Array<() => void> = [];
+
+  const dismissConfirm = (): boolean => {
+    if (!confirmModal) return false;
+    confirmModal.unmount();
+    confirmModal = null;
+    return true;
+  };
+
+  const askConfirm = (message: string, testId: string, onConfirm: () => void): void => {
+    if (!root?.parentElement) return;
+    dismissConfirm();
+    confirmModal = createConfirmModal({
+      message,
+      testId,
+      uiAudio: opts.uiAudio,
+      onConfirm: () => {
+        dismissConfirm();
+        onConfirm();
+      },
+      onCancel: () => {
+        dismissConfirm();
+      },
+    });
+    confirmModal.mount(root.parentElement);
+  };
 
   const bindBtn = (el: HTMLButtonElement, action: () => void): void => {
     const fn = () => {
@@ -67,24 +96,26 @@ export function createPauseMenu(opts: PauseMenuOptions): PauseMenuHandle {
       restartBtn.className = styles.btnSecondary ?? '';
       restartBtn.dataset.testid = 'btn-pause-restart';
       restartBtn.textContent = t('pause.restart');
-      bindBtn(restartBtn, opts.onRestart);
+      bindBtn(restartBtn, () => askConfirm(t('pause.confirmRestart'), 'confirm-restart-modal', opts.onRestart));
 
       const exitBtn = document.createElement('button');
       exitBtn.type = 'button';
       exitBtn.className = styles.btnSecondary ?? '';
       exitBtn.dataset.testid = 'btn-pause-select';
       exitBtn.textContent = t('pause.exitSelect');
-      bindBtn(exitBtn, opts.onExitToSelect);
+      bindBtn(exitBtn, () => askConfirm(t('pause.confirmExitSelect'), 'confirm-exit-modal', opts.onExitToSelect));
 
       card.append(title, resumeBtn, settingsBtn, restartBtn, exitBtn);
       root.appendChild(card);
       container.appendChild(root);
     },
     unmount(): void {
+      dismissConfirm();
       for (const fn of cleanups) fn();
       cleanups.length = 0;
       root?.remove();
       root = null;
     },
+    dismissConfirm,
   };
 }

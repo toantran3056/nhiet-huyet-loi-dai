@@ -39,9 +39,12 @@ export const KIEM_PHAP_SKILL: SkillDef = {
   hits: [{ tick: T(0.5), damage: 60 }, { tick: T(0.65), damage: 60 }, { tick: T(0.85), damage: 80 }],
 };
 
-/** Cung thủ F1: homing arrows released at 0.50/0.70/0.90s, landing 0.1s later. Commit = first release. */
+/**
+ * Cung thủ F1: backflip-and-glide homing arrows released at 0.50/0.70/0.90s, landing 0.1s later.
+ * Clip `cungThu-lienTien.json` returns to origin at tick 84; cast ends at tick 94 (+10t ≈ 0.21s real at 0.8 speed).
+ */
 export const LIEN_TIEN_SKILL: SkillDef = {
-  id: 'lienTien', duration: T(2.0), commitTick: T(0.5), range: 11, mpCost: 0, cooldown: 0, canKep: true,
+  id: 'lienTien', duration: 94, commitTick: T(0.5), range: 11, mpCost: 0, cooldown: 0, canKep: true,
   visual: 'arrow',
   hits: [{ tick: T(0.6), damage: 90 }, { tick: T(0.8), damage: 90 }, { tick: T(1.0), damage: 120 }],
 };

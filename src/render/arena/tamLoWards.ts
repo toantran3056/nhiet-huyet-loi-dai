@@ -59,9 +59,11 @@ interface WardVisual {
   readonly group: THREE.Group;
   readonly pips: THREE.Sprite;
   lastHp: number;
+  hitFlashUntil: number;
   expireTick: number;
   readonly totem: THREE.Group;
   readonly eye: THREE.Mesh;
+  readonly baseEyeMat: THREE.MeshStandardMaterial;
   readonly visionRing: THREE.Mesh;
   readonly visionDisc: THREE.Mesh;
   readonly countdown: THREE.Mesh;
@@ -89,6 +91,7 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.85 });
   const pupilMat = new THREE.MeshBasicMaterial({ color: 0x111827 });
   const teamEyeMats = TEAM_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: 0xfefce8, emissive: c, emissiveIntensity: 0.9, roughness: 0.4 }));
+  const hitFlashMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
   const teamCapMats = TEAM_COLORS.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.5 }));
   const visionRingGeo = new THREE.RingGeometry(TAM_LO_WARD_VISION_RADIUS - 0.12, TAM_LO_WARD_VISION_RADIUS, 96);
   const visionDiscGeo = new THREE.CircleGeometry(TAM_LO_WARD_VISION_RADIUS, 64);
@@ -159,7 +162,7 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
     pips.renderOrder = 6;
     group.add(totem, visionDisc, visionRing, countdown, pips);
     root.add(group);
-    return { group, pips, lastHp: w.hp, expireTick: w.expireTick, totem, eye, visionRing, visionDisc, countdown, countdownGeo };
+    return { group, pips, lastHp: w.hp, hitFlashUntil: 0, expireTick: w.expireTick, totem, eye, baseEyeMat: teamEyeMats[team]!, visionRing, visionDisc, countdown, countdownGeo };
   };
 
   // Targeting preview.
@@ -206,8 +209,14 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
         v.group.visible = seen;
         if (!seen) continue;
         v.group.position.set(w.x, tamLoGroundHeight(w.x, w.z), w.z);
+        if (w.hp < v.lastHp) v.hitFlashUntil = elapsedSeconds + 0.14;
         v.lastHp = w.hp;
         v.expireTick = w.expireTick;
+        const flashOn = elapsedSeconds < v.hitFlashUntil;
+        const wantEyeMat = flashOn ? hitFlashMat : v.baseEyeMat;
+        if (v.eye.material !== wantEyeMat) v.eye.material = wantEyeMat;
+        const pulse = flashOn ? 1.2 : 1.0;
+        v.totem.scale.setScalar(pulse);
         const pipMat = pipMats[w.teamId === 1 ? 1 : 0]![Math.max(0, Math.min(TAM_LO_WARD_HP, w.hp))]!;
         if (v.pips.material !== pipMat) v.pips.material = pipMat;
         v.eye.rotation.y = elapsedSeconds * 1.2;
@@ -238,7 +247,7 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
           const dirs: { x: number; z: number }[] = [];
           for (let i = 0; i < 6; i += 1) {
             const a = (i / 6) * Math.PI * 2 + id;
-            const m = new THREE.Mesh(shardGeo, i % 2 === 0 ? woodMat : (v.eye.material as THREE.Material));
+            const m = new THREE.Mesh(shardGeo, i % 2 === 0 ? woodMat : v.baseEyeMat);
             m.position.set(0, 1.1, 0);
             v.group.add(m);
             shards.push(m);
@@ -294,7 +303,7 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
         m.dispose();
       }
       for (const g of [postGeo, capGeo, eyeGeo, pupilGeo, baseGeo, visionRingGeo, visionDiscGeo, aimDiscGeo, aimRingGeo, aimVisionGeo, rangeGeo]) g.dispose();
-      for (const m of [woodMat, pupilMat, ...teamEyeMats, ...teamCapMats, ...visionRingMats, ...visionDiscMats, ...countdownMats, aimOk, aimBad, aimRingOk, aimRingBad, aimVisionOk, rangeMat]) m.dispose();
+      for (const m of [woodMat, pupilMat, hitFlashMat, ...teamEyeMats, ...teamCapMats, ...visionRingMats, ...visionDiscMats, ...countdownMats, aimOk, aimBad, aimRingOk, aimRingBad, aimVisionOk, rangeMat]) m.dispose();
     },
   };
 }

@@ -431,9 +431,12 @@ export function stepMinionToward(
   m.z = next.z;
 }
 
+/** Task 33a: extra radius outside enemy nexus attackRange where minions prioritize enemy heroes over structures. */
+const TAM_LO_MINION_NEXUS_PRIO_EXTRA = 4.0;
+
 function selectMinionTarget(world: World, m: MinionState): number | null {
-  // Priority: enemy minion in acquisition range > vulnerable structure in aggro range > nearest visible enemy hero.
-  // Minions never switch to a hero while any visible enemy minion is in range (no call-for-help rule).
+  // Priority: enemy minion in acquisition range > (near enemy nexus: enemy hero > structure) > vulnerable structure > nearest visible enemy hero.
+  // Minions never switch to a hero while any visible enemy minion is in range (no call-for-help rule since 16aj).
   // (1) Nearest enemy minion within 7m
   let bestMinionId: number | null = null;
   let bestMinionDist = Infinity;
@@ -449,36 +452,57 @@ function selectMinionTarget(world: World, m: MinionState): number | null {
   }
   if (bestMinionId !== null) return bestMinionId;
 
-  // (2) Vulnerable enemy structure within aggro radius (7m from structure edge)
-  let bestStructId: number | null = null;
-  let bestStructDist = Infinity;
-  const structAcquireRange = Math.max(m.attackRange, TAM_LO_MINION_AGGRO_RADIUS);
-  for (const s of world.structures) {
-    if (s.teamId === m.teamId || !isStructureActive(s) || isStructureInvulnerable(world, s)) continue;
-    const effDist = Math.max(0, distanceBetween(m, s) - bossExtraRadius(s));
-    if (effDist <= structAcquireRange + RANGE_EPSILON) {
-      if (effDist < bestStructDist - RANGE_EPSILON || (Math.abs(effDist - bestStructDist) <= RANGE_EPSILON && (bestStructId === null || s.id < bestStructId))) {
-        bestStructId = s.id;
-        bestStructDist = effDist;
+  const findNearestHero = (): number | null => {
+    let bestHeroId: number | null = null;
+    let bestHeroDist = Infinity;
+    for (const f of world.fighters) {
+      if (f.teamId === m.teamId || !isFighterActive(f) || !isActorVisibleToTeam(world, f, m.teamId)) continue;
+      const d = distanceBetween(m, f);
+      if (d <= TAM_LO_MINION_AGGRO_RADIUS + RANGE_EPSILON) {
+        if (d < bestHeroDist - RANGE_EPSILON || (Math.abs(d - bestHeroDist) <= RANGE_EPSILON && (bestHeroId === null || f.id < bestHeroId))) {
+          bestHeroId = f.id;
+          bestHeroDist = d;
+        }
       }
     }
+    return bestHeroId;
+  };
+
+  const findNearestStructure = (): number | null => {
+    let bestStructId: number | null = null;
+    let bestStructDist = Infinity;
+    const structAcquireRange = Math.max(m.attackRange, TAM_LO_MINION_AGGRO_RADIUS);
+    for (const s of world.structures) {
+      if (s.teamId === m.teamId || !isStructureActive(s) || isStructureInvulnerable(world, s)) continue;
+      const effDist = Math.max(0, distanceBetween(m, s) - bossExtraRadius(s));
+      if (effDist <= structAcquireRange + RANGE_EPSILON) {
+        if (effDist < bestStructDist - RANGE_EPSILON || (Math.abs(effDist - bestStructDist) <= RANGE_EPSILON && (bestStructId === null || s.id < bestStructId))) {
+          bestStructId = s.id;
+          bestStructDist = effDist;
+        }
+      }
+    }
+    return bestStructId;
+  };
+
+  const enemyNexus = world.structures.find((s) => s.teamId !== m.teamId && s.structureKind === 'nexus' && isStructureActive(s));
+  const nearEnemyNexus =
+    enemyNexus !== undefined &&
+    distanceBetween(m, enemyNexus) <= enemyNexus.attackRange + bossExtraRadius(enemyNexus) + TAM_LO_MINION_NEXUS_PRIO_EXTRA + RANGE_EPSILON;
+
+  if (nearEnemyNexus) {
+    // Near enemy nexus (within nexus attackRange + 4m): enemy minion -> enemy hero -> nexus / structure.
+    const heroId = findNearestHero();
+    if (heroId !== null) return heroId;
+    return findNearestStructure();
   }
-  if (bestStructId !== null) return bestStructId;
+
+  // (2) Vulnerable enemy structure within aggro radius (7m from structure edge)
+  const structId = findNearestStructure();
+  if (structId !== null) return structId;
 
   // (3) Nearest enemy fighter within 7m
-  let bestHeroId: number | null = null;
-  let bestHeroDist = Infinity;
-  for (const f of world.fighters) {
-    if (f.teamId === m.teamId || !isFighterActive(f) || !isActorVisibleToTeam(world, f, m.teamId)) continue;
-    const d = distanceBetween(m, f);
-    if (d <= TAM_LO_MINION_AGGRO_RADIUS + RANGE_EPSILON) {
-      if (d < bestHeroDist - RANGE_EPSILON || (Math.abs(d - bestHeroDist) <= RANGE_EPSILON && (bestHeroId === null || f.id < bestHeroId))) {
-        bestHeroId = f.id;
-        bestHeroDist = d;
-      }
-    }
-  }
-  return bestHeroId;
+  return findNearestHero();
 }
 
 interface QueuedMinionAttack {

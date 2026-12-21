@@ -1,4 +1,6 @@
 import { t } from '../i18n';
+import { MONSTER_PORTRAIT_PATHS, monsterPortraitKey, monsterPortraitUrl } from '../render/portraits/objectPortraitKeys';
+import type { JungleMonsterKind } from '../sim/types';
 import type { TamLoFeedRow } from './tamLoKillFeed';
 
 type StyleMap = Readonly<Record<string, string | undefined>>;
@@ -41,7 +43,13 @@ function portraitEl(
   icon: 'hero' | 'tower' | 'minion' | 'monster',
   objectKey?: string | null,
 ): HTMLElement {
-  const url = icon === 'hero' ? ctx.portraits.get(id) : objectKey ? ctx.objectPortraits?.get(objectKey) : null;
+  let url = icon === 'hero' ? ctx.portraits.get(id) : objectKey ? ctx.objectPortraits?.get(objectKey) : null;
+  if (!url && icon === 'monster' && objectKey && objectKey.startsWith('monster:')) {
+    const kind = objectKey.slice('monster:'.length) as JungleMonsterKind;
+    if (Object.prototype.hasOwnProperty.call(MONSTER_PORTRAIT_PATHS, kind)) {
+      url = monsterPortraitUrl(kind);
+    }
+  }
   const box = document.createElement('span');
   box.className = cls(ctx.styles, 'tamLoFeedPortrait', team === 1 && 'tamLoFeedPortraitRed');
   if (url) {
@@ -97,6 +105,7 @@ export function buildTamLoFeedRowEl(row: TamLoFeedRow, ctx: TamLoFeedDomContext)
       portraitEl(ctx, row.killerId, row.killerName, row.teamId, 'hero'),
       nameEl(ctx, row.killerName, row.teamId),
       swordIcon(ctx.styles),
+      portraitEl(ctx, -1, '', row.teamId === 0 ? 1 : 0, 'monster', monsterPortraitKey(row.monsterKind)),
       boss,
     );
     return el;

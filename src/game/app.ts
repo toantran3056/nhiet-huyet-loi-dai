@@ -603,6 +603,9 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
       uiAudio.playClick();
       flow.dispatch({ type: 'PAUSE' });
     } else if (flow.state === 'paused') {
+      if (pauseMenu?.dismissConfirm()) {
+        return;
+      }
       uiAudio.playClick();
       flow.dispatch({ type: 'RESUME' });
     }

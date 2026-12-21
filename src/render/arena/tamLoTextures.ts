@@ -100,12 +100,53 @@ export async function loadOptionalTamLoImageTexture(
 }
 
 /**
+ * Downscales the loaded macro map-art image to a tiny blurred 64x64 texture (~2.5m/texel across 160m)
+ * so the ground shader gets smooth low-frequency region tinting with zero extra download bytes and no blurry details.
+ */
+function buildBlurredMacroTintTexture(img: HTMLImageElement): THREE.Texture | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const tmp = document.createElement('canvas');
+    tmp.width = 256;
+    tmp.height = 256;
+    const tctx = tmp.getContext('2d');
+    if (!tctx) return null;
+    tctx.imageSmoothingEnabled = true;
+    tctx.imageSmoothingQuality = 'high';
+    tctx.drawImage(img, 0, 0, 256, 256);
+
+    const out = document.createElement('canvas');
+    out.width = 64;
+    out.height = 64;
+    const octx = out.getContext('2d');
+    if (!octx) return null;
+    octx.imageSmoothingEnabled = true;
+    octx.imageSmoothingQuality = 'high';
+    if ('filter' in octx) octx.filter = 'blur(1.5px)';
+    octx.drawImage(tmp, 0, 0, 64, 64);
+
+    const tex = new THREE.CanvasTexture(out);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.generateMipmaps = false;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.needsUpdate = true;
+    return tex;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Loads `public/tamlo/map-art.webp` and the ground detail textures in `public/tamlo/tex/*.webp`,
  * invoking callbacks as textures become ready. Missing files resolve cleanly to `null`.
  */
 export function loadTamLoArenaTexturesAsync(callbacks: {
   isDisposed(): boolean;
   onMacroLoaded(tex: THREE.Texture): void;
+  onMacroTintLoaded?(tex: THREE.Texture): void;
   onDetailLoaded(key: TamLoDetailTexKey, tex: THREE.Texture): void;
 }): Promise<void> {
   const tasks: Array<Promise<void>> = [];
@@ -118,6 +159,13 @@ export function loadTamLoArenaTexturesAsync(callbacks: {
         return;
       }
       callbacks.onMacroLoaded(tex);
+      if (callbacks.onMacroTintLoaded && tex.image instanceof HTMLImageElement) {
+        const tintTex = buildBlurredMacroTintTexture(tex.image);
+        if (tintTex) {
+          if (callbacks.isDisposed()) tintTex.dispose();
+          else callbacks.onMacroTintLoaded(tintTex);
+        }
+      }
     }),
   );
 

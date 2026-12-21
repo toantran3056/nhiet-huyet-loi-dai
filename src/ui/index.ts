@@ -22,6 +22,7 @@ export {
   type TamLoMinimapHandle,
   type TamLoMinimapOptions,
 } from './TamLoMinimap';
+export { createConfirmModal, type ConfirmModalHandle, type ConfirmModalOptions } from './ConfirmModal';
 export { createPauseMenu, type PauseMenuHandle, type PauseMenuOptions } from './PauseMenu';
 export {
   TLC_LEADERBOARD_COL_KEYS,

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { t, tProc } from '../../i18n';
 import { maxShieldOf } from '../../sim/characters';
 import { isActorVisibleToTeam } from '../../sim/tamLo/vision';
+import { isTamLoWardTargetId } from '../../sim/tamLo/wards';
 import { isTamLoActorShownToTeam, shouldShowTamLoGroundFx, shouldShowTamLoImpact } from '../tamLoFogGate';
 import { tamLoGroundHeight } from '../arena/tamLoHeight';
 import type { SimEvent, World } from '../../sim/types';
@@ -776,6 +777,7 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'hit': {
+        if (isTamLoWardTargetId(ev.targetId)) break; // ward HP pips + flash show the hit instead of floating "1"
         if (isTamLo && ev.actor !== localId && ev.targetId !== localId && (!isFighterPosId(ev.actor) || !isFighterPosId(ev.targetId))) {
           break;
         }
