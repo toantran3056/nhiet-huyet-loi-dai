@@ -25,6 +25,8 @@ export const JUNGLE_LEASH = 9;
 export const JUNGLE_BOSS_LEASH = 12;
 /** The camp walks home when no monster of it took hero damage for this long. */
 export const JUNGLE_RESET_TICKS = sec(6);
+/** Health regenerated per real second (48 ticks) while resetting home or idle below full HP. */
+export const JUNGLE_RESET_REGEN_PCT_PER_SEC = 0.1;
 /** A monster prefers heroes that damaged its camp within this time span (and only re-targets when its target is out of reach). */
 export const JUNGLE_AGGRO_WINDOW_TICKS = sec(2);
 /** Chase speed (sim units like minions 4.5 / heroes 7) and the faster walk home after a reset. */

@@ -747,6 +747,7 @@ export function createFighter(
     combo: 0,
     comboTicks: 0,
     nhietDan: 0,
+    nhietDanDecayTicks: 0,
     rageHits: 0,
     rageTicks: 0,
     tocKichTargetId: null,

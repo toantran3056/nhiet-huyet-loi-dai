@@ -650,8 +650,10 @@ export interface FighterState {
   /** Quyền sư combo (0..5) and ticks until it expires. */
   combo: number;
   comboTicks: number;
-  /** Đao khách Nhiệt đan stacks (0..10); persists across rounds/death/target switch, spent only on F2 commit. */
+  /** Đao khách Nhiệt đan stacks (0..6); persists across rounds/death/target switch, spent only on F2 commit. */
   nhietDan: number;
+  /** Tam Lộ Đao khách: ticks left before losing 1 Nhiệt đan (0 = inactive; reset on F1 cast). */
+  nhietDanDecayTicks: number;
   /** Rage hit counter (0..39; hitting 40 triggers Nộ for 1800 ticks and resets to 0). */
   rageHits: number;
   /** Remaining ticks in Nộ state (0 = not raging; max 1800). */

@@ -261,6 +261,8 @@ export interface WireFighterSparse {
   readonly fx?: readonly [number, number, number, number, number, number, number];
   /** Đao khách Nhiệt đan stacks (omitted when 0). */
   readonly nd?: number;
+  /** Tam Lộ Đao khách Nhiệt đan decay countdown ticks (omitted when 0). */
+  readonly ndd?: number;
   /** Rage state [rageHits, rageTicks] (omitted when both 0). */
   readonly rg?: readonly [number, number];
   /** Ninja Tốc Kích state [targetId (-1=null), elapsedTicks, gapTicks, active 0|1] (omitted when clear). */
@@ -913,6 +915,7 @@ export function compressSnapshot(
       sp.fx = [f.rootTicks, f.poisonTicks, f.storedBonus, f.storedBonusTicks, f.dodgeBuff, f.combo, f.comboTicks];
     }
     if (f.nhietDan !== 0) sp.nd = f.nhietDan;
+    if (f.nhietDanDecayTicks !== 0) sp.ndd = f.nhietDanDecayTicks;
     if (f.rageHits !== 0 || f.rageTicks !== 0) sp.rg = [f.rageHits, f.rageTicks];
     if (f.tocKichTargetId !== null || f.tocKichElapsedTicks !== 0 || f.tocKichGapTicks !== 0 || f.tocKichActive) {
       sp.tk = [f.tocKichTargetId ?? -1, f.tocKichElapsedTicks, f.tocKichGapTicks, f.tocKichActive ? 1 : 0];
@@ -1222,6 +1225,7 @@ export function decompressSnapshot(
       combo: sp.fx?.[5] ?? 0,
       comboTicks: sp.fx?.[6] ?? 0,
       nhietDan: sp.nd ?? 0,
+      nhietDanDecayTicks: sp.ndd ?? 0,
       rageHits: sp.rg?.[0] ?? 0,
       rageTicks: sp.rg?.[1] ?? 0,
       tocKichTargetId: sp.tk && sp.tk[0] >= 0 ? sp.tk[0] : null,

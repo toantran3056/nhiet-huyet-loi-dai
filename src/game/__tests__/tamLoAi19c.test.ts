@@ -756,20 +756,23 @@ describe('19c Tam Lộ Hard AI: safe long nav, 12m awareness/no bush, >= 4s vani
   });
 
   it('4f: farming bot shot 2 times from bush (revealed OR hidden) reacts <= 0.5s into GIAO TRANH or SỐNG CÒN and stops farming', () => {
-    const bush = TAM_LO_BUSHES[1]!;
-    const shooterSpot = bush.circles[2]!; // (-10.5, -22.5, 2.5)
+    // Relocated from TAM_LO_BUSHES[1].circles[2] (-10.5,-22.5), adjacent to the Task 34 tree wall,
+    // to TAM_LO_BUSHES[2].circles[0] (-12,4) beside the Mid river ford, clear of the new wall.
+    const bush = TAM_LO_BUSHES[2]!;
+    const shooterSpot = bush.circles[0]!; // (-12, 4, 2.5)
     const runShotCase = (botHpFrac: number, shooterHpFrac: number, suppressReveal: boolean) => {
       const world = makeTamLoTestWorld(55 + Math.round(botHpFrac * 10), { 2: 'kiemKhach', 7: 'cungThu' });
       killOthersExcept(world, new Set([2, 7]));
       const bot = findFighter(world, 2)!;
       const shooter = findFighter(world, 7)!;
 
-      // Place Red minion on Mid lane ~6.0m NW of shooterSpot so bot starts genuinely farming in MỤC TIÊU
-      const m1 = createTamLoMinion(TAM_LO_MINION_ID_BASE + 1, 'melee', 'mid', 1, -11.5, -16.5, 0, world.tick);
+      // Place Red minion on Mid lane ~5.3m SE of shooterSpot so bot starts genuinely farming in MỤC TIÊU
+      // with unobstructed LOS across the Mid river ford, far from the Task 34 tree walls.
+      const m1 = createTamLoMinion(TAM_LO_MINION_ID_BASE + 1, 'melee', 'mid', 1, -7.0, 0.5, 0, world.tick);
       m1.visibleMask = 3;
       world.minions.push(m1);
 
-      place(bot, -11.5, -17.5, botHpFrac);
+      place(bot, -8.0, 0.5, botHpFrac);
       place(shooter, shooterSpot.x, shooterSpot.z, shooterHpFrac);
       if (shooterHpFrac < 1) shooter.shield = 0;
       recomputeTamLoVision(world);

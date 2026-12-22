@@ -305,8 +305,13 @@ export const ARENA_OBSTACLES: readonly ArenaObstacle[] = [
 /** Inter-round break length at 60Hz base tick rate: 3 seconds. */
 export const ROUND_END_WAIT_TICKS = 180;
 
-/** 13l / 14h: Rage (Nộ) constants in 60Hz base ticks. */
+/** 13l / 14h / 34: Rage (Nộ) constants in 60Hz base ticks. */
 export const RAGE_HIT_THRESHOLD = 40;
+/** Task 34: Tam Lộ requires 50 hero hits to enter Nộ (TLC/Lôi đài keep 40). */
+export const TAM_LO_RAGE_HIT_THRESHOLD = 50;
+export function rageHitThresholdOf(mode?: SimMatchMode): number {
+  return mode === 'tamLo' ? TAM_LO_RAGE_HIT_THRESHOLD : RAGE_HIT_THRESHOLD;
+}
 export const RAGE_DURATION_TICKS = 30 * SIM_TICK_RATE; // 1800 ticks (30s)
 
 /** 14h: Ninja Tốc Kích passive constants in 60Hz base ticks. */

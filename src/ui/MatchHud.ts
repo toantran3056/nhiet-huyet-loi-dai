@@ -3,7 +3,7 @@ import { BUFF_EYE_RADIUS, BUFF_EYE_SPEED, BUFF_EYE_TICKS } from '../sim/tamLo/ju
 import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../game/flow';
 import type { CharacterVariant } from '../render/character';
-import { RAGE_DURATION_TICKS, RAGE_HIT_THRESHOLD, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed } from '../sim/config';
+import { RAGE_DURATION_TICKS, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed, rageHitThresholdOf } from '../sim/config';
 import { getCharacter, maxShieldOf } from '../sim/characters';
 import { getSkill, NHIET_DAN_MAX } from '../sim/skills';
 import {
@@ -723,7 +723,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         setData(card.rageWrap, 'rageTicks', String(f.rageTicks));
         setData(card.rageWrap, 'ragePct', String(Number(ragePct.toFixed(1))));
       } else {
-        const ragePct = Math.max(0, Math.min(100, (f.rageHits / RAGE_HIT_THRESHOLD) * 100));
+        const ragePct = Math.max(0, Math.min(100, (f.rageHits / rageHitThresholdOf(world.config.mode)) * 100));
         const pctLabel = String(Number(ragePct.toFixed(1)));
         setClass(card.rageWrap, `${styles.barWrap ?? ''} ${styles.barWrapRage ?? ''}`);
         setClass(card.rageMainFill, styles.rageMainFill ?? '');

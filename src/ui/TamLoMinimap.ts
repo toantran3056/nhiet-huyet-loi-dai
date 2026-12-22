@@ -1,6 +1,10 @@
-import { TAM_LO_ARENA_HALF_SIZE } from '../sim/tamLo/mapConfig';
+import {
+  TAM_LO_ARENA_HALF_SIZE,
+  TAM_LO_EXTRA_TREE_WALLS,
+  TAM_LO_TICKS_PER_REAL_SEC,
+  TAM_LO_VISION_INTERVAL_TICKS,
+} from '../sim/tamLo/mapConfig';
 import { isMinionActive, isStructureActive } from '../sim/tamLo/tamLo';
-import { TAM_LO_TICKS_PER_REAL_SEC, TAM_LO_VISION_INTERVAL_TICKS } from '../sim/tamLo/mapConfig';
 import { isActorVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
 import { TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
 import { TAM_LO_FOG_GRID_SIZE, fillTamLoFogField } from '../render/arena/tamLoFog';
@@ -328,6 +332,32 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         ctx.fillRect(0, 0, sizePx, sizePx);
         canvas.dataset.artLoaded = '0';
       }
+
+      // 1b. Task 34: added symmetric hard tree walls (not baked into static map-art.webp).
+      const pxPerM = sizePx / (half * 2);
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = 'rgba(20, 48, 22, 0.94)';
+      for (const wall of TAM_LO_EXTRA_TREE_WALLS) {
+        const a = worldToMinimapPx(wall.x1, wall.z1, sizePx, half, localTeamId);
+        const b = worldToMinimapPx(wall.x2, wall.z2, sizePx, half, localTeamId);
+        ctx.lineWidth = Math.max(2, wall.halfWidth * 2 * pxPerM);
+        ctx.beginPath();
+        ctx.moveTo(a.px, a.py);
+        ctx.lineTo(b.px, b.py);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(54, 96, 44, 0.85)';
+      for (const wall of TAM_LO_EXTRA_TREE_WALLS) {
+        const a = worldToMinimapPx(wall.x1, wall.z1, sizePx, half, localTeamId);
+        const b = worldToMinimapPx(wall.x2, wall.z2, sizePx, half, localTeamId);
+        ctx.lineWidth = Math.max(1.2, wall.halfWidth * 1.1 * pxPerM);
+        ctx.beginPath();
+        ctx.moveTo(a.px, a.py);
+        ctx.lineTo(b.px, b.py);
+        ctx.stroke();
+      }
+      ctx.restore();
 
       // 2. Lớp sương tối trên bản đồ thu nhỏ (công trình vẫn hiện mờ, chỉ vẽ đơn vị thấy được)
       if (fogCanvas) {

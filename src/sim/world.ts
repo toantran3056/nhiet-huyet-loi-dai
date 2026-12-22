@@ -871,6 +871,7 @@ function cloneFighter(f: FighterState): FighterState {
     combo: f.combo,
     comboTicks: f.comboTicks,
     nhietDan: f.nhietDan,
+    nhietDanDecayTicks: f.nhietDanDecayTicks,
     rageHits: f.rageHits,
     rageTicks: f.rageTicks,
     tocKichTargetId: f.tocKichTargetId,
@@ -1306,6 +1307,7 @@ export function hashWorld(world: World): number {
       h = fnvMixU32(h, f.anSatTicks);
     }
     if (cfg.mode === 'tamLo') {
+      h = fnvMixU32(h, f.nhietDanDecayTicks);
       h = fnvMixU32(h, f.recallTicks);
       h = fnvMixU32(h, f.visibleMask);
       h = fnvMixU32(h, f.revealTicks[0]);

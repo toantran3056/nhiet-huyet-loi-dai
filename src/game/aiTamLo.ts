@@ -6335,6 +6335,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       readonly enemySideStealth?: boolean;
       readonly threats?: readonly TamLoNavEnemyThreat[];
       readonly bypassSafeNav?: boolean;
+      readonly bypassHopDeadband?: boolean;
     },
   ): void => {
     // Anti-stuck recovery override if move stalled against obstacles
@@ -6507,6 +6508,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     // wait until it is >= 1.6m away, then walk it in one go, instead of a 1-6 tick step + 1-2 tick stop every 8 ticks.
     if (
       hardBrain &&
+      !safeNavExtra?.bypassHopDeadband &&
       hardRegime === 'objective' &&
       self.state === 'idle' &&
       Math.hypot(wp.x - self.x, wp.z - self.z) < TAM_LO_HOP_DEADBAND_M &&
@@ -9653,6 +9655,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           chosenMinion.z + (dz / len) * standR,
           cmds,
           clampOpts,
+          true,
+          { bypassHopDeadband: true },
         );
         // 26a: the safe clamp left no step toward a minion just out of melee reach (bot froze ~14s next to the wave):
         // attack it anyway, the sim's chase covers the last metre.

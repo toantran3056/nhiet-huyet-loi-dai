@@ -126,7 +126,7 @@ import {
   RAGE_DAMAGE_DEALT_MULT,
   RAGE_DAMAGE_TAKEN_MULT,
   RAGE_DURATION_TICKS,
-  RAGE_HIT_THRESHOLD,
+  rageHitThresholdOf,
   TLC_RESPAWN_DEAD_TICKS,
   TLC_TIER_DMG_MULT,
   TLC_TIER_HP_MULT,
@@ -191,6 +191,7 @@ import {
   HOI_XUAN_DMG_MULT,
   HOI_XUAN_MAX_TARGETS,
   NHIET_DAN_MAX,
+  TAM_LO_NHIET_DAN_DECAY_TICKS,
   QUYEN_LIEN_BONUS,
   QUYEN_LIEN_BONUS_VS_WEAK_BOT,
   QUYEN_LIEN_DAMAGE,
@@ -587,6 +588,21 @@ export function tickFighterTimers(
   if (fighter.comboTicks > 0) {
     fighter.comboTicks -= 1;
     if (fighter.comboTicks === 0) fighter.combo = 0;
+  }
+  if (cfg?.mode === 'tamLo') {
+    if (fighter.nhietDan <= 0) {
+      fighter.nhietDanDecayTicks = 0;
+    } else if (fighter.nhietDanDecayTicks > 0) {
+      fighter.nhietDanDecayTicks -= 1;
+      if (fighter.nhietDanDecayTicks === 0) {
+        fighter.nhietDan = Math.max(0, fighter.nhietDan - 1);
+        events?.push({ type: 'nhietDan', tick, actor: fighter.id, count: fighter.nhietDan });
+        if (fighter.nhietDan > 0) fighter.nhietDanDecayTicks = TAM_LO_NHIET_DAN_DECAY_TICKS;
+      }
+    } else {
+      // Handle direct state setup where nhietDan > 0 without an active countdown.
+      fighter.nhietDanDecayTicks = TAM_LO_NHIET_DAN_DECAY_TICKS - 1;
+    }
   }
   // 16r v2 Khiên Khí: the shield refills 25/s of base time (x1.2 in Nộ) while the fighter is alive.
   if (cfg?.balance === 'v2' && fighter.hp > 0 && fighter.state !== 'dead' && fighter.state !== 'respawnHidden') {
@@ -1300,6 +1316,7 @@ export function triggerCommit(
   if (skill.id === 'thienMaQuangHuyet' && !earlyIsStructure) {
     const spent = fighter.nhietDan;
     fighter.nhietDan = 0;
+    fighter.nhietDanDecayTicks = 0;
     thienMaBase = thienMaDamageOf(world.config.mode, spent);
   }
 
@@ -1736,6 +1753,11 @@ export function startCast(
     !isStructureActor(target) && (skill.id === 'bachPhongF1' || skill.id === 'bachPhongF2')
       ? Math.max(1, Math.min(fighter.hp, fighter.bpHpHist.length > 1 ? fighter.bpHpHist[1]! : fighter.hp))
       : 0;
+
+  // Task 34: Tam Lộ Đao khách F1 cast resets the 7s Nhiệt đan decay countdown.
+  if (world.config.mode === 'tamLo' && skill.id === 'daoPhap' && fighter.nhietDan > 0) {
+    fighter.nhietDanDecayTicks = TAM_LO_NHIET_DAN_DECAY_TICKS;
+  }
 
   events.push({
     type: 'castStart',
@@ -2199,6 +2221,9 @@ function startWardCast(world: World, fighter: FighterState, ward: TamLoWardState
   fighter.state = commitTick === 0 ? 'recovery' : 'startup';
   fighter.cast = { skillId: skill.id, targetId, tick: 0, committed: false, procs: [], variant: 0 };
   fighter.bpLowHp = 0;
+  if (world.config.mode === 'tamLo' && skill.id === 'daoPhap' && fighter.nhietDan > 0) {
+    fighter.nhietDanDecayTicks = TAM_LO_NHIET_DAN_DECAY_TICKS;
+  }
   events.push({ type: 'castStart', tick: world.tick, actor: fighter.id, targetId, skillId: skill.id });
   if (getTamLoBushIndex(fighter.x, fighter.z) >= 0) revealActorToTeam(world, fighter, ward.teamId);
   if (commitTick === 0) triggerCommit(world, fighter, skill, events);
@@ -2435,7 +2460,7 @@ function startRage(world: World, f: FighterState, events: SimEvent[]): void {
 function addRageHits(world: World, f: FighterState, amount: number, events: SimEvent[]): void {
   if (f.rageTicks > 0) return;
   f.rageHits += amount;
-  if (f.rageHits >= RAGE_HIT_THRESHOLD) startRage(world, f, events);
+  if (f.rageHits >= rageHitThresholdOf(world.config.mode)) startRage(world, f, events);
 }
 
 /** One RNG draw against `chance` (already rage/tier adjusted by the caller). */
@@ -2493,7 +2518,7 @@ export function finalizeFighterDeath(
     awardTamLoKillXp(world, victim, attackerId, assists, events);
     awardTamLoKillGold(world, victim, attackerId, events, assists);
   }
-  if (world.config.mode !== 'theLucChien') {
+  if (world.config.mode !== 'theLucChien' && world.config.mode !== 'tamLo') {
     if (victim.rageTicks > 0) {
       victim.rageTicks = 0;
       events.push({ type: 'rageEnd', tick: world.tick, actor: victim.id });
@@ -3264,6 +3289,9 @@ export function dealHitOutcome(
     const caster = findFighter(world, hit.attackerId);
     if (caster && caster.nhietDan < NHIET_DAN_MAX) {
       caster.nhietDan += 1;
+      if (world.config.mode === 'tamLo' && caster.nhietDanDecayTicks === 0) {
+        caster.nhietDanDecayTicks = TAM_LO_NHIET_DAN_DECAY_TICKS;
+      }
       events.push({ type: 'nhietDan', tick: world.tick, actor: caster.id, count: caster.nhietDan });
     }
   }
@@ -3674,6 +3702,9 @@ function resolveDaoPhapSplash(world: World, hit: PendingHit, events: SimEvent[])
       });
       if (attacker.nhietDan < NHIET_DAN_MAX) {
         attacker.nhietDan += 1;
+        if (world.config.mode === 'tamLo' && attacker.nhietDanDecayTicks === 0) {
+          attacker.nhietDanDecayTicks = TAM_LO_NHIET_DAN_DECAY_TICKS;
+        }
         events.push({ type: 'nhietDan', tick: world.tick, actor: attacker.id, count: attacker.nhietDan });
       }
     }

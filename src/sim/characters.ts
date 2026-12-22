@@ -359,6 +359,8 @@ export const TAM_LO_CUNG_THU_MAX_SHIELD = 300;
 export const TAM_LO_QUYEN_SU_MAX_HP = 1300;
 export const TAM_LO_DAI_PHU_MAX_HP = 1000;
 export const TAM_LO_KHOA_CHAN_CHANCE = 0.2;
+/** Task 34: Tam Lộ Đao khách Phản Đòn reduction (-4 percentage points vs TLC/Lôi đài). */
+export const TAM_LO_DAO_KHACH_REFLECT_DELTA = -0.04;
 /** 23a: per-character level-1 HP bonus overrides (default TAM_LO_START_HP_BONUS); Cung thủ 750 + 400 = 1150. */
 export const TAM_LO_START_HP_BONUS_BY_CHAR: Readonly<Record<string, number>> = { cungThu: 400 };
 /** 23a: Thương Khách proc rates in Tam Lộ. */
@@ -367,6 +369,7 @@ export const TAM_LO_THIET_THUONG_PROC_CHANCE: Readonly<Record<string, number>> =
 function withTamLoStats(table: Readonly<Record<string, CharacterDef>>): Readonly<Record<string, CharacterDef>> {
   const thuong = table.thietThuong!;
   const quyen = table.quyenSu!;
+  const dao = table.daoKhach!;
   return {
     ...table,
     thietThuong: {
@@ -383,6 +386,15 @@ function withTamLoStats(table: Readonly<Record<string, CharacterDef>>): Readonly
       maxHp: TAM_LO_QUYEN_SU_MAX_HP,
       procs: quyen.procs.map((p) => (p.id === 'khoaChan' && p.skillId === 'luot' ? { ...p, chance: TAM_LO_KHOA_CHAN_CHANCE } : p)),
     },
+    daoKhach: dao.reflect
+      ? {
+          ...dao,
+          reflect: {
+            ...dao.reflect,
+            chance: Math.max(0, Math.round((dao.reflect.chance + TAM_LO_DAO_KHACH_REFLECT_DELTA) * 1000) / 1000),
+          },
+        }
+      : dao,
     daiPhu: { ...table.daiPhu!, maxHp: TAM_LO_DAI_PHU_MAX_HP },
   };
 }

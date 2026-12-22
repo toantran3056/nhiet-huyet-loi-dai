@@ -1563,6 +1563,34 @@ console.log(`BANK_MOUTHS: widened ${bankMouthsWidened}, still narrow ${findNarro
   mirrorBlueToRed();
 }
 
+// ---- Task 34: symmetric hard tree wall segment (Blue side + 180° Red mirror) ----
+// Matches red line in .agbridge/shots/34-user-wall-line.webp from outside bush[1][2] (-10.5,-22.5)
+// toward Blue outer mid tower 202 (-30.54,-23.46) range ring, stopping outside the ring.
+const TASK34_WALL_BLUE = { x1: -11.7, z1: -23.1, x2: -16.0, z2: -25.6, halfWidth: 0.9 };
+{
+  const { x1, z1, x2, z2, halfWidth } = TASK34_WALL_BLUE;
+  const vx = x2 - x1;
+  const vz = z2 - z1;
+  const len2 = vx * vx + vz * vz;
+  let addedBlue = 0;
+  for (let r = 3; r < G - 3; r += 1) {
+    const x = cellX(r);
+    if (x < Math.min(x1, x2) - halfWidth - CELL || x > Math.max(x1, x2) + halfWidth + CELL) continue;
+    for (let c = 3; c < G - 3; c += 1) {
+      const z = cellZ(c);
+      if (z < Math.min(z1, z2) - halfWidth - CELL || z > Math.max(z1, z2) + halfWidth + CELL) continue;
+      const t = Math.max(0, Math.min(1, ((x - x1) * vx + (z - z1) * vz) / len2));
+      const d = Math.hypot(x - (x1 + t * vx), z - (z1 + t * vz));
+      if (d <= halfWidth) {
+        grid[idx(r, c)] = C.TREE;
+        grid[idx(G - 1 - r, G - 1 - c)] = C.TREE;
+        addedBlue += 1;
+      }
+    }
+  }
+  console.log(`TASK34_WALL_BLUE: (${x1}, ${z1}) -> (${x2}, ${z2}), hw=${halfWidth}m, cellsPerSide=${addedBlue}`);
+}
+
 // ---- Metrics summary (Req 4 & Req 8) ----
 let interiorRock = 0;
 let interiorTree = 0;

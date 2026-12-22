@@ -172,7 +172,7 @@ describe('23b Tam Lộ jungle: monster behaviour', () => {
     }
   });
 
-  it('leash: a target beyond 9m sends the camp home, invulnerable, healed to full on arrival', () => {
+  it('leash: a target beyond 9m sends the camp home, invulnerable, regenerating slowly (10% maxHp/s)', () => {
     const world = mkWorld();
     const [coc] = spawnNow(world, CAMP('A1'));
     const hero = blue(world);
@@ -201,9 +201,13 @@ describe('23b Tam Lộ jungle: monster behaviour', () => {
     expect(coc!.hp).toBe(hpBefore);
     for (let t = 0; t < sec(4) && coc!.state === 'return'; t += 1) step(world);
     expect(coc!.state).toBe('idle');
-    expect(coc!.hp).toBe(coc!.maxHp);
+    // Task 34: no instant full heal on arrival; regenerates gradually from hpBefore.
+    expect(coc!.hp).toBeGreaterThan(hpBefore);
+    expect(coc!.hp).toBeLessThan(coc!.maxHp);
     expect(coc!.x).toBeCloseTo(home.x, 6);
     expect(coc!.z).toBeCloseTo(home.z, 6);
+    for (let t = 0; t < sec(10); t += 1) step(world);
+    expect(coc!.hp).toBe(coc!.maxHp);
   });
 
   it('leash: 6s without being hit sends the camp home', () => {
@@ -212,7 +216,7 @@ describe('23b Tam Lộ jungle: monster behaviour', () => {
     const hero = blue(world);
     placeNear(hero, st!);
     recomputeTamLoVision(world); // 27: monsters follow the fog (the teleport needs a vision pass)
-    applyDamageToMonster(world, st!, hero.id, 100, []);
+    applyDamageToMonster(world, st!, hero.id, 600, []);
     hero.hp = 1e6;
     hero.maxHp = 1e6;
     // The hero never hits back (it stands right next to the camp, inside the leash).
@@ -220,10 +224,14 @@ describe('23b Tam Lộ jungle: monster behaviour', () => {
     for (let t = 0; t < sec(8); t += 1) {
       step(world);
       if (st!.state !== 'fight' && returnedAt < 0) returnedAt = t;
-      if (returnedAt < 0) expect(st!.hp).toBe(st!.maxHp - 100);
+      if (returnedAt < 0) expect(st!.hp).toBe(st!.maxHp - 600);
     }
     expect(returnedAt).toBeGreaterThanOrEqual(sec(6) - 2);
     expect(returnedAt).toBeLessThanOrEqual(sec(6) + 2);
+    // Task 34: ~2s of reset regen after 6s timeout => ~20% maxHp restored (< 600 dmg taken).
+    expect(st!.hp).toBeGreaterThan(st!.maxHp - 600);
+    expect(st!.hp).toBeLessThan(st!.maxHp);
+    for (let t = 0; t < sec(10); t += 1) step(world);
     expect(st!.hp).toBe(st!.maxHp);
   });
 });

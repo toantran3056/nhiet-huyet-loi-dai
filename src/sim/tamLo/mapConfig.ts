@@ -37,6 +37,17 @@ export interface TamLoBushDef {
 }
 
 export const TAM_LO_ARENA_HALF_SIZE = 80;
+/** Task 34: added symmetric hard tree walls (Blue + 180° Red mirror); matches tools/tamlo-map-extract.mjs. */
+export const TAM_LO_EXTRA_TREE_WALLS: readonly {
+  readonly x1: number;
+  readonly z1: number;
+  readonly x2: number;
+  readonly z2: number;
+  readonly halfWidth: number;
+}[] = [
+  { x1: -11.7, z1: -23.1, x2: -16.0, z2: -25.6, halfWidth: 0.9 },
+  { x1: 11.7, z1: 23.1, x2: 16.0, z2: 25.6, halfWidth: 0.9 },
+];
 export const TAM_LO_TEAM_SIZE = 5;
 export const TAM_LO_MAX_FIGHTERS = 10;
 

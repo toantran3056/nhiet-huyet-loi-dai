@@ -172,6 +172,8 @@ export interface NametagSlotState {
   fxBits?: number;
   /** 16ak Tam Lộ hero level shown in a small box before the name (0/undefined = hidden). */
   level?: number;
+  /** Task 34: Tam Lộ Đao khách Nhiệt đan orbs (0..6) drawn directly below HP bar; undefined = hidden. */
+  nhietDan?: number;
   worldX: number;
   worldY: number;
   worldZ: number;
@@ -658,6 +660,7 @@ export function syncNametagPoolState(
         slot.isSelected = false;
         slot.isHovered = false;
         slot.visibleOnScreen = false;
+        slot.nhietDan = undefined;
         continue;
       }
 
@@ -682,6 +685,7 @@ export function syncNametagPoolState(
       slot.combo = f.combo;
       slot.comboSeconds = f.comboTicks / 60;
       slot.level = world.config?.mode === 'tamLo' ? f.level : 0;
+      slot.nhietDan = isTamLo && f.characterId === 'daoKhach' ? Math.max(0, Math.min(6, f.nhietDan)) : undefined;
       // Status badges only on self and the selected target, to keep crowded TLC fights readable.
       const showStatus = f.id === playerId || isSelected;
       slot.suyNhuoc = showStatus && f.suyNhuocTicks > 0;
@@ -705,6 +709,7 @@ export function syncNametagPoolState(
       slot.isSelected = false;
       slot.isHovered = false;
       slot.visibleOnScreen = false;
+      slot.nhietDan = undefined;
       continue;
     }
 
@@ -1374,6 +1379,8 @@ interface NametagSlotDom {
   readonly hpBarEl: HTMLDivElement;
   readonly hpFillEl: HTMLDivElement;
   readonly shieldEl: HTMLDivElement;
+  readonly nhietDanEl: HTMLDivElement;
+  readonly nhietDanDots: readonly HTMLSpanElement[];
   readonly comboEl: HTMLDivElement;
   readonly statusEl: HTMLDivElement;
 }
@@ -1507,6 +1514,27 @@ export function createCombatOverlay(
     shieldEl.style.cssText =
       'position:absolute;left:0;bottom:0;height:2px;width:0%;display:none;background:#7dd3fc;pointer-events:none;';
     hpBarEl.appendChild(shieldEl);
+    const nhietDanEl = document.createElement('div');
+    nhietDanEl.dataset.testid = 'nametag-nhiet-dan';
+    nhietDanEl.style.display = 'none';
+    nhietDanEl.style.alignItems = 'center';
+    nhietDanEl.style.justifyContent = 'center';
+    nhietDanEl.style.gap = '3px';
+    nhietDanEl.style.marginTop = '1px';
+    const nhietDanDots: HTMLSpanElement[] = [];
+    for (let d = 0; d < 6; d += 1) {
+      const dot = document.createElement('span');
+      dot.dataset.testid = `nametag-nhiet-dan-dot-${d}`;
+      dot.dataset.lit = '0';
+      dot.style.width = '6px';
+      dot.style.height = '6px';
+      dot.style.borderRadius = '50%';
+      dot.style.border = '1px solid rgba(8, 10, 14, 0.96)';
+      dot.style.background = 'rgba(15, 18, 24, 0.72)';
+      dot.style.boxSizing = 'border-box';
+      nhietDanEl.appendChild(dot);
+      nhietDanDots.push(dot);
+    }
     const comboEl = document.createElement('div');
     comboEl.dataset.testid = 'nametag-combo';
     comboEl.style.display = 'none';
@@ -1550,7 +1578,7 @@ export function createCombatOverlay(
     nameRowEl.style.justifyContent = 'center';
     nameRowEl.style.gap = '3px';
     nameRowEl.append(levelEl, nameEl);
-    el.append(statusEl, comboEl, nameRowEl, hpBarEl);
+    el.append(statusEl, comboEl, nameRowEl, hpBarEl, nhietDanEl);
     nametagPoolEl.appendChild(el);
     nametagNodes.push({
       lastStaticKey: '',
@@ -1563,6 +1591,8 @@ export function createCombatOverlay(
       hpBarEl,
       hpFillEl,
       shieldEl,
+      nhietDanEl,
+      nhietDanDots,
       comboEl,
       statusEl,
     });
@@ -1784,8 +1814,9 @@ export function createCombatOverlay(
         tag.depth = dist;
 
         const showHp = tag.alwaysShowHp === true;
+        const showNd = tag.nhietDan !== undefined;
         const estW = Math.max(showHp ? 68 : 46, Math.ceil(tag.name.length * fontSize * 0.62 + 14));
-        const estH = Math.ceil(fontSize * 1.15 + (showHp ? 14 : 7));
+        const estH = Math.ceil(fontSize * 1.15 + (showHp ? 14 : 7) + (showNd ? 8 : 0));
         tagLefts[i] = snapX - estW * 0.5;
         tagRights[i] = snapX + estW * 0.5;
         tagTops[i] = snapY - estH;
@@ -1843,9 +1874,27 @@ export function createCombatOverlay(
         const fxb = tag.fxBits ?? 0;
         const isBoss = tag.isBoss === true;
         const teamFlag = tag.teamId ?? 0;
-        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}${isBoss ? 1 : 0}${teamFlag}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}|${fxb}|${tag.level ?? 0}`;
+        const nd = tag.nhietDan ?? -1;
+        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}${isBoss ? 1 : 0}${teamFlag}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}|${fxb}|${tag.level ?? 0}|${nd}`;
         if (staticKey === dom.lastStaticKey) continue;
         dom.lastStaticKey = staticKey;
+
+        if (nd >= 0) {
+          dom.nhietDanEl.style.display = 'flex';
+          dom.nhietDanEl.dataset.count = String(nd);
+          for (let d = 0; d < dom.nhietDanDots.length; d += 1) {
+            const dot = dom.nhietDanDots[d]!;
+            const lit = d < nd;
+            dot.dataset.lit = lit ? '1' : '0';
+            dot.style.background = lit
+              ? 'radial-gradient(circle at 35% 35%, #fef08a 0%, #f97316 55%, #dc2626 100%)'
+              : 'rgba(15, 18, 24, 0.72)';
+            dot.style.boxShadow = lit ? '0 0 4px rgba(249, 115, 22, 0.95)' : 'none';
+          }
+        } else if (dom.nhietDanEl.style.display !== 'none') {
+          dom.nhietDanEl.style.display = 'none';
+          dom.nhietDanEl.dataset.count = '0';
+        }
 
         dom.root.dataset.fighterId = String(tag.fighterId);
         dom.root.dataset.ally = tag.isAlly ? 'true' : 'false';

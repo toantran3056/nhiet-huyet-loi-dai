@@ -8,7 +8,8 @@ Nguồn: `src/sim/characters.ts`, `skills.ts`, `config.ts`, `tamLo/levels.ts`. M
 - Cung Thủ 1150 HP cấp 1 (+400), khiên 300. Quyền Sư HP gốc 1300 (1800). Đại Phu HP gốc 1000 (1500).
 - Thương Khách: Ngũ Tinh 33%, Nhất Điểm 22%, Bạo Kích 38%.
 - Quyền Sư: Khóa Chân khi Lướt 20%, trói 2s. Chưởng ghi đúng tầm 1,3m.
-- Đao Khách: Thiên Mã 500, +15%/Nhiệt đan (tối đa 6).
+- Đao Khách: Thiên Mã 500, +15%/Nhiệt đan (tối đa 6); tự mất 1 Nhiệt đan mỗi 7s thực (336 tick) nếu không tung F1 (task 34); Phản Đòn **24%** (giảm từ 28%, chỉ Tam Lộ).
+- Nộ (task 34): bật ở Tam Lộ giống TLC (tích giữ qua chết/hồi sinh), ngưỡng vào Nộ **50 đòn tướng** (TLC giữ 40).
 - Đại Phu: Thần Chưởng 2,2s; Giải Độc / Hồi Xuân 6m; Hồi Xuân còn 8s sau khi rời vùng.
 - Đại Phu Suy Nhược (26a): **7m**, hiệu lực từ **0,8s** sau khi bắt đầu ra chiêu (38 tick; chiêu vẫn kéo dài 1,5s không bị ngắt).
 - Bách Phong F2: tự trừ 400 HP nhưng chỉ tính 300 vào sát thương.
@@ -130,7 +131,7 @@ Ai có gì: Thương/Kiếm/Quyền/Đao = Cấm Dược + Phá Khí + Chiến H
   - Mỗi mục tiêu trúng không kẹp: +1 Nhiệt đan (tối đa 6).
 - **F2 Thiên Mã Quang Huyết:** nhảy bổ 9m, 550 sát thương, +17,5% mỗi Nhiệt đan (tối đa +105%), tiêu hết đan. 2s. CD 7,5s.
 - **Nội tại (cả F1 và F2):** Phá Giáp 30% +30% · Bạo Kích 20% +45% · Chân Vũ 15% +60% · Long Nộ 15% +50% (+75% khi Nộ).
-- **Phản Đòn 28%:** kẻ đánh nhận 100% đòn, Đao vẫn nhận 50%. Phản Chấn 20%: phản ×2.
+- **Phản Đòn 28% (Tam Lộ: 24%):** kẻ đánh nhận 100% đòn, Đao vẫn nhận 50%. Phản Chấn 20%: phản ×2.
 
 ### Đại Phu — HP 900
 - **F1 Thần Chưởng:** 200, tầm 6m, trúng lúc 0,75s, ra chiêu 3,75s. Kẹp được.

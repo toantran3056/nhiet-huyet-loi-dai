@@ -37,6 +37,7 @@ import {
   JUNGLE_CAT_RUN_RADIUS,
   JUNGLE_COC_HEAL_PCT,
   JUNGLE_MONSTERS,
+  JUNGLE_RESET_REGEN_PCT_PER_SEC,
   JUNGLE_RESET_TICKS,
   JUNGLE_RETURN_SPEED,
   JUNGLE_SEPARATION,
@@ -207,7 +208,7 @@ function restoreAtHome(m: MonsterState, home: { x: number; z: number }): void {
     m.suyNhuocHpCut = 0;
   }
   m.rootTicks = 0;
-  m.hp = m.maxHp;
+  m.hp = Math.min(m.hp, m.maxHp);
   m.state = 'idle';
   m.attackCooldown = 0;
 }
@@ -310,6 +311,12 @@ export function stepTamLoJungle(world: World, events: SimEvent[]): void {
       }
     }
     if (m.attackCooldown > 0) m.attackCooldown -= 1;
+    if (m.hp < m.maxHp && (m.state === 'return' || m.state === 'idle')) {
+      const regenDenom = Math.round(TAM_LO_TICKS_PER_REAL_SEC / JUNGLE_RESET_REGEN_PCT_PER_SEC);
+      const heal =
+        Math.floor((m.maxHp * (world.tick + 1)) / regenDenom) - Math.floor((m.maxHp * world.tick) / regenDenom);
+      if (heal > 0) m.hp = Math.min(m.maxHp, m.hp + heal);
+    }
     if (m.damagers.length > 0) {
       for (let i = m.damagers.length - 1; i >= 0; i -= 1) {
         if (world.tick - m.damagers[i]!.tick > JUNGLE_RESET_TICKS) m.damagers.splice(i, 1);
