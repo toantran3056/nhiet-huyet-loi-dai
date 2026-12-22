@@ -13,6 +13,7 @@ import { setArmIkPasses } from './character/rig';
 import { setBodyLodThresholds } from './character/lod';
 import { createSnowCitadelArena, type SnowCitadelArenaHandle } from './arena';
 import { mergeNormalized, transformGeometry } from './arena/geometryUtils';
+import { createAdaptiveQuality, type QualitySetting } from './adaptiveQuality';
 import { getQualityPixelRatio, setupLightingAndPost, type RenderQuality } from './post';
 
 import {
@@ -26,7 +27,7 @@ import {
 
 export { createSurfaceMaterial, type SurfaceMaterialKind, type SurfaceMaterialOptions };
 export { ARENA_TEXTURE_KEYS, getSurfaceTextures, getTextureMemoryBreakdown, hasSurfaceTextures, type TextureKey };
-export type { RenderQuality };
+export type { QualitySetting, RenderQuality };
 export { getQualityPixelRatio };
 export * from './character';
 export * from './vfx';
@@ -49,8 +50,8 @@ export interface ArenaSceneOptions {
   pixelRatio?: number;
   /** Disables automatic resize tracking when the scene renders offscreen tiles of fixed size. */
   disableAutoResize?: boolean;
-  /** Graphics preset: `high` SSAO + 4096 shadow, `medium` 2048 shadow + DPR 1.5, `low` no shadow/SSAO/bloom + 0.75 render scale. */
-  quality?: RenderQuality;
+  /** Graphics preset: `high` SSAO + 3072 shadow, `medium` 1536 shadow, `low` no shadow/SSAO/bloom + 0.75 render scale; `auto` follows the frame rate. */
+  quality?: QualitySetting;
   /** Arena geometry layout (`'loiDai'` default or `'theLucChien'`). */
   arenaMode?: SimMatchMode;
 }
@@ -61,12 +62,13 @@ export interface ArenaSceneHandle {
   readonly renderer: THREE.WebGLRenderer;
   readonly domElement: HTMLCanvasElement;
   setSize(width: number, height: number, pixelRatio?: number): void;
-  setQuality(quality: RenderQuality): void;
+  setQuality(quality: QualitySetting): void;
   setArenaMode(mode: SimMatchMode): void;
   preloadArenaMode?(mode: SimMatchMode): void;
   getArenaMode(): SimMatchMode;
   setTlcGatesOpen(open: boolean, instant?: boolean): void;
   setTlcGateElapsed(realSecondsSinceOpen: number | null): void;
+  /** Preset in use right now ('auto' resolves to one of the three). */
   getQuality(): RenderQuality;
   getShadowMapSize(): number;
   isSsaoEnabled(): boolean;
@@ -165,7 +167,9 @@ export function createArenaScene(
     stencil: false,
     preserveDrawingBuffer: Boolean(options.preserveDrawingBuffer),
   });
-  renderer.setPixelRatio(options.pixelRatio ?? getQualityPixelRatio(options.quality ?? 'high', window.devicePixelRatio || 1));
+  let currentSetting: QualitySetting = options.quality ?? 'high';
+  const adaptive = createAdaptiveQuality(currentSetting);
+  renderer.setPixelRatio(options.pixelRatio ?? getQualityPixelRatio(adaptive.preset, window.devicePixelRatio || 1));
   renderer.setSize(width, height);
   renderer.domElement.style.display = 'block';
   container.appendChild(renderer.domElement);
@@ -173,13 +177,13 @@ export function createArenaScene(
   const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
   setTextureMaxAnisotropy(maxAnisotropy);
 
-  const post = setupLightingAndPost(renderer, scene, camera, options.quality ?? 'high');
+  const post = setupLightingAndPost(renderer, scene, camera, adaptive.preset);
   const applyCharacterQuality = (q: RenderQuality): void => {
     setArmIkPasses(q === 'low' ? 4 : 8);
     setSpringWarmupTicks(q === 'low' ? 6 : 24);
     setBodyLodThresholds(q === 'low' ? { d1: 4, d2: 9.5 } : q === 'medium' ? { d1: 5.5, d2: 13 } : { d1: 6.5, d2: 16 });
   };
-  applyCharacterQuality(options.quality ?? 'high');
+  applyCharacterQuality(adaptive.preset);
   // Tam Lo ground detail texture layer: skipped on the 'low' quality preset.
   const applyArenaDetailQuality = (root: THREE.Object3D, q: RenderQuality): void => {
     root.traverse((o) => {
@@ -194,7 +198,7 @@ export function createArenaScene(
   let arena = createSnowCitadelArena(post.sunDirection, currentArenaMode, sharedArenaTextures);
   arenaCache.set(currentArenaMode, arena);
   scene.add(arena.group);
-  applyArenaDetailQuality(arena.group, options.quality ?? 'high');
+  applyArenaDetailQuality(arena.group, adaptive.preset);
   // The root scene is never transformed; skipping its per-frame matrix flag stops the whole static arena from being recomputed.
   scene.matrixAutoUpdate = false;
 
@@ -213,57 +217,24 @@ export function createArenaScene(
   };
   syncDiagDataset();
 
-  // 09z adaptive resolution: if the frame rate stays under ~40 fps for 2 s the render scale drops in 0.1 steps (floor 0.7x of the
-  // preset); it climbs back in 0.05 steps after 5 s above ~55 fps. A level that bounced back down quickly becomes a temporary ceiling
-  // so it cannot oscillate. Disabled under automation (headless perf/shot scripts), with explicit pixel ratios and offscreen tiles.
-  let adaptScale = 1;
-  let adaptCeiling = 1;
-  let adaptEma = 1 / 60;
-  let adaptSlow = 0;
-  let adaptFast = 0;
-  let adaptCooldown = 0;
-  let adaptSinceRaise = 99;
-  let adaptCeilingTimer = 0;
+  // Fixed presets keep their own resolution; only 'auto' follows the frame rate. Off under automation (headless perf / shot
+  // scripts), with explicit pixel ratios and offscreen tiles.
   const adaptiveAllowed =
     !options.disableAutoResize && options.pixelRatio === undefined && !(typeof navigator !== 'undefined' && navigator.webdriver);
-  const resetAdaptive = (): void => {
-    adaptScale = 1;
-    adaptCeiling = 1;
-    adaptSlow = 0;
-    adaptFast = 0;
-    adaptCooldown = 0;
-    adaptSinceRaise = 99;
-    adaptCeilingTimer = 0;
+  const applyPreset = (q: RenderQuality): void => {
+    if (q === post.getQuality()) return;
+    post.setQuality(q);
+    applyCharacterQuality(q);
+    applyArenaDetailQuality(scene, q);
   };
-  const stepAdaptive = (dt: number): void => {
-    if (!adaptiveAllowed || dt <= 0 || dt > 0.25) return;
-    adaptEma += (dt - adaptEma) * 0.08;
-    adaptCooldown = Math.max(0, adaptCooldown - dt);
-    adaptSinceRaise += dt;
-    if (adaptCeiling < 1) {
-      adaptCeilingTimer -= dt;
-      if (adaptCeilingTimer <= 0) adaptCeiling = 1;
-    }
-    adaptSlow = adaptEma > 0.025 ? adaptSlow + dt : 0;
-    adaptFast = adaptEma < 0.0182 ? adaptFast + dt : 0;
-    if (adaptCooldown > 0) return;
-    let next = adaptScale;
-    if (adaptSlow >= 2 && adaptScale > 0.7001) {
-      next = Math.max(0.7, adaptScale - 0.1);
-      if (adaptSinceRaise < 10) {
-        adaptCeiling = next;
-        adaptCeilingTimer = 60;
-      }
-    } else if (adaptFast >= 5 && adaptScale < Math.min(1, adaptCeiling) - 0.001) {
-      next = Math.min(1, adaptCeiling, adaptScale + 0.05);
-      adaptSinceRaise = 0;
-    }
-    if (next === adaptScale) return;
-    adaptScale = next;
-    adaptSlow = 0;
-    adaptFast = 0;
-    adaptCooldown = 3;
-    adaptEma = 1 / 45;
+  let lastFrameMs = 0;
+  const stepAdaptive = (): void => {
+    // Real frame time: the callers clamp their delta, which would make a throttled (covered) window look like a slow machine.
+    const now = performance.now();
+    const dt = lastFrameMs > 0 ? (now - lastFrameMs) / 1000 : 0;
+    lastFrameMs = now;
+    if (!adaptiveAllowed || !adaptive.step(dt)) return;
+    applyPreset(adaptive.preset);
     setSize(window.innerWidth || 1, window.innerHeight || 1);
   };
 
@@ -278,7 +249,7 @@ export function createArenaScene(
     renderer.setPixelRatio(
       pixelRatioOverride ??
         options.pixelRatio ??
-        getQualityPixelRatio(post.getQuality(), window.devicePixelRatio || 1) * adaptScale
+        getQualityPixelRatio(post.getQuality(), window.devicePixelRatio || 1) * adaptive.scale
     );
     renderer.setSize(nextWidth, nextHeight);
     post.setSize(nextWidth, nextHeight);
@@ -298,12 +269,11 @@ export function createArenaScene(
     renderer,
     domElement: renderer.domElement,
     setSize,
-    setQuality(quality: RenderQuality): void {
-      if (quality === post.getQuality()) return;
-      post.setQuality(quality);
-      applyCharacterQuality(quality);
-      applyArenaDetailQuality(scene, quality);
-      resetAdaptive();
+    setQuality(quality: QualitySetting): void {
+      if (quality === currentSetting) return;
+      currentSetting = quality;
+      adaptive.reset(quality);
+      applyPreset(adaptive.preset);
       if (!options.disableAutoResize) setSize(window.innerWidth || 1, window.innerHeight || 1);
       syncDiagDataset();
     },
@@ -351,7 +321,7 @@ export function createArenaScene(
       elapsedSeconds += deltaSeconds;
       arena.update(elapsedSeconds, cameraFocus ?? defaultFocus, deltaSeconds);
       post.render(deltaSeconds);
-      stepAdaptive(deltaSeconds);
+      stepAdaptive();
     },
     getDrawCalls(): number {
       return renderer.info.render.calls;

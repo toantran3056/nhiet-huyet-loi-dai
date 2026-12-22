@@ -1,0 +1,111 @@
+import type { RenderQuality } from './post';
+
+/** What the player picks in Settings: a fixed preset, or 'auto' (the game follows the machine's frame rate). */
+export type QualitySetting = RenderQuality | 'auto';
+
+export function isQualitySetting(v: unknown): v is QualitySetting {
+  return v === 'low' || v === 'medium' || v === 'high' || v === 'auto';
+}
+
+export interface AdaptiveQuality {
+  readonly preset: RenderQuality;
+  /** Multiplier on the preset's pixel ratio (1 = full). */
+  readonly scale: number;
+  /** Picks a setting and starts over. */
+  reset(setting: QualitySetting): void;
+  /** Feed one frame; true when `preset` or `scale` changed. Fixed presets never change. */
+  step(dt: number): boolean;
+}
+
+const MIN_SCALE = 0.7;
+const SLOW_FRAME_SEC = 1 / 40;
+/** Longer gaps are a covered / background window (browsers throttle it to ~1 fps), not a slow machine. */
+const MAX_FRAME_SEC = 0.6;
+const FAST_FRAME_SEC = 0.0182; // ~55 fps
+
+/**
+ * 'auto' starts at the high preset. Under ~40 fps for 2 s the resolution drops in 0.1 steps (floor 0.7x); if that is not enough
+ * the effects preset drops high -> medium -> low. Resolution climbs back in 0.05 steps after 5 s above ~55 fps; a level that
+ * bounced back down quickly is a ceiling for 60 s so it cannot oscillate. A dropped preset stays down until the setting is
+ * picked again or the page reloads (switching presets recompiles shaders, which is itself a hitch).
+ */
+export function createAdaptiveQuality(initial: QualitySetting): AdaptiveQuality {
+  let auto = false;
+  let preset: RenderQuality = 'high';
+  let scale = 1;
+  let ceiling = 1;
+  let ceilingTimer = 0;
+  let ema = 1 / 60;
+  let slow = 0;
+  let fast = 0;
+  let cooldown = 0;
+  let sinceRaise = 99;
+
+  const reset = (setting: QualitySetting): void => {
+    auto = setting === 'auto';
+    preset = setting === 'auto' ? 'high' : setting;
+    scale = 1;
+    ceiling = 1;
+    ceilingTimer = 0;
+    ema = 1 / 60;
+    slow = 0;
+    fast = 0;
+    cooldown = 0;
+    sinceRaise = 99;
+  };
+  reset(initial);
+
+  const changed = (): true => {
+    slow = 0;
+    fast = 0;
+    cooldown = 3;
+    ema = 1 / 45;
+    return true;
+  };
+
+  return {
+    get preset() {
+      return preset;
+    },
+    get scale() {
+      return scale;
+    },
+    reset,
+    step(dt): boolean {
+      if (!auto || dt <= 0 || dt > MAX_FRAME_SEC) return false;
+      ema += (dt - ema) * 0.08;
+      cooldown = Math.max(0, cooldown - dt);
+      sinceRaise += dt;
+      if (ceiling < 1) {
+        ceilingTimer -= dt;
+        if (ceilingTimer <= 0) ceiling = 1;
+      }
+      slow = ema > SLOW_FRAME_SEC ? slow + dt : 0;
+      fast = ema < FAST_FRAME_SEC ? fast + dt : 0;
+      if (cooldown > 0) return false;
+      if (slow >= 2) {
+        if (scale > MIN_SCALE + 0.0001) {
+          scale = Math.max(MIN_SCALE, scale - 0.1);
+          if (sinceRaise < 10) {
+            ceiling = scale;
+            ceilingTimer = 60;
+          }
+          return changed();
+        }
+        if (preset === 'low') return false;
+        // Medium keeps a reduced resolution (it may climb back); low already renders at 0.75x by itself.
+        scale = preset === 'high' ? 0.8 : 1;
+        preset = preset === 'high' ? 'medium' : 'low';
+        ceiling = 1;
+        return changed();
+      }
+      const top = Math.min(1, ceiling);
+      if (fast >= 5 && scale < top - 0.001) {
+        scale = Math.min(top, scale + 0.05);
+        sinceRaise = 0;
+        return changed();
+      }
+      return false;
+    },
+  };
+}

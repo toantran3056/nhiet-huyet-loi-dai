@@ -1,7 +1,9 @@
 import { setLocale, type Locale } from '../i18n';
-import type { RenderQuality } from '../render';
+import { isQualitySetting, type QualitySetting } from '../render/adaptiveQuality';
 
 export const SETTINGS_STORAGE_KEY = 'hkghpvp.settings.v1';
+/** 2 = four choices (low / medium / high fixed, auto adaptive). */
+const QUALITY_VERSION = 2;
 
 export interface GameSettings {
   readonly masterVolume: number;
@@ -10,7 +12,7 @@ export interface GameSettings {
   readonly voiceVolume: number;
   readonly musicVolume: number;
   readonly showDamageNumbers: boolean;
-  readonly quality: RenderQuality;
+  readonly quality: QualitySetting;
   readonly locale: Locale;
 }
 
@@ -20,7 +22,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   voiceVolume: 1.0,
   musicVolume: 1.0,
   showDamageNumbers: true,
-  quality: 'high',
+  quality: 'auto',
   locale: 'vi',
 };
 
@@ -49,8 +51,7 @@ export function sanitizeSettings(raw: Partial<GameSettings> | null | undefined):
   if (!raw || typeof raw !== 'object') {
     return { ...DEFAULT_SETTINGS };
   }
-  const quality: RenderQuality =
-    raw.quality === 'medium' || raw.quality === 'low' ? raw.quality : 'high';
+  const quality: QualitySetting = isQualitySetting(raw.quality) ? raw.quality : DEFAULT_SETTINGS.quality;
   const locale: Locale = raw.locale === 'vi' ? 'vi' : 'vi';
   return {
     masterVolume: clamp01(raw.masterVolume, DEFAULT_SETTINGS.masterVolume),
@@ -73,8 +74,10 @@ export function loadSettings(
   try {
     const raw = storage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
-    const parsed = JSON.parse(raw) as Partial<GameSettings>;
-    return sanitizeSettings(parsed);
+    const parsed = JSON.parse(raw) as Partial<GameSettings> & { readonly qualityVersion?: number };
+    // Before version 2 'high' was the default and did adapt to the machine: that is today's 'auto'.
+    const wasOldDefault = parsed?.qualityVersion !== QUALITY_VERSION && parsed?.quality === 'high';
+    return sanitizeSettings(wasOldDefault ? { ...parsed, quality: 'auto' } : parsed);
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -86,7 +89,7 @@ export function saveSettings(
 ): void {
   if (!storage) return;
   try {
-    storage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+    storage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify({ ...settings, qualityVersion: QUALITY_VERSION }));
   } catch {
     // Ignore storage quota or sandbox errors
   }

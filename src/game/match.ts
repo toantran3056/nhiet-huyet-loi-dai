@@ -101,6 +101,7 @@ import {
 import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import { findTamLoWardByTargetId } from '../sim/tamLo/wards';
 import { createMatchDebugHud, type MatchDebugHudHandle } from './debugHud';
+import { isQualitySetting } from '../render/adaptiveQuality';
 import { createStatsOverlay } from './statsOverlay';
 import { createRoundStatsTracker, type RoundStatsSnapshot } from './roundStats';
 import {
@@ -2468,7 +2469,7 @@ function mountArenaMatchLocal(searchParams: URLSearchParams, online?: OnlineMatc
 
   const settingsStore = createSettingsStore();
   const qParam = searchParams.get('quality');
-  if (qParam === 'low' || qParam === 'medium' || qParam === 'high') {
+  if (isQualitySetting(qParam)) {
     settingsStore.update({ quality: qParam });
   }
   const audioEngine = getSharedAudioEngine();

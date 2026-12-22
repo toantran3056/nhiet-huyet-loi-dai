@@ -7,6 +7,7 @@ import {
   getVfxIntensity,
   setVfxIntensity,
 } from '../game/fxSettings';
+import type { QualitySetting } from '../render/adaptiveQuality';
 import type { SettingsStore } from '../game/settings';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
@@ -228,14 +229,14 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
 
       const qualSegs = document.createElement('div');
       qualSegs.className = styles.segmentedRow ?? '';
-      type Q = 'high' | 'medium' | 'low';
-      const qualDefs: ReadonlyArray<{ q: Q; key: string; descKey: string }> = [
-        { q: 'high', key: 'settings.qualityHigh', descKey: 'settings.qualityHighDesc' },
-        { q: 'medium', key: 'settings.qualityMedium', descKey: 'settings.qualityMediumDesc' },
+      const qualDefs: ReadonlyArray<{ q: QualitySetting; key: string; descKey: string }> = [
         { q: 'low', key: 'settings.qualityLow', descKey: 'settings.qualityLowDesc' },
+        { q: 'medium', key: 'settings.qualityMedium', descKey: 'settings.qualityMediumDesc' },
+        { q: 'high', key: 'settings.qualityHigh', descKey: 'settings.qualityHighDesc' },
+        { q: 'auto', key: 'settings.qualityAuto', descKey: 'settings.qualityAutoDesc' },
       ];
-      const qualBtns = new Map<Q, HTMLButtonElement>();
-      const syncQualityBtns = (cur: Q) => {
+      const qualBtns = new Map<QualitySetting, HTMLButtonElement>();
+      const syncQualityBtns = (cur: QualitySetting) => {
         for (const d of qualDefs) {
           qualBtns.get(d.q)!.className = `${styles.segBtn ?? ''} ${cur === d.q ? (styles.segBtnActive ?? '') : ''}`;
         }
