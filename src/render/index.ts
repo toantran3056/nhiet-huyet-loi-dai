@@ -1,3 +1,5 @@
+import { isTouchFirstDevice } from '../ui/TouchControls';
+import { guardViewport, screenBox } from '../ui/viewportGuard';
 import * as THREE from 'three';
 import type { SimMatchMode } from '../sim/types';
 import { PALETTE } from './palette';
@@ -261,11 +263,10 @@ export function createArenaScene(
     syncDiagDataset();
   };
 
-  // While the browser magnifies the page, phones report the magnified part as the window size: keep the full page size.
+  // `innerWidth` is wrong while the browser magnifies the page and right after some rotations; the HUD's own area is not.
   const fitWindow = (): void => {
-    const zoomed = (window.visualViewport?.scale ?? 1) > 1.01;
-    const page = document.documentElement;
-    setSize((zoomed ? page.clientWidth : window.innerWidth) || 1, (zoomed ? page.clientHeight : window.innerHeight) || 1);
+    const box = screenBox();
+    setSize(box.width, box.height);
   };
 
   const handleResize = (): void => {
@@ -274,6 +275,8 @@ export function createArenaScene(
   };
 
   window.addEventListener('resize', handleResize);
+  const stopGuard =
+    container === document.body && !options.disableAutoResize && isTouchFirstDevice() ? guardViewport(renderer.domElement, fitWindow) : null;
 
   // Phones may take the graphics context away. three.js restores it by itself; if it never comes back the canvas would stay
   // black, so reload in the smallest memory tier (an online match is rejoined automatically).
@@ -392,6 +395,7 @@ export function createArenaScene(
     },
     dispose(): void {
       window.removeEventListener('resize', handleResize);
+      stopGuard?.();
       window.clearTimeout(contextTimer);
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);

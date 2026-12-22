@@ -1417,6 +1417,20 @@ function applyNametagSelectionStyle(
   }
 }
 
+const TOUCH_POPUP_MIN_PX = 9.5;
+
+/** Phones and tablets: size of the overhead tags and of the flying texts next to their desktop size (small on low screens). */
+export function touchOverlayScale(viewportWidth: number, viewportHeight: number): { tag: number; popup: number; maxFontPx: number } {
+  const t = Math.max(0, Math.min(1, (Math.min(viewportWidth, viewportHeight) - 430) / 370));
+  return { tag: 0.66 + 0.24 * t, popup: 0.52 + 0.28 * t, maxFontPx: 14 + 12 * t };
+}
+
+/** Factor for one flying text: smaller on touch screens, never above the cap nor below a readable size. */
+export function touchPopupFactor(fontPx: number, viewportWidth: number, viewportHeight: number): number {
+  const { popup, maxFontPx } = touchOverlayScale(viewportWidth, viewportHeight);
+  return Math.min(1, Math.max(TOUCH_POPUP_MIN_PX, Math.min(maxFontPx, fontPx * popup)) / fontPx);
+}
+
 export interface CombatOverlayOptions {
   readonly nametagPoolSize?: number;
   readonly popupPoolSize?: number;
@@ -1467,6 +1481,7 @@ export function createCombatOverlay(
     el.style.flexDirection = 'column';
     el.style.alignItems = 'center';
     el.style.gap = '2px';
+    el.style.transformOrigin = '50% 100%';
     el.style.pointerEvents = 'none';
     el.style.opacity = '1';
     el.style.zIndex = '2';
@@ -1745,6 +1760,11 @@ export function createCombatOverlay(
       viewportHeight: number = window.innerHeight || 720
     ): void {
       advanceCombatOverlayState(state, deltaSeconds);
+      const ui = document.documentElement?.classList.contains('touch-ui')
+        ? touchOverlayScale(viewportWidth, viewportHeight)
+        : null;
+      const tagScale = ui?.tag ?? 1;
+      const tagScaleCss = !ui ? '' : ` scale(${ui.tag.toFixed(3)})`;
 
       let activeSlotsCount = 0;
       for (let i = 0; i < state.nametags.length; i += 1) {
@@ -1817,9 +1837,9 @@ export function createCombatOverlay(
         const showNd = tag.nhietDan !== undefined;
         const estW = Math.max(showHp ? 68 : 46, Math.ceil(tag.name.length * fontSize * 0.62 + 14));
         const estH = Math.ceil(fontSize * 1.15 + (showHp ? 14 : 7) + (showNd ? 8 : 0));
-        tagLefts[i] = snapX - estW * 0.5;
-        tagRights[i] = snapX + estW * 0.5;
-        tagTops[i] = snapY - estH;
+        tagLefts[i] = snapX - estW * 0.5 * tagScale;
+        tagRights[i] = snapX + estW * 0.5 * tagScale;
+        tagTops[i] = snapY - estH * tagScale;
         tagBottoms[i] = snapY;
         tagPriorities[i] = isPriority ? 1 : 0;
         visibleNametagOrder.push(i);
@@ -1827,7 +1847,7 @@ export function createCombatOverlay(
         if (dom.root.style.display !== 'flex') {
           dom.root.style.display = 'flex';
         }
-        const transform = `translate(${snapX}px, ${snapY}px) translate(-50%, -100%)`;
+        const transform = `translate(${snapX}px, ${snapY}px) translate(-50%, -100%)${tagScaleCss}`;
         if (transform !== dom.lastTransform) {
           dom.lastTransform = transform;
           dom.root.style.transform = transform;
@@ -2099,7 +2119,7 @@ export function createCombatOverlay(
         (dom.root.style as unknown as Record<string, string>).webkitFontSmoothing = 'antialiased';
         dom.root.style.textShadow = slot.textShadow;
         dom.root.style.opacity = opacity.toFixed(3);
-        dom.root.style.transform = `translate3d(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px, 0) translate(-50%, -100%) scale(${scale.toFixed(3)})`;
+        dom.root.style.transform = `translate3d(${screenX.toFixed(1)}px, ${screenY.toFixed(1)}px, 0) translate(-50%, -100%) scale(${(ui ? scale * touchPopupFactor(slot.fontSizePx, viewportWidth, viewportHeight) : scale).toFixed(3)})`;
       }
 
       if (state.banner.visible) {
@@ -2108,7 +2128,7 @@ export function createCombatOverlay(
         const alpha = tNorm > 0.8 ? Math.max(0, 1 - (tNorm - 0.8) / 0.2) : 1.0;
         bannerBox.style.display = 'block';
         bannerBox.style.opacity = alpha.toFixed(3);
-        bannerBox.style.transform = `translate(-50%, -50%) scale(${popScale.toFixed(3)})`;
+        bannerBox.style.transform = `translate(-50%, -50%) scale(${(popScale * (ui?.popup ?? 1)).toFixed(3)})`;
         bannerTitle.style.color = state.banner.accentColor;
         bannerTitle.textContent = state.banner.title;
         bannerSubtitle.textContent = state.banner.subtitle;

@@ -1,3 +1,4 @@
+import { screenBox } from './viewportGuard';
 import { t } from '../i18n';
 import { SIM_TICK_RATE } from '../sim/config';
 import { getCharacter } from '../sim/characters';
@@ -63,6 +64,16 @@ export function stickVector(dx: number, dy: number, radius: number): { x: number
   return { x: dx * k, y: dy * k };
 }
 
+/**
+ * Where the minimap may start on a screen whose left side has a camera area of `inset` px (null = plain screen, the usual margin).
+ * A camera island floats at mid height, so only the rounded corner matters; an older, wide notch still has to be passed.
+ */
+export function cornerInset(inset: number): { readonly left: number; readonly top: number } | null {
+  if (inset <= 20) return null;
+  if (inset >= 54) return { left: 16, top: 13 };
+  return { left: Math.max(16, inset - 12), top: 10 };
+}
+
 /** Centre (from the bottom-right corner, --b units) of the i-th button: the corner, then a ring of 3, then a ring of 5. */
 export function touchButtonSlot(i: number): readonly [number, number] {
   if (i <= 0) return [14, 14];
@@ -75,9 +86,9 @@ export function touchButtonSlot(i: number): readonly [number, number] {
 // Sizes use --h (1% of the screen height, capped so tablets do not get huge buttons); buttons use --b, 30% smaller but never
 // too small for a finger on a low phone screen.
 const CSS = `
-html.touch-ui{--h:min(1vh,5.4px);--b:max(.7*var(--h),3.3px);--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html.touch-ui{--h:min(1vh,5.4px);--b:max(.7*var(--h),3.3px);--cl:calc(2*var(--h));--ct:calc(2*var(--h));--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 html.touch-ui canvas{touch-action:none}
-.tc-root{position:fixed;inset:0;z-index:29;pointer-events:none;font-family:var(--font-body)}
+.tc-root{position:fixed;inset:0;box-sizing:border-box;padding-left:var(--sl);z-index:29;pointer-events:none;font-family:var(--font-body)}
 .tc-root.off{display:none}
 .tc-zone{position:absolute;left:0;bottom:0;width:42%;height:56%;pointer-events:auto;touch-action:none}
 .tc-base{position:absolute;left:calc(24*var(--b) + var(--sl));bottom:calc(24*var(--b));width:calc(36*var(--b));height:calc(36*var(--b));margin:0 0 calc(-18*var(--b)) calc(-18*var(--b));border-radius:50%;background:rgba(20,13,9,.34);border:2px solid rgba(248,218,124,.45);box-sizing:border-box;opacity:.7}
@@ -105,8 +116,8 @@ html.touch-ui canvas{touch-action:none}
 html.touch-ui [data-testid=hud-skill-bar],html.touch-ui [data-testid=hotbar-reset],html.touch-ui [data-testid=hotbar-tooltip],html.touch-ui [data-testid=hud-controls-hint],html.touch-ui [data-testid=hud-tamlo-itembar],html.touch-ui [data-testid=hud-freecam-hint],html.touch-ui [data-testid=tamlo-buff-tooltip]{display:none!important}
 html.touch-ui [data-testid=hud-player-frame]{transform:scale(calc(.62*var(--k)));transform-origin:0 0}
 html.touch-ui [data-testid=hud-opponent-frame]{transform:scale(calc(.62*var(--k)));transform-origin:100% 0}
-html.touch-ui.touch-tamlo [data-testid=hud-player-frame]{position:fixed;left:calc(33*var(--h) + var(--sl));top:calc(2*var(--h))}
-html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{position:fixed;flex-direction:row;text-align:left;transform:scale(calc(.56*var(--k)));transform-origin:0 0;left:calc(35*var(--h) + 166px*var(--k) + var(--sl));right:auto;top:calc(2*var(--h))}
+html.touch-ui.touch-tamlo [data-testid=hud-player-frame]{position:fixed;left:calc(31*var(--h) + var(--cl));top:var(--ct)}
+html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{position:fixed;flex-direction:row;text-align:left;transform:scale(calc(.56*var(--k)));transform-origin:0 0;left:calc(33*var(--h) + 166px*var(--k) + var(--cl));right:auto;top:var(--ct)}
 html.touch-ui [data-testid=hud-round-pill],html.touch-ui:not(.touch-tamlo) [data-testid=hud-tlc-pill]{transform:scale(calc(.74*var(--k)));transform-origin:50% 0}
 html.touch-ui.touch-tamlo [data-testid=hud-tlc-pill]{transform:scale(calc(.68*var(--k)));transform-origin:100% 0;top:calc(2*var(--h));right:calc(2*var(--h) + var(--sr))}
 html.touch-ui [data-testid=tamlo-roster]{transform:scale(.476);transform-origin:100% 0;top:calc(13*var(--h));right:calc(2*var(--h) + var(--sr))}
@@ -120,7 +131,7 @@ html.touch-ui [data-testid=hud-tamlo-alert]{top:calc(35*var(--h));font-size:max(
 html.touch-ui [data-testid=hud-tamlo-announce]{font-size:calc(8*var(--h));top:42%}
 html.touch-ui [data-testid=hud-nhiet-dan],html.touch-ui [data-testid=hud-combo],html.touch-ui [data-testid=tamlo-recall-bar]{transform:scale(calc(.66*var(--k)));transform-origin:50% 100%}
 html.touch-ui [data-testid=hud-tamlo-ward-hint]{display:none!important}
-html.touch-ui [data-testid=tamlo-minimap]{left:calc(2*var(--h) + var(--sl));top:calc(2*var(--h));right:auto;bottom:auto;width:calc(29*var(--h));height:calc(29*var(--h));box-sizing:border-box}
+html.touch-ui [data-testid=tamlo-minimap]{left:var(--cl);top:var(--ct);right:auto;bottom:auto;width:calc(29*var(--h));height:calc(29*var(--h));box-sizing:border-box}
 html.touch-ui [data-testid=tamlo-minimap].tc-big{left:50%;top:50%;transform:translate(-50%,-50%);width:92vh;height:92vh;max-width:94vw;max-height:94vw;z-index:37}
 html.touch-ui [data-testid=hud-tamlo-shop]{top:2vh;width:calc(100vw - 24px - var(--sl) - var(--sr));max-width:900px;min-width:0;max-height:96vh;box-sizing:border-box;overflow-y:auto;touch-action:pan-y}
 html.touch-ui [data-testid=hud-tamlo-shop-items],html.touch-ui [data-testid=hud-tamlo-shop-detail]{max-height:62vh;touch-action:pan-y}
@@ -135,7 +146,7 @@ html.touch-ui [data-testid=btn-leave-match]{left:auto;bottom:auto;top:calc(14*va
 /* Nearly square screens (unfolded phones, narrow windows): no room between the player card and the score, so the strip goes below. */
 @media (max-aspect-ratio:14/10){
 html.touch-ui .tc-strip,html.touch-ui:not(.touch-tamlo) .tc-strip{top:calc(20*var(--h));right:calc(2*var(--h) + var(--sr))}
-html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{left:calc(33*var(--h) + var(--sl));top:calc(2*var(--h) + 90px*var(--k))}
+html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{left:calc(31*var(--h) + var(--cl));top:calc(var(--ct) + 90px*var(--k))}
 html.touch-ui.touch-tamlo .tc-strip{top:calc(13*var(--h));right:calc(2*var(--h) + 122px + var(--sr))}
 html.touch-ui [data-testid=btn-leave-match]{top:calc(13*var(--h) + 44px);right:calc(2*var(--h) + 122px + var(--sr))}
 }
@@ -500,8 +511,16 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
   );
 
   const syncScale = (): void => {
+    const corner = cornerInset(parseFloat(getComputedStyle(root).paddingLeft) || 0);
+    if (corner) {
+      html.style.setProperty('--cl', `${corner.left}px`);
+      html.style.setProperty('--ct', `${corner.top}px`);
+    } else {
+      html.style.removeProperty('--cl');
+      html.style.removeProperty('--ct');
+    }
     // HUD cards are laid out in rem for desktop: scale them with the screen height (1 at 390 px, up to 1.4).
-    html.style.setProperty('--k', String(Math.max(0.8, Math.min(1.4, window.innerHeight / 390)).toFixed(3)));
+    html.style.setProperty('--k', String(Math.max(0.8, Math.min(1.4, screenBox().height / 390)).toFixed(3)));
   };
   const activate = (): void => {
     if (active) return;
