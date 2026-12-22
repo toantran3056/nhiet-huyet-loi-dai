@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { FighterInit } from '../../sim/types';
 import { createWorld } from '../../sim/world';
-import { stickVector } from '../../ui/TouchControls';
+import { stickVector, touchButtonSlot } from '../../ui/TouchControls';
 import { pickTouchAttackTarget } from '../input';
 import { createTouchStick, STICK_INTERVAL_TICKS, STICK_LOOKAHEAD_M, STICK_YIELD_TICKS, stickMovePoint } from '../touchStick';
 
@@ -19,6 +19,15 @@ describe('38 touch controls', () => {
     expect(stickVector(30, 0, 60)).toEqual({ x: 0.5, y: 0 });
     const far = stickVector(300, 400, 60)!;
     expect(Math.hypot(far.x, far.y)).toBeCloseTo(1);
+  });
+
+  it('button slots: no two buttons overlap, none leaves the screen', () => {
+    const d = [20, 16, 16, 16, 12.5, 12.5, 12.5, 12.5, 12.5];
+    const at = d.map((_, i) => touchButtonSlot(i));
+    at.forEach(([x, y], i) => {
+      expect(Math.min(x, y) - d[i]! / 2).toBeGreaterThan(1);
+      for (let j = 0; j < i; j += 1) expect(Math.hypot(x - at[j]![0], y - at[j]![1])).toBeGreaterThan((d[i]! + d[j]!) / 2 + 1);
+    });
   });
 
   it('held stick re-sends every interval and stops the hero on release', () => {

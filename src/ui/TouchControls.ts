@@ -63,28 +63,38 @@ export function stickVector(dx: number, dy: number, radius: number): { x: number
   return { x: dx * k, y: dy * k };
 }
 
-// Sizes use --h (1% of the screen height, capped so tablets do not get huge buttons).
+/** Centre (from the bottom-right corner, --b units) of the i-th button: the corner, then a ring of 3, then a ring of 5. */
+export function touchButtonSlot(i: number): readonly [number, number] {
+  if (i <= 0) return [14, 14];
+  const inner = i <= 3;
+  const deg = inner ? 186 - (i - 1) * 50 : 186 - (i - 4) * 25;
+  const r = inner ? 21 : 37;
+  return [14 - r * Math.cos((deg * Math.PI) / 180), 14 + r * Math.sin((deg * Math.PI) / 180)];
+}
+
+// Sizes use --h (1% of the screen height, capped so tablets do not get huge buttons); buttons use --b, 30% smaller but never
+// too small for a finger on a low phone screen.
 const CSS = `
-html.touch-ui{--h:min(1vh,5.4px);--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+html.touch-ui{--h:min(1vh,5.4px);--b:max(.7*var(--h),3.3px);--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);touch-action:none;overscroll-behavior:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 html.touch-ui canvas{touch-action:none}
 .tc-root{position:fixed;inset:0;z-index:29;pointer-events:none;font-family:var(--font-body)}
 .tc-root.off{display:none}
 .tc-zone{position:absolute;left:0;bottom:0;width:42%;height:56%;pointer-events:auto;touch-action:none}
-.tc-base{position:absolute;left:calc(22*var(--h) + var(--sl));bottom:calc(23*var(--h));width:calc(32*var(--h));height:calc(32*var(--h));margin:0 0 calc(-16*var(--h)) calc(-16*var(--h));border-radius:50%;background:rgba(20,13,9,.34);border:2px solid rgba(248,218,124,.45);box-sizing:border-box;opacity:.7}
+.tc-base{position:absolute;left:calc(24*var(--b) + var(--sl));bottom:calc(24*var(--b));width:calc(36*var(--b));height:calc(36*var(--b));margin:0 0 calc(-18*var(--b)) calc(-18*var(--b));border-radius:50%;background:rgba(20,13,9,.34);border:2px solid rgba(248,218,124,.45);box-sizing:border-box;opacity:.7}
 .tc-base.on{opacity:1;border-color:#fde68a}
 .tc-knob{position:absolute;left:50%;top:50%;width:44%;height:44%;margin:-22% 0 0 -22%;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fde68a,#a16207 75%);box-shadow:0 2px 8px rgba(0,0,0,.6)}
-.tc-btn{position:absolute;box-sizing:border-box;width:calc(var(--d)*var(--h));height:calc(var(--d)*var(--h));right:calc((var(--x) - var(--d)/2)*var(--h) + var(--sr));bottom:calc((var(--y) - var(--d)/2)*var(--h));border-radius:50%;padding:0;border:2px solid var(--gold-mid,#c9a24b);background:rgba(26,16,11,.82);color:#fde68a;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;font-weight:800;font-size:calc(var(--d)*.2*var(--h));line-height:1.05;text-align:center;overflow:hidden;box-shadow:0 3px 10px rgba(0,0,0,.5)}
+.tc-btn{position:absolute;box-sizing:border-box;width:calc(var(--d)*var(--b));height:calc(var(--d)*var(--b));right:calc((var(--x) - var(--d)/2)*var(--b) + var(--sr));bottom:calc((var(--y) - var(--d)/2)*var(--b));border-radius:50%;padding:0;border:2px solid var(--gold-mid,#c9a24b);background:rgba(26,16,11,.82);color:#fde68a;display:flex;align-items:center;justify-content:center;pointer-events:auto;touch-action:none;font-weight:800;font-size:calc(var(--d)*.2*var(--b));line-height:1.05;text-align:center;overflow:hidden;box-shadow:0 3px 10px rgba(0,0,0,.5)}
 .tc-btn>svg,.tc-btn>img,.tc-ic>svg,.tc-ic>img{width:72%;height:72%;pointer-events:none}
 .tc-btn *{pointer-events:none}
 .tc-ic{display:flex;width:100%;height:100%;align-items:center;justify-content:center}
 .tc-btn.on{transform:scale(.93);border-color:#fff7c2;filter:brightness(1.25)}
 .tc-btn.dim{opacity:.45}
 .tc-btn.nomp{filter:saturate(.3) brightness(.7)}
-.tc-atk{background:radial-gradient(circle at 40% 35%,rgba(185,49,40,.95),rgba(80,16,12,.95));border-width:3px}
-.tc-cd{position:absolute;inset:0;border-radius:50%;display:none;align-items:center;justify-content:center;color:#fff;font-size:calc(var(--d)*.3*var(--h));text-shadow:0 1px 3px #000}
-.tc-n{position:absolute;right:16%;bottom:6%;font-size:calc(var(--d)*.26*var(--h));color:#fff;text-shadow:0 1px 2px #000,0 0 3px #000}
+.tc-atk{background:radial-gradient(circle at 40% 35%,rgba(185,49,40,.95),rgba(80,16,12,.95))}
+.tc-cd{position:absolute;inset:0;border-radius:50%;display:none;align-items:center;justify-content:center;color:#fff;font-size:calc(var(--d)*.3*var(--b));text-shadow:0 1px 3px #000}
+.tc-n{position:absolute;right:16%;bottom:6%;font-size:calc(var(--d)*.26*var(--b));color:#fff;text-shadow:0 1px 2px #000,0 0 3px #000}
 .tc-strip{position:absolute;top:calc(2*var(--h));right:calc(41*var(--h) + var(--sr));display:flex;gap:calc(1.6*var(--h))}
-.tc-mini{width:calc(9.5*var(--h));height:calc(9.5*var(--h));min-width:34px;min-height:34px;border-radius:9px;border:1.5px solid var(--gold-mid,#c9a24b);background:rgba(26,16,11,.8);color:#fde68a;font-size:calc(5*var(--h));padding:0;pointer-events:auto;touch-action:none;display:flex;align-items:center;justify-content:center}
+.tc-mini{width:calc(9.5*var(--b));height:calc(9.5*var(--b));min-width:34px;min-height:34px;border-radius:9px;border:1.5px solid var(--gold-mid,#c9a24b);background:rgba(26,16,11,.8);color:#fde68a;font-size:calc(5*var(--b));padding:0;pointer-events:auto;touch-action:none;display:flex;align-items:center;justify-content:center}
 .tc-mini svg{width:62%;height:62%}
 .tc-cancel{position:absolute;left:50%;top:calc(24*var(--h));transform:translateX(-50%);padding:calc(2*var(--h)) calc(5*var(--h));border-radius:99px;background:rgba(127,29,29,.85);border:2px solid #fca5a5;color:#fff;font-weight:800;font-size:max(13px,calc(3.4*var(--h)));display:none}
 .tc-cancel.show{display:block}
@@ -99,7 +109,7 @@ html.touch-ui.touch-tamlo [data-testid=hud-player-frame]{position:fixed;left:cal
 html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{transform:translateX(-50%) scale(calc(.58*var(--k)));transform-origin:50% 0;left:50%;top:calc(21*var(--h))}
 html.touch-ui [data-testid=hud-round-pill],html.touch-ui:not(.touch-tamlo) [data-testid=hud-tlc-pill]{transform:scale(calc(.74*var(--k)));transform-origin:50% 0}
 html.touch-ui.touch-tamlo [data-testid=hud-tlc-pill]{transform:scale(calc(.68*var(--k)));transform-origin:100% 0;top:calc(2*var(--h));right:calc(2*var(--h) + var(--sr))}
-html.touch-ui [data-testid=tamlo-roster]{transform:scale(calc(.68*var(--k)));transform-origin:100% 0;top:calc(13*var(--h));right:calc(2*var(--h) + var(--sr))}
+html.touch-ui [data-testid=tamlo-roster]{transform:scale(.476);transform-origin:100% 0;top:calc(13*var(--h));right:calc(2*var(--h) + var(--sr))}
 html.touch-ui [data-testid=hud-team-blue]{transform:scale(calc(.6*var(--k)));transform-origin:0 0;top:calc(20*var(--h))}
 html.touch-ui [data-testid=hud-team-red]{transform:scale(calc(.6*var(--k)));transform-origin:100% 0;top:calc(20*var(--h))}
 html.touch-ui [data-testid=hud-tlc-kill-feed]{transform:scale(calc(.62*var(--k)));transform-origin:0 0;left:calc(2*var(--h) + var(--sl));right:auto;top:calc(34*var(--h));align-items:flex-start}
@@ -116,6 +126,12 @@ html.touch-ui [data-testid=tlc-tab-scoreboard]{pointer-events:auto;touch-action:
 html.touch-ui.touch-match [data-testid=audio-toggle-btn]{display:none}
 html.touch-ui [data-testid=stats-overlay]{left:50%!important;bottom:2px!important;transform:translateX(-50%)}
 html.touch-ui [data-testid=btn-leave-match]{left:auto;bottom:auto;top:calc(14*var(--h));right:calc(41*var(--h) + var(--sr));padding:.3rem .7rem;font-size:.78rem}
+/* Nearly square screens (unfolded phones, narrow windows): no room between the player card and the score, so the strip goes below. */
+@media (max-aspect-ratio:14/10){
+html.touch-ui .tc-strip,html.touch-ui:not(.touch-tamlo) .tc-strip{top:calc(20*var(--h));right:calc(2*var(--h) + var(--sr))}
+html.touch-ui.touch-tamlo .tc-strip{top:calc(13*var(--h));right:calc(2*var(--h) + 122px + var(--sr))}
+html.touch-ui [data-testid=btn-leave-match]{top:calc(13*var(--h) + 44px);right:calc(2*var(--h) + 122px + var(--sr))}
+}
 `;
 
 const svg = (body: string): string =>
@@ -218,15 +234,13 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
   }
 
   // ---- buttons -------------------------------------------------------------------------------------------------------
-  /** Round button, centre at (x, y) from the bottom-right corner, diameter d (all in --h units). */
-  const button = (id: string, x: number, y: number, d: number, label: string, icon: string, press: () => void): CdButton => {
+  /** Round button, diameter d (--b units). Without (x, y) its place comes from `layoutButtons`. */
+  const button = (id: string, d: number, label: string, icon: string, press: () => void): CdButton => {
     const el = document.createElement('button');
     el.type = 'button';
     el.className = 'tc-btn';
     el.dataset.testid = `touch-${id}`;
     el.setAttribute('aria-label', label);
-    el.style.setProperty('--x', String(x));
-    el.style.setProperty('--y', String(y));
     el.style.setProperty('--d', String(d));
     const ic = document.createElement('span');
     ic.className = 'tc-ic';
@@ -251,25 +265,23 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     return { el, icon: ic, cd, n, shown: '' };
   };
 
-  button('attack', 17, 17, 24, t('touch.attack'), ICONS.attack, () => opts.onAction('attack')).el.classList.add('tc-atk');
-  // F1–F3 / F4 around the attack button, the F5 run buff smaller above it.
-  const SKILL_POS: ReadonlyArray<readonly [number, number, number]> = [
-    [42, 15, 16],
-    [37, 34, 16],
-    [20.5, 42, 16],
-    [56, 28, 13],
-  ];
-  const skillBtns = SKILL_POS.map(([x, y, d], i) => {
-    const b = button(`skill-${i + 1}`, x, y, d, `F${i + 1}`, '', () => {
+  const place = (b: CdButton, x: number, y: number): void => {
+    b.el.style.setProperty('--x', x.toFixed(1));
+    b.el.style.setProperty('--y', y.toFixed(1));
+  };
+  const skillBtns = [20, 16, 16, 16].map((d, i) => {
+    const b = button(`skill-${i + 1}`, d, `F${i + 1}`, '', () => {
       if (b.shown) opts.onAction({ skillId: b.shown });
     });
     return b;
   });
-  const runBtn = button('skill-5', 6.8, 36, 12, 'F5', '', () => {
+  const runBtn = button('skill-5', 13, 'F5', '', () => {
     if (runBtn.shown) opts.onAction({ skillId: runBtn.shown });
   });
-  button('switch', 56, 11, 11.5, t('touch.switchTarget'), ICONS.target, () => opts.onAction('switchTarget'));
-  const potionBtn = button('potion', 35, 51, 12, t('touch.potion'), '', () => opts.onAction('potion'));
+  const attackBtn = button('attack', 12.5, t('touch.attack'), ICONS.attack, () => opts.onAction('attack'));
+  attackBtn.el.classList.add('tc-atk');
+  const switchBtn = button('switch', 12.5, t('touch.switchTarget'), ICONS.target, () => opts.onAction('switchTarget'));
+  const potionBtn = button('potion', 12.5, t('touch.potion'), '', () => opts.onAction('potion'));
   if (opts.tamLo) potionBtn.icon.replaceChildren(createTamLoItemIcon(TAM_LO_POTION_ID, 34));
   else potionBtn.icon.replaceChildren(createHpPotionSvg());
 
@@ -283,7 +295,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     let wardId: number | null = null;
     let wx = 0;
     let wy = 0;
-    wardBtn = button('ward', 50, 46, 12, t('touch.ward'), '', () => undefined);
+    wardBtn = button('ward', 12.5, t('touch.ward'), '', () => undefined);
     wardBtn.icon.replaceChildren(createTamLoItemIcon(TAM_LO_WARD_ID, 34));
     const el = wardBtn.el;
     const overCancel = (e: PointerEvent): boolean => {
@@ -320,14 +332,30 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     el.addEventListener('pointerup', (e) => e.pointerId === wardId && finish(!overCancel(e)), on);
     el.addEventListener('pointercancel', (e) => e.pointerId === wardId && finish(false), on);
 
-    itemBtn = button('item', 64, 41, 12, t('touch.item'), '', () => pressKey('t', 'KeyT'));
+    itemBtn = button('item', 12.5, t('touch.item'), '', () => pressKey('t', 'KeyT'));
     itemBtn.icon.replaceChildren(createTamLoItemIcon(TAM_LO_ACTIVE_ITEM_ID, 34));
-    button('recall', 70, 9.5, 11, t('touch.recall'), ICONS.recall, () => opts.onAction('recall'));
-    shopBtn = button('shop', 84, 9.5, 12, t('touch.shop'), ICONS.shop, () => undefined);
+    place(button('recall', 12.5, t('touch.recall'), ICONS.recall, () => opts.onAction('recall')), 67, 10);
+    shopBtn = button('shop', 12.5, t('touch.shop'), ICONS.shop, () => undefined);
+    place(shopBtn, 82, 10);
     // Opens on release, so the same touch cannot also press something inside the panel.
     shopBtn.el.addEventListener('click', () => !paused && pressKey('p', 'KeyP'), on);
     root.appendChild(cancelEl);
   }
+
+  /** Packs the buttons around the corner for this character's skill count, so nothing is left hanging away from the thumb. */
+  let laidOutFor = -1;
+  const layoutButtons = (): void => {
+    const skills = skillBtns.filter((b) => b.shown);
+    const key = skills.length * 2 + (runBtn.shown ? 1 : 0);
+    if (key === laidOutFor) return;
+    laidOutFor = key;
+    // The item button comes last: buying it must not move the others.
+    const order = [...skills, runBtn.shown ? runBtn : null, potionBtn, wardBtn, attackBtn, switchBtn, itemBtn].filter((b) => b !== null);
+    order.forEach((b, i) => {
+      const [x, y] = touchButtonSlot(i);
+      place(b, x, y);
+    });
+  };
 
   // ---- top strip -----------------------------------------------------------------------------------------------------
   const strip = document.createElement('div');
@@ -502,6 +530,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
       const skills = getCharacter(me.characterId).skills;
       skillBtns.forEach((b, i) => setSkill(b, skills[i], me));
       setSkill(runBtn, skills[4], me);
+      layoutButtons();
       const potions = opts.tamLo ? me.inv.potions : me.hpPotions;
       setText(potionBtn.n, Number.isFinite(potions) ? String(potions) : '∞');
       potionBtn.el.classList.toggle('dim', potions <= 0);
