@@ -72,8 +72,8 @@ export interface LobbyClient {
   list(): void;
   /** Create a room (`size` sets initial TLC team size 1..18 when `mode === 'theLucChien'`, default 18; ignored for Lôi đài 5v5). */
   createRoom(name: string, password: string, size: number, rounds: number, mode?: LobbyGameMode): void;
-  /** Host: change room mode (`loiDai` | `theLucChien`) and/or Thế Lực Chiến team size (1..18). */
-  setRoomMode(mode: LobbyGameMode, teamSize?: number): void;
+  /** Host: change room mode (`loiDai` | `theLucChien` | `tamLo`), Thế Lực Chiến team size (1..18) and/or Tam Lộ bot difficulty. */
+  setRoomMode(mode: LobbyGameMode, teamSize?: number, botDiff?: LobbyBotDifficulty): void;
   /** 16r: host picks the room's balance set ('v1' Hiện tại / 'v2' Mới). */
   setRoomBalance(balance: 'v1' | 'v2'): void;
   joinRoom(id: string, password: string): void;
@@ -242,8 +242,14 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
     list: () => send([MSG_C_LIST]),
     createRoom: (name, password, size, rounds, mode) =>
       send(mode ? [MSG_C_CREATE, name, password, size, rounds, mode] : [MSG_C_CREATE, name, password, size, rounds]),
-    setRoomMode: (mode, teamSize) =>
-      send(teamSize !== undefined ? [MSG_C_MODE, mode, teamSize] : [MSG_C_MODE, mode]),
+    setRoomMode: (mode, teamSize, botDiff) =>
+      send(
+        botDiff !== undefined
+          ? [MSG_C_MODE, mode, teamSize ?? null, botDiff]
+          : teamSize !== undefined
+            ? [MSG_C_MODE, mode, teamSize]
+            : [MSG_C_MODE, mode]
+      ),
     setRoomBalance: (balance) => send([MSG_C_BALANCE, balance]),
     joinRoom: (id, password) => send([MSG_C_ROOM_JOIN, id, password]),
     leaveRoom: () => {

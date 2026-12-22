@@ -63,6 +63,8 @@ export const HISTORY_BUFFER_TICKS = 360;
 export const BOT_FILL_WAIT_MS = 10_000;
 /** Max wait before opening the load gate (Lôi đài waits for every human; TLC waits for the first human). */
 export const LOAD_GATE_WAIT_MS = 8_000;
+/** Tam Lộ loads far more models: wait longer so a slow machine does not miss the opening. */
+export const LOAD_GATE_WAIT_TAM_LO_MS = 40_000;
 export const ROLLBACK_SMOOTH_THRESHOLD_M = 0.05;
 export const ROLLBACK_SMOOTH_DURATION_SEC = 0.1;
 
@@ -99,7 +101,7 @@ export const MSG_C_KICK = 29; // [29, slot]
 export const MSG_C_START = 30; // [30]
 export const MSG_C_CHAR = 32; // [32, slot, characterId] pick a character (own slot, or host for a bot slot)
 export const MSG_C_TEAM = 33; // [33, 0|1] switch to Blue/Red (first free slot of that team, max 5 each)
-export const MSG_C_MODE = 34; // [34, mode, tlcTeamSize?] host switches room mode ('loiDai'|'theLucChien') and/or TLC size (1..18)
+export const MSG_C_MODE = 34; // [34, mode, tlcTeamSize?, botDiff?] host switches room mode, TLC size (1..18) and/or Tam Lộ bot difficulty
 export const MSG_C_BALANCE = 35; // [35, 'v1'|'v2'] host picks the room's balance set (16r)
 export const MSG_C_BACK = 31; // [31] summary screen closed: return THIS player to the room
 export const MSG_S_HELLO = 40; // [40, token, nickname, 'none'|'room'|'match']
@@ -113,6 +115,8 @@ export const LOBBY_MAX_ROOMS = 50;
 export const LOBBY_TEAM_MAX = 5;
 /** Online Thế Lực Chiến rooms: each team holds up to 18 humans (bots auto-fill to 18v18 on start). */
 export const LOBBY_TLC_TEAM_MAX = TLC_TEAM_SIZE;
+/** Online Tam Lộ rooms: 5v5, bots auto-fill the empty places on start. */
+export const LOBBY_TAM_LO_TEAM_MAX = 5;
 export const LOBBY_RECONNECT_GRACE_MS = 90_000;
 export const LOBBY_NICK_MAX = 16;
 export const LOBBY_ROOM_NAME_MAX = 24;
@@ -124,7 +128,12 @@ export function isLobbyMessageType(t: unknown): boolean {
 
 export type LobbyBotDifficulty = 'easy' | 'normal' | 'hard';
 export type LobbyStage = 'waiting' | 'playing';
-export type LobbyGameMode = 'loiDai' | 'theLucChien';
+export type LobbyGameMode = 'loiDai' | 'theLucChien' | 'tamLo';
+
+/** Modes whose empty places are filled with bots by the server at match start (no per-slot bots in the room). */
+export function isAutoFillMode(mode: LobbyGameMode | undefined): boolean {
+  return mode === 'theLucChien' || mode === 'tamLo';
+}
 
 export interface LobbyRoomSummary {
   readonly id: string;
@@ -172,6 +181,8 @@ export interface LobbyRoomView {
   readonly isHost: boolean;
   readonly canStart: boolean;
   readonly slots: readonly LobbySlotView[];
+  /** Tam Lộ rooms: difficulty of the auto-filled bots. */
+  readonly botDiff?: LobbyBotDifficulty;
   /** Connected humans still on the scoreboard (bots excluded). */
   readonly waitingBack?: number;
 }
@@ -768,6 +779,43 @@ export function decodeCommand(raw: unknown): Command | null {
 export function sortCommandsCanonical(cmds: readonly Command[]): Command[] {
   if (cmds.length <= 1) return cmds.slice();
   return cmds.slice().sort((a, b) => a.actor - b.actor);
+}
+
+/** Same actor, type and arguments (used to keep one copy of a repeated same-tick command). */
+export function sameCommand(a: Command, b: Command): boolean {
+  if (a.actor !== b.actor || a.type !== b.type) return false;
+  if (a.type === 'move' && b.type === 'move') {
+    return a.x === b.x && a.z === b.z;
+  }
+  if (a.type === 'target' && b.type === 'target') {
+    return a.targetId === b.targetId && (a.autoAttack ?? true) === (b.autoAttack ?? true);
+  }
+  if (a.type === 'skill' && b.type === 'skill') {
+    return a.skillId === b.skillId;
+  }
+  if (a.type === 'potion' && b.type === 'potion') {
+    return a.kind === b.kind;
+  }
+  if (a.type === 'buy' && b.type === 'buy') {
+    return a.itemId === b.itemId;
+  }
+  if (a.type === 'sell' && b.type === 'sell') {
+    return a.slot === b.slot;
+  }
+  if (a.type === 'useItem' && b.type === 'useItem') {
+    return a.kind === b.kind;
+  }
+  if (a.type === 'placeWard' && b.type === 'placeWard') {
+    return a.x === b.x && a.z === b.z;
+  }
+  return false;
+}
+
+/** Drops repeats of identical commands within one tick, keeping order. */
+export function uniqueCommands(cmds: readonly Command[]): Command[] {
+  const out: Command[] = [];
+  for (const cmd of cmds) if (!out.some((other) => sameCommand(other, cmd))) out.push(cmd);
+  return out;
 }
 
 function encodeInfinity(n: number): number {

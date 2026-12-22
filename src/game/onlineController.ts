@@ -9,6 +9,7 @@ import {
   type NetMatchClient,
   type NetStartInfo,
 } from '../net';
+import type { LobbyGameMode } from '../net/protocol';
 import type { ArenaSceneHandle } from '../render';
 import { renderCharacterFullBodyPortrait } from '../render/character/portrait';
 import {
@@ -111,7 +112,7 @@ export interface OnlineController {
     readonly roomId: string | null;
     readonly mySlot: number;
     readonly nick: string;
-    readonly mode: 'loiDai' | 'theLucChien' | null;
+    readonly mode: LobbyGameMode | null;
     readonly roomSize: number | null;
   };
   /** Confirmed-world hash the client recorded at `tick` (debug / CDP checks). */
@@ -298,7 +299,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         onCharacter: (slot, id) => lc?.setCharacter(slot, id),
         onRemoveBot: (slot) => lc?.removeBot(slot),
         onKick: (slot) => lc?.kick(slot),
-        onSetMode: (mode, tlcTeamSize) => lc?.setRoomMode(mode, tlcTeamSize),
+        onSetMode: (mode, tlcTeamSize, botDiff) => lc?.setRoomMode(mode, tlcTeamSize, botDiff),
         onSetBalance: (balance) => lc?.setRoomBalance(balance),
         onRenderPortrait: (characterId, variant) =>
           renderCharacterFullBodyPortrait(sceneHandle.renderer, characterId, variant),
@@ -333,7 +334,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         container: document.body,
         config: {
           ...DEFAULT_MATCH_CONFIG,
-          mode: info.config.mode === 'theLucChien' ? 'theLucChien' : DEFAULT_MATCH_CONFIG.mode,
+          mode: info.config.mode === 'loiDai' ? DEFAULT_MATCH_CONFIG.mode : info.config.mode,
         },
         countdownTicks: 0,
         isDebug: false,

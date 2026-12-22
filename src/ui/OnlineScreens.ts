@@ -9,6 +9,7 @@ import {
   LOBBY_PASSWORD_MAX,
   LOBBY_ROOM_NAME_MAX,
   LOBBY_TLC_TEAM_MAX,
+  isAutoFillMode,
   sanitizeNickname,
   type LobbyBotDifficulty,
   type LobbyGameMode,
@@ -24,6 +25,18 @@ export interface OnlineScreenHandle {
   mount(container: HTMLElement): void;
   unmount(): void;
 }
+
+const MODE_LABEL_KEYS = {
+  loiDai: 'online.modeLoiDai',
+  theLucChien: 'online.modeTheLucChien',
+  tamLo: 'online.modeTamLo',
+} as const satisfies Record<LobbyGameMode, string>;
+
+const BOT_DIFF_LABEL_KEYS = {
+  easy: 'select.diffEasy',
+  normal: 'select.diffNormal',
+  hard: 'select.diffHard',
+} as const satisfies Record<LobbyBotDifficulty, string>;
 
 const cls = (...names: Array<string | undefined>): string => names.filter(Boolean).join(' ');
 
@@ -217,11 +230,11 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
       }
       const name = el('span', styles.onlineRoomName, r.name);
       const mode: LobbyGameMode = r.mode ?? 'loiDai';
-      const isTlc = mode === 'theLucChien';
+      const isTlc = isAutoFillMode(mode);
       const modeBadge = el(
         'span',
         cls(styles.onlineModeBadge, isTlc ? styles.onlineModeBadgeTlc : undefined),
-        t(isTlc ? 'online.modeTheLucChien' : 'online.modeLoiDai'),
+        t(MODE_LABEL_KEYS[mode] ?? 'online.modeLoiDai'),
         `room-mode-${r.id}`
       );
       // Older servers omit `fighters`; fall back so the row still renders.
@@ -331,14 +344,16 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
         for (const [n, b] of roundBtns) {
           b.className = cls(styles.teamSizeBtn, n === curRounds ? styles.teamSizeBtnActive : undefined);
         }
-        roundRow.style.display = curMode === 'theLucChien' ? 'none' : 'inline-flex';
-        tlcHint.style.display = curMode === 'theLucChien' ? 'block' : 'none';
+        roundRow.style.display = isAutoFillMode(curMode) ? 'none' : 'inline-flex';
+        tlcHint.style.display = isAutoFillMode(curMode) ? 'block' : 'none';
+        tlcHint.textContent = t(curMode === 'tamLo' ? 'online.tamLoCreateHint' : 'online.tlcCreateHint');
       };
       const modeRow = el('div', styles.teamSizeRow);
       modeRow.appendChild(el('span', styles.teamSizeLabel, `${t('online.mode')}:`));
       for (const [m, labelKey] of [
         ['loiDai', 'online.modeLoiDai'],
         ['theLucChien', 'online.modeTheLucChien'],
+        ['tamLo', 'online.modeTamLo'],
       ] as const) {
         const b = staticKit.button(t(labelKey), styles.teamSizeBtn ?? '', `create-mode-${m}`, () => {
           curMode = m;
@@ -362,7 +377,7 @@ export function createOnlineLobbyScreen(opts: OnlineLobbyScreenOptions): OnlineL
 
       let formOpen = false;
       const submitCreate = (): void => {
-        opts.onCreate(nameInput.value, createPw.value, curMode === 'theLucChien' ? 1 : curRounds, curMode);
+        opts.onCreate(nameInput.value, createPw.value, isAutoFillMode(curMode) ? 1 : curRounds, curMode);
       };
       const cancelBtn = staticKit.button(t('online.cancel'), styles.btnSecondary ?? '', 'create-cancel', () => {
         setFormOpen(false);
@@ -450,7 +465,7 @@ export interface OnlineRoomScreenOptions {
   readonly onRemoveBot: (slot: number) => void;
   readonly onKick: (slot: number) => void;
   readonly onCharacter: (slot: number, characterId: string) => void;
-  readonly onSetMode?: (mode: LobbyGameMode, tlcTeamSize?: number) => void;
+  readonly onSetMode?: (mode: LobbyGameMode, tlcTeamSize?: number, botDiff?: LobbyBotDifficulty) => void;
   /** 16r: kept optional for caller compatibility; room balance UI is retired and rooms always use v2. */
   readonly onSetBalance?: (balance: 'v1' | 'v2') => void;
   /** Renders or resolves a full-body character portrait PNG data URL for the room's right panel. */
@@ -494,6 +509,9 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
   let metaEl: HTMLElement | null = null;
   let modeLoiDaiBtn: HTMLButtonElement | null = null;
   let modeTlcBtn: HTMLButtonElement | null = null;
+  let modeTamLoBtn: HTMLButtonElement | null = null;
+  let botDiffWrap: HTMLDivElement | null = null;
+  const botDiffBtns = new Map<LobbyBotDifficulty, HTMLButtonElement>();
   let tlcSizeWrap: HTMLDivElement | null = null;
   let tlcSizeSelect: HTMLSelectElement | null = null;
   let tlcSizeOptions: HTMLOptionElement[] = [];
@@ -670,10 +688,14 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
     dynKit.dispose();
     const roomMode: LobbyGameMode = room.mode ?? 'loiDai';
     const isTlc = roomMode === 'theLucChien';
+    const isTamLo = roomMode === 'tamLo';
+    const autoFill = isAutoFillMode(roomMode);
     const canEdit = room.isHost && room.stage === 'waiting' && (room.waitingBack ?? 0) === 0;
     if (titleEl) titleEl.textContent = t('online.roomTitle', { name: room.name });
     if (metaEl) {
-      metaEl.textContent = isTlc
+      metaEl.textContent = isTamLo
+        ? `${t('online.roomMetaTamLo', { diff: t(BOT_DIFF_LABEL_KEYS[room.botDiff ?? 'hard']) })} · ${room.id}`
+        : isTlc
         ? `${t('online.roomMetaTlc', { n: room.size })} · ${room.id}`
         : `${t('online.roomMeta', { rounds: room.rounds })} · ${room.id}`;
     }
@@ -684,6 +706,15 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
     if (modeTlcBtn) {
       modeTlcBtn.className = cls(styles.teamSizeBtn, roomMode === 'theLucChien' ? styles.teamSizeBtnActive : undefined);
       modeTlcBtn.disabled = !canEdit;
+    }
+    if (modeTamLoBtn) {
+      modeTamLoBtn.className = cls(styles.teamSizeBtn, isTamLo ? styles.teamSizeBtnActive : undefined);
+      modeTamLoBtn.disabled = !canEdit;
+    }
+    if (botDiffWrap) botDiffWrap.style.display = isTamLo ? 'inline-flex' : 'none';
+    for (const [diff, btn] of botDiffBtns) {
+      btn.className = cls(styles.teamSizeBtn, diff === (room.botDiff ?? 'hard') ? styles.teamSizeBtnActive : undefined);
+      btn.disabled = !canEdit;
     }
     const roomBalance: BalanceId = 'v2';
     if (tlcSizeWrap) {
@@ -727,7 +758,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       );
       const nodes: HTMLElement[] = [hdr, ...slots.map((s) => slotRow(room, s, narrow))];
       const freeSlot = room.slots.find((s) => s.team === team && s.kind === 'empty');
-      if (isTlc) {
+      if (autoFill) {
         const botsMissing = Math.max(0, room.size - filled);
         if (botsMissing > 0) {
           nodes.push(el('div', styles.tlcAutoBotNote, t('online.tlcAutoBots', { n: botsMissing }), `team-${team}-auto-bots`));
@@ -763,7 +794,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       styles.onlineHint,
       waiting > 0
         ? t('online.waitingBack', { n: waiting })
-        : t(room.isHost ? (isTlc ? 'online.startHintHostTlc' : 'online.startHintHost') : 'online.startHintGuest', {
+        : t(room.isHost ? (autoFill ? 'online.startHintHostTlc' : 'online.startHintHost') : 'online.startHintGuest', {
             n: room.size,
           }),
       'online-start-hint'
@@ -845,7 +876,21 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       modeTlcBtn = staticKit.button(t('online.modeTheLucChien'), styles.teamSizeBtn ?? '', 'room-mode-theLucChien', () => {
         if (current && (current.mode ?? 'loiDai') !== 'theLucChien') opts.onSetMode?.('theLucChien');
       });
-      modeGroup.append(modeLoiDaiBtn, modeTlcBtn);
+      modeTamLoBtn = staticKit.button(t('online.modeTamLo'), styles.teamSizeBtn ?? '', 'room-mode-tamLo', () => {
+        if (current && current.mode !== 'tamLo') opts.onSetMode?.('tamLo');
+      });
+      modeGroup.append(modeLoiDaiBtn, modeTlcBtn, modeTamLoBtn);
+
+      botDiffWrap = el('div', styles.teamSizeRow, undefined, 'room-bot-diff-wrap');
+      botDiffWrap.style.display = 'none';
+      botDiffWrap.appendChild(el('span', styles.teamSizeLabel, `${t('online.botDiffLabel')}:`));
+      for (const diff of ['easy', 'normal', 'hard'] as const) {
+        const b = staticKit.button(t(BOT_DIFF_LABEL_KEYS[diff]), styles.teamSizeBtn ?? '', `room-bot-diff-${diff}`, () => {
+          if (current?.mode === 'tamLo' && current.botDiff !== diff) opts.onSetMode?.('tamLo', undefined, diff);
+        });
+        botDiffBtns.set(diff, b);
+        botDiffWrap.appendChild(b);
+      }
 
       tlcSizeWrap = el('div', styles.teamSizeRow, undefined, 'room-tlc-size-wrap');
       tlcSizeWrap.style.display = 'none';
@@ -876,7 +921,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
         tlcSizeSelect?.removeEventListener('keydown', onSizeKey);
       });
       tlcSizeWrap.appendChild(tlcSizeSelect);
-      configBar.append(modeGroup, tlcSizeWrap);
+      configBar.append(modeGroup, tlcSizeWrap, botDiffWrap);
 
       const columns = el('div', styles.lobbyColumns);
       blueCol = el('div', styles.lobbyColumn, undefined, 'lobby-col-blue');
@@ -930,7 +975,9 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       lastSideChar = null;
       lastSideBalance = null;
       titleEl = metaEl = null;
-      modeLoiDaiBtn = modeTlcBtn = null;
+      modeLoiDaiBtn = modeTlcBtn = modeTamLoBtn = null;
+      botDiffWrap = null;
+      botDiffBtns.clear();
       tlcSizeWrap = null;
       tlcSizeSelect = null;
       tlcSizeOptions = [];

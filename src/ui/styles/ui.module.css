@@ -1977,9 +1977,10 @@
 }
 
 .onlineLeaveMatch {
+  /* bottom-left, above the audio pill: the top-left corner holds the player panel */
   position: fixed;
-  top: 0.6rem;
-  left: 0.6rem;
+  bottom: 4rem;
+  left: 0.8rem;
   z-index: 60;
   pointer-events: auto;
 }

@@ -81,6 +81,12 @@ export function createTamLoFeedTracker(): TamLoFeedTracker {
       const rows: TamLoFeedRow[] = [];
       const announcements: TamLoAnnouncement[] = [];
       refreshBossKinds(world);
+      // Joined / reconnected mid-match: kills made before this tracker existed already used up Khai Huyết.
+      if (!firstBloodDone) {
+        const total = world.fighters.reduce((n, f) => n + (f.stats?.kills ?? 0), 0);
+        const now = events.filter((ev) => ev.type === 'death' && world.fighters.some((f) => f.id === ev.actor)).length;
+        if (total > now) firstBloodDone = true;
+      }
       for (const ev of events) {
         if (ev.type !== 'death') continue;
 

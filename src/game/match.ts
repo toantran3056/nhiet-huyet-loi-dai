@@ -44,8 +44,6 @@ import { pAdd, pNow, perf } from './perfProbe';
 import { bossExtraRadius } from '../sim/entity';
 import { finalizeFighterDeath } from '../sim/combat';
 import {
-  TAM_LO_TEAM_SIZE,
-  buildTamLoRoster,
   buildTheLucChienRoster,
   createTamLoWorld,
   createTheLucChienWorld,
@@ -121,6 +119,8 @@ import {
   createMatchInput,
 } from './input';
 import { createArenaMarkers } from './markers';
+import { createOnlineCueFilter } from './onlineCueFilter';
+import { buildTamLoMatchRoster } from './tamLoRoster';
 import { createMatchPresenter, type FighterPickBounds, type FighterPoseSample } from './presenter';
 import { createScriptRunner, type DebugScriptMode } from './scripts';
 import { getBalanceSetting } from './balanceSettings';
@@ -415,30 +415,18 @@ export function buildMatchParticipants(
   const botChar = (team: 0 | 1, slot: number): string =>
     pick(team === 0 ? config.blueBotCharacters[slot] : config.redBotCharacters[slot]);
   if (config.mode === 'tamLo') {
-    const roster = buildTamLoRoster(
+    const roster = buildTamLoMatchRoster(
       [{ id: 0, teamId: config.playerTeam, characterId: player, name: playerDisplayName }],
       config.seed,
-      TAM_LO_TEAM_SIZE
+      config.aiDifficulty
     );
-    // 16aq: every Tam Lộ bot runs config.aiDifficulty; in 'hard' matches the roster's superHard slot stays superHard.
-    // The roster name carries a TLC tier label, so rewrite it to the tier the bot really plays at.
-    const tamLoTier = (slot: (typeof roster)[number]): FighterTier =>
-      slot.isHuman
-        ? slot.tier
-        : config.aiDifficulty === 'hard' && slot.tier === 'superHard'
-          ? 'superHard'
-          : config.aiDifficulty;
-    const tamLoName = (slot: (typeof roster)[number]): string =>
-      slot.isHuman
-        ? slot.name
-        : slot.name.replace(/Siêu khó|Khó|Thường|Dễ/, t(`tlc.tier.${tamLoTier(slot)}` as Parameters<typeof t>[0]));
     return roster.map((slot) => ({
       init: {
         id: slot.id,
         teamId: slot.teamId,
-        name: tamLoName(slot),
+        name: slot.name,
         characterId: slot.characterId,
-        tier: tamLoTier(slot),
+        tier: slot.tier,
         x: slot.spawn.x,
         z: slot.spawn.z,
         facing: slot.spawn.facing,
@@ -618,7 +606,7 @@ export interface MatchPreloaderHandle {
 export function collectPreloadTargetFromRoom(
   room: Pick<LobbyRoomView, 'mode' | 'slots'>
 ): MatchPreloadTarget {
-  const mode: SimMatchMode = room.mode === 'theLucChien' ? 'theLucChien' : 'loiDai';
+  const mode: SimMatchMode = room.mode ?? 'loiDai';
   const characterIds: string[] = [];
   const seen = new Set<string>();
   const add = (id: string): void => {
@@ -634,10 +622,10 @@ export function collectPreloadTargetFromRoom(
   for (const s of room.slots) {
     if (s.kind === 'bot') add(getCharacter(s.char ?? DEFAULT_CHARACTER_ID).id);
   }
+  if (mode !== 'loiDai' && room.slots.some((s) => s.kind === 'empty')) {
+    for (const c of listAllCharacters()) add(c.id);
+  }
   if (mode === 'theLucChien') {
-    if (room.slots.some((s) => s.kind === 'empty')) {
-      for (const c of listAllCharacters()) add(c.id);
-    }
     add('bossTo');
     add('bossNho');
   }
@@ -1175,7 +1163,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   roundStatsTracker.initFromWorld(initWorld);
   const roundStatsSnaps = new Map<number, RoundStatsSnapshot>();
   const recentEvents: SimEvent[] = [];
-  const seenCueKeys = new Set<string>();
+  const cueFilter = online ? createOnlineCueFilter(isTamLoMode) : null;
 
   const prevPoses: FighterPoseSample[] = initWorld.fighters.map((f) => ({
     x: f.x,
@@ -1520,31 +1508,17 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     }
   };
 
-  const dispatchVisualCues = (events: readonly SimEvent[], w: World, dedup: boolean): boolean => {
+  const dispatchVisualCues = (
+    events: readonly SimEvent[],
+    w: World,
+    source: 'predicted' | 'confirmed'
+  ): boolean => {
     let hadRoundStart = false;
     const filtered: SimEvent[] = [];
     for (const ev of events) {
-      if (!dedup) {
-        if (ev.type === 'roundStart') hadRoundStart = true;
-        filtered.push(ev);
-        continue;
-      }
-      const actor = 'actor' in ev ? ev.actor : 'bossId' in ev ? ev.bossId : -1;
-      const hitIdx = 'hitIndex' in ev ? ev.hitIndex : 0;
-      const key = `${ev.type}:${ev.tick}:${actor}:${hitIdx}`;
-      if (!seenCueKeys.has(key)) {
-        seenCueKeys.add(key);
-        if (ev.type === 'roundStart') hadRoundStart = true;
-        filtered.push(ev);
-      }
-    }
-    if (seenCueKeys.size > 2000) {
-      let toDrop = seenCueKeys.size - 1200;
-      for (const k of seenCueKeys) {
-        seenCueKeys.delete(k);
-        toDrop -= 1;
-        if (toDrop <= 0) break;
-      }
+      if (cueFilter && !cueFilter.accept(ev, source)) continue;
+      if (ev.type === 'roundStart') hadRoundStart = true;
+      filtered.push(ev);
     }
     if (filtered.length === 0) return hadRoundStart;
 
@@ -1640,7 +1614,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         },
         onPredictedEvents(events, predWorld) {
           if (!modelsReady) return;
-          dispatchVisualCues(events, predWorld, true);
+          dispatchVisualCues(events, predWorld, 'predicted');
         },
         onConfirmedRollbackStart(toTick) {
           const snap = counterSnaps.get(toTick);
@@ -1668,7 +1642,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
             statsTracker.record(events);
           }
           if (modelsReady) {
-            dispatchVisualCues(events, confWorld, true);
+            dispatchVisualCues(events, confWorld, 'confirmed');
           }
         },
         onSnapshotApplied(confWorld) {
@@ -1771,7 +1745,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     roundStatsTracker.record(events, world);
     statsTracker.record(events);
 
-    const hadRoundStart = dispatchVisualCues(events, world, false);
+    const hadRoundStart = dispatchVisualCues(events, world, 'confirmed');
 
     for (let i = 0; i < world.fighters.length; i += 1) {
       const f = world.fighters[i]!;
@@ -1829,7 +1803,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         const evs: SimEvent[] = [];
         // killerId may be a tower / minion id (kill-feed portrait checks).
         finalizeFighterDeath(w, victim, killerId ?? killer.id, evs);
-        dispatchVisualCues(evs, w, false);
+        dispatchVisualCues(evs, w, 'confirmed');
         return true;
       },
       setHeroPos(x: number, z: number, snapCam = true): void {

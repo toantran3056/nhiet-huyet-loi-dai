@@ -33,7 +33,9 @@ import {
   decodeCommand,
   encodeCommand,
   normalizeCommand,
+  sameCommand,
   sortCommandsCanonical,
+  uniqueCommands,
   type MatchStartPayload,
   type RoomInfoPayload,
   type WireFighterInit,
@@ -439,12 +441,13 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
 
     matchRoster = roster;
     const isTlc = extraOverrides?.mode === 'theLucChien';
+    const isTamLo = extraOverrides?.mode === 'tamLo';
     matchConfig = resolveConfig({
       ...extraOverrides,
-      rounds: (isTlc ? 1 : rounds) as 1 | 3 | 5,
+      rounds: (isTlc || isTamLo ? 1 : rounds) as 1 | 3 | 5,
       // Pre-round phase is the 5s warm-up (replaces the old countdown) in Lôi đài; TLC uses tlcWaitTicks.
       countdownTicks: 0,
-      warmupTicks: isTlc ? 0 : countdownTicks > 0 ? WARMUP_TICKS : 0,
+      warmupTicks: isTlc || isTamLo ? 0 : countdownTicks > 0 ? WARMUP_TICKS : 0,
     });
 
     world = createWorld({
@@ -537,7 +540,8 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       }
     }
 
-    const sortedCmds = sortCommandsCanonical(cmds);
+    // Clients keep one copy of identical same-tick commands, so the server must step the same list.
+    const sortedCmds = uniqueCommands(sortCommandsCanonical(cmds));
     if (sortedCmds.length > 0) {
       tickCmds.set(curTick, sortedCmds);
     } else {
@@ -632,6 +636,11 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       const snap = snapshots.get(cmdTick);
       if (snap) {
         const list = tickCmds.get(cmdTick) ?? [];
+        if (list.some((other) => sameCommand(other, cmd))) {
+          c.lastAckedSeq = seq;
+          c.lastAppliedTick = cmdTick;
+          return;
+        }
         list.push(cmd);
         tickCmds.set(cmdTick, sortCommandsCanonical(list));
         if (opts.keepCommandLog) commandLog.set(cmdTick, sortCommandsCanonical(list));
@@ -812,7 +821,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         c.connected = false;
         loadedFighters.delete(fighterId);
         checkLoadGate(clock.now());
-        if (matchConfig?.mode === 'theLucChien' && stage === 'playing' && !replacementAis.has(fighterId)) {
+        if ((matchConfig?.mode === 'theLucChien' || matchConfig?.mode === 'tamLo') && stage === 'playing' && !replacementAis.has(fighterId)) {
           // Keep fighter tier='human' (25 pts on kill) while Hard AI pilots until reconnect.
           replacementAis.set(fighterId, createAiController('hard', seed + fighterId * 977, fighterId));
         }

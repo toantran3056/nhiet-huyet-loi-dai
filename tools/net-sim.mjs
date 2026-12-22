@@ -1071,6 +1071,196 @@ async function main() {
       lobby.dispose();
       for (const p of players) p.lc?.dispose();
     }
+
+    // ---------- (h) Tam Lộ 5v5: 4 humans + 6 bots, 80±30ms, 1% loss, 8s blackout & reconnect (AI pilots meanwhile) ----------
+    if (only === '' || only.includes('h')) {
+      const { createLobbyManager } = await vite.ssrLoadModule('/server/lobby.ts');
+      const { createLobbyClient } = await vite.ssrLoadModule('/src/net/lobbyClient.ts');
+      const sim = { now: 0 };
+      const clock = { now: () => sim.now };
+      const lobby = createLobbyManager({ clock, nextMatchSeed: () => 20261222 });
+      const NET = { lagMs: 80, jitterMs: 30, loss: 0.01 };
+      const cost = { server: 0, serverMax: 0, client: 0, clientMax: 0, frames: 0 };
+
+      /** Walks its lane, buys, hits the nearest enemy hero / minion, plants wards. */
+      const createLaneDriver = (seed, laneZ) => {
+        const rnd = makeRng(seed);
+        let n = 0;
+        let bought = false;
+        return (w, id) => {
+          n += 1;
+          const me = w.fighters.find((f) => f.id === id);
+          if (!me || w.phase !== 'fighting' || me.hp <= 0) return [];
+          if (!bought) {
+            bought = true;
+            // two identical buys in one tick: server and clients must keep the same list
+            return [
+              { actor: id, type: 'buy', itemId: 'binhKimSang' },
+              { actor: id, type: 'buy', itemId: 'binhKimSang' },
+              { actor: id, type: 'buy', itemId: 'matCanh' },
+            ];
+          }
+          if (n % 24 !== 0) return [];
+          let best = null;
+          let bd = 12;
+          for (const e of [...w.fighters, ...w.minions]) {
+            if (e.teamId === me.teamId || e.hp <= 0) continue;
+            const d = Math.hypot(e.x - me.x, e.z - me.z);
+            if (d < bd) {
+              bd = d;
+              best = e;
+            }
+          }
+          if (!best) {
+            return [{ actor: id, type: 'move', x: (rnd() - 0.5) * 6, z: laneZ + (rnd() - 0.5) * 6 }];
+          }
+          const cmds = [];
+          if (me.targetId !== best.id) cmds.push({ actor: id, type: 'target', targetId: best.id });
+          else if (rnd() < 0.4) cmds.push({ actor: id, type: 'skill', skillId: 'phongLoi' });
+          else if (rnd() < 0.2) cmds.push({ actor: id, type: 'move', x: me.x + (rnd() - 0.5) * 4, z: me.z + (rnd() - 0.5) * 4 });
+          if (rnd() < 0.1) cmds.push({ actor: id, type: 'placeWard', x: me.x + 1, z: me.z + 1 });
+          return cmds;
+        };
+      };
+
+      const players = [
+        { nick: 'Xanh1', team: 0, char: 'thietThuong' },
+        { nick: 'Xanh2', team: 0, char: 'kiemKhach' },
+        { nick: 'Do1', team: 1, char: 'cungThu' },
+        { nick: 'Do2', team: 1, char: 'daoKhach' },
+      ].map((cfg, i) => ({
+        ...cfg, i, token: undefined, lc: null, link: null, match: null, matchGen: 0,
+        drive: createLaneDriver(700 + i, i % 2 === 0 ? 0 : 4), retryAt: -1, reconnects: 0,
+      }));
+      let blackoutEnd = 0;
+      const connectPlayer = (p) => {
+        const link = createLink(sim, p.matchGen > 0 ? NET : { ...NET, loss: 0 }, 3100 + p.i * 23 + p.reconnects);
+        lobby.connect(link.server);
+        p.link = link;
+        const lc = createLobbyClient({ url: 'sim', nickname: p.nick, token: p.token, connection: link.client, now: () => sim.now });
+        p.lc = lc;
+        lc.setHandlers({
+          onHello: ({ token }) => { p.token = token; },
+          onMatch: (mc) => {
+            p.match = mc;
+            p.matchGen += 1;
+            if (mc.startInfo) mc.markLoaded();
+            mc.onMatchStart(() => mc.markLoaded());
+          },
+          onError: (code, msg) => extraLines.push(`(h) lobby err ${p.nick}: ${code} ${msg}`),
+          onClose: () => {
+            p.lc = null;
+            p.match = null;
+            p.reconnects += 1;
+            p.retryAt = Math.max(blackoutEnd, sim.now + 1500);
+          },
+        });
+      };
+      for (const p of players) connectPlayer(p);
+
+      let st = 0;
+      let roomId = null;
+      let nextFrame = 0;
+      let blackoutDone = false;
+      let awayFrom = null;
+      let awayMoved = 0;
+      const END = 62_000;
+      const advance = (untilMs) => {
+        while (sim.now < untilMs) {
+          sim.now += STEP_MS;
+          for (const p of players) p.link?.pump(sim.now);
+          const s0 = performance.now();
+          lobby.update(sim.now);
+          const sd = performance.now() - s0;
+          cost.server += sd;
+          cost.serverMax = Math.max(cost.serverMax, sd);
+          for (const p of players) {
+            if (p.lc === null && p.retryAt >= 0 && sim.now >= p.retryAt) {
+              p.retryAt = -1;
+              connectPlayer(p);
+            }
+          }
+          const p0 = players[0];
+          if (st === 0 && sim.now > 200) { p0.lc.createRoom('Tam Lo', '', 5, 1, 'tamLo'); st = 1; }
+          else if (st === 1 && p0.lc.room) {
+            roomId = p0.lc.room.id;
+            for (const p of players.slice(1)) p.lc.joinRoom(roomId, '');
+            st = 2;
+          } else if (st === 2 && players.every((p) => p.lc?.room)) {
+            for (const p of players) if (p.lc.room.slots[p.lc.room.mySlot].team !== p.team) p.lc.switchTeam(p.team);
+            st = 3;
+          } else if (st === 3 && players.every((p) => p.lc.room.slots[p.lc.room.mySlot]?.team === p.team)) {
+            for (const p of players) { p.lc.setCharacter(p.lc.room.mySlot, p.char); p.lc.setReady(true); }
+            st = 4;
+          } else if (st === 4 && p0.lc.room?.canStart) { p0.lc.start(); st = 5; }
+          else if (st === 5 && players.every((p) => p.match?.startInfo)) {
+            for (const p of players) p.link.setLoss(NET.loss);
+            st = 6;
+          }
+          const w = roomId ? lobby.getGame(roomId)?.world : null;
+          if (!blackoutDone && w && w.tick > 1300) {
+            blackoutDone = true;
+            blackoutEnd = sim.now + 8000;
+            p0.link.blackout(blackoutEnd);
+          }
+          if (blackoutDone && p0.lc === null && w) {
+            const f = w.fighters.find((x) => x.name === p0.nick);
+            if (awayFrom) awayMoved += Math.hypot(f.x - awayFrom.x, f.z - awayFrom.z);
+            awayFrom = { x: f.x, z: f.z };
+          }
+          if (sim.now >= nextFrame) {
+            nextFrame += FRAME_MS;
+            for (const p of players) {
+              p.lc?.watchdogTick();
+              if (!p.match) continue;
+              const c0 = performance.now();
+              p.match.stepPrediction(sim.now, { produceLocalCommands: (pw) => p.drive(pw, p.match.localFighterId) }, 8);
+              const cd = performance.now() - c0;
+              cost.client += cd;
+              cost.clientMax = Math.max(cost.clientMax, cd);
+              cost.frames += 1;
+            }
+          }
+        }
+      };
+      advance(END);
+      for (const p of players) p.link?.setLoss(0);
+      advance(END + 3000);
+
+      const game = lobby.getGame(roomId);
+      const w = game?.world;
+      let why = '';
+      for (const p of players) {
+        const cw = p.match?.confirmedWorld;
+        const mine = cw ? p.match.getConfirmedHash(cw.tick) : undefined;
+        const srv = cw ? game?.getHashAt(cw.tick) : undefined;
+        if (mine === undefined || mine !== srv) why += `${p.nick} ${mine} vs ${srv} `;
+      }
+      const stats = players.filter((p) => p.match).map((p) => p.match.getDebugStats(sim.now));
+      const unrec = stats.reduce((a, s) => a + s.unrecoveredDesyncs, 0);
+      const desyncs = stats.reduce((a, s) => a + s.desyncCount, 0);
+      const dur = sim.now / 1000;
+      const pass =
+        why === '' && stats.length === 4 && unrec === 0 && desyncs === 0 && w?.config.mode === 'tamLo' &&
+        w.fighters.length === 10 && w.minions.length > 0 && w.tick >= 3000 &&
+        players[0].reconnects >= 1 && players[0].matchGen >= 2 && awayMoved > 0.5; // it may stand and fight; tamLoOnline.test.ts checks the long walk
+      if (!pass) failed = true;
+      rows.push({
+        name: `(h) Tam Lộ 4 người + 6 máy 80±30ms 1% loss (tick ${w?.tick ?? 0})`,
+        rtt: Math.round(stats.reduce((a, s) => a + s.rttMs, 0) / Math.max(1, stats.length)),
+        kep: '-',
+        rbps: (stats.reduce((a, s) => a + s.rollbackTotal, 0) / Math.max(1, stats.length) / dur).toFixed(2),
+        maxResim: Math.max(game?.getStats().maxResimTicks ?? 0, ...stats.map((s) => s.maxResimTicks)),
+        desync: `${desyncs} (unrec ${unrec}, final ${why === '' ? 'ok' : 'BAD ' + why})`,
+        kbs: `${(stats.reduce((a, s) => a + s.totalKbps, 0) / Math.max(1, stats.length)).toFixed(2)}↓`,
+        pass,
+      });
+      extraLines.push(
+        `(h) server ${(cost.server / Math.max(1, w?.tick ?? 1)).toFixed(2)}ms/tick (max ${cost.serverMax.toFixed(0)}), client ${(cost.client / Math.max(1, cost.frames)).toFixed(2)}ms/frame (max ${cost.clientMax.toFixed(0)}); p0 reconnects=${players[0].reconnects}, AI moved the absent hero ${awayMoved.toFixed(1)}m; minions=${w?.minions.length}`
+      );
+      lobby.dispose();
+      for (const p of players) p.lc?.dispose();
+    }
   } finally {
     await vite.close();
   }

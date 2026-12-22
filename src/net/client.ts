@@ -35,6 +35,7 @@ import {
   decompressSnapshot,
   encodeCommand,
   normalizeCommand,
+  sameCommand,
   sortCommandsCanonical,
   type CompactWorldSnapshot,
   type MatchStartPayload,
@@ -139,35 +140,6 @@ interface FutureBatch {
   readonly fromTick: number;
   readonly uptoTick: number;
   readonly cmdsByTick: Map<number, Command[]>;
-}
-
-function sameCommand(a: Command, b: Command): boolean {
-  if (a.actor !== b.actor || a.type !== b.type) return false;
-  if (a.type === 'move' && b.type === 'move') {
-    return a.x === b.x && a.z === b.z;
-  }
-  if (a.type === 'target' && b.type === 'target') {
-    return a.targetId === b.targetId && (a.autoAttack ?? true) === (b.autoAttack ?? true);
-  }
-  if (a.type === 'skill' && b.type === 'skill') {
-    return a.skillId === b.skillId;
-  }
-  if (a.type === 'potion' && b.type === 'potion') {
-    return a.kind === b.kind;
-  }
-  if (a.type === 'buy' && b.type === 'buy') {
-    return a.itemId === b.itemId;
-  }
-  if (a.type === 'sell' && b.type === 'sell') {
-    return a.slot === b.slot;
-  }
-  if (a.type === 'useItem' && b.type === 'useItem') {
-    return a.kind === b.kind;
-  }
-  if (a.type === 'placeWard' && b.type === 'placeWard') {
-    return a.x === b.x && a.z === b.z;
-  }
-  return false;
 }
 
 function addUniqueCmd(list: Command[], cmd: Command): void {
@@ -310,6 +282,17 @@ export function createNetMatchClient(
 
   const snapshotPositions = (w: World): Array<{ id: number; x: number; z: number }> =>
     w.fighters.map((f) => ({ id: f.id, x: f.x, z: f.z }));
+
+  /** Set when new server data arrived; the prediction is re-run once, right before it is next read. */
+  let predictionDirty = false;
+  /** True while server data is being applied (callbacks must not trigger a rebuild half-way). */
+  let applyingServerData = false;
+
+  const ensurePrediction = (callbacks: NetStepCallbacks | undefined = activeCallbacks): void => {
+    if (!predictionDirty || applyingServerData) return;
+    predictionDirty = false;
+    rebuildPredictedWorld(callbacks);
+  };
 
   const rebuildPredictedWorld = (callbacks?: NetStepCallbacks): void => {
     if (!confirmedWorld || !predictedWorld) return;
@@ -478,6 +461,7 @@ export function createNetMatchClient(
       predictedWorld = restoreWorld(snapshotWorld(world));
       expectedNextConfirmedTick = 0;
       highestPredictedTick = payload.currentTick;
+      predictionDirty = false;
       confirmedSnapshots.clear();
       confirmedCmdsByTick.clear();
       confirmedHashes.clear();
@@ -571,7 +555,7 @@ export function createNetMatchClient(
 
       futureBatches.set(fromTick, { fromTick, uptoTick, cmdsByTick });
       if (drainContiguousBatches(activeCallbacks)) {
-        rebuildPredictedWorld(activeCallbacks);
+        predictionDirty = true;
       }
       return;
     }
@@ -621,7 +605,7 @@ export function createNetMatchClient(
             maxResimTicks = resimSpan;
           }
           verifyServerHashesUpTo(curConfirmedTick);
-          rebuildPredictedWorld(activeCallbacks);
+          predictionDirty = true;
         }
       } else {
         if (amendTick < predictedWorld.tick) {
@@ -631,7 +615,7 @@ export function createNetMatchClient(
           if (resimSpan > maxResimTicks) {
             maxResimTicks = resimSpan;
           }
-          rebuildPredictedWorld(activeCallbacks);
+          predictionDirty = true;
         }
       }
       return;
@@ -684,14 +668,21 @@ export function createNetMatchClient(
       if (highestPredictedTick < confirmedWorld.tick) {
         highestPredictedTick = confirmedWorld.tick;
       }
-      rebuildPredictedWorld(activeCallbacks);
+      predictionDirty = true;
       if (confirmedWorld.phase === 'matchEnd') {
         stage = 'ended';
       }
     }
   };
 
-  conn.onMessage(handleServerMessage);
+  conn.onMessage((raw) => {
+    applyingServerData = true;
+    try {
+      handleServerMessage(raw);
+    } finally {
+      applyingServerData = false;
+    }
+  });
   conn.onClose(() => {
     if (!disposed && stage !== 'ended' && stage !== 'error') {
       stage = 'error';
@@ -745,6 +736,7 @@ export function createNetMatchClient(
   };
 
   const queueLocalCommands = (cmds: readonly Command[], targetTick?: number): void => {
+    ensurePrediction();
     if (!predictedWorld || cmds.length === 0) return;
     const nowMs = clock.now();
     const tick = targetTick ?? predictedWorld.tick;
@@ -780,6 +772,7 @@ export function createNetMatchClient(
       return confirmedWorld;
     },
     get predictedWorld(): World | null {
+      ensurePrediction();
       return predictedWorld;
     },
     onWelcome(fn): void {
@@ -832,9 +825,10 @@ export function createNetMatchClient(
       );
 
       if (predictedWorld.tick < confirmedWorld.tick) {
-        highestPredictedTick = confirmedWorld.tick;
-        rebuildPredictedWorld(callbacks);
+        highestPredictedTick = Math.max(highestPredictedTick, confirmedWorld.tick);
+        predictionDirty = true;
       }
+      ensurePrediction(callbacks);
 
       const budget = clockSync.hasSync
         ? pacer.plan(nowMs, predictedWorld.tick, desiredTick, maxSteps)
@@ -882,6 +876,7 @@ export function createNetMatchClient(
       for (const b of totalByteEvents) totalBytes += b.bytes;
 
       const serverEst = computeServerTickEstimate(nowMs);
+      ensurePrediction();
       const predictedTick = predictedWorld?.tick ?? 0;
 
       return {
