@@ -13,6 +13,7 @@ import { setArmIkPasses } from './character/rig';
 import { setBodyLodThresholds } from './character/lod';
 import { createSnowCitadelArena, type SnowCitadelArenaHandle } from './arena';
 import { mergeNormalized, transformGeometry } from './arena/geometryUtils';
+import { dropToMinimalTier, getMemoryTier } from './deviceTier';
 import { createAdaptiveQuality, type QualitySetting } from './adaptiveQuality';
 import { getQualityPixelRatio, setupLightingAndPost, type RenderQuality } from './post';
 
@@ -151,6 +152,8 @@ export function createCharacterScaleMarker(accentColor: number = PALETTE.jadeMar
  * Initializes the WebGL renderer, camera, lighting, post-processing pipeline,
  * and the procedural "Quảng Trường Tuyết Thành" arena.
  */
+const AUTO_START = { full: 'high', mobile: 'medium', minimal: 'low' } as const;
+
 export function createArenaScene(
   container: HTMLElement,
   options: ArenaSceneOptions = {}
@@ -168,7 +171,7 @@ export function createArenaScene(
     preserveDrawingBuffer: Boolean(options.preserveDrawingBuffer),
   });
   let currentSetting: QualitySetting = options.quality ?? 'high';
-  const adaptive = createAdaptiveQuality(currentSetting);
+  const adaptive = createAdaptiveQuality(currentSetting, AUTO_START[getMemoryTier()]);
   renderer.setPixelRatio(options.pixelRatio ?? getQualityPixelRatio(adaptive.preset, window.devicePixelRatio || 1));
   renderer.setSize(width, height);
   renderer.domElement.style.display = 'block';
@@ -263,6 +266,23 @@ export function createArenaScene(
 
   window.addEventListener('resize', handleResize);
 
+  // Phones may take the graphics context away. three.js restores it by itself; if it never comes back the canvas would stay
+  // black, so reload in the smallest memory tier (an online match is rejoined automatically).
+  let contextTimer = 0;
+  const onContextLost = (): void => {
+    window.clearTimeout(contextTimer);
+    if (getMemoryTier() === 'full') return;
+    contextTimer = window.setTimeout(() => {
+      // In the background the context legitimately stays away until the player returns.
+      if (document.hidden) return onContextLost();
+      dropToMinimalTier();
+      window.location.reload();
+    }, 4000);
+  };
+  const onContextRestored = (): void => window.clearTimeout(contextTimer);
+  renderer.domElement.addEventListener('webglcontextlost', onContextLost);
+  renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
+
   return {
     scene,
     camera,
@@ -331,6 +351,9 @@ export function createArenaScene(
     },
     dispose(): void {
       window.removeEventListener('resize', handleResize);
+      window.clearTimeout(contextTimer);
+      renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored);
       for (const cachedArena of arenaCache.values()) {
         cachedArena.dispose(false);
       }

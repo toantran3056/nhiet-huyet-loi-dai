@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getMemoryLimits, shrinkTexture } from './deviceTier';
 import { PALETTE_HEX } from './palette';
 
 export type TextureKey =
@@ -90,6 +91,8 @@ function configureTexture(
   tex.magFilter = THREE.LinearFilter;
   tex.anisotropy = configuredMaxAnisotropy;
   tex.needsUpdate = true;
+  // Every painter is done with its canvas by now, so phones may replace it with a smaller one.
+  shrinkTexture(tex, getMemoryLimits().surface);
   return tex;
 }
 

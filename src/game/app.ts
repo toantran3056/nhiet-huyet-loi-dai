@@ -59,7 +59,9 @@ import {
   resolveOnlineServerUrl,
   type OnlineController,
 } from './onlineController';
+import { t } from '../i18n';
 import { isQualitySetting } from '../render/adaptiveQuality';
+import { wasRecoveredFromCrash } from '../render/deviceTier';
 import { createSettingsStore } from './settings';
 
 const SELECT_MODEL_YAW = -0.18;
@@ -755,6 +757,16 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     });
   } else {
     syncScreen('title');
+    if (wasRecoveredFromCrash()) {
+      const note = document.createElement('div');
+      note.dataset.testid = 'low-memory-notice';
+      note.textContent = t('app.lowMemoryNotice');
+      note.style.cssText =
+        'position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);z-index:90;max-width:88vw;padding:.6rem 1rem;' +
+        'border-radius:.5rem;background:rgba(22,16,13,.92);color:#f8da7c;font-size:.85rem;text-align:center;pointer-events:none';
+      document.body.appendChild(note);
+      window.setTimeout(() => note.remove(), 8000);
+    }
     // Page refresh / dropped tab: rejoin the previous online room or match with the sessionStorage token.
     if (readSavedOnlineSession(onlineServerUrl)) startOnline();
   }

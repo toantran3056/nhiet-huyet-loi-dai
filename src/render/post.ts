@@ -17,6 +17,7 @@ import {
   ToneMappingMode,
   VignetteEffect,
 } from 'postprocessing';
+import { getMemoryLimits } from './deviceTier';
 import { PALETTE } from './palette';
 
 export type RenderQuality = 'high' | 'medium' | 'low';
@@ -115,7 +116,8 @@ export function setupLightingAndPost(
   scene.add(hemiLight);
 
   let currentQuality: RenderQuality = initialQuality;
-  const shadowSizeFor = (q: RenderQuality): number => (q === 'high' ? 3072 : q === 'medium' ? 1536 : 1024);
+  const shadowSizeFor = (q: RenderQuality): number =>
+    Math.min(getMemoryLimits().shadow, q === 'high' ? 3072 : q === 'medium' ? 1536 : 1024);
   const initialShadowSize = shadowSizeFor(initialQuality);
 
   const sunPos = new THREE.Vector3(16, 26, 18);

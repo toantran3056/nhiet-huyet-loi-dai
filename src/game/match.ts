@@ -102,6 +102,7 @@ import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import { findTamLoWardByTargetId } from '../sim/tamLo/wards';
 import { createMatchDebugHud, type MatchDebugHudHandle } from './debugHud';
 import { isQualitySetting } from '../render/adaptiveQuality';
+import { markHeavyLoad } from '../render/deviceTier';
 import { createStatsOverlay } from './statsOverlay';
 import { createRoundStatsTracker, type RoundStatsSnapshot } from './roundStats';
 import {
@@ -1280,6 +1281,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       accumulator.reset();
     }
   };
+  let endHeavyLoad: () => void = () => undefined;
+  let heavyLoadTimer = 0;
   document.addEventListener('visibilitychange', onVisibilityChange);
 
   let cachedSnapshotTick = -1;
@@ -1929,6 +1932,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     },
     async loadAndWarmup(onProgress?: (pct: number, stageKey: string) => void): Promise<void> {
       const world = getWorld();
+      endHeavyLoad = markHeavyLoad();
       const logTiming = isLoadTimingLogEnabled(isDebug);
       const tLoadStart = logTiming ? performance.now() : 0;
       // Audio streams in the background; the match never waits for it (missing buffers just stay silent).
@@ -2124,6 +2128,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
       modelsReady = true;
       accumulator.reset();
+      // The first seconds of play still allocate (terrain art, minions): keep the mark until they are over.
+      heavyLoadTimer = window.setTimeout(endHeavyLoad, 15_000);
       if (debugHud) {
         debugHud.setLoading(false);
       }
@@ -2405,6 +2411,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       if (disposed) return;
       disposed = true;
       if (isTamLoMode) sceneHandle.domElement.style.filter = '';
+      window.clearTimeout(heavyLoadTimer);
+      endHeavyLoad();
       document.removeEventListener('visibilitychange', onVisibilityChange);
       input.dispose();
       markers.dispose();

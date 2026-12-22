@@ -455,6 +455,7 @@ export const vi: Record<string, string> = {
   'settings.qualityHigh': 'Cao',
   'settings.qualityMedium': 'Trung bình',
   'settings.qualityLow': 'Thấp',
+  'app.lowMemoryNotice': 'Lần trước máy hết bộ nhớ khi vào trận. Game đã chuyển sang bản nhẹ, bạn vào lại trận nhé.',
   'settings.qualityAuto': 'Tự động',
   'settings.qualityHighDesc': 'Cố định: nét nhất, đủ bóng và hiệu ứng',
   'settings.qualityMediumDesc': 'Cố định: bóng vừa, bớt hiệu ứng ánh sáng',

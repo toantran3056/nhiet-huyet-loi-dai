@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGlb } from '../deviceTier';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { assetUrl } from '../../assetUrl';
 import { SIM_TICK_RATE } from '../../sim/config';
@@ -103,7 +104,7 @@ async function loadStaticGlb(key: StaticModelKey): Promise<StaticGlbAsset | null
         await MeshoptDecoder.ready;
         const loader = new GLTFLoader();
         loader.setMeshoptDecoder(MeshoptDecoder);
-        const gltf = await loader.loadAsync(STATIC_MODEL_URLS[key]);
+        const gltf = await loadGlb(loader, STATIC_MODEL_URLS[key]);
         let foundMesh: THREE.Mesh | null = null;
         gltf.scene.traverse((obj) => {
           if (obj instanceof THREE.Mesh && !foundMesh) foundMesh = obj;

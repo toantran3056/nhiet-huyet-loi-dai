@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getMemoryLimits, shrinkTexture } from '../deviceTier';
 import { assetUrl } from '../../assetUrl';
 import { getTextureMaxAnisotropy } from '../texgen';
 
@@ -177,6 +178,7 @@ export function loadTamLoArenaTexturesAsync(callbacks: {
           tex.dispose();
           return;
         }
+        shrinkTexture(tex, getMemoryLimits().surface);
         callbacks.onDetailLoaded(key, tex);
       }),
     );

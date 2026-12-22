@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGlb } from '../deviceTier';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { assetUrl } from '../../assetUrl';
 import { getTextureMaxAnisotropy } from '../texgen';
@@ -47,7 +48,7 @@ function measureCrownRadius(geo: THREE.BufferGeometry): { crownRadius: number; h
 }
 
 async function loadOne(loader: GLTFLoader, kind: TamLoTreeKind): Promise<TamLoTreeModel> {
-  const gltf = await loader.loadAsync(assetUrl(TREE_URLS[kind]));
+  const gltf = await loadGlb(loader, assetUrl(TREE_URLS[kind]));
   let mesh: THREE.Mesh | null = null;
   gltf.scene.traverse((o) => {
     if (!mesh && (o as THREE.Mesh).isMesh) mesh = o as THREE.Mesh;

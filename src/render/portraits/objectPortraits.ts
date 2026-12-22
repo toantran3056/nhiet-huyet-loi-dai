@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGlb } from '../deviceTier';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { assetUrl } from '../../assetUrl';
 import { TAM_LO_BRUTE_SCALE } from '../../sim/tamLo/mapConfig';
@@ -39,7 +40,7 @@ async function loadStatic(key: StaticKey): Promise<StaticAsset | null> {
     await MeshoptDecoder.ready;
     const loader = new GLTFLoader();
     loader.setMeshoptDecoder(MeshoptDecoder);
-    const gltf = await loader.loadAsync(STATIC_URLS[key]);
+    const gltf = await loadGlb(loader, STATIC_URLS[key]);
     let found: THREE.Mesh | null = null;
     gltf.scene.traverse((o) => {
       if (o instanceof THREE.Mesh && !found) found = o;

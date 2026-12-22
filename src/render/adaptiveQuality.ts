@@ -24,12 +24,12 @@ const MAX_FRAME_SEC = 0.6;
 const FAST_FRAME_SEC = 0.0182; // ~55 fps
 
 /**
- * 'auto' starts at the high preset. Under ~40 fps for 2 s the resolution drops in 0.1 steps (floor 0.7x); if that is not enough
+ * 'auto' starts at `autoStart` (high on computers, lower on phones). Under ~40 fps for 2 s the resolution drops in 0.1 steps (floor 0.7x); if that is not enough
  * the effects preset drops high -> medium -> low. Resolution climbs back in 0.05 steps after 5 s above ~55 fps; a level that
  * bounced back down quickly is a ceiling for 60 s so it cannot oscillate. A dropped preset stays down until the setting is
  * picked again or the page reloads (switching presets recompiles shaders, which is itself a hitch).
  */
-export function createAdaptiveQuality(initial: QualitySetting): AdaptiveQuality {
+export function createAdaptiveQuality(initial: QualitySetting, autoStart: RenderQuality = 'high'): AdaptiveQuality {
   let auto = false;
   let preset: RenderQuality = 'high';
   let scale = 1;
@@ -43,7 +43,7 @@ export function createAdaptiveQuality(initial: QualitySetting): AdaptiveQuality 
 
   const reset = (setting: QualitySetting): void => {
     auto = setting === 'auto';
-    preset = setting === 'auto' ? 'high' : setting;
+    preset = setting === 'auto' ? autoStart : setting;
     scale = 1;
     ceiling = 1;
     ceilingTimer = 0;

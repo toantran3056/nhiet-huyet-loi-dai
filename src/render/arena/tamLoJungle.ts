@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGlb } from '../deviceTier';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { assetUrl } from '../../assetUrl';
 import { t } from '../../i18n';
@@ -86,7 +87,7 @@ function loadStaticTemplate(key: StaticModelKey): Promise<THREE.Object3D | null>
         await MeshoptDecoder.ready;
         const loader = new GLTFLoader();
         loader.setMeshoptDecoder(MeshoptDecoder);
-        const gltf = await loader.loadAsync(STATIC_URLS[key]);
+        const gltf = await loadGlb(loader, STATIC_URLS[key]);
         const envMap = getCharacterEnvMap();
         const shared = new Map<THREE.Material, THREE.Material>();
         gltf.scene.traverse((o) => {

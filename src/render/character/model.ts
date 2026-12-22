@@ -5,6 +5,7 @@ import { CHUONG_SKILL, DAO_PHAP_SKILL } from '../../sim/skills';
 import * as THREE from 'three';
 import { getMeshLods, PROP_LOD_RATIOS, type MeshLodSet } from './lod';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGlb } from '../deviceTier';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinnedScene } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { getTextureMaxAnisotropy } from '../texgen';
@@ -280,7 +281,7 @@ async function loadGltfAsset(
     cached = (async () => {
       try {
         const loader = await createConfiguredLoader();
-        return await loader.loadAsync(glbUrl);
+        return await loadGlb(loader, glbUrl);
       } catch (err) {
         gltfCache.delete(glbUrl);
         throw err;
