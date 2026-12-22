@@ -20,6 +20,7 @@ import { tamLoBuildFor } from '../sim/tamLo/itemBuilds';
 import { TAM_LO_FOUNTAINS, TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
 import type { Command, FighterState, World } from '../sim/types';
 import { t } from '../i18n';
+import { isTouchFirstDevice } from './TouchControls';
 import { createTamLoItemIcon } from './tamLoItemIcons';
 
 /**
@@ -393,10 +394,11 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
   const title = mkEl('div', 'tls-title', t('tamLo.shop.title'));
   const tradeEl = mkEl('div', 'tls-sub');
   tradeEl.setAttribute('data-testid', 'hud-tamlo-shop-trade');
-  const lockEl = mkEl('div', 'tls-sub', t('tamLo.shop.lockHint'));
+  const touch = isTouchFirstDevice();
+  const lockEl = mkEl('div', 'tls-sub', touch ? '' : t('tamLo.shop.lockHint'));
   lockEl.setAttribute('data-testid', 'hud-tamlo-shop-lock');
   lockEl.style.cssText = 'margin-left:auto;color:#93c5fd';
-  const closeBtn = mkEl('button', 'tls-btn', t('tamLo.shop.close'));
+  const closeBtn = mkEl('button', 'tls-btn', t(touch ? 'touch.close' : 'tamLo.shop.close'));
   closeBtn.setAttribute('type', 'button');
   closeBtn.setAttribute('data-testid', 'hud-tamlo-shop-close');
   bindPointerPress(closeBtn, () => setOpen(false));
@@ -416,7 +418,7 @@ export function createTamLoShop(opts: TamLoShopOptions): TamLoShopHandle {
   const footGoldIcon = createTamLoItemIcon('gold', 22);
   const footGoldText = mkEl('span', '', '0');
   footGold.append(footGoldIcon, footGoldText);
-  const footHint = mkEl('div', 'tls-sub', t('tamLo.shop.tipHelp'));
+  const footHint = mkEl('div', 'tls-sub', t(touch ? 'touch.shopHelp' : 'tamLo.shop.tipHelp'));
   footHint.style.cssText = 'margin-left:auto';
   foot.append(bagEl, footGold, footHint);
   panel.append(head, body, foot);

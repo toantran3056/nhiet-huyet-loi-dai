@@ -14,10 +14,12 @@ import {
 } from '../sim/tamLo/tamLo';
 import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import { TAM_LO_AUTO_TARGET_RANGE } from '../sim/tamLo/mapConfig';
+import { TAM_LO_WARD_PLACE_RANGE } from '../sim/tamLo/items';
 import { TLC_FIGHTER_RADIUS } from '../sim/config';
 import { getCharacter } from '../sim/characters';
 import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 import type { FighterPickBounds } from './presenter';
+import { createTouchStick } from './touchStick';
 import { getHotbarStore, resolveHotbarKey } from './hotbar';
 import { isTamLoWardSpotValid, isTamLoWardVisibleToTeam, quantizeWardCoord, tamLoWardTargetId } from '../sim/tamLo/wards';
 
@@ -35,7 +37,19 @@ export interface MatchInputOptions {
   readonly disabled?: boolean;
 }
 
+/** On-screen buttons (touch): the same orders as the keyboard. `attack` = attack the current or the nearest enemy. */
+export type TouchAction = 'attack' | 'switchTarget' | 'recall' | 'potion' | { readonly skillId: string };
+
 export interface MatchInputHandle {
+  runAction(action: TouchAction): void;
+  /** Joystick vector in screen axes (x right, y down), or null when released. */
+  setStick(v: { readonly x: number; readonly y: number } | null): void;
+  /** A finger tap on the 3D view: select the enemy under it (again = attack). Never moves the hero. */
+  tapAt(clientX: number, clientY: number): void;
+  /** Ward button drag: screen vector, 1 = full range. The spot is pulled back to the nearest valid ground. */
+  aimWardBy(v: { readonly x: number; readonly y: number }): void;
+  /** Ends a ward button drag: plants the ward, or drops the aim. */
+  releaseWard(plant: boolean): void;
   pollTickCommands(currentTick: number): Command[];
   issueMoveCommand(x: number, z: number): void;
   /** 16am: queue a shop / item command from the HUD (works while dead so heroes can shop). */
@@ -463,6 +477,40 @@ export function selectBestPickCandidate(
 export function selectNextEnemyTarget(world: World, playerId: number): AnyCombatTarget | null {
   const player = world.fighters.find((f) => f.id === playerId);
   if (!player || player.state === 'dead') return null;
+  const enemies = listEnemyTargets(world, player);
+  if (enemies.length === 0) return null;
+  if (player.targetId === null) {
+    return enemies[0]!;
+  }
+  const curIdx = enemies.findIndex((e) => e.id === player.targetId);
+  if (curIdx < 0) {
+    return enemies[0]!;
+  }
+  return enemies[(curIdx + 1) % enemies.length]!;
+}
+
+/** Touch attack button prefers an enemy hero / boss within this distance (m) over nearer minions. */
+export const TOUCH_HERO_PRIORITY_M = 8;
+
+/** What the attack button hits: the current target while it is still valid, else a near hero / boss, else the nearest enemy. */
+export function pickTouchAttackTarget(world: World, playerId: number): AnyCombatTarget | null {
+  const player = world.fighters.find((f) => f.id === playerId);
+  if (!player || player.state === 'dead') return null;
+  const enemies = listEnemyTargets(world, player);
+  return (
+    enemies.find((e) => e.id === player.targetId) ??
+    enemies.find(
+      (e) =>
+        !isMinionActor(e) && !isStructureActor(e) && !isMonsterActor(e) && Math.hypot(e.x - player.x, e.z - player.z) <= TOUCH_HERO_PRIORITY_M,
+    ) ??
+    enemies[0] ??
+    null
+  );
+}
+
+/** Enemies the player may target now, nearest first (ties by id). */
+function listEnemyTargets(world: World, player: World['fighters'][number]): AnyCombatTarget[] {
+  const playerId = player.id;
 
   const enemies: AnyCombatTarget[] = world.fighters.filter(
     (f) =>
@@ -503,8 +551,6 @@ export function selectNextEnemyTarget(world: World, playerId: number): AnyCombat
       if (edge > TAM_LO_AUTO_TARGET_RANGE) enemies.splice(i, 1);
     }
   }
-  if (enemies.length === 0) return null;
-
   enemies.sort((a, b) => {
     const da = Math.hypot(a.x - player.x, a.z - player.z);
     const db = Math.hypot(b.x - player.x, b.z - player.z);
@@ -512,15 +558,7 @@ export function selectNextEnemyTarget(world: World, playerId: number): AnyCombat
     if (Math.abs(diff) > 1e-6) return diff;
     return a.id - b.id;
   });
-
-  if (player.targetId === null) {
-    return enemies[0]!;
-  }
-  const curIdx = enemies.findIndex((e) => e.id === player.targetId);
-  if (curIdx < 0) {
-    return enemies[0]!;
-  }
-  return enemies[(curIdx + 1) % enemies.length]!;
+  return enemies;
 }
 
 /**
@@ -567,6 +605,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   let hoveredTargetId: number | null = null;
   /** 24a Mắt canh targeting mode (key 3 / ward slot click): left click plants, right click / Esc cancels. */
   let wardAim = false;
+  /** Ward button drag (touch): the aimed spot, used instead of the cursor. */
+  let wardTouchAim: { x: number; z: number } | null = null;
+  const stick = createTouchStick();
   let hoveredForbidden = false;
   let lastPickDebug: unknown = null;
   /** Ninja F1 auto-repeat (client-side input generation): re-sends the skill each time its cast ends. */
@@ -854,10 +895,13 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
 
   /** Ground point under the cursor, quantized like the wire (0.1m), with the sim's own validity rule. */
   const wardAimAtCursor = (): { x: number; z: number; valid: boolean } | null => {
-    if (!wardAim || !hasPointerPos) return null;
+    if (!wardAim || (!hasPointerPos && !wardTouchAim)) return null;
     const world = getWorld();
     const me = world.fighters.find((f) => f.id === playerId);
     if (!me) return null;
+    if (wardTouchAim) {
+      return { ...wardTouchAim, valid: me.inv.wards > 0 && isTamLoWardSpotValid(me, wardTouchAim.x, wardTouchAim.z) };
+    }
     const rayInfo = updateRayFromClient(lastClientX, lastClientY);
     if (!rayInfo) return null;
     const hit = raycastGround(rayInfo.ray);
@@ -874,7 +918,52 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     e.stopImmediatePropagation();
   };
 
+  /** Left click / tap on a unit or ward: first press selects, pressing the selected one attacks. True when something was hit. */
+  const pressPicked = (pickRes: ReturnType<typeof pickOpponentDetailsAt>): boolean => {
+    if (pickRes.target) {
+      const hitOpponent = pickRes.target;
+      // First click only selects; clicking the already-selected target chases + attacks.
+      let selectedId: number | null = getWorld().fighters.find((f) => f.id === playerId)?.targetId ?? null;
+      for (const c of pendingCommands) {
+        if (c.type === 'target' && c.actor === playerId) selectedId = c.targetId;
+      }
+      pendingCommands.push({ actor: playerId, type: 'target', targetId: hitOpponent.id, autoAttack: selectedId === hitOpponent.id });
+      return true;
+    }
+    if (pickRes.wardId !== null) {
+      // 27: left click on a visible enemy Mắt canh attacks it at once (a ward has no target card to inspect first).
+      pendingCommands.push({ actor: playerId, type: 'target', targetId: pickRes.wardId, autoAttack: true });
+      return true;
+    }
+    return false;
+  };
+
+  const castSkill = (skillId: string, characterId: string | null | undefined): void => {
+    pendingCommands.push({ actor: playerId, type: 'skill', skillId });
+    const ch = getCharacter(characterId);
+    if (skillId === 'kinhCong') return; // instant buff: never cancels F1 auto-repeat / movement
+    stick.onAction();
+    repeat = ch.autoRepeatF1 && skillId === ch.skills[0] ? { skillId, phase: 'pending', since: latestTickSeen } : null;
+  };
+
+  const usePotion = (tamLo: boolean): void => {
+    pendingCommands.push(
+      tamLo ? { actor: playerId, type: 'useItem', kind: 'potion' } : { actor: playerId, type: 'potion', kind: 'hp' },
+    );
+  };
+
+  /** Screen vector (x right, y down) -> world direction on the ground, for the current camera heading. */
+  const screenToWorldDir = (v: { readonly x: number; readonly y: number }): { x: number; z: number } => {
+    const f = camera.getWorldDirection(new THREE.Vector3());
+    const len = Math.hypot(f.x, f.z) || 1;
+    const fx = f.x / len;
+    const fz = f.z / len;
+    return { x: -fz * v.x - fx * v.y, z: fx * v.x - fz * v.y };
+  };
+  let stickVec: { x: number; y: number } | null = null;
+
   const onPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') return; // fingers are handled by the on-screen controls
     if (disabled || e.target !== domElement) return;
     hasPointerPos = true;
     lastClientX = e.clientX;
@@ -914,28 +1003,8 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     }
 
     const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY);
-    if (pickRes.target) {
-      const hitOpponent = pickRes.target;
-      setHoveredTarget(hitOpponent.id, false);
-      // First click only selects; clicking the already-selected target chases + attacks.
-      let selectedId: number | null =
-        world.fighters.find((f) => f.id === playerId)?.targetId ?? null;
-      for (const c of pendingCommands) {
-        if (c.type === 'target' && c.actor === playerId) selectedId = c.targetId;
-      }
-      pendingCommands.push({
-        actor: playerId,
-        type: 'target',
-        targetId: hitOpponent.id,
-        autoAttack: selectedId === hitOpponent.id,
-      });
-      isLeftDragging = false;
-      return;
-    }
-    if (pickRes.wardId !== null) {
-      // 27: left click on a visible enemy Mắt canh attacks it at once (a ward has no target card to inspect first).
-      setHoveredTarget(pickRes.wardId, false);
-      pendingCommands.push({ actor: playerId, type: 'target', targetId: pickRes.wardId, autoAttack: true });
+    if (pressPicked(pickRes)) {
+      setHoveredTarget(pickRes.target?.id ?? pickRes.wardId, false);
       isLeftDragging = false;
       return;
     }
@@ -965,7 +1034,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   };
 
   const onPointerMove = (e: PointerEvent): void => {
-    if (disabled) return;
+    if (disabled || e.pointerType === 'touch') return;
     if (e.target === domElement) {
       hasPointerPos = true;
     }
@@ -994,6 +1063,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   };
 
   const onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType === 'touch') return;
     if (e.button === 0) {
       isLeftDragging = false;
       if (hasPointerPos && e.target === domElement) {
@@ -1045,6 +1115,8 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   };
 
   const onWindowBlur = (): void => {
+    stickVec = null;
+    stick.set(null);
     isLeftDragging = false;
     hasPointerPos = false;
     rightClassifier.cancel();
@@ -1103,15 +1175,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         if (wardAim) wardAim = false;
         else if (canAimWard(world)) wardAim = true;
       } else if (hk.kind === 'potion') {
-        pendingCommands.push(
-          hotMode === 'tamLo' ? { actor: playerId, type: 'useItem', kind: 'potion' } : { actor: playerId, type: 'potion', kind: 'hp' },
-        );
+        usePotion(hotMode === 'tamLo');
       } else {
-        const action = hk.skillId;
-        pendingCommands.push({ actor: playerId, type: 'skill', skillId: action });
-        const ch = getCharacter(me.characterId);
-        if (action === 'kinhCong') return; // instant buff: never cancels F1 auto-repeat / movement
-        repeat = ch.autoRepeatF1 && action === ch.skills[0] ? { skillId: action, phase: 'pending', since: latestTickSeen } : null;
+        castSkill(hk.skillId, me.characterId);
       }
     }
   };
@@ -1126,15 +1192,83 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   window.addEventListener('keydown', onAimEscape, true);
 
   return {
+    runAction(action: TouchAction): void {
+      if (disabled || isLocalDead()) return;
+      const world = getWorld();
+      if (world.phase === 'tlcWait') return;
+      const tamLo = world.config.mode === 'tamLo';
+      if (action === 'attack') {
+        const target = pickTouchAttackTarget(world, playerId);
+        if (!target) return;
+        stick.onAction();
+        repeat = null;
+        pendingCommands.push({ actor: playerId, type: 'target', targetId: target.id, autoAttack: true });
+      } else if (action === 'switchTarget') {
+        const next = selectNextEnemyTarget(world, playerId);
+        if (next) pendingCommands.push({ actor: playerId, type: 'target', targetId: next.id, autoAttack: false });
+      } else if (action === 'recall') {
+        if (!tamLo) return;
+        stick.onAction();
+        repeat = null;
+        pendingCommands.push({ actor: playerId, type: 'recall' });
+      } else if (action === 'potion') {
+        usePotion(tamLo);
+      } else {
+        castSkill(action.skillId, world.fighters.find((f) => f.id === playerId)?.characterId);
+      }
+    },
+    setStick(v): void {
+      stickVec = v && !disabled ? { x: v.x, y: v.y } : null;
+      stick.set(stickVec ? screenToWorldDir(stickVec) : null);
+    },
+    tapAt(clientX: number, clientY: number): void {
+      if (disabled || isLocalDead()) return;
+      if (pressPicked(pickOpponentDetailsAt(clientX, clientY))) stick.onAction();
+    },
+    aimWardBy(v): void {
+      if (!canAimWard()) return;
+      wardAim = true;
+      const me = getWorld().fighters.find((f) => f.id === playerId)!;
+      const d = screenToWorldDir(v);
+      const len = Math.hypot(d.x, d.z);
+      const reach = Math.min(1, len) * (TAM_LO_WARD_PLACE_RANGE - 0.2);
+      const at = (r: number): { x: number; z: number } => ({
+        x: quantizeWardCoord(me.x + (len > 0 ? d.x / len : 0) * r),
+        z: quantizeWardCoord(me.z + (len > 0 ? d.z / len : 0) * r),
+      });
+      wardTouchAim = at(reach);
+      for (let r = reach; r >= 0; r -= 0.4) {
+        const p = at(r);
+        if (isTamLoWardSpotValid(me, p.x, p.z)) {
+          wardTouchAim = p;
+          break;
+        }
+      }
+    },
+    releaseWard(plant: boolean): void {
+      const aim = plant && wardAim && canAimWard() ? wardAimAtCursor() : null;
+      if (aim?.valid) pendingCommands.push({ actor: playerId, type: 'placeWard', x: aim.x, z: aim.z });
+      wardAim = false;
+      wardTouchAim = null;
+    },
     pollTickCommands(currentTick: number): Command[] {
       latestTickSeen = currentTick;
       if (isLocalDead()) {
         repeat = null;
         isLeftDragging = false;
+        if (!stickVec) stick.reset();
         // 16am: a dead hero can still buy / sell (the sim allows it); everything else is dropped.
         const shopOnly = pendingCommands.filter((c) => c.type === 'buy' || c.type === 'sell');
         pendingCommands.length = 0;
         return shopOnly;
+      }
+      if (!disabled) {
+        // The heading follows the camera, so the held stick is converted again every tick.
+        if (stickVec) stick.set(screenToWorldDir(stickVec));
+        const w = getWorld();
+        const me = w.fighters.find((f) => f.id === playerId);
+        const p = me ? stick.step(w, me, currentTick) : null;
+        if (p) pendingCommands.push({ actor: playerId, type: 'move', x: p.x, z: p.z });
       }
       const out = pendingCommands.splice(0, pendingCommands.length);
       // Auto-repeat: any move / target / other skill stops the loop. Potions (manual or auto) do not.
@@ -1246,6 +1380,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       if (disabled) {
         repeat = null;
         wardAim = false;
+        wardTouchAim = null;
+        stickVec = null;
+        stick.reset();
         isLeftDragging = false;
         rightClassifier.cancel();
         pendingCommands.length = 0;

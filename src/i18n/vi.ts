@@ -45,6 +45,21 @@ export const vi: Record<string, string> = {
   'hud.eventsTitle': '5 sự kiện gần nhất',
   'hud.controlsHint':
     'Chuột trái: Chạy · Bấm địch: Chọn, bấm lần nữa: Đánh · Chuột phải: Chọn địch / Kéo xoay camera · F1–F10, 1–0: Chiêu (bấm ô để xếp lại) · M: Âm thanh',
+  'touch.attack': 'Đánh',
+  'touch.switchTarget': 'Đổi mục tiêu',
+  'touch.potion': 'Uống máu',
+  'touch.ward': 'Đặt mắt canh',
+  'touch.wardCancel': 'Kéo vào đây để hủy',
+  'touch.item': 'Dùng trang bị',
+  'touch.recall': 'Về thành',
+  'touch.shop': 'Cửa hàng',
+  'touch.fullscreen': 'Toàn màn hình',
+  'touch.scoreboard': 'Bảng điểm',
+  'touch.pause': 'Tạm dừng',
+  'touch.close': 'Đóng',
+  'touch.scoreClose': 'Chạm để đóng',
+  'touch.shopHelp': 'Chạm món rồi bấm Mua · Chạm ô trong túi để bán',
+  'touch.rotate': 'Xoay ngang điện thoại để chơi. (Chạm để bỏ qua)',
   'hud.controlsShort':
     'Chuột trái: Chạy · Bấm địch: Chọn, bấm lần nữa: Đánh · Chuột phải: Chọn địch / Xoay camera · F1–F10, 1–0: Chiêu (bấm ô để xếp lại) · Esc: Tạm dừng',
   'hud.controlsShortTeam':

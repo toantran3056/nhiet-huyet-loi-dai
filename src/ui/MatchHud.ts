@@ -6,6 +6,7 @@ import type { CharacterVariant } from '../render/character';
 import { RAGE_DURATION_TICKS, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed, rageHitThresholdOf } from '../sim/config';
 import { getCharacter, maxShieldOf } from '../sim/characters';
 import { getSkill, NHIET_DAN_MAX } from '../sim/skills';
+import { isTouchFirstDevice } from './TouchControls';
 import {
   FKEY_SLOTS,
   HP_POTION_ACTION,
@@ -830,7 +831,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     setText(tlcTabTimerEl, '09:00');
     const hintEl = document.createElement('span');
     setClass(hintEl, styles.tlcTabHint ?? '');
-    setText(hintEl, t('tlc.liveHint'));
+    setText(hintEl, t(isTouchFirstDevice() ? 'touch.scoreClose' : 'tlc.liveHint'));
     topBar.append(titleEl, tlcTabTimerEl, hintEl);
 
     const grid = document.createElement('div');

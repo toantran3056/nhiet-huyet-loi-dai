@@ -11,6 +11,7 @@ export {
   attachGlobalContextMenuGuard,
   type GlobalContextMenuGuardHandle,
 } from './contextMenuGuard';
+export { createTouchControls, type TouchControlsHandle, type TouchControlsOptions } from './TouchControls';
 export { createCountdownOverlay, type CountdownOverlayHandle } from './CountdownOverlay';
 export { createLoadingScreen, type LoadingScreenHandle } from './LoadingScreen';
 export { createMatchHud, type MatchHudHandle, type MatchHudOptions } from './MatchHud';

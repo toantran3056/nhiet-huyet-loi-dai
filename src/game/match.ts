@@ -75,6 +75,8 @@ import type {
 import {
   createCountdownOverlay,
   createMatchHud,
+  createTouchControls,
+  type TouchControlsHandle,
   createRoundSummaryScreen,
   createUiAudioController,
   type CountdownOverlayHandle,
@@ -1281,6 +1283,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       accumulator.reset();
     }
   };
+  let touchControls: TouchControlsHandle | null = null;
   let endHeavyLoad: () => void = () => undefined;
   let heavyLoadTimer = 0;
   document.addEventListener('visibilitychange', onVisibilityChange);
@@ -1442,6 +1445,23 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         },
       });
       matchHud.mount(container);
+      touchControls = createTouchControls({
+        localPlayerId,
+        tamLo: isTamLoMode,
+        canPause: !online,
+        hasScoreboard: isLargeFactionMode,
+        canvas: sceneHandle.domElement,
+        onAction: (a) => input.runAction(a),
+        onStick: (v) => {
+          if (v) minimapDest = null;
+          input.setStick(v);
+        },
+        onTap: (x, y) => input.tapAt(x, y),
+        onCameraDrag: (dx, dy) => orbitCamera.dragBy(dx, dy),
+        onCameraZoom: (f) => orbitCamera.zoomBy(f),
+        onWardAim: (v) => input.aimWardBy(v),
+        onWardRelease: (plant) => input.releaseWard(plant),
+      });
       if (isTamLoMode) {
         // 24a: Mắt canh targeting hint (shown while aiming with key J / the ward slot).
         wardAimHintEl = document.createElement('div');
@@ -2148,6 +2168,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       if (paused === nextPaused) return;
       paused = nextPaused;
       matchHud?.setPaused?.(paused);
+      touchControls?.setPaused(paused);
       if (paused) {
         input.setDisabled(true);
         orbitCamera.clearFreeKeys();
@@ -2389,6 +2410,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         hudPendingDt += paused ? 0 : gameDt;
         if (sceneHandle.getQuality() === 'high' || (hudFrame & 1) === 0) {
           matchHud.update(world, hudPendingDt, firstMatchElapsedSec, null, null);
+          touchControls?.update(world);
           hudPendingDt = 0;
         }
       }
@@ -2419,6 +2441,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       combatOverlay.dispose();
       statsOverlay.dispose();
       debugHud?.dispose();
+      touchControls?.dispose();
       matchHud?.unmount();
       countdownOverlay?.unmount();
       roundSummaryScreen?.unmount();

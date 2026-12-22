@@ -254,6 +254,9 @@ export interface OrbitCameraHandle {
   setFreeMode(enabled: boolean): void;
   isFreeMode(): boolean;
   clearFreeKeys(): void;
+  /** Touch: turn / tilt by a finger drag (px) and zoom by a pinch (factor > 1 = farther). */
+  dragBy(dxPx: number, dyPx: number): void;
+  zoomBy(factor: number): void;
   triggerShake(durationSeconds?: number, amplitude?: number): void;
   getTarget(): THREE.Vector3;
   getPose(): OrbitCameraPose;
@@ -803,6 +806,13 @@ export function createOrbitCamera(
       targetYaw = lockYaw ? lockedYaw : yaw;
       targetPitchDeg = clamp(pitchDeg, minPitchDeg, maxPitchDeg);
       targetDistance = clamp(distance, minDistance, maxDistance);
+    },
+    dragBy(dxPx: number, dyPx: number): void {
+      if (!lockYaw) targetYaw -= dxPx * rotateSpeed;
+      targetPitchDeg = clamp(targetPitchDeg + dyPx * tiltSpeed, minPitchDeg, maxPitchDeg);
+    },
+    zoomBy(factor: number): void {
+      if (Number.isFinite(factor) && factor > 0) targetDistance = clamp(targetDistance * factor, minDistance, maxDistance);
     },
     triggerShake(durationSeconds: number = 0.15, amplitude: number = 0.16): void {
       shakeDuration = Math.max(0.01, durationSeconds);
