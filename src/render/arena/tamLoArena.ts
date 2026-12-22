@@ -1010,14 +1010,14 @@ float tlNoise(vec2 p) {
     color: 0x38bdf8,
     transparent: true,
     opacity: 0.85,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   const redGlowMat = new THREE.MeshBasicMaterial({
     color: 0xf87171,
     transparent: true,
     opacity: 0.85,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   attachTamLoFogToMaterial(daisMat, fog.uniforms, 'dais');
@@ -1590,7 +1590,7 @@ uniform float uMacroTintReady;
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
   });
   campFlameMat.onBeforeCompile = (shader) => {
     shader.uniforms.uTime = flameTimeUniform;
@@ -1733,6 +1733,7 @@ varying float vFlamePhase;
       shininess: 12,
     });
     mat.depthWrite = !transparent;
+    mat.forceSinglePass = true;
     mat.customProgramCacheKey = () => `tam-lo-${tag}-${transparent ? 'fade' : 'solid'}-v2`;
     mat.onBeforeCompile = (shader) => {
       patchSurfaceToonShader(shader, mat.userData.surfaceUniforms as SurfaceToonShaderUniforms);

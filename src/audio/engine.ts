@@ -90,6 +90,16 @@ function defaultCreateContext(): AudioContext | null {
   }
 }
 
+/** iPhones mute web sound with the ring / silent switch unless the page asks to be treated as media playback (iOS 17+). */
+function requestPlaybackSession(): void {
+  try {
+    const session = (navigator as Navigator & { audioSession?: { type: string } }).audioSession;
+    if (session) session.type = 'playback';
+  } catch {
+    // Unsupported: the switch keeps muting the game.
+  }
+}
+
 function getDefaultStorage(): Pick<Storage, 'getItem' | 'setItem'> | null {
   try {
     return typeof localStorage !== 'undefined' ? localStorage : null;
@@ -140,6 +150,8 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   let nodes: AudioBusNodes | null = null;
   let busTargets: SfxBusTargets | null = null;
   let unlocked = false;
+  let watchedCtx = false;
+  let unlockTarget: Pick<Window, 'addEventListener' | 'removeEventListener'> | null = null;
   let disposed = false;
   let lastKepWindowLatencyMs: number | null = null;
   let manifest: AudioManifest = options.initialManifest ?? EMPTY_AUDIO_MANIFEST;
@@ -256,16 +268,41 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
     await Promise.all([sfxPlayer.preload(ctx), musicPlayer.preload()]);
   };
 
+  const stopWaitingForGesture = (): void => {
+    detachUnlock?.();
+    detachUnlock = null;
+  };
+
   const unlock = (): boolean => {
     if (disposed) return false;
     const busNodes = ensureNodes();
     if (!busNodes) return false;
+    const { ctx } = busNodes;
+    const first = !unlocked;
 
-    if (busNodes.ctx.state === 'suspended' && typeof busNodes.ctx.resume === 'function') {
-      void busNodes.ctx.resume().catch(() => {
-        // Ignore resume failure
+    if (!watchedCtx) {
+      watchedCtx = true;
+      requestPlaybackSession();
+      // iPhones stop the sound after a call, a lock or an app switch: listen for the next touch again.
+      ctx.addEventListener?.('statechange', () => {
+        if (disposed) return;
+        if (ctx.state === 'running') stopWaitingForGesture();
+        else if (unlockTarget) attachAutoplayUnlock(unlockTarget);
       });
     }
+    // 'interrupted' (Safari) needs a resume as well as 'suspended'.
+    if (ctx.state !== 'running' && ctx.state !== 'closed' && typeof ctx.resume === 'function') {
+      void ctx
+        .resume()
+        .then(() => {
+          if (ctx.state === 'running') stopWaitingForGesture();
+        })
+        .catch(() => {
+          // Not allowed by this gesture (a finger going down is not enough on phones): the next one tries again.
+        });
+    }
+    if (ctx.state === 'running') stopWaitingForGesture();
+    if (!first) return true;
     unlocked = true;
     applyMasterGain();
     musicPlayer.setMuted(muted);
@@ -275,10 +312,6 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
         void musicPlayer.setMuted(muted);
       }
     });
-    if (detachUnlock) {
-      detachUnlock();
-      detachUnlock = null;
-    }
     return true;
   };
 
@@ -288,9 +321,11 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
       ? window
       : undefined
   ): void => {
-    if (disposed || !target || detachUnlock || unlocked) return;
+    if (disposed || !target || detachUnlock || nodes?.ctx.state === 'running') return;
+    unlockTarget = target;
 
-    const events = ['pointerdown', 'keydown', 'touchstart', 'mousedown'] as const;
+    // Phones accept only the end of a touch as the gesture that may start sound; computers also the press.
+    const events = ['pointerdown', 'keydown', 'mousedown', 'pointerup', 'touchend', 'click'] as const;
     const onGesture = (): void => {
       unlock();
     };

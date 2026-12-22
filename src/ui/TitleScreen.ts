@@ -1,6 +1,7 @@
 import { t } from '../i18n';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners, createCrestEmblemSvg } from './svgIcons';
+import { bindInstallButton } from './installApp';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
 
 export interface TitleScreenOptions {
@@ -88,6 +89,16 @@ export function createTitleScreen(opts: TitleScreenOptions): TitleScreenHandle {
       settingsBtn.addEventListener('click', onSettingsClick);
       cleanups.push(bindUiHoverAudio(settingsBtn, opts.uiAudio));
 
+      const installBtn = document.createElement('button');
+      installBtn.type = 'button';
+      installBtn.className = styles.btnSecondary ?? '';
+      installBtn.dataset.testid = 'btn-install';
+      installBtn.textContent = t('install.button');
+      cleanups.push(bindInstallButton(installBtn));
+      const bottomRow = document.createElement('div');
+      bottomRow.style.cssText = 'display:flex;gap:.7rem;justify-content:center';
+      bottomRow.append(settingsBtn, installBtn);
+
       if (opts.onOnline) {
         onlineBtn = document.createElement('button');
         onlineBtn.type = 'button';
@@ -96,9 +107,9 @@ export function createTitleScreen(opts: TitleScreenOptions): TitleScreenHandle {
         onlineBtn.textContent = t('title.online');
         onlineBtn.addEventListener('click', onOnlineClick);
         cleanups.push(bindUiHoverAudio(onlineBtn, opts.uiAudio));
-        actions.append(startBtn, onlineBtn, settingsBtn);
+        actions.append(startBtn, onlineBtn, bottomRow);
       } else {
-        actions.append(startBtn, settingsBtn);
+        actions.append(startBtn, bottomRow);
       }
       root.append(hero, actions);
       container.appendChild(root);

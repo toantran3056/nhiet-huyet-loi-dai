@@ -291,6 +291,36 @@ function buildTempWavBytes(tagSample: number, frames = 1024): Uint8Array {
 }
 
 describe('File-Backed WebAudio Engine, Manifest, Variants, Volumes & Music Crossfade', () => {
+  it('41: a refused first resume (finger down on iPhone) is tried again by the next gesture until the sound runs', async () => {
+    const mock = createMockAudioEnv();
+    let state: AudioContextState = 'suspended';
+    let allowed = false;
+    Object.defineProperty(mock.ctx, 'state', { get: () => state });
+    mock.ctx.resume = vi.fn(async () => {
+      if (!allowed) throw new Error('NotAllowedError');
+      state = 'running';
+    });
+    const engine = createAudioEngine({
+      createContext: () => mock.ctx,
+      storage: createMemoryStorage(),
+      fetcher: vi.fn(async () => new Response('', { status: 404 })),
+    });
+    const handlers = new Map<string, () => void>();
+    engine.attachAutoplayUnlock({
+      addEventListener: (n: string, fn: () => void) => void handlers.set(n, fn),
+      removeEventListener: (n: string) => void handlers.delete(n),
+    } as unknown as Window);
+    handlers.get('pointerdown')!();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(state).toBe('suspended');
+    allowed = true;
+    handlers.get('touchend')!();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(state).toBe('running');
+    expect(handlers.size).toBe(0);
+  });
+
   it('wires master (0.8) -> compressor -> destination, sfx/voice/ui, and music (0.4)', () => {
     const mock = createMockAudioEnv();
     const storage = createMemoryStorage();

@@ -106,10 +106,13 @@ html.touch-ui [data-testid=hud-skill-bar],html.touch-ui [data-testid=hotbar-rese
 html.touch-ui [data-testid=hud-player-frame]{transform:scale(calc(.62*var(--k)));transform-origin:0 0}
 html.touch-ui [data-testid=hud-opponent-frame]{transform:scale(calc(.62*var(--k)));transform-origin:100% 0}
 html.touch-ui.touch-tamlo [data-testid=hud-player-frame]{position:fixed;left:calc(33*var(--h) + var(--sl));top:calc(2*var(--h))}
-html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{transform:translateX(-50%) scale(calc(.58*var(--k)));transform-origin:50% 0;left:50%;top:calc(21*var(--h))}
+html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{position:fixed;flex-direction:row;text-align:left;transform:scale(calc(.56*var(--k)));transform-origin:0 0;left:calc(35*var(--h) + 166px*var(--k) + var(--sl));right:auto;top:calc(2*var(--h))}
 html.touch-ui [data-testid=hud-round-pill],html.touch-ui:not(.touch-tamlo) [data-testid=hud-tlc-pill]{transform:scale(calc(.74*var(--k)));transform-origin:50% 0}
 html.touch-ui.touch-tamlo [data-testid=hud-tlc-pill]{transform:scale(calc(.68*var(--k)));transform-origin:100% 0;top:calc(2*var(--h));right:calc(2*var(--h) + var(--sr))}
 html.touch-ui [data-testid=tamlo-roster]{transform:scale(.476);transform-origin:100% 0;top:calc(13*var(--h));right:calc(2*var(--h) + var(--sr))}
+html.touch-ui.touch-tamlo [data-testid=hud-target-sub]{order:2}
+html.touch-ui.touch-tamlo [data-testid=hud-target-sub]:not(:empty)~*{order:1}
+html.touch-ui.touch-tamlo :has(>[data-testid=hud-target-sub]){justify-content:flex-start!important}
 html.touch-ui [data-testid=hud-team-blue]{transform:scale(calc(.6*var(--k)));transform-origin:0 0;top:calc(20*var(--h))}
 html.touch-ui [data-testid=hud-team-red]{transform:scale(calc(.6*var(--k)));transform-origin:100% 0;top:calc(20*var(--h))}
 html.touch-ui [data-testid=hud-tlc-kill-feed]{transform:scale(calc(.62*var(--k)));transform-origin:0 0;left:calc(2*var(--h) + var(--sl));right:auto;top:calc(34*var(--h));align-items:flex-start}
@@ -132,6 +135,7 @@ html.touch-ui [data-testid=btn-leave-match]{left:auto;bottom:auto;top:calc(14*va
 /* Nearly square screens (unfolded phones, narrow windows): no room between the player card and the score, so the strip goes below. */
 @media (max-aspect-ratio:14/10){
 html.touch-ui .tc-strip,html.touch-ui:not(.touch-tamlo) .tc-strip{top:calc(20*var(--h));right:calc(2*var(--h) + var(--sr))}
+html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{left:calc(33*var(--h) + var(--sl));top:calc(2*var(--h) + 90px*var(--k))}
 html.touch-ui.touch-tamlo .tc-strip{top:calc(13*var(--h));right:calc(2*var(--h) + 122px + var(--sr))}
 html.touch-ui [data-testid=btn-leave-match]{top:calc(13*var(--h) + 44px);right:calc(2*var(--h) + 122px + var(--sr))}
 }

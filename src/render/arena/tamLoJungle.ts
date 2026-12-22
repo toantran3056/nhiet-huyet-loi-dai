@@ -5,13 +5,14 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { assetUrl } from '../../assetUrl';
 import { t } from '../../i18n';
 import { isFighterActive } from '../../sim/entity';
-import { JUNGLE_MONSTERS, JUNGLE_SLAM_RADIUS } from '../../sim/tamLo/jungle';
+import { JUNGLE_MONSTERS, JUNGLE_SLAM_RADIUS, TAM_LO_JUNGLE_CAMPS } from '../../sim/tamLo/jungle';
 import { TAM_LO_TICKS_PER_REAL_SEC } from '../../sim/tamLo/mapConfig';
 import { isActorVisibleToTeam, isTamLoPointVisibleToTeam } from '../../sim/tamLo/vision';
 import type { JungleMonsterKind, MonsterState, SimEvent, TeamId, World } from '../../sim/types';
 import { createCharacterAnimController, type CharacterAnimController } from '../character/anims';
 import { createCharacterModel, preloadCharacterAssets, type CharacterModelHandle } from '../character/model';
 import { getCharacterEnvMap } from '../character/textures';
+import { createBuildQueue, type BuildQueue } from '../buildQueue';
 import { tamLoGroundHeight } from './tamLoHeight';
 
 /**
@@ -221,6 +222,7 @@ interface MonsterVisual {
   lastHitReact: number;
   lastSlamTick: number;
   fleeing: boolean;
+  ready: Promise<void>;
 }
 
 interface SlamWave {
@@ -262,6 +264,8 @@ export interface TamLoJungleHandle {
   getActorPos(id: number): { readonly x: number; readonly z: number; readonly topY: number } | null;
   getActorPickBounds(id: number): TamLoJunglePickBounds | null;
   getStats(): { readonly tracked: number; readonly visible: number; readonly animated: number };
+  /** Builds one model per camp monster into the pools (loading time). */
+  prewarm(): Promise<void>;
   dispose(): void;
 }
 
@@ -290,20 +294,22 @@ function canvasTexture(w: number, h: number, paint: (ctx: CanvasRenderingContext
 
 export function createTamLoJungle(
   parent: THREE.Group,
-  options: { readonly skipAssetFetch?: boolean } = {},
+  options: { readonly skipAssetFetch?: boolean; readonly buildQueue?: BuildQueue } = {},
 ): TamLoJungleHandle {
   const group = new THREE.Group();
   group.name = 'tam-lo-jungle';
   parent.add(group);
   const skipFetch = options.skipAssetFetch === true || typeof fetch !== 'function';
   const owned: { dispose(): void }[] = [];
+  const buildQueue = options.buildQueue ?? createBuildQueue();
+  let prewarmParked = false;
 
   const hpBgGeo = new THREE.PlaneGeometry(1, 1);
   const hpFillGeo = new THREE.PlaneGeometry(1, 1);
   hpFillGeo.translate(0.5, 0, 0);
-  const hpBgMat = new THREE.MeshBasicMaterial({ color: 0x0b0f17, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide });
-  const hpFillMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, depthWrite: false, side: THREE.DoubleSide });
-  const bossHpFillMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+  const hpBgMat = new THREE.MeshBasicMaterial({ color: 0x0b0f17, transparent: true, opacity: 0.8, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  const hpFillMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
+  const bossHpFillMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
   const shadowGeo = new THREE.CircleGeometry(1, 20);
   shadowGeo.rotateX(-Math.PI / 2);
   const shadowMat = new THREE.MeshBasicMaterial({ color: 0x050806, transparent: true, opacity: 0.34, depthWrite: false });
@@ -370,7 +376,7 @@ export function createTamLoJungle(
       ctx.fillText(label, 256, 38);
     });
     if (!tex) return null;
-    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true });
     const mesh = new THREE.Mesh(hpBgGeo, mat);
     mesh.scale.set(2.8, 2.8 * (72 / 512), 1);
     mesh.position.y = 0.32;
@@ -459,6 +465,7 @@ export function createTamLoJungle(
       lastHitReact: 0,
       lastSlamTick: m.slamTick,
       fleeing: false,
+      ready: Promise.resolve(),
     };
 
     if (spec.staticKey) {
@@ -480,22 +487,23 @@ export function createTamLoJungle(
       if (tpl) attach(tpl);
       else if (!skipFetch) {
         v.loading = true;
-        void loadStaticTemplate(spec.staticKey).then((tp) => {
+        v.ready = loadStaticTemplate(spec.staticKey).then((tp) => {
           v.loading = false;
           if (tp) attach(tp);
         });
       }
     } else if (spec.skinned && !skipFetch) {
       v.loading = true;
-      void createCharacterModel({ characterId: spec.skinned, variant: 'azure' })
-        .then((model) => {
+      const characterId = spec.skinned;
+      v.ready = buildQueue.add(async () => {
+          const model = await createCharacterModel({ characterId, variant: 'azure' });
           v.loading = false;
           if (disposed) {
             model.dispose();
             return;
           }
           v.model = model;
-          v.anim = createCharacterAnimController(model);
+          v.anim = createCharacterAnimController(model, { sharedClipsKey: characterId });
           v.bodyHolder.add(model.group);
           v.anim.play(v.dying ? 'death' : 'idle', 0);
           if (v.dying) attachFade(v);
@@ -536,6 +544,7 @@ export function createTamLoJungle(
   const acquire = (m: MonsterState): MonsterVisual => {
     const pool = pools.get(m.monsterKind);
     const v = pool?.pop() ?? createVisual(m);
+    if (!v.root.parent) group.add(v.root);
     resetVisual(v, m);
     return v;
   };
@@ -596,7 +605,10 @@ export function createTamLoJungle(
       pool = [];
       pools.set(v.kind, pool);
     }
-    if (pool.length < 12) pool.push(v);
+    if (pool.length < 12) {
+      pool.push(v);
+      group.remove(v.root);
+    }
     else destroyVisual(v);
   };
 
@@ -804,6 +816,10 @@ export function createTamLoJungle(
   return {
     sync(w, dt, time, camera, frustum, focus, localTeamId): void {
       if (disposed) return;
+      if (prewarmParked && dt > 0) {
+        prewarmParked = false; // shaders are compiled: pooled models leave the scene until a camp needs them
+        for (const list of pools.values()) for (const v of list) group.remove(v.root);
+      }
       if (w.tick !== lastTick) {
         lastTick = w.tick;
         tickFrac = 0;
@@ -986,6 +1002,23 @@ export function createTamLoJungle(
       let visible = 0;
       for (const v of active.values()) if (v.root.visible) visible += 1;
       return { tracked: active.size + dying.length, visible, animated: animatedCount };
+    },
+
+    async prewarm(): Promise<void> {
+      if (skipFetch) return;
+      const jobs: Promise<unknown>[] = [];
+      for (const camp of TAM_LO_JUNGLE_CAMPS) {
+        for (const { kind } of camp.slots) {
+          const v = createVisual({ id: 0, monsterKind: kind, x: 0, z: 0, facing: 0, radius: JUNGLE_MONSTERS[kind].radius, slamTick: -1 } as MonsterState);
+          v.root.visible = false;
+          const pool = pools.get(kind);
+          if (pool) pool.push(v);
+          else pools.set(kind, [v]);
+          jobs.push(v.ready);
+        }
+      }
+      await Promise.all(jobs);
+      prewarmParked = true;
     },
 
     dispose(): void {

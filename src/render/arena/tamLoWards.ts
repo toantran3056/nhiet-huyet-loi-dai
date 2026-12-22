@@ -101,7 +101,7 @@ export function createTamLoWardsRender(parent: THREE.Object3D): TamLoWardsRender
       transparent: true,
       opacity,
       depthWrite: false,
-      side: THREE.DoubleSide,
+      side: THREE.DoubleSide, forceSinglePass: true,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,

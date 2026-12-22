@@ -508,6 +508,20 @@ export function pickTouchAttackTarget(world: World, playerId: number): AnyCombat
   );
 }
 
+/**
+ * Touch target button: the nearest enemy hero within reach always wins (pressing again keeps that hero while still the nearest);
+ * with no hero in reach it steps through all enemies like the keyboard key.
+ */
+export function pickTouchSwitchTarget(world: World, playerId: number): AnyCombatTarget | null {
+  const player = world.fighters.find((f) => f.id === playerId);
+  if (!player || player.state === 'dead') return null;
+  const reach = Math.max(TOUCH_HERO_PRIORITY_M, getCharacter(player.characterId).attackRange ?? 0);
+  const hero = listEnemyTargets(world, player).find(
+    (e) => world.fighters.some((f) => f.id === e.id) && Math.hypot(e.x - player.x, e.z - player.z) <= reach,
+  );
+  return hero ?? selectNextEnemyTarget(world, playerId);
+}
+
 /** Enemies the player may target now, nearest first (ties by id). */
 function listEnemyTargets(world: World, player: World['fighters'][number]): AnyCombatTarget[] {
   const playerId = player.id;
@@ -1204,8 +1218,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         repeat = null;
         pendingCommands.push({ actor: playerId, type: 'target', targetId: target.id, autoAttack: true });
       } else if (action === 'switchTarget') {
-        const next = selectNextEnemyTarget(world, playerId);
-        if (next) pendingCommands.push({ actor: playerId, type: 'target', targetId: next.id, autoAttack: false });
+        const next = pickTouchSwitchTarget(world, playerId);
+        if (next && next.id !== world.fighters.find((f) => f.id === playerId)?.targetId) {
+          pendingCommands.push({ actor: playerId, type: 'target', targetId: next.id, autoAttack: false });
+        }
       } else if (action === 'recall') {
         if (!tamLo) return;
         stick.onAction();

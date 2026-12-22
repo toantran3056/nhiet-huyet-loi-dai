@@ -355,7 +355,28 @@ export function createArenaScene(
       return post.isSsaoEnabled();
     },
     compile(targetCamera?: THREE.Camera): void {
+      // The scene is drawn into the post-processing buffer: programs differ from those of the screen, so compile for a buffer.
+      const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+      const previous = renderer.getRenderTarget();
+      renderer.setRenderTarget(buffer);
       renderer.compile(scene, targetCamera ?? camera);
+      // Characters turn see-through when they fade or hide: that is another program, wanted before the first time it shows.
+      const solid = new Set<THREE.Material>();
+      scene.traverse((o) => {
+        if (!(o as THREE.SkinnedMesh).isSkinnedMesh && !o.name.startsWith('held-weapon')) return;
+        const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) if (!m.transparent) solid.add(m);
+      });
+      const flip = (transparent: boolean): void =>
+        solid.forEach((m) => {
+          m.transparent = transparent;
+          m.needsUpdate = true;
+        });
+      flip(true);
+      renderer.compile(scene, targetCamera ?? camera);
+      flip(false);
+      renderer.setRenderTarget(previous);
+      buffer.dispose();
     },
     update(deltaSeconds: number, cameraFocus?: THREE.Vector3): void {
       elapsedSeconds += deltaSeconds;

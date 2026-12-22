@@ -222,8 +222,11 @@ function createFighterHudCard(
   if (isOpponent) {
     subEl = document.createElement('div');
     setData(subEl, 'testid', 'hud-target-sub');
-    subEl.style.cssText = 'font-size:0.74rem;font-weight:600;letter-spacing:0.02em;margin-top:-2px;text-shadow:0 1px 3px rgba(0,0,0,0.85);';
-    barsCol.append(nameEl, subEl, hpWrap, mpWrap);
+    subEl.style.cssText = 'font-size:0.68rem;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;text-shadow:0 1px 3px rgba(0,0,0,0.85);';
+    const nameRow = document.createElement('div');
+    setClass(nameRow, styles.targetNameRow ?? '');
+    nameRow.append(subEl, nameEl);
+    barsCol.append(nameRow, hpWrap, mpWrap);
   } else {
     rageWrap = document.createElement('div');
     setClass(rageWrap, `${styles.barWrap ?? ''} ${styles.barWrapRage ?? ''}`);
@@ -1648,7 +1651,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         if (p2Hud.subEl) {
           setText(
             p2Hud.subEl,
-            `${t(ch.nameKey)} · ${t(red ? 'hud.teamRedTitle' : 'hud.teamBlueTitle')}${isTamLo ? ` · ${t('tamLo.levelShort', { level: targetCardFighter.level })}` : ''}`
+            `${isTamLo ? `${t('tamLo.levelShort', { level: targetCardFighter.level })} · ` : ''}${t(ch.nameKey)}`
           );
           setStyle(p2Hud.subEl, 'color', red ? '#ff9a8c' : '#8fd3ff');
         }

@@ -103,7 +103,7 @@ export function setupLightingAndPost(
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.shadowMap.enabled = initialQuality !== 'low';
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.info.autoReset = false;
 
   // Enable layer 0 (solid shaded geometry) + layer 2 (outlines, flames, sparks, snow, sky)

@@ -5,7 +5,7 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { assetUrl } from '../../assetUrl';
 import { SIM_TICK_RATE } from '../../sim/config';
 import { bossExtraRadius, findAnyCombatTarget, isFighterActive } from '../../sim/entity';
-import { TAM_LO_BRUTE_SCALE } from '../../sim/tamLo/mapConfig';
+import { TAM_LO_BRUTE_SCALE, TAM_LO_MELEE_PER_WAVE, TAM_LO_RANGED_PER_WAVE } from '../../sim/tamLo/mapConfig';
 import {
   TAM_LO_MINION_ATTACK_INTERVAL_TICKS,
 } from '../../sim/tamLo/balance';
@@ -29,6 +29,7 @@ import {
 } from '../character/model';
 import { getCharacterEnvMap } from '../character/textures';
 import { isMinionInIceAura } from '../../sim/tamLo/jungleStep';
+import { createBuildQueue } from '../buildQueue';
 import { tamLoRecallProgress } from '../tamLoRecallChannel';
 import { createTamLoJungle, preloadTamLoJungleModels } from './tamLoJungle';
 import { createTamLoWardsRender, type TamLoWardAim } from './tamLoWards';
@@ -72,6 +73,8 @@ export interface TamLoEntitiesHandle {
   getStats(): TamLoEntitiesStats;
   /** 24a: Mắt canh targeting preview under the cursor (null = not aiming). */
   setWardAim(aim: TamLoWardAim | null): void;
+  /** Builds the first minion wave and every jungle monster during loading, so their arrival does not freeze the match. */
+  prewarm(): Promise<void>;
   dispose(): void;
 }
 
@@ -269,6 +272,7 @@ interface MinionVisual {
   anim: CharacterAnimController | null;
   staticMesh: THREE.Mesh | null;
   loadingModel: boolean;
+  ready: Promise<void>;
   fadingMat: THREE.Material | null;
   fadingMeshes: THREE.Mesh[];
   dying: boolean;
@@ -358,6 +362,8 @@ export function createTamLoEntities(
   const localPlayerId = options.localPlayerId ?? 0;
   const skipAssetFetch = options.skipAssetFetch === true;
   const ownedDisposables: Array<{ dispose(): void }> = [];
+  const buildQueue = createBuildQueue();
+  let prewarmParked = false;
 
   // Shared geometry / materials for lightweight UI & culling overhead
   const hpBgGeo = new THREE.PlaneGeometry(1.0, 1.0);
@@ -368,17 +374,17 @@ export function createTamLoEntities(
     transparent: true,
     opacity: 0.78,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
   });
   const blueStructHpMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
   });
   const redStructHpMat = new THREE.MeshBasicMaterial({
     color: 0xf87171,
     depthWrite: false,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
   });
   // 26b: minion HP bars follow the faction (Blue team = blue, Red team = red), not ally/enemy.
   const minionHpMat = (teamId: TeamId): THREE.MeshBasicMaterial =>
@@ -388,14 +394,14 @@ export function createTamLoEntities(
     color: 0x38bdf8,
     transparent: true,
     opacity: 0.84,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   const redRingMat = new THREE.MeshBasicMaterial({
     color: 0xf87171,
     transparent: true,
     opacity: 0.84,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   // 16aj: faint ground ring showing each tower's attack range (soft edge, low opacity, under units).
@@ -775,6 +781,7 @@ export function createTamLoEntities(
       anim: null,
       staticMesh: null,
       loadingModel: false,
+      ready: Promise.resolve(),
       fadingMat: null,
       fadingMeshes: [],
       dying: false,
@@ -816,13 +823,13 @@ export function createTamLoEntities(
         slot.loadingModel = true;
         const charId = m.minionKind === 'ranged' ? 'minionRanged' : 'minionMelee';
         const variant = m.teamId === 0 ? 'azure' : 'crimson';
-        void createCharacterModel({ characterId: charId, variant })
-          .then((charModel) => {
+        slot.ready = buildQueue.add(async () => {
+            const charModel = await createCharacterModel({ characterId: charId, variant });
             if (disposed) {
               charModel.dispose();
               return;
             }
-            const anim = createCharacterAnimController(charModel);
+            const anim = createCharacterAnimController(charModel, { sharedClipsKey: charId });
             slot.charModel = charModel;
             slot.anim = anim;
             if (slot.staticMesh) {
@@ -854,6 +861,7 @@ export function createTamLoEntities(
     if (!slot) {
       slot = createMinionSlot(m);
     }
+    if (!slot.root.parent) group.add(slot.root);
     slot.id = m.id;
     slot.root.name = `tam-lo-minion-${m.id}`;
     slot.teamId = m.teamId;
@@ -1088,7 +1096,7 @@ export function createTamLoEntities(
       opacity: 0,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      side: THREE.DoubleSide, forceSinglePass: true,
     });
 
   const createRecallFx = (teamId: TeamId, seedId: number): RecallFx => {
@@ -1235,7 +1243,7 @@ export function createTamLoEntities(
   const seenAliveIds = new Set<number>();
   let disposed = false;
   // 23d: jungle monsters (models, anims, HP bars, slam / burn effects).
-  const jungle = createTamLoJungle(group, { skipAssetFetch });
+  const jungle = createTamLoJungle(group, { skipAssetFetch, buildQueue });
   // 24a: Mắt canh wards + targeting preview.
   const wardsRender = createTamLoWardsRender(group);
 
@@ -1265,6 +1273,11 @@ export function createTamLoEntities(
         tamLoEnv.syncVision(w, localTeamId, localBushIdx, dt);
       }
 
+      if (prewarmParked && dt > 0) {
+        // They stayed in the scene for the shader warm-up; from now on only models in use are part of it.
+        prewarmParked = false;
+        for (const team of Object.values(freePools)) for (const list of Object.values(team)) for (const slot of list) group.remove(slot.root);
+      }
       camera.updateMatrixWorld();
       _projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
       _frustum.setFromProjectionMatrix(_projScreen);
@@ -1525,6 +1538,7 @@ export function createTamLoEntities(
             const teamPool = freePools[dv.teamId][dv.kind];
             if (teamPool.length < 48) {
               teamPool.push(dv);
+              group.remove(dv.root); // pooled models cost nothing per frame outside the scene
             } else {
               group.remove(dv.root);
               if (dv.anim) dv.anim.dispose();
@@ -1654,6 +1668,24 @@ export function createTamLoEntities(
         totalTrackedMinions: activeMinions.size + dyingMinions.length,
         activeProjectiles: projectiles.length,
       };
+    },
+
+    async prewarm(): Promise<void> {
+      if (skipAssetFetch || typeof fetch !== 'function') return;
+      const jobs: Promise<unknown>[] = [jungle.prewarm()];
+      for (const teamId of [0, 1] as const) {
+        for (const [minionKind, perLane] of [['melee', TAM_LO_MELEE_PER_WAVE], ['ranged', TAM_LO_RANGED_PER_WAVE]] as const) {
+          for (let i = 0; i < perLane * 3; i += 1) {
+            const slot = createMinionSlot({ id: i, minionKind, teamId, x: 0, z: 0, facing: 0 } as MinionState);
+            slot.root.visible = false;
+            freePools[teamId][minionKind].push(slot);
+            jobs.push(slot.ready);
+          }
+        }
+      }
+      await Promise.all(jobs);
+      buildQueue.spread = true;
+      prewarmParked = true;
     },
 
     dispose(): void {

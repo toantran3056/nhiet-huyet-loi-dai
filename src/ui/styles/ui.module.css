@@ -766,6 +766,48 @@
 .fighterFrameRight {
   flex-direction: row-reverse;
   text-align: right;
+  min-width: 17rem;
+  max-width: 17rem;
+  box-sizing: border-box;
+  gap: 0.45rem;
+  padding: 0.3rem 0.45rem;
+}
+
+/* Target card: one compact row - portrait beside the bars, name (and kind) on one line right above the HP bar. */
+.fighterFrameRight .portraitBox {
+  width: 2.6rem;
+  height: 2.6rem;
+}
+
+.fighterFrameRight .barsCol {
+  gap: 0.14rem;
+  min-width: 11rem;
+}
+
+.fighterFrameRight .barWrap {
+  height: 0.86rem;
+}
+
+.fighterFrameRight .barWrapMp {
+  height: 0.66rem;
+}
+
+.targetNameRow {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  flex-direction: row;
+  justify-content: flex-end;
+  white-space: nowrap;
+  line-height: 1.15;
+}
+
+.targetNameRow .fighterName {
+  font-size: 0.8rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex-shrink: 0;
+  max-width: 9rem;
 }
 
 .portraitBox {

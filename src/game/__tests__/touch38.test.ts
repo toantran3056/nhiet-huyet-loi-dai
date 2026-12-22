@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { FighterInit } from '../../sim/types';
 import { createWorld } from '../../sim/world';
 import { stickVector, touchButtonSlot } from '../../ui/TouchControls';
-import { pickTouchAttackTarget } from '../input';
+import { pickTouchAttackTarget, pickTouchSwitchTarget } from '../input';
 import { createTouchStick, STICK_INTERVAL_TICKS, STICK_LOOKAHEAD_M, STICK_YIELD_TICKS, stickMovePoint } from '../touchStick';
 
 function duel(enemies: Array<{ x: number; z: number }>) {
@@ -72,6 +72,18 @@ describe('38 touch controls', () => {
     const p = stickMovePoint(true, { x: -74, z: -74 }, { x: -1, z: 0 });
     expect(Math.hypot(p.x + 74, p.z + 74)).toBeLessThanOrEqual(STICK_LOOKAHEAD_M + 1e-6);
     expect(stickMovePoint(false, { x: 0, z: 0 }, { x: 0, z: 1 })).toEqual({ x: 0, z: STICK_LOOKAHEAD_M });
+  });
+
+  it('target button: the nearest hero in reach always wins and stays picked; out of reach it steps through', () => {
+    const w = duel([{ x: 6, z: 0 }, { x: 3, z: 0 }]);
+    expect(pickTouchSwitchTarget(w, 0)?.id).toBe(2);
+    w.fighters[0]!.targetId = 2;
+    expect(pickTouchSwitchTarget(w, 0)?.id).toBe(2);
+    w.fighters[1]!.x = 2;
+    expect(pickTouchSwitchTarget(w, 0)?.id).toBe(1);
+    w.fighters[1]!.x = 20;
+    w.fighters[2]!.x = 18;
+    expect(pickTouchSwitchTarget(w, 0)?.id).toBe(1);
   });
 
   it('attack button keeps the current target, else takes the nearest enemy', () => {

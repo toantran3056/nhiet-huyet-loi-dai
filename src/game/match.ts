@@ -2049,6 +2049,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       }
       if (isTamLoMode) {
         tamLoEntities = createTamLoEntities(sceneHandle.scene, world, { localPlayerId });
+        await Promise.race([tamLoEntities.prewarm().catch(() => undefined), new Promise((res) => setTimeout(res, 12_000))]);
+        if (disposed) return;
       }
       presenter = createMatchPresenter(models, controllers, world.fighters, {
         scene: sceneHandle.scene,

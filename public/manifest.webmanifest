@@ -1,0 +1,18 @@
+{
+  "name": "Nhiệt Huyết Lôi Đài",
+  "short_name": "Lôi Đài",
+  "description": "Võ hiệp đối kháng 3D ngay trên trình duyệt",
+  "lang": "vi",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "landscape",
+  "background_color": "#16100d",
+  "theme_color": "#16100d",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

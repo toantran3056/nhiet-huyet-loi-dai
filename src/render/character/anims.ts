@@ -230,7 +230,11 @@ export interface CreateAnimControllerOptions {
   phongLoiSourceClips?: Partial<Record<PhongLoiSourceClipName, ParsedRetargetedClipBundle>>;
   /** When true, ignores `model.defaultOverrideClips` and uses pure procedural fallback clips. */
   useProceduralFallback?: boolean;
+  /** Models built the same way (one minion / monster kind) share their clips instead of solving them again for each body. */
+  sharedClipsKey?: string;
 }
+
+const sharedClipCache = new Map<string, { defaults: Record<CharacterAnimName, THREE.AnimationClip>; phongLoi?: THREE.AnimationClip }>();
 
 export interface CharacterAnimController {
   readonly currentAnim: CharacterAnimName;
@@ -3971,7 +3975,12 @@ export function createCharacterAnimController(
   model: CharacterModelHandle,
   options: CreateAnimControllerOptions = {}
 ): CharacterAnimController {
-  const defaultClips = createAllCharacterClips(model);
+  let shared = options.sharedClipsKey ? sharedClipCache.get(options.sharedClipsKey) : undefined;
+  const defaultClips = shared?.defaults ?? createAllCharacterClips(model);
+  if (!shared && options.sharedClipsKey) {
+    shared = { defaults: defaultClips };
+    sharedClipCache.set(options.sharedClipsKey, shared);
+  }
   const mixer = new THREE.AnimationMixer(model.rig.rootBone);
   const actions = {} as Record<CharacterAnimName, THREE.AnimationAction>;
   const hasOverride = new Set<CharacterAnimName>();
@@ -4102,9 +4111,12 @@ export function createCharacterAnimController(
 
     if (!hasOverride.has('phongLoi')) {
       const resolvedSources = getResolvedPhongLoiSources();
-      const clip = resolvedSources
-        ? buildPhongLoiClipFromMocap(model, skillTargetDistance, idleBaseline, resolvedSources)
-        : buildPhongLoiClip(model, skillTargetDistance, idleBaseline);
+      const clip =
+        shared?.phongLoi ??
+        (resolvedSources
+          ? buildPhongLoiClipFromMocap(model, skillTargetDistance, idleBaseline, resolvedSources)
+          : buildPhongLoiClip(model, skillTargetDistance, idleBaseline));
+      if (shared) shared.phongLoi = clip;
       registerClipAction('phongLoi', clip, false);
     }
   };
