@@ -13,6 +13,8 @@ export interface AdaptiveQuality {
   readonly scale: number;
   /** Picks a setting and starts over. */
   reset(setting: QualitySetting): void;
+  /** The graphics context was taken away: continue on the lightest preset ('auto' only; a fixed preset stays). True when it changed. */
+  dropToLow(): boolean;
   /** Feed one frame; true when `preset` or `scale` changed. Fixed presets never change. */
   step(dt: number): boolean;
 }
@@ -71,6 +73,13 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
       return scale;
     },
     reset,
+    dropToLow(): boolean {
+      if (!auto || preset === 'low') return false;
+      preset = 'low';
+      scale = 1;
+      ceiling = 1;
+      return changed();
+    },
     step(dt): boolean {
       if (!auto || dt <= 0 || dt > MAX_FRAME_SEC) return false;
       ema += (dt - ema) * 0.08;

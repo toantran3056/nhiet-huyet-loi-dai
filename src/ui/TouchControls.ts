@@ -122,7 +122,10 @@ html.touch-ui [data-testid=tamlo-minimap].tc-big{left:50%;top:50%;transform:tran
 html.touch-ui [data-testid=hud-tamlo-shop]{top:2vh;width:calc(100vw - 24px - var(--sl) - var(--sr));max-width:900px;min-width:0;max-height:96vh;box-sizing:border-box;overflow-y:auto;touch-action:pan-y}
 html.touch-ui [data-testid=hud-tamlo-shop-items],html.touch-ui [data-testid=hud-tamlo-shop-detail]{max-height:62vh;touch-action:pan-y}
 html.touch-ui:not(.touch-tamlo) .tc-strip{right:calc(48*var(--h) + var(--sr))}
-html.touch-ui [data-testid=tlc-tab-scoreboard]{pointer-events:auto;touch-action:pan-y}
+html.touch-ui [data-testid=tlc-tab-scoreboard]{pointer-events:auto;touch-action:pan-y;padding:.4rem calc(.75rem + var(--sr)) .4rem calc(.75rem + var(--sl))}
+html.touch-ui [data-testid=tlc-tab-scoreboard]>*{pointer-events:auto;touch-action:pan-y;max-height:calc(100dvh - .8rem)}
+html.touch-ui [data-testid=tlc-tab-scoreboard]>*>:has(>[data-testid=tlc-tab-close]){position:sticky;top:-.5rem;z-index:3;background:#fbf3df;padding:.25rem .8rem}
+html.touch-ui [data-testid=tlc-tab-close]{padding:.45rem 1rem;border-radius:.5rem;background:#b93128;color:#fff8e1;font-size:.95rem;font-weight:800}
 html.touch-ui.touch-match [data-testid=audio-toggle-btn]{display:none}
 html.touch-ui [data-testid=stats-overlay]{left:50%!important;bottom:2px!important;transform:translateX(-50%)}
 html.touch-ui [data-testid=btn-leave-match]{left:auto;bottom:auto;top:calc(14*var(--h));right:calc(41*var(--h) + var(--sr));padding:.3rem .7rem;font-size:.78rem}
@@ -360,6 +363,8 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
   // ---- top strip -----------------------------------------------------------------------------------------------------
   const strip = document.createElement('div');
   strip.className = 'tc-strip';
+  /** The tap that closes the scoreboard may still click the strip button lying underneath. */
+  let scoreClosedAt = -1000;
   const mini = (id: string, label: string, icon: string, press: () => void): void => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -367,7 +372,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     b.dataset.testid = `touch-${id}`;
     b.setAttribute('aria-label', label);
     b.innerHTML = icon;
-    b.addEventListener('click', press, on);
+    b.addEventListener('click', () => performance.now() - scoreClosedAt > 500 && press(), on);
     strip.appendChild(b);
   };
   if (document.fullscreenEnabled) {
@@ -466,11 +471,26 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     { capture: true, signal: abort.signal },
   );
 
-  // The scoreboard covers the button that opened it: a tap anywhere on it closes it.
+  // The scoreboard covers the button that opened it: a tap anywhere on it closes it. Pointer events, not 'click': iPhones send no
+  // click for a tap on plain (non-button) elements.
+  const onScoreboard = (e: Event): boolean => e.target instanceof Element && e.target.closest('[data-testid=tlc-tab-scoreboard]') !== null;
+  let scoreTap: { id: number; x: number; y: number } | null = null;
   window.addEventListener(
-    'click',
+    'pointerdown',
     (e) => {
-      if (active && e.target instanceof Element && e.target.closest('[data-testid=tlc-tab-scoreboard]')) pressKey('Tab', 'Tab');
+      scoreTap = active && onScoreboard(e) ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+    },
+    on,
+  );
+  window.addEventListener(
+    'pointerup',
+    (e) => {
+      const tap = scoreTap;
+      scoreTap = null;
+      // A drag scrolls the table instead.
+      if (!tap || tap.id !== e.pointerId || Math.hypot(e.clientX - tap.x, e.clientY - tap.y) > TAP_MAX_MOVE_PX) return;
+      scoreClosedAt = performance.now();
+      pressKey('Tab', 'Tab');
     },
     on,
   );

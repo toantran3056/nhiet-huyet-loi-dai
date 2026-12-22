@@ -17,7 +17,7 @@ import {
   ToneMappingMode,
   VignetteEffect,
 } from 'postprocessing';
-import { getMemoryLimits } from './deviceTier';
+import { getMemoryLimits, getMemoryTier } from './deviceTier';
 import { PALETTE } from './palette';
 
 export type RenderQuality = 'high' | 'medium' | 'low';
@@ -28,7 +28,8 @@ export function getQualityPixelRatio(quality: RenderQuality, devicePixelRatio: n
   // 09z perf: hi-DPI caps lowered (2 -> 1.5, 1.5 -> 1.25); beyond that the extra pixels are not visible on a moving fight.
   if (quality === 'high') return Math.min(dpr, 1.5);
   if (quality === 'medium') return Math.min(dpr, 1.25);
-  return 0.75;
+  // Phones pack ~3 pixels per CSS pixel: below 1 the picture is mush, and 1 is already cheap there.
+  return getMemoryTier() === 'full' ? 0.75 : 1;
 }
 
 class SolidNormalPass extends NormalPass {

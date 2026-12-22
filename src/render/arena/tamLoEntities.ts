@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { loadGlb } from '../deviceTier';
+import { getMemoryTier, loadGlb } from '../deviceTier';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { assetUrl } from '../../assetUrl';
 import { SIM_TICK_RATE } from '../../sim/config';
@@ -180,6 +180,9 @@ const MINION_CULL_DIST_SQ = 56 * 56;
  */
 const _cullDir = new THREE.Vector3();
 const _cullOrigin = new THREE.Vector3();
+/** Beyond this distance (m) from the view centre a structure's shadow is off screen at the usual camera angles. */
+const STRUCT_SHADOW_NEAR_M = 42;
+
 export function resolveTamLoCullCenter(
   camera: THREE.Camera,
   fallback: THREE.Vector3,
@@ -998,6 +1001,8 @@ export function createTamLoEntities(
   };
 
   const _frustum = new THREE.Frustum();
+  /** Phones / tablets: only structures near the view cast a shadow (all of them together are ~2/3 of the shadow map's triangles). */
+  const nearShadowsOnly = getMemoryTier() !== 'full';
   const _projScreen = new THREE.Matrix4();
   const _cullPt = new THREE.Vector3();
   const _cullCenter = new THREE.Vector3();
@@ -1272,6 +1277,9 @@ export function createTamLoEntities(
         const sv = structureVisuals.get(s.id);
         if (!sv) continue;
         // 16aj: model stays fixed as placed (no rotation toward targets); shots come from the top crystal.
+        if (nearShadowsOnly) {
+          sv.modelMesh.castShadow = sv.kind !== 'nexus' && Math.hypot(s.x - cullCenter.x, s.z - cullCenter.z) < STRUCT_SHADOW_NEAR_M;
+        }
         const alive = isStructureActive(s);
         if (alive) {
           sv.destroyed = false;

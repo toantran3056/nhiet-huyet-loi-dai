@@ -43,6 +43,7 @@ import {
   makeTamLoRng,
   tamLoRiverSignedDistance,
 } from './tamLoTerrainData';
+import { getMemoryTier } from '../deviceTier';
 import { TAM_LO_DETAIL_KEYS, TAM_LO_GROUND_TEX_AVG, loadTamLoArenaTexturesAsync, type TamLoDetailTexKey } from './tamLoTextures';
 import {
   TAM_LO_TREE_KINDS,
@@ -60,6 +61,9 @@ import {
  * are the only places that decide how a bush fades.
  */
 export const TAM_LO_BUSH_FADE_OPACITY = 0.35;
+
+/** Side (m) of the map cells the rocks are grouped by on phones / tablets. */
+const ROCK_CELL_M = 32;
 
 /** Strength of the primary ground detail albedo layer (0 = fallback macro, 1 = crisp detail textures as primary albedo). */
 const TAM_LO_DETAIL_STRENGTH = 1.0;
@@ -1248,12 +1252,23 @@ float tlNoise(vec2 p) {
   attachTamLoFogToMaterial(rockMat, fog.uniforms, 'rocks');
   attachTamLoOcclusionToMaterial(rockMat, occlusion.uniforms, 'rocks');
 
-  const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, gridProps.rocks.length));
+  // One mesh for the whole map on computers; phones get one per map cell, so rocks outside the view are skipped.
+  const rockCells = new Map<number, Array<(typeof gridProps.rocks)[number]>>();
+  const rockCellM = getMemoryTier() === 'full' ? Infinity : ROCK_CELL_M;
+  for (const rk of gridProps.rocks) {
+    const key = rockCellM === Infinity ? 0 : (Math.floor(rk.x / rockCellM) + 32) * 64 + Math.floor(rk.z / rockCellM) + 32;
+    const cell = rockCells.get(key);
+    if (cell) cell.push(rk);
+    else rockCells.set(key, [rk]);
+  }
+  if (rockCells.size === 0) rockCells.set(0, []);
+  for (const rocks of rockCells.values()) {
+  const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, rocks.length));
   rockInst.name = 'tam-lo-rocks';
-  rockInst.count = gridProps.rocks.length;
+  rockInst.count = rocks.length;
   rockInst.receiveShadow = true;
-  for (let i = 0; i < gridProps.rocks.length; i += 1) {
-    const rk = gridProps.rocks[i]!;
+  for (let i = 0; i < rocks.length; i += 1) {
+    const rk = rocks[i]!;
     dummy.position.set(rk.x, tamLoGroundHeight(rk.x, rk.z) - 0.04, rk.z);
     dummy.rotation.set(rk.rx, rk.ry, rk.rz);
     dummy.scale.set(rk.radiusXZ, rk.height, rk.radiusXZ);
@@ -1265,9 +1280,10 @@ float tlNoise(vec2 p) {
   if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
 
   group.add(rockInst);
+  totalInstances += rockInst.count;
+  }
   geometries.push(rockGeo);
   materials.push(rockMat);
-  totalInstances += rockInst.count;
 
   // 4c. Tường căn cứ (class 7): tường gạch đá xám ~1.4m, gờ đỉnh rộng >= 10%, cột vuông mỗi ~4m
   const baseWallGeo = buildBaseWallBlockGeometry();

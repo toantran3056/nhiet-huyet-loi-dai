@@ -13,7 +13,7 @@ import { setArmIkPasses } from './character/rig';
 import { setBodyLodThresholds } from './character/lod';
 import { createSnowCitadelArena, type SnowCitadelArenaHandle } from './arena';
 import { mergeNormalized, transformGeometry } from './arena/geometryUtils';
-import { dropToMinimalTier, getMemoryTier } from './deviceTier';
+import { dropToMinimalTier, getMemoryTier, hadGraphicsLoss, rememberGraphicsLoss } from './deviceTier';
 import { createAdaptiveQuality, type QualitySetting } from './adaptiveQuality';
 import { getQualityPixelRatio, setupLightingAndPost, type RenderQuality } from './post';
 
@@ -42,6 +42,8 @@ export {
 } from './arena/tamLoEntities';
 
 export interface ArenaSceneOptions {
+  /** Phones / tablets: the graphics context was taken away (true) or came back (false). */
+  onGraphicsLost?: (lost: boolean) => void;
   /** Preserves the WebGL drawing buffer so 2D filmstrip canvases can copy rendered frames reliably. */
   preserveDrawingBuffer?: boolean;
   /** Initial canvas pixel dimensions; defaults to `window.innerWidth x window.innerHeight`. */
@@ -171,7 +173,7 @@ export function createArenaScene(
     preserveDrawingBuffer: Boolean(options.preserveDrawingBuffer),
   });
   let currentSetting: QualitySetting = options.quality ?? 'high';
-  const adaptive = createAdaptiveQuality(currentSetting, AUTO_START[getMemoryTier()]);
+  const adaptive = createAdaptiveQuality(currentSetting, hadGraphicsLoss() ? 'low' : AUTO_START[getMemoryTier()]);
   renderer.setPixelRatio(options.pixelRatio ?? getQualityPixelRatio(adaptive.preset, window.devicePixelRatio || 1));
   renderer.setSize(width, height);
   renderer.domElement.style.display = 'block';
@@ -238,7 +240,7 @@ export function createArenaScene(
     lastFrameMs = now;
     if (!adaptiveAllowed || !adaptive.step(dt)) return;
     applyPreset(adaptive.preset);
-    setSize(window.innerWidth || 1, window.innerHeight || 1);
+    fitWindow();
   };
 
   let elapsedSeconds = 0;
@@ -259,9 +261,16 @@ export function createArenaScene(
     syncDiagDataset();
   };
 
+  // While the browser magnifies the page, phones report the magnified part as the window size: keep the full page size.
+  const fitWindow = (): void => {
+    const zoomed = (window.visualViewport?.scale ?? 1) > 1.01;
+    const page = document.documentElement;
+    setSize((zoomed ? page.clientWidth : window.innerWidth) || 1, (zoomed ? page.clientHeight : window.innerHeight) || 1);
+  };
+
   const handleResize = (): void => {
     if (options.disableAutoResize) return;
-    setSize(window.innerWidth || 1, window.innerHeight || 1);
+    fitWindow();
   };
 
   window.addEventListener('resize', handleResize);
@@ -272,6 +281,7 @@ export function createArenaScene(
   const onContextLost = (): void => {
     window.clearTimeout(contextTimer);
     if (getMemoryTier() === 'full') return;
+    options.onGraphicsLost?.(true);
     contextTimer = window.setTimeout(() => {
       // In the background the context legitimately stays away until the player returns.
       if (document.hidden) return onContextLost();
@@ -279,7 +289,17 @@ export function createArenaScene(
       window.location.reload();
     }, 4000);
   };
-  const onContextRestored = (): void => window.clearTimeout(contextTimer);
+  const onContextRestored = (): void => {
+    window.clearTimeout(contextTimer);
+    if (getMemoryTier() === 'full') return;
+    // Every shader is rebuilt now anyway, so this is the cheapest moment to switch to the lightest preset.
+    rememberGraphicsLoss();
+    if (!options.disableAutoResize && adaptive.dropToLow()) {
+      applyPreset(adaptive.preset);
+      fitWindow();
+    }
+    options.onGraphicsLost?.(false);
+  };
   renderer.domElement.addEventListener('webglcontextlost', onContextLost);
   renderer.domElement.addEventListener('webglcontextrestored', onContextRestored);
 
@@ -294,7 +314,7 @@ export function createArenaScene(
       currentSetting = quality;
       adaptive.reset(quality);
       applyPreset(adaptive.preset);
-      if (!options.disableAutoResize) setSize(window.innerWidth || 1, window.innerHeight || 1);
+      if (!options.disableAutoResize) fitWindow();
       syncDiagDataset();
     },
     setArenaMode(mode: SimMatchMode): void {

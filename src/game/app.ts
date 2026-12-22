@@ -61,6 +61,8 @@ import {
 } from './onlineController';
 import { t } from '../i18n';
 import { isQualitySetting } from '../render/adaptiveQuality';
+import { lockBrowserZoom } from '../ui/browserZoomLock';
+import { isTouchFirstDevice } from '../ui/TouchControls';
 import { wasRecoveredFromCrash } from '../render/deviceTier';
 import { createSettingsStore } from './settings';
 
@@ -109,8 +111,26 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
   const audioEngine = getSharedAudioEngine();
   const uiAudio = createUiAudioController(audioEngine, settingsStore);
 
+  if (isTouchFirstDevice()) lockBrowserZoom();
+  let noticeEl: HTMLElement | null = null;
+  const showNotice = (testId: string, text: string, ms: number): void => {
+    noticeEl?.remove();
+    const note = document.createElement('div');
+    noticeEl = note;
+    note.dataset.testid = testId;
+    note.textContent = text;
+    note.style.cssText =
+      'position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);z-index:90;max-width:88vw;padding:.6rem 1rem;' +
+      'border-radius:.5rem;background:rgba(22,16,13,.92);color:#f8da7c;font-family:var(--font-body);font-size:.85rem;text-align:center;pointer-events:none';
+    document.body.appendChild(note);
+    window.setTimeout(() => note.remove(), ms);
+  };
   const sceneHandle = createArenaScene(document.body, {
     quality: settingsStore.get().quality,
+    onGraphicsLost: (lost) => {
+      const back = settingsStore.get().quality === 'auto' ? 'app.gfxBackLighter' : 'app.gfxBackFixed';
+      showNotice('gfx-notice', t(lost ? 'app.gfxLost' : back), 8000);
+    },
   });
 
   const flow = createFlowMachine('title', {
@@ -758,14 +778,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
   } else {
     syncScreen('title');
     if (wasRecoveredFromCrash()) {
-      const note = document.createElement('div');
-      note.dataset.testid = 'low-memory-notice';
-      note.textContent = t('app.lowMemoryNotice');
-      note.style.cssText =
-        'position:fixed;left:50%;bottom:1rem;transform:translateX(-50%);z-index:90;max-width:88vw;padding:.6rem 1rem;' +
-        'border-radius:.5rem;background:rgba(22,16,13,.92);color:#f8da7c;font-size:.85rem;text-align:center;pointer-events:none';
-      document.body.appendChild(note);
-      window.setTimeout(() => note.remove(), 8000);
+      showNotice('low-memory-notice', t('app.lowMemoryNotice'), 8000);
     }
     // Page refresh / dropped tab: rejoin the previous online room or match with the sessionStorage token.
     if (readSavedOnlineSession(onlineServerUrl)) startOnline();

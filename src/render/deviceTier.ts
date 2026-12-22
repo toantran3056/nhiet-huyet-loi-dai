@@ -89,6 +89,21 @@ export function markHeavyLoad(): () => void {
   return clear;
 }
 
+const GFX_LOST_KEY = 'hkghpvp.gfx.lost';
+
+/** The browser took the graphics context away once in this tab: later matches start on the lightest preset (Auto quality only). */
+export function rememberGraphicsLoss(): void {
+  try {
+    store('sessionStorage')?.setItem(GFX_LOST_KEY, '1');
+  } catch {
+    // Storage blocked: only the current match is lightened.
+  }
+}
+
+export function hadGraphicsLoss(): boolean {
+  return getMemoryTier() !== 'full' && store('sessionStorage')?.getItem(GFX_LOST_KEY) === '1';
+}
+
 /** The graphics context was lost and did not come back: continue in the smallest tier after a reload. */
 export function dropToMinimalTier(): void {
   if (getMemoryTier() === 'full') return;

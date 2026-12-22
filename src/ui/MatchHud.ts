@@ -362,6 +362,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let tamLoRecallFillEl: HTMLDivElement | null = null;
   let tlcTabBackdrop: HTMLDivElement | null = null;
   let tlcTabTimerEl: HTMLSpanElement | null = null;
+  let tlcTabTitleEl: HTMLElement | null = null;
   let tlcTabScoreEls: [HTMLSpanElement | null, HTMLSpanElement | null] = [null, null];
   let tlcTabTbodies: [HTMLTableSectionElement | null, HTMLTableSectionElement | null] = [null, null];
   const tlcTabRows = new Map<number, TlcLeaderboardRowDom>();
@@ -824,6 +825,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     setClass(topBar, styles.tlcTabTopBar ?? '');
     const titleEl = document.createElement('h2');
     setClass(titleEl, styles.tlcTabTitle ?? '');
+    tlcTabTitleEl = titleEl;
     setText(titleEl, t('tlc.liveTitle'));
     tlcTabTimerEl = document.createElement('span');
     setClass(tlcTabTimerEl, styles.tlcTabTimer ?? '');
@@ -831,6 +833,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     setText(tlcTabTimerEl, '09:00');
     const hintEl = document.createElement('span');
     setClass(hintEl, styles.tlcTabHint ?? '');
+    setData(hintEl, 'testid', 'tlc-tab-close');
     setText(hintEl, t(isTouchFirstDevice() ? 'touch.scoreClose' : 'tlc.liveHint'));
     topBar.append(titleEl, tlcTabTimerEl, hintEl);
 
@@ -889,6 +892,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   const formatTlcClock = (world: World): string => {
     // 16c: show real (wall-clock) time — ticks advance at tickRate × gameSpeed per real second.
     const tickRate = Math.max(1, world.config.tickRate * getGameSpeed());
+    if (world.tamLo) {
+      const sec = Math.floor(world.tamLo.elapsedTicks / TAM_LO_TICKS_PER_REAL_SEC); // no time limit: count up
+      return `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+    }
     if (world.phase === 'tlcWait') {
       const totalFightSec = Math.floor(world.config.tlcMatchTicks / tickRate);
       const mm = String(Math.floor(totalFightSec / 60)).padStart(2, '0');
@@ -915,6 +922,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
     setText(blueScoreEl, t('tlc.panelScore', { score: world.scores[0] }));
     setText(redScoreEl, t('tlc.panelScore', { score: world.scores[1] }));
+    if (world.tamLo && tlcTabTitleEl) setText(tlcTabTitleEl, t('tamLo.liveTitle'));
     const clock = formatTlcClock(world);
     if (world.phase === 'tlcWait') {
       const waitSec = Math.max(1, Math.ceil(world.phaseTicksLeft / Math.max(1, world.config.tickRate)));
