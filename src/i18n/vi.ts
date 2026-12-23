@@ -54,7 +54,6 @@ export const vi: Record<string, string> = {
   'install.menu1': 'Mở trang này bằng Chrome, bấm nút ba chấm ⋮ ở góc trên.',
   'install.menu2': 'Chọn "Cài đặt ứng dụng" hoặc "Thêm vào Màn hình chính".',
   'install.menu3': 'Mở game từ biểu tượng mới trên màn hình: chơi toàn màn hình, không còn thanh địa chỉ.',
-  'touch.attack': 'Đánh',
   'touch.switchTarget': 'Đổi mục tiêu',
   'touch.potion': 'Uống máu',
   'touch.ward': 'Đặt mắt canh',

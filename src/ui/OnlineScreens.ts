@@ -18,6 +18,7 @@ import {
   type LobbySlotView,
 } from '../net/protocol';
 import styles from './styles/ui.module.css';
+import { isTouchFirstDevice } from './TouchControls';
 import { attachCloudCorners, createLockSvg } from './svgIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
 
@@ -493,6 +494,15 @@ function isNarrowViewport(): boolean {
   return typeof window.innerWidth === 'number' && window.innerWidth <= 1099;
 }
 
+/**
+ * Phone held sideways (or a small tablet): same three panels as on a computer in a compact size - characters on the left, teams in
+ * the middle, the chosen character's picture and skills on the right.
+ */
+function isCompactRoom(): boolean {
+  if (!isTouchFirstDevice() || !isNarrowViewport() || typeof window.matchMedia !== 'function') return false;
+  return window.matchMedia('(orientation: landscape) and (min-width: 600px)').matches;
+}
+
 export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoomScreenHandle {
   let root: HTMLDivElement | null = null;
   let leftPanel: HTMLDivElement | null = null;
@@ -731,7 +741,9 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       tlcSizeSelect.disabled = !canEdit;
     }
 
-    const narrow = isNarrowViewport();
+    const compact = isCompactRoom();
+    root?.classList.toggle(styles.onlineRoomCompact ?? '', compact);
+    const narrow = isNarrowViewport() && !compact;
     if (leftPanel) leftPanel.style.display = narrow ? 'none' : '';
     if (rightPanel) rightPanel.style.display = narrow ? 'none' : '';
 
@@ -825,7 +837,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
             lastSideBalance = 'v2';
             charInfo?.paint(id, 'v2');
             const myVariant: CharacterVariant = current.slots[current.mySlot]?.team === 1 ? 'crimson' : 'azure';
-            updatePortrait(id, myVariant, isNarrowViewport());
+            updatePortrait(id, myVariant, isNarrowViewport() && !isCompactRoom());
           } else {
             leftPicker?.setSelected(current.slots[current.mySlot]?.char ?? DEFAULT_CHARACTER_ID);
           }
@@ -934,15 +946,14 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       root.append(leftPanel, card, rightPanel);
       container.appendChild(root);
 
-      const mql =
-        typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-          ? window.matchMedia('(max-width: 1099px)')
-          : null;
-      const onMediaChange = (): void => {
-        if (current) render();
-      };
-      mql?.addEventListener?.('change', onMediaChange);
-      extraCleanups.push(() => mql?.removeEventListener?.('change', onMediaChange));
+      for (const query of ['(max-width: 1099px)', '(min-width: 600px)', '(orientation: landscape)']) {
+        const mql = typeof window !== 'undefined' && typeof window.matchMedia === 'function' ? window.matchMedia(query) : null;
+        const onMediaChange = (): void => {
+          if (current) render();
+        };
+        mql?.addEventListener?.('change', onMediaChange);
+        extraCleanups.push(() => mql?.removeEventListener?.('change', onMediaChange));
+      }
 
       render();
     },

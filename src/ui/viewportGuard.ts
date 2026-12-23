@@ -25,14 +25,18 @@ export function boxDiffers(a: Box, b: Box): boolean {
 
 let probe: HTMLElement | null = null;
 
-/** The area the HUD is laid out in. iPhones may report an old `innerWidth` after a rotation; a fixed element never does. */
+/**
+ * The area the HUD is laid out in. iPhones may report an old `innerWidth` after a rotation. A fixed element left in the page may
+ * keep an old size as well (seen on an iPhone: 59 px too narrow after the viewport tag changed), so it is added anew every time.
+ */
 export function screenBox(): Box {
-  if (!probe?.isConnected) {
+  if (!probe) {
     probe = document.createElement('div');
     probe.style.cssText = 'position:fixed;inset:0;visibility:hidden;pointer-events:none;z-index:-1';
-    document.body.appendChild(probe);
   }
+  document.body.appendChild(probe);
   const r = probe.getBoundingClientRect?.();
+  probe.remove();
   if (r && r.width > 1 && r.height > 1) return { left: r.left, top: r.top, width: r.width, height: r.height };
   return { left: 0, top: 0, width: window.innerWidth || 1, height: window.innerHeight || 1 };
 }

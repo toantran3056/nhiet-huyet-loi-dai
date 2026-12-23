@@ -10,8 +10,8 @@ import { createHpPotionSvg, createSkillIcon } from './svgIcons';
 import { createTamLoItemIcon } from './tamLoItemIcons';
 
 /**
- * On-screen controls for phones and tablets: joystick (left), attack / skills / potion / ward buttons (right), drag on the empty
- * 3D view to turn the camera, pinch to zoom, tap an enemy to select it. While active, `html.touch-ui` re-lays out the HUD for a
+ * On-screen controls for phones and tablets: joystick (left), skills / potion / ward buttons (right), drag on the empty
+ * 3D view to turn the camera, pinch to zoom, tap an enemy to select it (again = normal attack). While active, `html.touch-ui` re-lays out the HUD for a
  * small landscape screen (all rules in CSS below, keyed by the HUD's data-testid).
  */
 export interface TouchControlsOptions {
@@ -101,10 +101,9 @@ html.touch-ui canvas{touch-action:none}
 .tc-btn.on{transform:scale(.93);border-color:#fff7c2;filter:brightness(1.25)}
 .tc-btn.dim{opacity:.45}
 .tc-btn.nomp{filter:saturate(.3) brightness(.7)}
-.tc-atk{background:radial-gradient(circle at 40% 35%,rgba(185,49,40,.95),rgba(80,16,12,.95))}
 .tc-cd{position:absolute;inset:0;border-radius:50%;display:none;align-items:center;justify-content:center;color:#fff;font-size:calc(var(--d)*.3*var(--b));text-shadow:0 1px 3px #000}
 .tc-n{position:absolute;right:16%;bottom:6%;font-size:calc(var(--d)*.26*var(--b));color:#fff;text-shadow:0 1px 2px #000,0 0 3px #000}
-.tc-strip{position:absolute;top:calc(2*var(--h));right:calc(41*var(--h) + var(--sr));display:flex;gap:calc(1.6*var(--h))}
+.tc-strip{position:absolute;top:calc(2*var(--h));right:calc(42*var(--h) + var(--sr));display:flex;gap:calc(1.6*var(--h))}
 .tc-mini{width:calc(9.5*var(--b));height:calc(9.5*var(--b));min-width:34px;min-height:34px;border-radius:9px;border:1.5px solid var(--gold-mid,#c9a24b);background:rgba(26,16,11,.8);color:#fde68a;font-size:calc(5*var(--b));padding:0;pointer-events:auto;touch-action:none;display:flex;align-items:center;justify-content:center}
 .tc-mini svg{width:62%;height:62%}
 .tc-cancel{position:absolute;left:50%;top:calc(24*var(--h));transform:translateX(-50%);padding:calc(2*var(--h)) calc(5*var(--h));border-radius:99px;background:rgba(127,29,29,.85);border:2px solid #fca5a5;color:#fff;font-weight:800;font-size:max(13px,calc(3.4*var(--h)));display:none}
@@ -116,8 +115,20 @@ html.touch-ui canvas{touch-action:none}
 html.touch-ui [data-testid=hud-skill-bar],html.touch-ui [data-testid=hotbar-reset],html.touch-ui [data-testid=hotbar-tooltip],html.touch-ui [data-testid=hud-controls-hint],html.touch-ui [data-testid=hud-tamlo-itembar],html.touch-ui [data-testid=hud-freecam-hint],html.touch-ui [data-testid=tamlo-buff-tooltip]{display:none!important}
 html.touch-ui [data-testid=hud-player-frame]{transform:scale(calc(.62*var(--k)));transform-origin:0 0}
 html.touch-ui [data-testid=hud-opponent-frame]{transform:scale(calc(.62*var(--k)));transform-origin:100% 0}
-html.touch-ui.touch-tamlo [data-testid=hud-player-frame]{position:fixed;left:calc(31*var(--h) + var(--cl));top:var(--ct)}
-html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{position:fixed;flex-direction:row;text-align:left;transform:scale(calc(.56*var(--k)));transform-origin:0 0;left:calc(33*var(--h) + 166px*var(--k) + var(--cl));right:auto;top:var(--ct)}
+/* Own card = as compact as the target card: small portrait, name and level on one line, thin bars. */
+html.touch-ui [data-testid=hud-player-frame]{min-width:17rem;max-width:17rem;box-sizing:border-box;gap:.45rem;padding:.3rem .45rem}
+html.touch-ui [data-testid=hud-player-portrait]{width:2.6rem;height:2.6rem}
+html.touch-ui :has(>[data-testid=hud-player-name]){position:relative;gap:.14rem;min-width:11rem}
+html.touch-ui [data-testid=hud-player-name]{font-size:.8rem;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+html.touch-ui.touch-tamlo [data-testid=hud-player-name]{max-width:6.2rem}
+html.touch-ui [data-testid=hud-player-frame] :has(>[data-testid=hud-p1-hp-text]){height:.86rem}
+html.touch-ui [data-testid=hud-player-frame] :has(>[data-testid=hud-p1-mp-text]){height:.66rem}
+html.touch-ui [data-testid=hud-p1-rage-wrap]{height:.6rem}
+html.touch-ui [data-testid=hud-p1-rage-text]{font-size:.54rem}
+html.touch-ui [data-testid=hud-tamlo-xp-row]{position:absolute;right:0;top:0;width:6.2rem;height:.92rem;margin:0}
+html.touch-ui [data-testid=hud-tamlo-level]{line-height:.8rem;font-size:.64rem}
+html.touch-ui.touch-tamlo [data-testid=hud-player-frame]{position:fixed;transform:scale(calc(.56*var(--k)));left:calc(31*var(--h) + var(--cl));top:var(--ct)}
+html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{position:fixed;flex-direction:row;text-align:left;transform:scale(calc(.56*var(--k)));transform-origin:0 0;left:calc(32.5*var(--h) + 9.52rem*var(--k) + var(--cl));right:auto;top:var(--ct)}
 html.touch-ui [data-testid=hud-round-pill],html.touch-ui:not(.touch-tamlo) [data-testid=hud-tlc-pill]{transform:scale(calc(.74*var(--k)));transform-origin:50% 0}
 html.touch-ui.touch-tamlo [data-testid=hud-tlc-pill]{transform:scale(calc(.68*var(--k)));transform-origin:100% 0;top:calc(2*var(--h));right:calc(2*var(--h) + var(--sr))}
 html.touch-ui [data-testid=tamlo-roster]{transform:scale(.476);transform-origin:100% 0;top:calc(13*var(--h));right:calc(2*var(--h) + var(--sr))}
@@ -142,20 +153,21 @@ html.touch-ui [data-testid=tlc-tab-scoreboard]>*>:has(>[data-testid=tlc-tab-clos
 html.touch-ui [data-testid=tlc-tab-close]{padding:.45rem 1rem;border-radius:.5rem;background:#b93128;color:#fff8e1;font-size:.95rem;font-weight:800}
 html.touch-ui.touch-match [data-testid=audio-toggle-btn]{display:none}
 html.touch-ui [data-testid=stats-overlay]{left:50%!important;bottom:2px!important;transform:translateX(-50%)}
-html.touch-ui [data-testid=btn-leave-match]{left:auto;bottom:auto;top:calc(14*var(--h));right:calc(41*var(--h) + var(--sr));padding:.3rem .7rem;font-size:.78rem}
+html.touch-ui [data-testid=btn-leave-match]{left:auto;bottom:auto;top:calc(14*var(--h));right:calc(41*var(--h) + var(--sr));padding:.25rem .55rem;font-size:.7rem;white-space:nowrap}
+/* Tam Lộ: right beside the ten hero icons (222px wide before their .476 scale). */
+html.touch-ui.touch-tamlo [data-testid=btn-leave-match]{top:calc(13*var(--h));right:calc(2*var(--h) + 112px + var(--sr))}
 /* Nearly square screens (unfolded phones, narrow windows): no room between the player card and the score, so the strip goes below. */
 @media (max-aspect-ratio:14/10){
 html.touch-ui .tc-strip,html.touch-ui:not(.touch-tamlo) .tc-strip{top:calc(20*var(--h));right:calc(2*var(--h) + var(--sr))}
 html.touch-ui.touch-tamlo [data-testid=hud-opponent-frame]{left:calc(31*var(--h) + var(--cl));top:calc(var(--ct) + 90px*var(--k))}
 html.touch-ui.touch-tamlo .tc-strip{top:calc(13*var(--h));right:calc(2*var(--h) + 122px + var(--sr))}
-html.touch-ui [data-testid=btn-leave-match]{top:calc(13*var(--h) + 44px);right:calc(2*var(--h) + 122px + var(--sr))}
+html.touch-ui [data-testid=btn-leave-match],html.touch-ui.touch-tamlo [data-testid=btn-leave-match]{top:calc(13*var(--h) + 44px);right:calc(2*var(--h) + 122px + var(--sr))}
 }
 `;
 
 const svg = (body: string): string =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
 const ICONS = {
-  attack: svg('<path d="M4 4l11 11M4 4v4l9 9M4 4h4l9 9M13 19l6-6M16.5 16.5L21 21"/>'),
   target: svg('<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>'),
   recall: svg('<path d="M4 12l8-8 8 8M6 10v10h12V10M10 20v-6h4v6"/>'),
   shop: svg('<path d="M5 8h14l-1 12H6zM9 8V6a3 3 0 016 0v2"/>'),
@@ -296,8 +308,6 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
   const runBtn = button('skill-5', 13, 'F5', '', () => {
     if (runBtn.shown) opts.onAction({ skillId: runBtn.shown });
   });
-  const attackBtn = button('attack', 12.5, t('touch.attack'), ICONS.attack, () => opts.onAction('attack'));
-  attackBtn.el.classList.add('tc-atk');
   const switchBtn = button('switch', 12.5, t('touch.switchTarget'), ICONS.target, () => opts.onAction('switchTarget'));
   const potionBtn = button('potion', 12.5, t('touch.potion'), '', () => opts.onAction('potion'));
   if (opts.tamLo) potionBtn.icon.replaceChildren(createTamLoItemIcon(TAM_LO_POTION_ID, 34));
@@ -368,7 +378,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     if (key === laidOutFor) return;
     laidOutFor = key;
     // The item button comes last: buying it must not move the others.
-    const order = [...skills, runBtn.shown ? runBtn : null, potionBtn, wardBtn, attackBtn, switchBtn, itemBtn].filter((b) => b !== null);
+    const order = [...skills, runBtn.shown ? runBtn : null, potionBtn, wardBtn, switchBtn, itemBtn].filter((b) => b !== null);
     order.forEach((b, i) => {
       const [x, y] = touchButtonSlot(i);
       place(b, x, y);

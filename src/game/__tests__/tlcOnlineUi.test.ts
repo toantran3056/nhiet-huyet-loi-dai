@@ -591,9 +591,9 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
     const env = installDomEnv();
     restoreDom = env.restore;
     let narrowMatches = false;
-    (globalThis.window as unknown as { matchMedia?: unknown }).matchMedia = vi.fn(() => ({
+    (globalThis.window as unknown as { matchMedia?: unknown }).matchMedia = vi.fn((query: string) => ({
       get matches() {
-        return narrowMatches;
+        return query.includes('max-width') && narrowMatches; // a computer window, not a phone
       },
       addEventListener: vi.fn(),
       removeEventListener: vi.fn(),
@@ -697,9 +697,9 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
     let narrowMatches = true;
     const addListener = vi.fn();
     const removeListener = vi.fn();
-    (globalThis.window as unknown as { matchMedia?: unknown }).matchMedia = vi.fn(() => ({
+    (globalThis.window as unknown as { matchMedia?: unknown }).matchMedia = vi.fn((query: string) => ({
       get matches() {
-        return narrowMatches;
+        return query.includes('max-width') && narrowMatches; // a computer window, not a phone
       },
       addEventListener: addListener,
       removeEventListener: removeListener,
@@ -752,6 +752,48 @@ describe('14d: UI Sảnh / Phòng chờ / Bảng kết quả Thế Lực Chiến
     expect(el.querySelector('[data-testid="slot-0-char-kiemKhach"]')).toBeNull();
 
     screen.unmount();
-    expect(removeListener).toHaveBeenCalledTimes(1);
+    expect(removeListener).toHaveBeenCalledTimes(addListener.mock.calls.length);
+  });
+
+  it('43: điện thoại cầm ngang vẫn đủ 3 cánh (gọn), không nhét bảng chọn vào hàng của mình', () => {
+    const env = installDomEnv();
+    restoreDom = env.restore;
+    (globalThis.window as unknown as { matchMedia?: unknown }).matchMedia = vi.fn(() => ({
+      matches: true, // finger + narrow + landscape
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+    const screen = createOnlineRoomScreen({
+      uiAudio: dummyUiAudio,
+      onSwitchTeam: vi.fn(),
+      onReady: vi.fn(),
+      onAddBot: vi.fn(),
+      onRemoveBot: vi.fn(),
+      onKick: vi.fn(),
+      onCharacter: vi.fn(),
+      onStart: vi.fn(),
+      onLeave: vi.fn(),
+    });
+    screen.mount(env.root as unknown as HTMLElement);
+    screen.setRoom({
+      id: 'rPhone',
+      name: 'Phone',
+      mode: 'tamLo',
+      balance: 'v2',
+      size: 5,
+      rounds: 1,
+      locked: false,
+      stage: 'waiting',
+      isHost: false,
+      mySlot: 0,
+      canStart: false,
+      slots: [
+        { slot: 0, team: 0, kind: 'human', name: 'Guest', diff: null, ready: false, connected: true, isHost: false, char: 'thietThuong' },
+      ],
+    });
+    expect(env.root.querySelector('[data-testid="online-room-left-panel"]')!.style.display).toBe('');
+    expect(env.root.querySelector('[data-testid="online-room-right-panel"]')!.style.display).toBe('');
+    expect(env.root.querySelector('[data-testid="slot-0-char-kiemKhach"]')).toBeNull();
+    screen.unmount();
   });
 });

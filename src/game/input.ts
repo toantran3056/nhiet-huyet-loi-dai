@@ -37,8 +37,8 @@ export interface MatchInputOptions {
   readonly disabled?: boolean;
 }
 
-/** On-screen buttons (touch): the same orders as the keyboard. `attack` = attack the current or the nearest enemy. */
-export type TouchAction = 'attack' | 'switchTarget' | 'recall' | 'potion' | { readonly skillId: string };
+/** On-screen buttons (touch): the same orders as the keyboard. */
+export type TouchAction = 'switchTarget' | 'recall' | 'potion' | { readonly skillId: string };
 
 export interface MatchInputHandle {
   runAction(action: TouchAction): void;
@@ -489,24 +489,8 @@ export function selectNextEnemyTarget(world: World, playerId: number): AnyCombat
   return enemies[(curIdx + 1) % enemies.length]!;
 }
 
-/** Touch attack button prefers an enemy hero / boss within this distance (m) over nearer minions. */
+/** The touch target button takes an enemy hero within this distance (m) before anything nearer. */
 export const TOUCH_HERO_PRIORITY_M = 8;
-
-/** What the attack button hits: the current target while it is still valid, else a near hero / boss, else the nearest enemy. */
-export function pickTouchAttackTarget(world: World, playerId: number): AnyCombatTarget | null {
-  const player = world.fighters.find((f) => f.id === playerId);
-  if (!player || player.state === 'dead') return null;
-  const enemies = listEnemyTargets(world, player);
-  return (
-    enemies.find((e) => e.id === player.targetId) ??
-    enemies.find(
-      (e) =>
-        !isMinionActor(e) && !isStructureActor(e) && !isMonsterActor(e) && Math.hypot(e.x - player.x, e.z - player.z) <= TOUCH_HERO_PRIORITY_M,
-    ) ??
-    enemies[0] ??
-    null
-  );
-}
 
 /**
  * Touch target button: the nearest enemy hero within reach always wins (pressing again keeps that hero while still the nearest);
@@ -1211,13 +1195,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       const world = getWorld();
       if (world.phase === 'tlcWait') return;
       const tamLo = world.config.mode === 'tamLo';
-      if (action === 'attack') {
-        const target = pickTouchAttackTarget(world, playerId);
-        if (!target) return;
-        stick.onAction();
-        repeat = null;
-        pendingCommands.push({ actor: playerId, type: 'target', targetId: target.id, autoAttack: true });
-      } else if (action === 'switchTarget') {
+      if (action === 'switchTarget') {
         const next = pickTouchSwitchTarget(world, playerId);
         if (next && next.id !== world.fighters.find((f) => f.id === playerId)?.targetId) {
           pendingCommands.push({ actor: playerId, type: 'target', targetId: next.id, autoAttack: false });

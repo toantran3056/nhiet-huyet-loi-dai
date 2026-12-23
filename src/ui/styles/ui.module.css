@@ -2736,6 +2736,257 @@
   filter: drop-shadow(0 6px 12px rgba(42, 24, 12, 0.22));
 }
 
+/* Online room on a phone held sideways: three compact panels, only the lists and the skill text scroll. */
+.onlineRoomCompact {
+  grid-template-columns: 8.4rem minmax(0, 1fr) minmax(11.5rem, 27%);
+  gap: 0.45rem;
+  /* The right side keeps clear of the sound button. */
+  padding: 0.5rem max(4.6rem, env(safe-area-inset-right, 0px)) 0.5rem max(0.5rem, env(safe-area-inset-left, 0px));
+}
+
+.onlineRoomCompact .cloudCorner,
+.onlineRoomCompact .onlineRoomLeftPanel > h2 {
+  display: none;
+}
+
+.onlineRoomCompact .onlineRoomLeftPanel {
+  grid-column: 1;
+  padding: 0.45rem;
+  overflow-y: auto;
+}
+
+.onlineRoomCompact .rosterGrid {
+  gap: 0.3rem;
+  min-height: 100%;
+  grid-auto-rows: 1fr;
+}
+
+.onlineRoomCompact .rosterCard {
+  min-width: 0;
+  padding: 0.22rem 0.1rem;
+  gap: 0.1rem;
+}
+
+.onlineRoomCompact .rosterAvatar {
+  width: 2rem;
+  height: 2rem;
+  font-size: 0.8rem;
+}
+
+.onlineRoomCompact .rosterName {
+  font-size: 0.62rem;
+  line-height: 1.15;
+}
+
+.onlineRoomCompact .rosterSub {
+  font-size: 0.54rem;
+}
+
+.onlineRoomCompact .onlineRoomCenterCard {
+  width: 100%;
+  height: 100%;
+  align-self: stretch;
+  padding: 0.5rem 0.6rem;
+  gap: 0.35rem;
+  overflow: hidden;
+}
+
+.onlineRoomCompact .teamLobbyTopBar {
+  flex-wrap: nowrap;
+  padding-bottom: 0.25rem;
+}
+
+.onlineRoomCompact .teamLobbyTopBar > div {
+  min-width: 0;
+}
+
+.onlineRoomCompact .teamLobbyTitle,
+.onlineRoomCompact .teamLobbyTopBar .onlineHint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.onlineRoomCompact .teamLobbyTitle {
+  font-size: 0.88rem;
+}
+
+.onlineRoomCompact .onlineHint {
+  font-size: 0.64rem;
+}
+
+.onlineRoomCompact .onlineBtnSmall {
+  flex: none;
+  padding: 0.26rem 0.6rem;
+  font-size: 0.72rem;
+}
+
+.onlineRoomCompact .onlineRoomConfigBar {
+  gap: 0.25rem 0.5rem;
+  padding: 0.25rem 0.35rem;
+}
+
+.onlineRoomCompact .teamSizeRow {
+  gap: 0.2rem;
+}
+
+.onlineRoomCompact .teamSizeLabel {
+  font-size: 0.62rem;
+  margin-right: 0.1rem;
+}
+
+.onlineRoomCompact .teamSizeBtn {
+  padding: 0.26rem 0.38rem;
+  font-family: var(--font-body);
+  font-size: 0.64rem;
+}
+
+.onlineRoomCompact .lobbyColumns {
+  flex: 1 1 0;
+  min-height: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 0.4rem;
+}
+
+.onlineRoomCompact .lobbyColumn {
+  max-height: none;
+  gap: 0.28rem;
+  padding: 0.32rem;
+}
+
+.onlineRoomCompact .lobbyColumn > * {
+  flex: none;
+}
+
+.onlineRoomCompact .lobbyColHeader {
+  padding: 0.18rem 0.4rem;
+  font-size: 0.74rem;
+}
+
+.onlineRoomCompact .lobbySlotRow {
+  padding: 0.28rem 0.34rem;
+  gap: 0.22rem;
+}
+
+.onlineRoomCompact .lobbySlotTop {
+  flex-wrap: wrap;
+  gap: 0.15rem 0.3rem;
+}
+
+.onlineRoomCompact .lobbySlotName {
+  font-size: 0.7rem;
+  max-width: 100%;
+}
+
+.onlineRoomCompact .onlineBadge {
+  padding: 0.05rem 0.32rem;
+  font-size: 0.54rem;
+}
+
+.onlineRoomCompact .tlcAutoBotNote {
+  padding: 0.25rem;
+  font-size: 0.62rem;
+}
+
+.onlineRoomCompact .onlineBtnRow {
+  flex-wrap: nowrap;
+  gap: 0.4rem;
+}
+
+.onlineRoomCompact .onlineBtnRow > button {
+  flex: none;
+  padding: 0.38rem 0.8rem;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.onlineRoomCompact .onlineBtnRow > .onlineHint {
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.onlineRoomCompact .onlineError {
+  min-height: 0;
+  font-size: 0.66rem;
+}
+
+.onlineRoomCompact .onlineError:empty {
+  display: none;
+}
+
+.onlineRoomCompact .onlineRoomRightPanel {
+  grid-row: 1;
+  padding: 0.45rem 0.5rem;
+  gap: 0.3rem;
+  overflow: hidden;
+}
+
+.onlineRoomCompact .onlineRoomPortraitWrap {
+  order: -1;
+  width: 100%;
+  height: 40%;
+  aspect-ratio: auto;
+  margin: 0;
+}
+
+.onlineRoomCompact .charInfoBody {
+  flex: 1 1 0;
+  min-height: 0;
+  gap: 0.28rem;
+  padding-right: 0.25rem;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+.onlineRoomCompact .onlineRoomPortraitImg {
+  transform: scale(1.12);
+}
+
+.onlineRoomCompact .charInfoBody > * {
+  flex: none;
+}
+
+.onlineRoomCompact .charHeaderRow {
+  flex-wrap: wrap;
+  gap: 0.1rem 0.4rem;
+}
+
+.onlineRoomCompact .charNameBig {
+  font-size: 0.95rem;
+}
+
+.onlineRoomCompact .charWeaponPill {
+  padding: 0.05rem 0.4rem;
+  font-size: 0.58rem;
+}
+
+.onlineRoomCompact .charDesc {
+  font-size: 0.66rem;
+  line-height: 1.35;
+}
+
+.onlineRoomCompact .skillBox {
+  padding: 0.35rem 0.4rem;
+}
+
+.onlineRoomCompact .skillHeader {
+  gap: 0.35rem;
+}
+
+.onlineRoomCompact .skillIconSmall {
+  width: 1.6rem;
+  height: 1.6rem;
+}
+
+.onlineRoomCompact .skillTitle {
+  font-size: 0.68rem;
+}
+
+.onlineRoomCompact .skillStats {
+  font-size: 0.58rem;
+}
+
 /* ==================== THẾ LỰC CHIẾN LIVE TAB SCOREBOARD (14g / 15a) ==================== */
 .tlcTabBackdrop {
   position: fixed;
@@ -2851,15 +3102,15 @@
     gap: 0.35rem;
   }
 
-  .onlineRoomLayout {
+  .onlineRoomLayout:not(.onlineRoomCompact) {
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 1.2rem;
   }
 
-  .onlineRoomLeftPanel,
-  .onlineRoomRightPanel {
+  .onlineRoomLayout:not(.onlineRoomCompact) .onlineRoomLeftPanel,
+  .onlineRoomLayout:not(.onlineRoomCompact) .onlineRoomRightPanel {
     display: none;
   }
 }

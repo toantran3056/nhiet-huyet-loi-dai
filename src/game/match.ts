@@ -1080,6 +1080,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   }
 
   const markers = createArenaMarkers(sceneHandle.scene);
+  const overlaySize = new THREE.Vector2();
   const combatOverlay = createCombatOverlay(container, localPlayerId, {
     nametagPoolSize: Math.max(10, initWorld.fighters.length + initWorld.bosses.length),
     popupPoolSize: initWorld.fighters.length > 10 ? 72 : 40,
@@ -2379,7 +2380,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       pAdd('sceneHandle.update(render)', _p2);
       const _p3 = pNow();
       combatOverlay.syncNametags(world, getFighterPos, localPlayerId, hoveredId);
-      combatOverlay.update(sceneHandle.camera, paused ? 0 : gameDt);
+      // The picture's own size, so names and HP bars stay on the heroes whatever the browser reports.
+      sceneHandle.renderer.getSize(overlaySize);
+      combatOverlay.update(sceneHandle.camera, paused ? 0 : gameDt, overlaySize.x, overlaySize.y);
       pAdd('combatOverlay', _p3);
       if (perf.on) perf.frames += 1;
       syncCountdownDisplay();
