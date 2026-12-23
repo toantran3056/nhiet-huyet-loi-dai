@@ -1,3 +1,4 @@
+import { hypot2 } from '../hypot';
 import { hoiXuanBonusOf, maxShieldOf } from '../characters';
 import {
   cancelRecall,
@@ -344,7 +345,7 @@ export function stepMinionToward(
       : clamped;
   const dx = navGoal.x - startX;
   const dz = navGoal.z - startZ;
-  const dist = Math.hypot(dx, dz);
+  const dist = hypot2(dx, dz);
   if (dist <= 1e-9) return;
 
   const stepLen = Math.min(dist, maxStep);
@@ -365,7 +366,7 @@ export function stepMinionToward(
     world.structures,
     tamLo,
   );
-  let moved = Math.hypot(next.x - startX, next.z - startZ);
+  let moved = hypot2(next.x - startX, next.z - startZ);
 
   // Deterministic tangential slide around circular jungle obstacles / towers if straight step stalls.
   if (moved < stepLen * 0.55) {
@@ -374,7 +375,7 @@ export function stepMinionToward(
     let blockerDist = Infinity;
     for (const obs of world.config.obstacles) {
       if (obs.r <= 0) continue;
-      const d = Math.hypot(candX - obs.x, candZ - obs.z);
+      const d = hypot2(candX - obs.x, candZ - obs.z);
       if (d < obs.r + 0.05 && d < blockerDist) {
         blockerDist = d;
         blockerX = obs.x;
@@ -382,7 +383,7 @@ export function stepMinionToward(
       }
     }
     for (const st of world.structures) {
-      const d = Math.hypot(candX - st.x, candZ - st.z);
+      const d = hypot2(candX - st.x, candZ - st.z);
       if (d < tamLoStructureBlockRadius(st) + 0.05 && d < blockerDist) {
         blockerDist = d;
         blockerX = st.x;
@@ -392,7 +393,7 @@ export function stepMinionToward(
     if (blockerDist < Infinity) {
       const rx = startX - blockerX;
       const rz = startZ - blockerZ;
-      const rLen = Math.hypot(rx, rz);
+      const rLen = hypot2(rx, rz);
       if (rLen > 1e-9) {
         const t1x = -rz / rLen;
         const t1z = rx / rLen;
@@ -417,7 +418,7 @@ export function stepMinionToward(
           world.structures,
           tamLo,
         );
-        moved = Math.hypot(next.x - startX, next.z - startZ);
+        moved = hypot2(next.x - startX, next.z - startZ);
       }
     }
   }
@@ -440,8 +441,12 @@ function selectMinionTarget(world: World, m: MinionState): number | null {
   // (1) Nearest enemy minion within 7m
   let bestMinionId: number | null = null;
   let bestMinionDist = Infinity;
+  const reach = TAM_LO_MINION_AGGRO_RADIUS + RANGE_EPSILON;
   for (const em of world.minions) {
-    if (em.teamId === m.teamId || !isMinionActive(em) || !isActorVisibleToTeam(world, em, m.teamId)) continue;
+    if (em.teamId === m.teamId || !isMinionActive(em)) continue;
+    const dx = em.x - m.x;
+    const dz = em.z - m.z;
+    if (dx > reach || dx < -reach || dz > reach || dz < -reach || !isActorVisibleToTeam(world, em, m.teamId)) continue;
     const d = distanceBetween(m, em);
     if (d <= TAM_LO_MINION_AGGRO_RADIUS + RANGE_EPSILON) {
       if (d < bestMinionDist - RANGE_EPSILON || (Math.abs(d - bestMinionDist) <= RANGE_EPSILON && (bestMinionId === null || em.id < bestMinionId))) {
@@ -473,9 +478,9 @@ function selectMinionTarget(world: World, m: MinionState): number | null {
     let bestStructDist = Infinity;
     const structAcquireRange = Math.max(m.attackRange, TAM_LO_MINION_AGGRO_RADIUS);
     for (const s of world.structures) {
-      if (s.teamId === m.teamId || !isStructureActive(s) || isStructureInvulnerable(world, s)) continue;
+      if (s.teamId === m.teamId || !isStructureActive(s)) continue;
       const effDist = Math.max(0, distanceBetween(m, s) - bossExtraRadius(s));
-      if (effDist <= structAcquireRange + RANGE_EPSILON) {
+      if (effDist <= structAcquireRange + RANGE_EPSILON && !isStructureInvulnerable(world, s)) {
         if (effDist < bestStructDist - RANGE_EPSILON || (Math.abs(effDist - bestStructDist) <= RANGE_EPSILON && (bestStructId === null || s.id < bestStructId))) {
           bestStructId = s.id;
           bestStructDist = effDist;
@@ -518,6 +523,10 @@ function minionSkillIdOf(m: Pick<MinionState, 'minionKind'>): 'minionMelee' | 'm
   return 'minionMelee';
 }
 
+/** Scratch buffers for the separation pushes (cleared on every use). */
+let sepX = new Float64Array(256);
+let sepZ = new Float64Array(256);
+
 /** Advance all Tam Lộ minions: timers, deterministic soft separation, AI target eval (0.25s), leash (8m), move/attack. */
 export function stepTamLoMinions(world: World, events: SimEvent[]): void {
   if (world.config.mode !== 'tamLo' || world.minions.length === 0) return;
@@ -547,8 +556,12 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
   // Symmetric pairwise soft separation (order-independent delta accumulation).
   const n = active.length;
   if (n > 1) {
-    const sepX = new Float64Array(n);
-    const sepZ = new Float64Array(n);
+    if (sepX.length < n) {
+      sepX = new Float64Array(n * 2);
+      sepZ = new Float64Array(n * 2);
+    }
+    sepX.fill(0, 0, n);
+    sepZ.fill(0, 0, n);
     const sep = TAM_LO_MINION_SEPARATION_DIST;
     for (let i = 0; i < n; i += 1) {
       const a = active[i]!;
@@ -558,7 +571,7 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
         if (dx > sep || dx < -sep) continue;
         const dz = b.z - a.z;
         if (dz > sep || dz < -sep) continue;
-        const dist = Math.hypot(dx, dz);
+        const dist = hypot2(dx, dz);
         if (dist >= sep) continue;
         let nx: number;
         let nz: number;
@@ -752,7 +765,11 @@ export function pruneTamLoHeroAggro(world: World): void {
 
 function isInStructureRange(s: StructureState, target: { readonly x: number; readonly z: number } & ({ readonly radius: number; readonly structureKind?: string; readonly kind?: string; readonly minionKind?: string } | { readonly id: number })): boolean {
   const targetExtra = 'kind' in target || 'structureKind' in target ? bossExtraRadius(target as never) : 0;
-  return distanceBetween(s, target) <= s.attackRange + bossExtraRadius(s) + targetExtra + RANGE_EPSILON;
+  const reach = s.attackRange + bossExtraRadius(s) + targetExtra + RANGE_EPSILON;
+  const dx = target.x - s.x;
+  const dz = target.z - s.z;
+  if (dx > reach || dx < -reach || dz > reach || dz < -reach) return false;
+  return distanceBetween(s, target) <= reach;
 }
 
 /** Advance all 14 Tam Lộ structures: only the 12 towers shoot (aggro priority, +25%/shot heat up to +100%, 1 shot/1.0s real); barracks and the Tổng đàn never shoot (16aq). */
@@ -824,7 +841,7 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
       let bestMinion: MinionState | undefined;
       let bestMinionDist = Infinity;
       for (const m of world.minions) {
-        if (m.teamId === s.teamId || !isMinionActive(m) || !isActorVisibleToTeam(world, m, s.teamId) || !isInStructureRange(s, m)) continue;
+        if (m.teamId === s.teamId || !isMinionActive(m) || !isInStructureRange(s, m) || !isActorVisibleToTeam(world, m, s.teamId)) continue;
         const d = distanceBetween(s, m);
         if (d < bestMinionDist - RANGE_EPSILON || (Math.abs(d - bestMinionDist) <= RANGE_EPSILON && (!bestMinion || m.id < bestMinion.id))) {
           bestMinion = m;

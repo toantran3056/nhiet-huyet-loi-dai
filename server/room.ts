@@ -1,4 +1,5 @@
 import { createAiController, type AiController } from '../src/game/ai';
+import { runAiBatch } from '../src/game/aiBatch';
 import { DEFAULT_CHARACTER_ID } from '../src/sim/characters';
 import { NET_PERF, perfNow, perfStats } from './perf';
 import type { AiDifficulty } from '../src/game/flow';
@@ -181,6 +182,8 @@ function sanitizePlayerName(raw: string, fallback: string): string {
  */
 /** Ticks cost ~0.25ms, so a stalled host catches up fully; only a much longer stall slips the clock. */
 const MAX_CATCHUP_TICKS = 90;
+/** Snapshots are only read inside the rollback window (and at its end): keep a few more, not the whole history. */
+const SNAPSHOT_KEEP_TICKS = MAX_ROLLBACK_TICKS * 2;
 /** Empty command batches are skipped; one light batch per interval keeps clients' clocks/acks alive. */
 const HEARTBEAT_MS = 250;
 
@@ -275,6 +278,8 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
 
   const snapshots = new Map<number, WorldSnapshot>();
   const tickCmds = new Map<number, Command[]>();
+  /** Oldest tick with a late command that the world does not contain yet (see settleRollback). */
+  let rollbackFromTick: number | null = null;
   const queuedFutureCmds = new Map<number, Command[]>();
   const commandLog = new Map<number, Command[]>();
 
@@ -456,6 +461,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     });
 
     snapshots.clear();
+    rollbackFromTick = null;
     tickCmds.clear();
     queuedFutureCmds.clear();
 
@@ -491,17 +497,35 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
   };
 
   const pruneHistory = (curTick: number): void => {
-    const minKeep = curTick - HISTORY_BUFFER_TICKS;
-    if (minKeep <= 0) return;
-    for (const k of snapshots.keys()) {
-      if (k < minKeep) snapshots.delete(k);
+    // One tick at a time, so one old entry leaves each time.
+    snapshots.delete(curTick - SNAPSHOT_KEEP_TICKS);
+    tickCmds.delete(curTick - HISTORY_BUFFER_TICKS - 1);
+  };
+
+  /** Re-runs the ticks after late commands, once for all commands that arrived since the last tick. */
+  const settleRollback = (): void => {
+    if (rollbackFromTick === null || !world) return;
+    const fromTick = rollbackFromTick;
+    rollbackFromTick = null;
+    const snap = snapshots.get(fromTick);
+    if (!snap) return;
+    const curTick = world.tick;
+    world = restoreWorld(snap);
+    for (let t = fromTick; t < curTick; t += 1) {
+      if (world.phase === 'matchEnd') break;
+      step(world, tickCmds.get(t) ?? []);
+      snapshots.set(t + 1, snapshotWorld(world));
     }
-    for (const k of tickCmds.keys()) {
-      if (k < minKeep) tickCmds.delete(k);
+    if ((world.phase as string) !== 'matchEnd') {
+      postMatchWallTicks = 0;
+      matchEndFlushed = false;
+      finalReportSent = false;
+      stage = 'playing';
     }
   };
 
   const stepServerTick = (): void => {
+    settleRollback();
     if (!world || !matchConfig) return;
 
     if (world.phase === 'matchEnd') {
@@ -523,16 +547,19 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     const cmds: Command[] = queuedFutureCmds.get(curTick) ?? [];
     queuedFutureCmds.delete(curTick);
 
-    for (const ai of aiControllers) {
-      for (const aiCmd of ai.nextCommands(world)) {
-        cmds.push(normalizeCommand(aiCmd));
+    const tickWorld = world;
+    runAiBatch(tickWorld, () => {
+      for (const ai of aiControllers) {
+        for (const aiCmd of ai.nextCommands(tickWorld)) {
+          cmds.push(normalizeCommand(aiCmd));
+        }
       }
-    }
-    for (const ai of replacementAis.values()) {
-      for (const aiCmd of ai.nextCommands(world)) {
-        cmds.push(normalizeCommand(aiCmd));
+      for (const ai of replacementAis.values()) {
+        for (const aiCmd of ai.nextCommands(tickWorld)) {
+          cmds.push(normalizeCommand(aiCmd));
+        }
       }
-    }
+    });
 
     // Clients keep one copy of identical same-tick commands, so the server must step the same list.
     const sortedCmds = uniqueCommands(sortCommandsCanonical(cmds));
@@ -638,20 +665,9 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         tickCmds.set(cmdTick, sortCommandsCanonical(list));
         if (opts.keepCommandLog) commandLog.set(cmdTick, sortCommandsCanonical(list));
 
-        world = restoreWorld(snap);
-        for (let t = cmdTick; t < curTick; t += 1) {
-          if (world.phase === 'matchEnd') break;
-          const tCmds = sortCommandsCanonical(tickCmds.get(t) ?? []);
-          step(world, tCmds);
-          snapshots.set(t + 1, snapshotWorld(world));
-        }
-
-        if ((world.phase as string) !== 'matchEnd') {
-          postMatchWallTicks = 0;
-          matchEndFlushed = false;
-          finalReportSent = false;
-          stage = 'playing';
-        }
+        rollbackFromTick = rollbackFromTick === null ? cmdTick : Math.min(rollbackFromTick, cmdTick);
+        // Around the end of the match the outcome decides what happens to the next command: do not wait.
+        if (stage !== 'playing' || world.phase === 'matchEnd') settleRollback();
 
         rollbackCount += 1;
         if (ticksLate > maxResimTicks) {
@@ -687,6 +703,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       }
       if (!Array.isArray(msg) || msg.length === 0) return;
       const msgType = msg[0];
+      if (msgType !== MSG_C_CMD && msgType !== MSG_C_PING) settleRollback();
 
       if (msgType === MSG_C_PING) {
         const clientSendMs = Number(msg[1] ?? 0);
@@ -777,6 +794,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       return stage;
     },
     get world(): World | null {
+      settleRollback();
       return world;
     },
     seatClient(conn: NetConnection, fighterId: number, name: string): boolean {
@@ -820,6 +838,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       }
     },
     rejoinClient(fighterId: number, conn: NetConnection): boolean {
+      settleRollback();
       const c = findSlot(fighterId)?.client;
       if (!c || !world || !matchConfig || stage === 'waiting') return false;
       replacementAis.delete(fighterId);
@@ -980,9 +999,11 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       };
     },
     getWorldHash(): number | null {
+      settleRollback();
       return world ? hashWorld(world) : null;
     },
     getHashAt(tick: number): number | undefined {
+      settleRollback();
       if (world && tick === world.tick) return hashWorld(world);
       const snap = snapshots.get(tick);
       return snap ? hashWorld(snap as World) : undefined;

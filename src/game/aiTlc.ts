@@ -1,3 +1,4 @@
+import { hypot2 } from '../sim/hypot';
 import {
   findBoss,
   isBossActive,
@@ -189,7 +190,7 @@ export function computeAllySeparation(
       pushZ += (dz / d) * weight;
     }
   }
-  const len = Math.hypot(pushX, pushZ);
+  const len = hypot2(pushX, pushZ);
   if (len <= 1e-5) {
     out.x = 0;
     out.z = 0;
@@ -216,7 +217,7 @@ function radialAwaySpeed(
   if (!v) return 0;
   const dx = target.x - fromX;
   const dz = target.z - fromZ;
-  const d = Math.hypot(dx, dz);
+  const d = hypot2(dx, dz);
   if (d <= 0.1) return 0;
   return (dx * v.vx + dz * v.vz) / d;
 }
@@ -225,7 +226,7 @@ function observedSpeed(id: number, velMap?: ReadonlyMap<number, TlcObservedVel>)
   if (!velMap) return 0;
   const v = velMap.get(id);
   if (!v) return 0;
-  return Math.hypot(v.vx, v.vz);
+  return hypot2(v.vx, v.vz);
 }
 
 /** Active combat state check: excludes both dead and invisible respawnHidden fighters. */
@@ -504,8 +505,8 @@ function hunterRank(a: FighterState, b: FighterState, sx: number, sz: number): n
   const ca = TLC_HUNTER_MOBILE_IDS.has(a.characterId) ? 0 : 1;
   const cb = TLC_HUNTER_MOBILE_IDS.has(b.characterId) ? 0 : 1;
   if (ca !== cb) return ca - cb;
-  const da = Math.hypot(a.x - sx, a.z - sz);
-  const db = Math.hypot(b.x - sx, b.z - sz);
+  const da = hypot2(a.x - sx, a.z - sz);
+  const db = hypot2(b.x - sx, b.z - sz);
   if (Math.abs(da - db) > 1e-6) return da - db;
   return a.id - b.id;
 }
@@ -625,7 +626,7 @@ export function computeTlcBacklineHunt(
     const cx = hasStrict ? strictX : incumbent ? keepX : NaN;
     const cz = hasStrict ? strictZ : incumbent ? keepZ : NaN;
     if (Number.isNaN(cx)) continue;
-    const d = Math.hypot(e.x - cx, e.z - cz);
+    const d = hypot2(e.x - cx, e.z - cz);
     if (d <= (incumbent ? TLC_HUNTER_KEEP_OUTER_DIST : TLC_HUNTER_OUTER_DIST)) continue;
 
     const castAlly = e.cast !== null ? findFighterFast(fighters, e.cast.targetId) : undefined;
@@ -702,8 +703,8 @@ export function computeTlcHunterDetour(
   const len2 = dx * dx + dz * dz;
   if (len2 < 1e-6) return null;
   const t = clamp(((cx - sx) * dx + (cz - sz) * dz) / len2, 0, 1);
-  if (Math.hypot(sx + dx * t - cx, sz + dz * t - cz) >= TLC_HUNTER_AVOID_RADIUS) return null;
-  const rs = Math.hypot(sx - cx, sz - cz);
+  if (hypot2(sx + dx * t - cx, sz + dz * t - cz) >= TLC_HUNTER_AVOID_RADIUS) return null;
+  const rs = hypot2(sx - cx, sz - cz);
   const as = Math.atan2(sz - cz, sx - cx);
   const at = Math.atan2(tz - cz, tx - cx);
   let delta = at - as;
@@ -717,7 +718,7 @@ export function computeTlcHunterDetour(
   const ang = as + dir * step;
   const wx = cx + Math.cos(ang) * R;
   const wz = cz + Math.sin(ang) * R;
-  if (Math.hypot(wx - sx, wz - sz) < 1.0) return null;
+  if (hypot2(wx - sx, wz - sz) < 1.0) return null;
   return { x: wx, z: wz };
 }
 
@@ -811,7 +812,7 @@ export function scoreTlcHardEnemy(
 
     // Check if enemy is actively chasing an ally far away from our squad centroid
     if (enemy.targetId === ally.id && enemy.cast === null) {
-      const targetToSquad = Math.hypot(ally.x - sqCx, ally.z - sqCz);
+      const targetToSquad = hypot2(ally.x - sqCx, ally.z - sqCz);
       if (targetToSquad > 11.0 && minSquadDist > 6.0) {
         chasedFarAlly = true;
       }
@@ -841,7 +842,7 @@ export function scoreTlcHardEnemy(
 
   // Anti-conga-line priority: reward stationary/engaged fighters, penalize fleeing targets & distant chasers
   const selfRange = opts.self ? (getCharacter(opts.self.characterId).attackRange ?? 2.5) : 2.5;
-  const selfDist = opts.self ? Math.hypot(enemy.x - opts.self.x, enemy.z - opts.self.z) : minSquadDist;
+  const selfDist = opts.self ? hypot2(enemy.x - opts.self.x, enemy.z - opts.self.z) : minSquadDist;
   const inShooterRange = selfRange >= 8.0 && selfDist <= selfRange - 0.2;
   const speed = observedSpeed(enemy.id, opts.velMap);
   const awaySpeed =
@@ -1162,7 +1163,7 @@ export function evaluateTlcSmallBossSplit(
   // Election: score (lower is better) = distance to boss - hp bonus - SuperHard bonus; ties -> smaller id.
   const slots = bossFrac <= TLC_SPLIT_BOSS_HP_TWO_SLOTS ? 2 : 1;
   const scoreOf = (f: FighterState, sticky: boolean): number => {
-    const d = Math.hypot(f.x - boss.x, f.z - boss.z);
+    const d = hypot2(f.x - boss.x, f.z - boss.z);
     const hpFrac = f.hp / Math.max(1, f.maxHp);
     return d - hpFrac * 8 - (f.tier === 'superHard' ? 12 : 0) - (sticky ? 1000 : 0);
   };
@@ -1173,7 +1174,7 @@ export function evaluateTlcSmallBossSplit(
     if (f.id === self.id || f.teamId !== self.teamId || !isSplitBot(f) || !isTlcFighterActive(f)) continue;
     // Another bot counts as a rival if it qualifies fresh, or it already looks engaged near the boss (likely
     // holding a seat) while still passing the keep conditions.
-    const dEng = Math.hypot(f.x - boss.x, f.z - boss.z);
+    const dEng = hypot2(f.x - boss.x, f.z - boss.z);
     const engaged = dEng <= TLC_SPLIT_KEEP_BOSS_ENEMY_RADIUS && splitMeetsKeep(f, world, boss);
     if (!engaged && !splitMeetsStart(f, world, boss, enemyActive, allyActive)) continue;
     const sc = scoreOf(f, engaged);
@@ -1455,7 +1456,7 @@ export function planTlcHardLocalDecision(params: {
       for (let s = 0; s < squad.length; s += 1) {
         const m = squad[s]!;
         if (assignments.has(m.id)) continue;
-        const d = Math.hypot(enemy.x - m.x, enemy.z - m.z);
+        const d = hypot2(enemy.x - m.x, enemy.z - m.z);
         const range = getCharacter(m.characterId).attackRange ?? 2.5;
         const cost = d <= range ? d * 0.45 : d;
         if (
@@ -1499,7 +1500,7 @@ export function planTlcHardLocalDecision(params: {
         for (let s = 0; s < squad.length; s += 1) {
           const m = squad[s]!;
           if (assignments.has(m.id)) continue;
-          const d = Math.hypot(e.x - m.x, e.z - m.z);
+          const d = hypot2(e.x - m.x, e.z - m.z);
           if (d < bestD - 1e-6 || (Math.abs(d - bestD) <= 1e-6 && (!bestMember || m.id < bestMember.id))) {
             bestD = d;
             bestMember = m;
@@ -1832,7 +1833,7 @@ export function evaluateTlcEasyFlee(
     };
   }
 
-  const awayLen = Math.hypot(awayX, awayZ);
+  const awayLen = hypot2(awayX, awayZ);
   if (awayLen > 1e-4) {
     awayX /= awayLen;
     awayZ /= awayLen;
@@ -1973,7 +1974,7 @@ export function chooseTlcEasyTargetId(
     const f = fighters[i]!;
     if (f.teamId === self.teamId || !isTlcFighterActive(f)) continue;
     if (isVisible && !isVisible(f)) continue;
-    const rawD = Math.hypot(f.x - self.x, f.z - self.z);
+    const rawD = hypot2(f.x - self.x, f.z - self.z);
     const d = rawD + (personality ? tieBreakNoise(personality.targetTieSeed, f.id) * 0.35 : 0);
 
     if (f.tier === 'easy') {
@@ -2269,7 +2270,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     if (sepLen <= 1e-4) return pt;
     const dx = pt.x - self.x;
     const dz = pt.z - self.z;
-    const dist = Math.hypot(dx, dz);
+    const dist = hypot2(dx, dz);
     if (dist > 3.6) {
       const step = 3.2;
       const baseX = self.x + (dx / dist) * step;
@@ -2303,7 +2304,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         awayZ += (dz / d) * w;
       }
     }
-    const len = Math.hypot(awayX, awayZ);
+    const len = hypot2(awayX, awayZ);
     if (len > 1e-4) {
       awayX /= len;
       awayZ /= len;
@@ -2328,13 +2329,13 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     const wpRaw = steerTravelDestForMode(world, self.x, self.z, dest.x, dest.z) ?? dest;
     const wp = applyTlcSepToPoint(self, world, wpRaw, 0.9);
     const hasSep = sepScratch.x !== 0 || sepScratch.z !== 0;
-    if (Math.hypot(wp.x - self.x, wp.z - self.z) <= 0.45 && !(hasSep && self.state !== 'move')) {
+    if (hypot2(wp.x - self.x, wp.z - self.z) <= 0.45 && !(hasSep && self.state !== 'move')) {
       return;
     }
     const needNewMove =
       self.state !== 'move' ||
       self.moveTarget === null ||
-      Math.hypot(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) > 1.8 ||
+      hypot2(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) > 1.8 ||
       world.tick - lastTravelMoveTick >= personality.decisionIntervalTicks;
     if (needNewMove) {
       lastTravelMoveTick = world.tick;
@@ -2529,7 +2530,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         const needMove =
           self.state !== 'move' ||
           self.moveTarget === null ||
-          Math.hypot(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) > 1.8 ||
+          hypot2(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) > 1.8 ||
           world.tick - lastFleeMoveTick >= 12;
         if (needMove) {
           lastFleeMoveTick = world.tick;
@@ -2567,7 +2568,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           const needMove =
             self.state !== 'move' ||
             self.moveTarget === null ||
-            Math.hypot(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) > 1.8 ||
+            hypot2(self.moveTarget.x - wp.x, self.moveTarget.z - wp.z) > 1.8 ||
             world.tick - lastFleeMoveTick >= 12;
           if (needMove) {
             lastFleeMoveTick = world.tick;
@@ -2691,7 +2692,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
 
     if (resolvedTarget !== null && !isBossActor(resolvedTarget) && difficulty !== 'easy') {
       const selfRange = getCharacter(self.characterId).attackRange ?? 2.5;
-      const distToTarget = Math.hypot(resolvedTarget.x - self.x, resolvedTarget.z - self.z);
+      const distToTarget = hypot2(resolvedTarget.x - self.x, resolvedTarget.z - self.z);
       if (chaseTargetId !== resolvedTarget.id || self.cast !== null || distToTarget <= selfRange + 0.6) {
         chaseTargetId = resolvedTarget.id;
         chaseStartTick = world.tick;
@@ -2700,7 +2701,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       } else {
         const away = radialAwaySpeed(self.x, self.z, resolvedTarget, observedVelMap);
         const chasedTicks = world.tick - chaseStartTick;
-        const anchorDist = Math.hypot(self.x - chaseAnchorX, self.z - chaseAnchorZ);
+        const anchorDist = hypot2(self.x - chaseAnchorX, self.z - chaseAnchorZ);
         let activeEnemyCount = 0;
         let hasOtherCandidate = false;
         let nearestAllyDist = Infinity;
@@ -2709,7 +2710,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           if (!isTlcFighterActive(f)) continue;
           if (f.teamId === self.teamId) {
             if (f.id !== self.id) {
-              const ad = Math.hypot(f.x - self.x, f.z - self.z);
+              const ad = hypot2(f.x - self.x, f.z - self.z);
               if (ad < nearestAllyDist) nearestAllyDist = ad;
             }
           } else {

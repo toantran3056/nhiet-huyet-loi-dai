@@ -10,6 +10,7 @@ import {
   TAM_LO_TOWER_VISION_RADIUS,
 } from './mapConfig';
 import { BUFF_EYE_RADIUS, JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from './jungle';
+import { findMinion } from './tamLo';
 import { TAM_LO_WARD_TARGET_BASE, TAM_LO_WARD_VISION_RADIUS } from './items';
 
 export type TamLoVisionUnit = FighterState | MinionState;
@@ -28,11 +29,31 @@ function isStructureAlive(s: World['structures'][number]): boolean {
   return s.hp > 0;
 }
 
+/** 1 m cells a bush may reach into (with a margin): everywhere else is open ground without testing any circle. */
+const BUSH_NEAR_HALF = 80;
+const BUSH_NEAR_SIZE = BUSH_NEAR_HALF * 2;
+const BUSH_NEAR = new Uint8Array(BUSH_NEAR_SIZE * BUSH_NEAR_SIZE);
+for (const bush of TAM_LO_BUSHES) {
+  for (const c of bush.circles) {
+    const reach = c.r + 1.5;
+    for (let iz = 0; iz < BUSH_NEAR_SIZE; iz += 1) {
+      const cz = iz - BUSH_NEAR_HALF + 0.5;
+      if (Math.abs(cz - c.z) > reach) continue;
+      for (let ix = 0; ix < BUSH_NEAR_SIZE; ix += 1) {
+        if (Math.abs(ix - BUSH_NEAR_HALF + 0.5 - c.x) <= reach) BUSH_NEAR[iz * BUSH_NEAR_SIZE + ix] = 1;
+      }
+    }
+  }
+}
+
 /**
  * Return the stealth bush index (0..TAM_LO_BUSHES.length-1) containing `(x, z)`, or `-1` if open ground.
  * Multi-circle bushes treat the union of their circles as one bush.
  */
 export function getTamLoBushIndex(x: number, z: number): number {
+  if (x >= -BUSH_NEAR_HALF && x < BUSH_NEAR_HALF && z >= -BUSH_NEAR_HALF && z < BUSH_NEAR_HALF) {
+    if (BUSH_NEAR[((z + BUSH_NEAR_HALF) | 0) * BUSH_NEAR_SIZE + ((x + BUSH_NEAR_HALF) | 0)] === 0) return -1;
+  }
   for (let bi = 0; bi < TAM_LO_BUSHES.length; bi += 1) {
     const circles = TAM_LO_BUSHES[bi]!.circles;
     for (let ci = 0; ci < circles.length; ci += 1) {
@@ -356,9 +377,8 @@ export function clearInvisibleTamLoTargets(world: World): void {
     for (let i = 0; i < world.fighters.length; i += 1) {
       if (world.fighters[i]!.id === id) return world.fighters[i]!;
     }
-    for (let i = 0; i < world.minions.length; i += 1) {
-      if (world.minions[i]!.id === id) return world.minions[i]!;
-    }
+    const minion = findMinion(world, id);
+    if (minion) return minion;
     for (let i = 0; i < world.structures.length; i += 1) {
       if (world.structures[i]!.id === id) return world.structures[i]!;
     }

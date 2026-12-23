@@ -1,3 +1,4 @@
+import { hypot2 } from '../sim/hypot';
 import { DEFAULT_CHARACTER_ID, effectiveRange, getCharacter } from '../sim/characters';
 import { NGU_TINH_RADIUS } from '../sim/procs';
 import {
@@ -289,7 +290,7 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
     let bestDist = Infinity;
     for (const e of enemies) {
       if (e.state === 'dead' || e.state === 'respawnHidden' || e.hp <= 0) continue;
-      const d = Math.hypot(e.x - self.x, e.z - self.z);
+      const d = hypot2(e.x - self.x, e.z - self.z);
       if (d < bestDist) {
         bestDist = d;
         opponent = e;
@@ -419,7 +420,7 @@ function minDistanceToAliveAllies(
   let minD = Infinity;
   for (const ally of allies) {
     if (ally.state === 'dead' || ally.state === 'respawnHidden' || ally.hp <= 0) continue;
-    const d = Math.hypot(px - ally.x, pz - ally.z);
+    const d = hypot2(px - ally.x, pz - ally.z);
     if (d < minD) minD = d;
   }
   return minD;
@@ -436,7 +437,7 @@ function pickDirectionalPoint(
     clampPoint ?? ((x: number, z: number) => clampSafeArenaPoint(x, z, obs.arenaHalfSize, obs.obstacles));
   const dx = self.x - opponent.x;
   const dz = self.z - opponent.z;
-  const d = Math.hypot(dx, dz);
+  const d = hypot2(dx, dz);
   const baseAngle = d > 1e-4 ? Math.atan2(dz, dx) : self.facing + Math.PI;
   const ang = baseAngle + angleOffsetRad;
 
@@ -526,7 +527,7 @@ function pickKiteDestination(
     if (e.state === 'dead' || e.state === 'respawnHidden' || e.hp <= 0) continue;
     const dx = self.x - e.x;
     const dz = self.z - e.z;
-    const d = Math.hypot(dx, dz);
+    const d = hypot2(dx, dz);
     if (d < 8.5) {
       const w = 1 / Math.max(0.5, d * d);
       if (d > 1e-4) {
@@ -537,7 +538,7 @@ function pickKiteDestination(
   }
 
   const baseAng =
-    Math.hypot(repulseX, repulseZ) > 1e-4
+    hypot2(repulseX, repulseZ) > 1e-4
       ? Math.atan2(repulseZ, repulseX)
       : Math.atan2(self.z - target.z, self.x - target.x);
 
@@ -554,13 +555,13 @@ function pickKiteDestination(
       target.x + Math.cos(a) * desiredRange,
       target.z + Math.sin(a) * desiredRange
     );
-    const dToTarget = Math.hypot(pt.x - target.x, pt.z - target.z);
+    const dToTarget = hypot2(pt.x - target.x, pt.z - target.z);
     if (dToTarget > maxAllowedTargetDist) continue;
 
     let minEnemyD = Infinity;
     for (const e of enemies) {
       if (e.state === 'dead' || e.state === 'respawnHidden' || e.hp <= 0) continue;
-      const d = Math.hypot(pt.x - e.x, pt.z - e.z);
+      const d = hypot2(pt.x - e.x, pt.z - e.z);
       if (d < minEnemyD) minEnemyD = d;
     }
     const minAllyD = allies.length > 0 ? Math.min(minDistanceToAliveAllies(pt.x, pt.z, allies), 2.0) : 2.0;
@@ -584,7 +585,7 @@ function chooseTeamTargetId(obs: AiObservation, currentTargetId: number | null):
   if (self.kepBank !== null) {
     const bankTarget = aliveEnemies.find((e) => e.id === self.kepBank!.targetId);
     if (bankTarget) {
-      const bankDist = Math.hypot(bankTarget.x - self.x, bankTarget.z - self.z);
+      const bankDist = hypot2(bankTarget.x - self.x, bankTarget.z - self.z);
       if (bankDist <= 11.5) {
         return bankTarget.id;
       }
@@ -592,7 +593,7 @@ function chooseTeamTargetId(obs: AiObservation, currentTargetId: number | null):
   }
 
   const scoreEnemy = (e: AiOpponentView): number => {
-    const dist = Math.hypot(e.x - self.x, e.z - self.z);
+    const dist = hypot2(e.x - self.x, e.z - self.z);
     const hpRatio = e.hp / Math.max(1, e.maxHp);
     return dist + hpRatio * 4.5;
   };
@@ -612,8 +613,8 @@ function chooseTeamTargetId(obs: AiObservation, currentTargetId: number | null):
     const cur = aliveEnemies.find((e) => e.id === currentTargetId);
     if (cur) {
       if (cur.id === best.id) return cur.id;
-      const curDist = Math.hypot(cur.x - self.x, cur.z - self.z);
-      const bestDist = Math.hypot(best.x - self.x, best.z - self.z);
+      const curDist = hypot2(cur.x - self.x, cur.z - self.z);
+      const bestDist = hypot2(best.x - self.x, best.z - self.z);
       const curScore = scoreEnemy(cur);
       const tooFarToChase = curDist > 9.0 && bestDist < curDist - 3.5;
       const muchBetterNoBank =
@@ -802,15 +803,15 @@ export function createAiController(
     let target = enemies.find((e) => e.id === me.targetId) ?? null;
     if (!target) {
       target = enemies.reduce((a, b) =>
-        Math.hypot(b.x - me.x, b.z - me.z) < Math.hypot(a.x - me.x, a.z - me.z) ? b : a
+        hypot2(b.x - me.x, b.z - me.z) < hypot2(a.x - me.x, a.z - me.z) ? b : a
       );
     }
-    const dist = Math.hypot(target.x - me.x, target.z - me.z);
+    const dist = hypot2(target.x - me.x, target.z - me.z);
     const cmds: Command[] = [];
     const daiPhuCtx =
       me.characterId === 'daiPhu'
         ? {
-            enemiesIn4m: enemies.filter((e) => Math.hypot(e.x - me.x, e.z - me.z) <= suyNhuocRadiusOf(world.config.mode)).length,
+            enemiesIn4m: enemies.filter((e) => hypot2(e.x - me.x, e.z - me.z) <= suyNhuocRadiusOf(world.config.mode)).length,
             allyDebuffedIn4m: world.fighters.some(
               (f) =>
                 f.teamId === me.teamId &&
@@ -818,7 +819,7 @@ export function createAiController(
                 f.state !== 'respawnHidden' &&
                 f.hp > 0 &&
                 (f.poisonTicks > 0 || f.rootTicks > 0 || f.suyNhuocTicks > 0) &&
-                (f.id === me.id || Math.hypot(f.x - me.x, f.z - me.z) <= giaiDocRadiusOf(world.config.mode))
+                (f.id === me.id || hypot2(f.x - me.x, f.z - me.z) <= giaiDocRadiusOf(world.config.mode))
             ),
           }
         : undefined;
@@ -1048,7 +1049,7 @@ export function createAiController(
     if (self.kepBank !== null) {
       const bankTarget = aliveEnemies.find((e) => e.id === self.kepBank!.targetId);
       if (bankTarget) {
-        const bankDist = Math.hypot(bankTarget.x - self.x, bankTarget.z - self.z);
+        const bankDist = hypot2(bankTarget.x - self.x, bankTarget.z - self.z);
         if (bankDist <= 11.5) {
           return bankTarget.id;
         }
@@ -1063,7 +1064,7 @@ export function createAiController(
     ) {
       const tkTarget = aliveEnemies.find((e) => e.id === self.tocKichTargetId);
       if (tkTarget) {
-        const tkDist = Math.hypot(tkTarget.x - self.x, tkTarget.z - self.z);
+        const tkDist = hypot2(tkTarget.x - self.x, tkTarget.z - self.z);
         const luotReady = getSelfCooldown(obs, LUOT_NINJA_SKILL.id) === 0;
         if (tkDist <= (luotReady ? 9.5 : 6.5)) {
           return tkTarget.id;
@@ -1094,12 +1095,12 @@ export function createAiController(
 
     // 2vN (e.g., 2v2): still follow priority a -> b -> c with 10-tick recalc & hysteresis
     const anyClose = aliveEnemies.some(
-      (e) => Math.hypot(e.x - self.x, e.z - self.z) <= TEAM_TOO_FAR_DIST
+      (e) => hypot2(e.x - self.x, e.z - self.z) <= TEAM_TOO_FAR_DIST
     );
     if (duoFocusTargetId !== null) {
       const cur = aliveEnemies.find((e) => e.id === duoFocusTargetId);
       if (cur && obs.tick - duoFocusTick < TEAM_RECALC_TICKS) {
-        const dCur = Math.hypot(cur.x - self.x, cur.z - self.z);
+        const dCur = hypot2(cur.x - self.x, cur.z - self.z);
         if (!anyClose || dCur <= TEAM_TOO_FAR_DIST) {
           return cur.id;
         }
@@ -1189,7 +1190,7 @@ export function createAiController(
         let clusterCount = 0;
         for (const e of obs.enemies) {
           if (e.id === target.id || e.state === 'dead' || e.hp <= 0) continue;
-          if (Math.hypot(e.x - obs.self.x, e.z - obs.self.z) <= NGU_TINH_RADIUS) {
+          if (hypot2(e.x - obs.self.x, e.z - obs.self.z) <= NGU_TINH_RADIUS) {
             clusterCount += 1;
           }
         }
@@ -1362,7 +1363,7 @@ export function createAiController(
           e.id === rawObs.self.tocKichTargetId &&
           e.state !== 'dead' &&
           e.hp > 0 &&
-          Math.hypot(e.x - rawObs.self.x, e.z - rawObs.self.z) <= 8.5
+          hypot2(e.x - rawObs.self.x, e.z - rawObs.self.z) <= 8.5
       );
 
     let desiredTargetId: number | null = null;
@@ -1512,7 +1513,7 @@ export function createAiController(
           } else if (baoDocThreat) {
             const dx = self.x - baoDocThreat.x;
             const dz = self.z - baoDocThreat.z;
-            const d = Math.hypot(dx, dz) || 1;
+            const d = hypot2(dx, dz) || 1;
             const bx = baoDocThreat.x + (dx / d) * 2.7;
             const bz = baoDocThreat.z + (dz / d) * 2.7;
             dest = clampPoint
@@ -1560,7 +1561,7 @@ export function createAiController(
         }
 
         if (shouldCancelBait) {
-          const dest = pickHardRepositionDest(obs, Math.hypot(opponent.x - self.x, opponent.z - self.z), clampPoint);
+          const dest = pickHardRepositionDest(obs, hypot2(opponent.x - self.x, opponent.z - self.z), clampPoint);
           cmds.push({ actor: self.id, type: 'move', x: dest.x, z: dest.z });
           plannedNormalCancelTick = null;
           actionWaitTicks = Math.max(2, Math.floor(sampleReaction() * 0.5));
@@ -1583,7 +1584,7 @@ export function createAiController(
       }
     }
 
-    const dist = Math.hypot(opponent.x - self.x, opponent.z - self.z);
+    const dist = hypot2(opponent.x - self.x, opponent.z - self.z);
     const oppProfile = getOpponentProfile(opponent.characterId, opponent.balance);
     const selfHpFrac = self.hp / Math.max(1, self.maxHp);
     const balance = opponent.balance;
@@ -1628,7 +1629,7 @@ export function createAiController(
     if (!managed && baoDocThreat !== null && self.state !== 'move') {
       const dx = self.x - baoDocThreat.x;
       const dz = self.z - baoDocThreat.z;
-      const d = Math.hypot(dx, dz) || 1;
+      const d = hypot2(dx, dz) || 1;
       const ax = baoDocThreat.x + (dx / d) * 2.75;
       const az = baoDocThreat.z + (dz / d) * 2.75;
       const away = clampPoint
@@ -1894,7 +1895,7 @@ export function createAiController(
         let coveredAtSelf = 0;
         for (const e of obs.enemies) {
           if (e.state === 'dead' || e.hp <= 0) continue;
-          if (Math.hypot(e.x - self.x, e.z - self.z) <= BAO_DOC_AI_RADIUS - 0.01) {
+          if (hypot2(e.x - self.x, e.z - self.z) <= BAO_DOC_AI_RADIUS - 0.01) {
             coveredAtSelf += 1;
           }
         }
@@ -2041,7 +2042,7 @@ export function createAiController(
       let nearestEnemyDist = dist;
       for (const e of obs.enemies) {
         if (e.state === 'dead' || e.hp <= 0) continue;
-        const d = Math.hypot(e.x - self.x, e.z - self.z);
+        const d = hypot2(e.x - self.x, e.z - self.z);
         if (d < nearestEnemyDist) nearestEnemyDist = d;
       }
 
@@ -2122,7 +2123,7 @@ export function createAiController(
         aliveAllies.some(
           (a) =>
             (a.isPoisoned || a.isRooted || a.isSuyNhuoc) &&
-            Math.hypot(a.x - self.x, a.z - self.z) <= giaiDocRadiusOf(obs.mode)
+            hypot2(a.x - self.x, a.z - self.z) <= giaiDocRadiusOf(obs.mode)
         );
 
       if (anyDebuffedAllyIn4m && getSelfCooldown(obs, GIAI_DOC_SKILL.id) === 0) {
@@ -2130,7 +2131,7 @@ export function createAiController(
       }
 
       const enemiesIn4m = obs.enemies.filter(
-        (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && Math.hypot(e.x - self.x, e.z - self.z) <= suyNhuocRadiusOf(obs.mode)
+        (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && hypot2(e.x - self.x, e.z - self.z) <= suyNhuocRadiusOf(obs.mode)
       );
       if (
         enemiesIn4m.length >= 1 &&
@@ -2494,7 +2495,7 @@ export function createAiController(
       }
     }
 
-    const dist = Math.hypot(opponent.x - self.x, opponent.z - self.z);
+    const dist = hypot2(opponent.x - self.x, opponent.z - self.z);
 
     // Wait while chasing into range for a pending skill command
     if (self.state === 'chase') {
@@ -2725,12 +2726,12 @@ export function createAiController(
       return cmds;
     }
 
-    const dist = Math.hypot(opponent.x - self.x, opponent.z - self.z);
+    const dist = hypot2(opponent.x - self.x, opponent.z - self.z);
     if (self.characterId === 'daiPhu' && obs.allies.length > 0 && self.state !== 'move') {
       const minAllyD = minDistanceToAliveAllies(self.x, self.z, obs.allies);
       if (minAllyD > 3.6) {
         const nearestAlly = obs.allies.reduce((best, cur) =>
-          Math.hypot(cur.x - self.x, cur.z - self.z) < Math.hypot(best.x - self.x, best.z - self.z) ? cur : best
+          hypot2(cur.x - self.x, cur.z - self.z) < hypot2(best.x - self.x, best.z - self.z) ? cur : best
         );
         const pt = clampFn(nearestAlly.x, nearestAlly.z);
         cmds.push({ actor: self.id, type: 'move', x: pt.x, z: pt.z });
@@ -2766,7 +2767,7 @@ export function createAiController(
       self.characterId === 'daiPhu'
         ? {
             enemiesIn4m: obs.enemies.filter(
-              (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && Math.hypot(e.x - self.x, e.z - self.z) <= suyNhuocRadiusOf(obs.mode)
+              (e) => e.state !== 'dead' && e.state !== 'respawnHidden' && e.hp > 0 && hypot2(e.x - self.x, e.z - self.z) <= suyNhuocRadiusOf(obs.mode)
             ).length,
             allyDebuffedIn4m:
               (self.poisonTicks ?? 0) > 0 ||
@@ -2778,7 +2779,7 @@ export function createAiController(
                   a.state !== 'respawnHidden' &&
                   a.hp > 0 &&
                   (a.isPoisoned || a.isRooted || a.isSuyNhuoc) &&
-                  Math.hypot(a.x - self.x, a.z - self.z) <= giaiDocRadiusOf(obs.mode)
+                  hypot2(a.x - self.x, a.z - self.z) <= giaiDocRadiusOf(obs.mode)
               ),
           }
         : undefined;
@@ -2930,7 +2931,7 @@ export function createAiController(
     for (const f of world.fighters) {
       if (f.teamId === me.teamId || f.state === 'dead' || f.state === 'respawnHidden' || f.hp <= 0) continue;
       if (world.config.mode === 'tamLo' && !isActorVisibleToTeam(world, f, me.teamId)) continue;
-      const d = Math.hypot(f.x - me.x, f.z - me.z);
+      const d = hypot2(f.x - me.x, f.z - me.z);
       if (d < nearest) nearest = d;
     }
     if (nearest === Infinity) return null;

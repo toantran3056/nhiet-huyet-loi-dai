@@ -122,6 +122,38 @@ describe('server rollback / validation', () => {
     expect(s.p.toClientQueue.some((m) => JSON.parse(m)[0] === MSG_S_AMEND)).toBe(true);
   });
 
+  it('several late commands between two ticks (newest tick first) are re-run together and match a replay', () => {
+    const s = setup();
+    runTicks(s, 40);
+    const cur = s.room.world!.tick;
+    const lates: [number, Command][] = [
+      [cur - 3, { actor: 0, type: 'move', x: 1, z: 2 }],
+      [cur - 9, { actor: 0, type: 'target', targetId: 1 }],
+      [cur - 6, { actor: 0, type: 'move', x: -2, z: 1 }],
+    ];
+    const before = s.room.getWorldHash();
+    lates.forEach(([t, c], i) =>
+      s.p.deliverToServer(JSON.stringify([MSG_C_CMD, t, i + 1, encodeCommand(normalizeCommand(c))]))
+    );
+    expect(s.room.getStats().rollbackCount).toBe(3);
+    // stepping on without anyone looking at the world in between must settle them too
+    runTicks(s, 5);
+    const end = s.room.world!.tick;
+    expect(end).toBeGreaterThan(cur);
+    const w = createWorld({
+      seed: 3,
+      config: s.room.getMatchConfig()!,
+      fighters: s.room.world!.fighters.map((f) => ({ id: f.id, teamId: f.teamId, name: f.name, tier: f.tier })) as never,
+    });
+    const log = s.room.getCommandLog();
+    for (const [t, c] of lates) expect(log.get(t)).toContainEqual(expect.objectContaining(c)); // the bot may have acted too
+    for (let t = 0; t < end; t += 1) {
+      if (t === cur) expect(hashWorld(w)).not.toBe(before);
+      step(w, [...(log.get(t) ?? [])]);
+    }
+    expect(hashWorld(w)).toBe(s.room.getWorldHash());
+  });
+
   it('applies commands later than 12 ticks at the current tick and counts them', () => {
     const s = setup();
     runTicks(s, 60);

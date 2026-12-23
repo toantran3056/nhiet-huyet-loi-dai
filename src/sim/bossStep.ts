@@ -1,3 +1,4 @@
+import { hypot2 } from './hypot';
 import {
   getBossWalkBounds,
   isBossActive,
@@ -308,7 +309,7 @@ export function stepBosses(world: World, events: SimEvent[]): void {
     }
 
     boss.targetId = null;
-    const homeDist = Math.hypot(boss.homeX - boss.x, boss.homeZ - boss.z);
+    const homeDist = hypot2(boss.homeX - boss.x, boss.homeZ - boss.z);
     if (homeDist > 0.05) {
       const arrived = stepTowardsInBounds(boss, boss.homeX, boss.homeZ, stepDist, bounds);
       if (arrived) {

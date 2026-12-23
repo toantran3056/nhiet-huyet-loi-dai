@@ -1,3 +1,4 @@
+import { hypot2 } from '../hypot';
 import { getCharacter } from '../characters';
 import type { FighterItemState, FighterState, World } from '../types';
 import { TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
@@ -420,7 +421,7 @@ export function isFighterShopping(
   fountain: { readonly x: number; readonly z: number; readonly r: number },
 ): boolean {
   if (f.state === 'dead' || f.state === 'respawnHidden') return true;
-  return Math.hypot(f.x - fountain.x, f.z - fountain.z) <= fountain.r + 1e-9;
+  return hypot2(f.x - fountain.x, f.z - fountain.z) <= fountain.r + 1e-9;
 }
 
 // --- Shop rules (pure) -------------------------------------------------------------------------------------------------

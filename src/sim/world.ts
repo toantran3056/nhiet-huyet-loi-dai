@@ -911,14 +911,6 @@ function cloneFighter(f: FighterState): FighterState {
   };
 }
 
-function cloneObstacle(obs: ArenaObstacle): ArenaObstacle {
-  return {
-    x: normalizeZero(obs.x),
-    z: normalizeZero(obs.z),
-    r: normalizeZero(obs.r),
-  };
-}
-
 function cloneArenaBounds(bounds?: ArenaBounds): ArenaBounds | undefined {
   if (!bounds) return undefined;
   return {
@@ -948,7 +940,7 @@ function cloneConfig(cfg: SimConfig): SimConfig {
     moveSpeed: cfg.moveSpeed,
     arenaHalfSize: cfg.arenaHalfSize,
     ...(cfg.arenaBounds !== undefined ? { arenaBounds: cloneArenaBounds(cfg.arenaBounds) } : {}),
-    obstacles: cfg.obstacles.map(cloneObstacle),
+    obstacles: cfg.obstacles, // never changes during a match
     spawnDistance: cfg.spawnDistance,
     hpPotionHeal: cfg.hpPotionHeal,
     mpPotionRestore: cfg.mpPotionRestore,

@@ -1,3 +1,4 @@
+import { hypot2 } from '../hypot';
 // Tam Lộ base layout traced from the approved map art (docs/tam-lo-minimap-art-fixed.png, 2048px,
 // 12.8 px per metre, Blue view: px right = +z, py down = -x). Blue base is measured; Red base is the
 // exact 180° mirror (x, z) -> (-x, -z). Static data: used by the terrain grid tool (walls), the
@@ -28,7 +29,7 @@ const PX_PER_M = 12.8;
 const HALF = 80;
 const w = (px: number, py: number): TamLoXZ => ({ x: HALF - py / PX_PER_M, z: px / PX_PER_M - HALF });
 const unit = (a: TamLoXZ): TamLoXZ => {
-  const l = Math.hypot(a.x, a.z);
+  const l = hypot2(a.x, a.z);
   return { x: a.x / l, z: a.z / l };
 };
 const mirror = (p: TamLoXZ): TamLoXZ => ({ x: -p.x, z: -p.z });
@@ -126,7 +127,7 @@ export function tamLoExitOffset(e: TamLoBaseExit, p: TamLoXZ): number {
  */
 export function tamLoArcBulge(e: TamLoBaseExit, s: number, t: number): number {
   if (s <= 0) return 0;
-  const half = Math.hypot(e.e2.x - e.e1.x, e.e2.z - e.e1.z) / 2;
+  const half = hypot2(e.e2.x - e.e1.x, e.e2.z - e.e1.z) / 2;
   const r = (half * half + s * s) / (2 * s);
   const u = (t - 0.5) * 2 * half; // signed distance from the chord midpoint
   return Math.sqrt(Math.max(0, r * r - u * u)) - (r - s);

@@ -345,6 +345,7 @@ function pushOutOfCircle(
   if (r <= 0) return null;
   const dx = posX - cx;
   const dz = posZ - cz;
+  if (dx >= r || dx <= -r || dz >= r || dz <= -r) return null;
   const dist = dist2d(dx, dz);
   if (dist >= r) return null;
   if (dist > 1e-9) {

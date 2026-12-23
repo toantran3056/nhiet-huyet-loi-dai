@@ -1,3 +1,4 @@
+import { hypot2 } from '../sim/hypot';
 import { getCharacter } from '../sim/characters';
 import {
   TLC_LEFT_GATE_CORRIDOR_RECT,
@@ -104,7 +105,7 @@ function pushOutsideObstacles(
       const safeR = obs.r + 0.65;
       const dx = px - obs.x;
       const dz = pz - obs.z;
-      const d = Math.hypot(dx, dz);
+      const d = hypot2(dx, dz);
       if (d < safeR) {
         if (d > 1e-4) {
           px = clamp(obs.x + (dx / d) * safeR, minX, maxX);
@@ -191,7 +192,7 @@ function minDistanceFromTeam(
   if (teamMembers.length === 0) return 0;
   let minDist = Infinity;
   for (const m of teamMembers) {
-    const d = Math.hypot(enemy.x - m.x, enemy.z - m.z);
+    const d = hypot2(enemy.x - m.x, enemy.z - m.z);
     if (d < minDist) minDist = d;
   }
   return Number.isFinite(minDist) ? minDist : 0;
@@ -395,7 +396,7 @@ export function planTeamTargets(
       if (prevTid === undefined) continue;
       const targetEnemy = aliveEnemyMap.get(prevTid);
       if (!targetEnemy) continue;
-      const mDist = Math.hypot(targetEnemy.x - m.x, targetEnemy.z - m.z);
+      const mDist = hypot2(targetEnemy.x - m.x, targetEnemy.z - m.z);
       if (anyEnemyClose && mDist > TEAM_TOO_FAR_DIST) continue;
 
       const cap = capById.get(prevTid) ?? MAX_AI_PER_TARGET;
@@ -420,7 +421,7 @@ export function planTeamTargets(
       let bestCost = Infinity;
       for (const m of aliveTeam) {
         if (assignedMembers.has(m.id)) continue;
-        const d = Math.hypot(enemy.x - m.x, enemy.z - m.z);
+        const d = hypot2(enemy.x - m.x, enemy.z - m.z);
         const range = getCharacter(m.characterId).attackRange ?? 2.5;
         // Ranged allies (e.g. Cung thủ 11m) pay less travel penalty when target is already inside attack range.
         const cost = d <= range ? d * 0.45 : d;
@@ -504,12 +505,12 @@ export function findBestBaoDocSpot(params: {
     candidates.push({ x: pAnchor.x, z: pAnchor.z, isCurrentPos: false });
 
     let nearby = aliveEnemies.filter(
-      (o) => o.id !== anchor.id && Math.hypot(o.x - anchor.x, o.z - anchor.z) <= BAO_DOC_RADIUS * 2.0
+      (o) => o.id !== anchor.id && hypot2(o.x - anchor.x, o.z - anchor.z) <= BAO_DOC_RADIUS * 2.0
     );
     if (maxNearbyNeighbors !== undefined && nearby.length > maxNearbyNeighbors) {
       nearby.sort(
         (a, b) =>
-          Math.hypot(a.x - anchor.x, a.z - anchor.z) - Math.hypot(b.x - anchor.x, b.z - anchor.z) ||
+          hypot2(a.x - anchor.x, a.z - anchor.z) - hypot2(b.x - anchor.x, b.z - anchor.z) ||
           a.id - b.id
       );
       nearby = nearby.slice(0, maxNearbyNeighbors);
@@ -518,7 +519,7 @@ export function findBestBaoDocSpot(params: {
     for (const other of nearby) {
       const dx = other.x - anchor.x;
       const dz = other.z - anchor.z;
-      const d = Math.hypot(dx, dz);
+      const d = hypot2(dx, dz);
       if (d > 1e-4) {
         for (const stepDist of [Math.min(d * 0.5, BAO_DOC_CAST_RANGE_SAFE), BAO_DOC_CAST_RANGE_SAFE * 0.92]) {
           const pt = clampFn(
@@ -539,7 +540,7 @@ export function findBestBaoDocSpot(params: {
           let cz = (anchor.z + e2.z + e3.z) / 3;
           const dx = cx - anchor.x;
           const dz = cz - anchor.z;
-          const d = Math.hypot(dx, dz);
+          const d = hypot2(dx, dz);
           if (d > BAO_DOC_CAST_RANGE_SAFE) {
             cx = anchor.x + (dx / d) * BAO_DOC_CAST_RANGE_SAFE;
             cz = anchor.z + (dz / d) * BAO_DOC_CAST_RANGE_SAFE;
@@ -562,7 +563,7 @@ export function findBestBaoDocSpot(params: {
     let anchor: TeamEnemySnapshot | null = null;
     let anchorDist = Infinity;
     for (const e of aliveEnemies) {
-      const d = Math.hypot(e.x - cand.x, e.z - cand.z);
+      const d = hypot2(e.x - cand.x, e.z - cand.z);
       if (d <= castRangeLimit && (d < anchorDist - 1e-6 || (Math.abs(d - anchorDist) <= 1e-6 && (!anchor || e.id < anchor.id)))) {
         anchor = e;
         anchorDist = d;
@@ -574,7 +575,7 @@ export function findBestBaoDocSpot(params: {
     let unpoisonedCount = 0;
     let reflectRiskPenalty = 0;
     for (const e of aliveEnemies) {
-      if (Math.hypot(e.x - cand.x, e.z - cand.z) <= aoeLimit) {
+      if (hypot2(e.x - cand.x, e.z - cand.z) <= aoeLimit) {
         coveredIds.push(e.id);
         if (!e.isPoisoned) unpoisonedCount += 1;
         if (selfHpLow && getOpponentProfile(e.characterId, e.balance).hasReflect) {
@@ -584,7 +585,7 @@ export function findBestBaoDocSpot(params: {
     }
     if (coveredIds.length === 0) continue;
 
-    const distFromSelf = Math.hypot(cand.x - self.x, cand.z - self.z);
+    const distFromSelf = hypot2(cand.x - self.x, cand.z - self.z);
     const score =
       coveredIds.length * 1000 +
       unpoisonedCount * 350 -
@@ -635,7 +636,7 @@ export function findBestClusterEngagementPoint(params: {
     ((x: number, z: number) => clampSafeArenaPoint(x, z, arenaHalfSize, obstacles));
   const dx = self.x - target.x;
   const dz = self.z - target.z;
-  const d = Math.hypot(dx, dz);
+  const d = hypot2(dx, dz);
   const baseAngle = d > 1e-4 ? Math.atan2(dz, dx) : target.facing;
 
   const otherEnemies = enemies.filter((e) => e.id !== target.id && isAlive(e));
@@ -657,14 +658,14 @@ export function findBestClusterEngagementPoint(params: {
 
     let splashCount = 0;
     for (const oe of otherEnemies) {
-      if (Math.hypot(oe.x - pt.x, oe.z - pt.z) <= splashRadius - 0.15) {
+      if (hypot2(oe.x - pt.x, oe.z - pt.z) <= splashRadius - 0.15) {
         splashCount += 1;
       }
     }
 
     let minAllyD = Infinity;
     for (const a of aliveAllies) {
-      const ad = Math.hypot(pt.x - a.x, pt.z - a.z);
+      const ad = hypot2(pt.x - a.x, pt.z - a.z);
       if (ad < minAllyD) minAllyD = ad;
     }
     const spreadScore = aliveAllies.length > 0 ? Math.min(minAllyD, 2.2) * 2.5 : 0;

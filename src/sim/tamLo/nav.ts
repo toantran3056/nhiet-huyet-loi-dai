@@ -1,4 +1,5 @@
 // Deterministic grid collision & A* navigation helpers for Tam Lộ (static terrain, not world state).
+import { hypot2 } from '../hypot';
 import {
   TAM_LO_GRID,
   TAM_LO_GRID_CELL,
@@ -145,7 +146,7 @@ let dynCount = 0;
 function structClearanceAt(x: number, z: number): number {
   let best = Infinity;
   for (let i = 0; i < dynCount; i++) {
-    const d = Math.hypot(x - DYN_X[i]!, z - DYN_Z[i]!) - DYN_R[i]!;
+    const d = hypot2(x - DYN_X[i]!, z - DYN_Z[i]!) - DYN_R[i]!;
     if (d < best) best = d;
   }
   return best;
@@ -169,7 +170,7 @@ function navSegmentClear(ax: number, az: number, bx: number, bz: number, clearR:
   if (!thick && !isTamLoSegmentClear(ax, az, bx, bz, TAM_LO_BODY_RADIUS)) return false;
   const dx = bx - ax;
   const dz = bz - az;
-  const dist = Math.hypot(dx, dz);
+  const dist = hypot2(dx, dz);
   // Only structure circles that come within reach of this segment.
   let nDyn = 0;
   const lenSq = dx * dx + dz * dz;
@@ -298,7 +299,7 @@ export function isTamLoSegmentClear(
 ): boolean {
   const dx = bx - ax;
   const dz = bz - az;
-  const dist = Math.hypot(dx, dz);
+  const dist = hypot2(dx, dz);
   if (dist <= 1e-9) return isTamLoBodyClearAt(bx, bz, radius);
   const steps = Math.max(1, Math.ceil(dist / TAM_LO_SEG_STEP));
   // Early-reject long blocked rays at endpoints and midpoint/quarters before linear walk.
@@ -338,7 +339,7 @@ function traceTamLoGridRay(
   }
   const dx = toX - fromX;
   const dz = toZ - fromZ;
-  const dist = Math.hypot(dx, dz);
+  const dist = hypot2(dx, dz);
   if (dist <= 1e-9) return { blocked: false, x: normZero(fromX), z: normZero(fromZ) };
   const steps = Math.max(1, Math.ceil(dist / TAM_LO_SEG_STEP));
   let lastX = fromX;
@@ -435,7 +436,7 @@ export function stepTamLoWalk(
   // steeper deflections shrink it (cos·√2), so pushing straight into a wall still stops.
   const mx = candX - fromX;
   const mz = candZ - fromZ;
-  const stepLen = Math.hypot(mx, mz);
+  const stepLen = hypot2(mx, mz);
   if (stepLen > 1e-9) {
     for (let k = 0; k < SLIDE_COS.length; k++) {
       const cs = SLIDE_COS[k]!;
@@ -634,7 +635,26 @@ for (let i = 0; i < COARSE_TOTAL; i++) {
 }
 
 let dynTouched: number[] = [];
-let dynSignature = '';
+/** x, z, block radius of the registered structures, in order. */
+const dynRegistered = new Float64Array(DYN_MAX * 3);
+let dynRegisteredCount = 0;
+let navCache = new Map<number, readonly TamLoNavPoint[]>();
+
+/**
+ * Layouts (structure circles, cell costs, found routes) seen lately. Rooms played at the same time have different
+ * fallen towers: going back and forth between them must not throw the routes away on every tick.
+ */
+interface NavLayout {
+  readonly nodePen: Int32Array;
+  readonly dynX: Float64Array;
+  readonly dynZ: Float64Array;
+  readonly dynR: Float64Array;
+  readonly dynCount: number;
+  readonly dynTouched: number[];
+  readonly cache: Map<number, readonly TamLoNavPoint[]>;
+}
+const NAV_LAYOUT_LIMIT = 12;
+const navLayouts = new Map<string, NavLayout>();
 
 /**
  * 21c: registers the structure circles (towers, barracks, nexus; rubble radius once destroyed) used by
@@ -642,13 +662,39 @@ let dynSignature = '';
  * structures' positions/radius/alive flag, so the A* cache only resets when one of them changes state.
  */
 export function setTamLoNavStructures(structures: readonly TamLoNavStructure[]): void {
-  let sig = '';
-  for (let i = 0; i < structures.length && i < DYN_MAX; i++) {
+  const count = Math.min(structures.length, DYN_MAX);
+  let same = count === dynRegisteredCount;
+  for (let i = 0; same && i < count; i++) {
     const s = structures[i]!;
-    sig += `${s.x},${s.z},${tamLoStructureBlockRadius(s)};`;
+    same =
+      dynRegistered[i * 3] === s.x &&
+      dynRegistered[i * 3 + 1] === s.z &&
+      dynRegistered[i * 3 + 2] === tamLoStructureBlockRadius(s);
   }
-  if (sig === dynSignature) return;
-  dynSignature = sig;
+  if (same) return;
+  let sig = '';
+  dynRegisteredCount = count;
+  for (let i = 0; i < count; i++) {
+    const s = structures[i]!;
+    const r = tamLoStructureBlockRadius(s);
+    dynRegistered[i * 3] = s.x;
+    dynRegistered[i * 3 + 1] = s.z;
+    dynRegistered[i * 3 + 2] = r;
+    sig += `${s.x},${s.z},${r};`;
+  }
+  const known = navLayouts.get(sig);
+  if (known !== undefined) {
+    navLayouts.delete(sig);
+    navLayouts.set(sig, known);
+    NODE_PEN.set(known.nodePen);
+    DYN_X.set(known.dynX);
+    DYN_Z.set(known.dynZ);
+    DYN_R.set(known.dynR);
+    dynCount = known.dynCount;
+    dynTouched = known.dynTouched;
+    navCache = known.cache;
+    return;
+  }
   for (let k = 0; k < dynTouched.length; k++) {
     const i = dynTouched[k]!;
     NODE_PEN[i] = STATIC_PEN[i]!;
@@ -684,7 +730,17 @@ export function setTamLoNavStructures(structures: readonly TamLoNavStructure[]):
       }
     }
   }
-  navCache.clear();
+  navCache = new Map();
+  if (navLayouts.size >= NAV_LAYOUT_LIMIT) navLayouts.delete(navLayouts.keys().next().value!);
+  navLayouts.set(sig, {
+    nodePen: NODE_PEN.slice(),
+    dynX: DYN_X.slice(),
+    dynZ: DYN_Z.slice(),
+    dynR: DYN_R.slice(),
+    dynCount,
+    dynTouched,
+    cache: navCache,
+  });
 }
 
 function worldToCoarseCell(x: number, z: number): { cr: number; cc: number } {
@@ -958,11 +1014,10 @@ function altHeuristic(u: number, goalCell: number, goalR: number, goalC: number,
   return best;
 }
 
-const navCache = new Map<number, readonly TamLoNavPoint[]>();
-
 /** Clears the static module-level coarse path cache (determinism/testing utility). */
 export function clearTamLoNavCache(): void {
   navCache.clear();
+  for (const layout of navLayouts.values()) layout.cache.clear();
 }
 
 function runCoarseAStar(startCell: number, goalCell: number, strictClear: boolean): readonly TamLoNavPoint[] {
@@ -1180,7 +1235,7 @@ function fineLocalBypass(
   BFS_Q[0] = sIdx;
 
   let bestIdx = -1;
-  let bestScore = Math.hypot(targetX - fromX, targetZ - fromZ);
+  let bestScore = hypot2(targetX - fromX, targetZ - fromZ);
 
   const maxPops = 2400;
   let pops = 0;
@@ -1204,7 +1259,7 @@ function fineLocalBypass(
       break;
     }
 
-    const dToTarget = Math.hypot(targetX - ux, targetZ - uz);
+    const dToTarget = hypot2(targetX - ux, targetZ - uz);
     if (u !== sIdx && dToTarget < bestScore - 0.15) {
       bestScore = dToTarget;
       bestIdx = u;
@@ -1219,7 +1274,10 @@ function fineLocalBypass(
       const vx = (startIx + (nr - maxSpan)) * TAM_LO_SEG_STEP;
       const vz = (startIz + (nc - maxSpan)) * TAM_LO_SEG_STEP;
       if (!isTamLoBodyClearAt(vx, vz, TAM_LO_BODY_RADIUS)) continue;
-      if (dynCount > 0 && structClearanceAt(vx, vz) < TAM_LO_BODY_RADIUS && structClearanceAt(vx, vz) < structClearanceAt(ux, uz)) continue;
+      if (dynCount > 0) {
+        const clr = structClearanceAt(vx, vz);
+        if (clr < TAM_LO_BODY_RADIUS && clr < structClearanceAt(ux, uz)) continue;
+      }
       if (k >= 4) {
         const ax = (startIx + (ur + DR[k]! - maxSpan)) * TAM_LO_SEG_STEP;
         const bz = (startIz + (uc + DC[k]! - maxSpan)) * TAM_LO_SEG_STEP;
@@ -1271,12 +1329,13 @@ function approachPointOutsideStructures(
       const lim = DYN_R[i]! + TAM_LO_BODY_RADIUS + 0.05;
       let ox = px - cx;
       let oz = pz - cz;
-      let d = Math.hypot(ox, oz);
+      if (ox >= lim || ox <= -lim || oz >= lim || oz <= -lim) continue;
+      let d = hypot2(ox, oz);
       if (d >= lim) continue;
       if (d < 1e-6) {
         ox = fromX - cx;
         oz = fromZ - cz;
-        d = Math.hypot(ox, oz);
+        d = hypot2(ox, oz);
         if (d < 1e-6) {
           ox = 0;
           oz = 1;
@@ -1325,7 +1384,7 @@ function findVisibleStartCell(x: number, z: number): number {
       if (r < 0 || c < 0 || r >= COARSE_SIZE || c >= COARSE_SIZE) continue;
       const i = r * COARSE_SIZE + c;
       if (ANCHOR_VALID[i] === 0) continue;
-      const d = Math.hypot(ANCHOR_X[i]! - x, ANCHOR_Z[i]! - z);
+      const d = hypot2(ANCHOR_X[i]! - x, ANCHOR_Z[i]! - z);
       if (d >= bestD - 1e-12) continue;
       if (!navSegmentClear(x, z, ANCHOR_X[i]!, ANCHOR_Z[i]!, TAM_LO_BODY_RADIUS)) continue;
       best = i;
@@ -1345,7 +1404,7 @@ function veerOffWall(ox: number, oz: number, wx: number, wz: number): TamLoNavPo
   if (clr >= TAM_LO_NAV_OPEN_RADIUS) return null;
   const dx = wx - ox;
   const dz = wz - oz;
-  const dl = Math.hypot(dx, dz);
+  const dl = hypot2(dx, dz);
   if (dl < 1.5) return null;
   const ux = dx / dl;
   const uz = dz / dl;
@@ -1387,7 +1446,7 @@ export function tamLoNextWaypoint(
     ? { x: normZero(toX), z: normZero(toZ) }
     : nearestTamLoWalkablePoint(toX, toZ, TAM_LO_BODY_RADIUS);
 
-  if (Math.hypot(rawDest.x - fromX, rawDest.z - fromZ) <= 1e-6) {
+  if (hypot2(rawDest.x - fromX, rawDest.z - fromZ) <= 1e-6) {
     return rawDest;
   }
 
@@ -1401,7 +1460,7 @@ export function tamLoNextWaypoint(
   const approach = approachPointOutsideStructures(rawDest.x, rawDest.z, origin.x, origin.z);
   const snapped = approach.x !== rawDest.x || approach.z !== rawDest.z;
   const dest = snapped ? approach : rawDest;
-  if (snapped && Math.hypot(dest.x - origin.x, dest.z - origin.z) <= 0.6) {
+  if (snapped && hypot2(dest.x - origin.x, dest.z - origin.z) <= 0.6) {
     return rawDest;
   }
 
@@ -1410,7 +1469,7 @@ export function tamLoNextWaypoint(
   }
   // Short hops (under 1.5m) never need a detour when the body itself fits.
   const directThin = navSegmentClear(origin.x, origin.z, dest.x, dest.z, TAM_LO_BODY_RADIUS);
-  if (directThin && Math.hypot(dest.x - origin.x, dest.z - origin.z) <= 1.5) {
+  if (directThin && hypot2(dest.x - origin.x, dest.z - origin.z) <= 1.5) {
     return dest;
   }
 
@@ -1423,7 +1482,7 @@ export function tamLoNextWaypoint(
     let startIdx = 0;
     while (
       startIdx < coarsePath.length &&
-      Math.hypot(coarsePath[startIdx]!.x - origin.x, coarsePath[startIdx]!.z - origin.z) <= 0.05
+      hypot2(coarsePath[startIdx]!.x - origin.x, coarsePath[startIdx]!.z - origin.z) <= 0.05
     ) {
       startIdx++;
     }
@@ -1444,7 +1503,7 @@ export function tamLoNextWaypoint(
       if (best !== null) {
         const target =
           best === coarsePath[coarsePath.length - 1] &&
-          (pass === 0 || Math.hypot(best.x - origin.x, best.z - origin.z) <= 0.75) &&
+          (pass === 0 || hypot2(best.x - origin.x, best.z - origin.z) <= 0.75) &&
           navSegmentClear(origin.x, origin.z, dest.x, dest.z, thick)
             ? dest
             : best;
@@ -1461,7 +1520,7 @@ export function tamLoNextWaypoint(
     for (let i = coarsePath.length - 1; i >= 1; i--) {
       const wp = coarsePath[i]!;
       if (
-        Math.hypot(wp.x - origin.x, wp.z - origin.z) > 0.05 &&
+        hypot2(wp.x - origin.x, wp.z - origin.z) > 0.05 &&
         navSegmentClear(origin.x, origin.z, wp.x, wp.z, TAM_LO_BODY_RADIUS)
       ) {
         return wp;
@@ -1471,18 +1530,18 @@ export function tamLoNextWaypoint(
     // Thin corner or narrow bottleneck between `origin` and downstream coarse route: bypass locally forward.
     for (let i = 1; i < Math.min(coarsePath.length, 6); i++) {
       const wp = coarsePath[i]!;
-      if (Math.hypot(wp.x - origin.x, wp.z - origin.z) <= 16) {
+      if (hypot2(wp.x - origin.x, wp.z - origin.z) <= 16) {
         const bypass = fineLocalBypass(origin.x, origin.z, wp.x, wp.z);
         if (bypass) return bypass;
       }
     }
     if (
-      Math.hypot(coarsePath[0]!.x - origin.x, coarsePath[0]!.z - origin.z) > 0.05 &&
+      hypot2(coarsePath[0]!.x - origin.x, coarsePath[0]!.z - origin.z) > 0.05 &&
       navSegmentClear(origin.x, origin.z, coarsePath[0]!.x, coarsePath[0]!.z, TAM_LO_BODY_RADIUS)
     ) {
       return coarsePath[0]!;
     }
-    if (Math.hypot(coarsePath[0]!.x - origin.x, coarsePath[0]!.z - origin.z) <= 16) {
+    if (hypot2(coarsePath[0]!.x - origin.x, coarsePath[0]!.z - origin.z) <= 16) {
       const bypass = fineLocalBypass(origin.x, origin.z, coarsePath[0]!.x, coarsePath[0]!.z);
       if (bypass) return bypass;
     }

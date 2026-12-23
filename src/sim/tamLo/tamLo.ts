@@ -1,3 +1,4 @@
+import { hypot2 } from '../hypot';
 import { DEFAULT_GAME_SPEED, SIM_TICK_RATE } from '../config';
 import type {
   AnyCombatTarget,
@@ -110,6 +111,17 @@ export function findStructure(world: World, id: number): StructureState | undefi
 }
 
 export function findMinion(world: World, id: number): MinionState | undefined {
+  // Minions are appended with growing ids: halve the range first, scan only when that misses.
+  const list = world.minions;
+  let lo = 0;
+  let hi = list.length - 1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    const m = list[mid]!;
+    if (m.id === id) return m;
+    if (m.id < id) lo = mid + 1;
+    else hi = mid - 1;
+  }
   for (let i = 0; i < world.minions.length; i += 1) {
     const m = world.minions[i]!;
     if (m.id === id) return m;
@@ -343,25 +355,6 @@ export function minionStatsForKind(
   };
 }
 
-function pointToSegmentDistAndClosest(
-  px: number,
-  pz: number,
-  ax: number,
-  az: number,
-  bx: number,
-  bz: number,
-): { dist: number; cx: number; cz: number } {
-  const abx = bx - ax;
-  const abz = bz - az;
-  const abLenSq = abx * abx + abz * abz;
-  let t = abLenSq > 1e-12 ? ((px - ax) * abx + (pz - az) * abz) / abLenSq : 0;
-  if (t < 0) t = 0;
-  else if (t > 1) t = 1;
-  const cx = ax + abx * t;
-  const cz = az + abz * t;
-  return { dist: Math.hypot(px - cx, pz - cz), cx, cz };
-}
-
 /** Distance and nearest point on a lane's canonical polyline (used for 8m leash check & return). */
 export function nearestPointOnLane(x: number, z: number, lane: TamLoLaneId): { dist: number; x: number; z: number } {
   const pts = TAM_LO_LANE_POLYLINES[lane];
@@ -371,11 +364,19 @@ export function nearestPointOnLane(x: number, z: number, lane: TamLoLaneId): { d
   for (let i = 0; i < pts.length - 1; i += 1) {
     const a = pts[i]!;
     const b = pts[i + 1]!;
-    const res = pointToSegmentDistAndClosest(x, z, a.x, a.z, b.x, b.z);
-    if (res.dist < bestDist) {
-      bestDist = res.dist;
-      bestX = res.cx;
-      bestZ = res.cz;
+    const abx = b.x - a.x;
+    const abz = b.z - a.z;
+    const abLenSq = abx * abx + abz * abz;
+    let t = abLenSq > 1e-12 ? ((x - a.x) * abx + (z - a.z) * abz) / abLenSq : 0;
+    if (t < 0) t = 0;
+    else if (t > 1) t = 1;
+    const cx = a.x + abx * t;
+    const cz = a.z + abz * t;
+    const dist = hypot2(x - cx, z - cz);
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestX = cx;
+      bestZ = cz;
     }
   }
   return { dist: bestDist, x: bestX, z: bestZ };
@@ -532,7 +533,7 @@ export function applyDamageToStructure(
 }
 
 export function getTamLoPointDistance(ax: number, az: number, bx: number, bz: number): number {
-  return Math.hypot(bx - ax, bz - az);
+  return hypot2(bx - ax, bz - az);
 }
 
 export function getTamLoCenterPoint(p: TamLoPoint): TamLoPoint {

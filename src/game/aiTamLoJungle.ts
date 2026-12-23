@@ -1,3 +1,4 @@
+import { hypot2 } from '../sim/hypot';
 import { CHARACTERS_V2_TAM_LO } from '../sim/characters';
 import { isFighterActive } from '../sim/entity';
 import { getSkill, skillBaseTotal, skillTiming } from '../sim/skills';
@@ -236,7 +237,7 @@ export function planTamLoJungleRoute(p: TamLoJungleRouteParams): number[] {
   const avail: number[] = [];
   for (const idx of own) {
     const c = TAM_LO_JUNGLE_CAMPS[idx]!;
-    const eta = Math.hypot(c.x - p.fromX, c.z - p.fromZ) / Math.max(1e-3, p.speedPerTick);
+    const eta = hypot2(c.x - p.fromX, c.z - p.fromZ) / Math.max(1e-3, p.speedPerTick);
     if (p.readyIn(idx) <= eta + p.waitSlackTicks) avail.push(idx);
   }
   if (avail.length === 0) return [];
@@ -262,7 +263,7 @@ export function planTamLoJungleRoute(p: TamLoJungleRouteParams): number[] {
       for (let i = 0; i < cur.length; i += 1) {
         const c = TAM_LO_JUNGLE_CAMPS[cur[i]!]!;
         // the first leg counts half: where we stand now matters less than the clear path itself
-        cost += Math.hypot(c.x - px, c.z - pz) * (i === 0 ? 0.5 : 1);
+        cost += hypot2(c.x - px, c.z - pz) * (i === 0 ? 0.5 : 1);
         px = c.x;
         pz = c.z;
       }
@@ -344,7 +345,7 @@ export function findTamLoGankTarget(params: {
   let best: TamLoGankTarget | null = null;
   for (const e of params.visibleEnemies) {
     if (!isFighterActive(e)) continue;
-    const d = Math.hypot(e.x - self.x, e.z - self.z);
+    const d = hypot2(e.x - self.x, e.z - self.z);
     if (d > maxDist) continue;
     const nl = nearestLaneOf(e.x, e.z);
     if (nl.dist > 10) continue;
@@ -355,7 +356,7 @@ export function findTamLoGankTarget(params: {
     else {
       for (const a of params.world.fighters) {
         if (a.teamId !== self.teamId || a.id === self.id || !isFighterActive(a)) continue;
-        if (Math.hypot(a.x - e.x, a.z - e.z) > 12) continue;
+        if (hypot2(a.x - e.x, a.z - e.z) > 12) continue;
         if (a.hp / Math.max(1, a.maxHp) + 0.15 < eHp) {
           reason = 'allyLosing';
           break;
@@ -403,7 +404,7 @@ export function decideTamLoInvade(p: {
 }): boolean {
   if (!p.enabled || p.sighting === null) return false;
   if (p.now - p.sighting.tick > p.memoryTicks) return false;
-  if (Math.hypot(p.sighting.x - p.camp.x, p.sighting.z - p.camp.z) < p.seenFarM) return false;
+  if (hypot2(p.sighting.x - p.camp.x, p.sighting.z - p.camp.z) < p.seenFarM) return false;
   if (p.selfHpFrac < p.minHpFrac) return false;
   if (p.selfPower < p.enemyPower) return false;
   return p.nearestEnemyLanerDist >= p.lanerClearM;
@@ -418,7 +419,7 @@ export function tamLoDuelPower(f: Pick<FighterState, 'hp' | 'shield' | 'level' |
 export function campNearEnemyTower(world: Pick<World, 'structures'>, teamId: TeamId, camp: JungleCampDef): boolean {
   for (const s of world.structures) {
     if (s.teamId === teamId || s.hp <= 0 || s.structureKind !== 'tower') continue;
-    if (Math.hypot(s.x - camp.x, s.z - camp.z) <= s.attackRange + s.radius + 1.5 + camp.leash) return true;
+    if (hypot2(s.x - camp.x, s.z - camp.z) <= s.attackRange + s.radius + 1.5 + camp.leash) return true;
   }
   return false;
 }
@@ -455,7 +456,7 @@ export function objectiveStagePoint(campIdx: number, teamId: TeamId): TamLoPoint
       const x = c.x + Math.cos(a) * r;
       const z = c.z + Math.sin(a) * r;
       if (!isTamLoWardGroundOk(x, z) || !isTamLoNavSegmentClear(c.x, c.z, x, z)) continue;
-      const d = Math.hypot(h.x - x, h.z - z);
+      const d = hypot2(h.x - x, h.z - z);
       if (d < bestD - 1e-9) {
         bestD = d;
         best = { x, z };
@@ -463,7 +464,7 @@ export function objectiveStagePoint(campIdx: number, teamId: TeamId): TamLoPoint
     }
     if (best) break;
   }
-  const d = Math.hypot(h.x - c.x, h.z - c.z) || 1;
+  const d = hypot2(h.x - c.x, h.z - c.z) || 1;
   const out = best ?? { x: c.x + ((h.x - c.x) / d) * 9, z: c.z + ((h.z - c.z) / d) * 9 };
   STAGE_CACHE.set(key, out);
   return out;
@@ -491,13 +492,13 @@ export function pickTamLoObjectiveHelpers(
     let pressured = false;
     for (const e of world.fighters) {
       if (e.teamId === teamId || !isFighterActive(e) || !isVisible(e)) continue;
-      if (Math.hypot(e.x - f.x, e.z - f.z) <= 12) {
+      if (hypot2(e.x - f.x, e.z - f.z) <= 12) {
         pressured = true;
         break;
       }
     }
     if (pressured) continue;
-    const d = Math.hypot(f.x - pit.x, f.z - pit.z);
+    const d = hypot2(f.x - pit.x, f.z - pit.z);
     if (d <= maxDistM) cands.push({ id: f.id, d });
   }
   cands.sort((a, b) => (Math.abs(a.d - b.d) > 1e-9 ? a.d - b.d : a.id - b.id));
@@ -511,7 +512,7 @@ export function pickTamLoObjectiveHelpers(
 /** True when an allied ward (team `teamId`) stands within `spacingM` of (x, z). */
 export function hasAlliedWardNear(wards: readonly TamLoWardState[] | undefined, teamId: TeamId, x: number, z: number, spacingM: number): boolean {
   if (!wards) return false;
-  for (const w of wards) if (w.teamId === teamId && Math.hypot(w.x - x, w.z - z) < spacingM) return true;
+  for (const w of wards) if (w.teamId === teamId && hypot2(w.x - x, w.z - z) < spacingM) return true;
   return false;
 }
 
@@ -529,7 +530,7 @@ export function pickTamLoWardPoint(
 ): TamLoPoint | null {
   const dx = tx - self.x;
   const dz = tz - self.z;
-  const d = Math.hypot(dx, dz);
+  const d = hypot2(dx, dz);
   const steps = [1, 0.9, 0.8, 0.7, 0.6, 0.5];
   const maxR = 6.9;
   for (const k of steps) {
@@ -646,10 +647,10 @@ export const TAM_LO_STEAL_HP_MEMORY_SEC = 5;
 /** Nearest own living tower, else the fountain: where a stealer runs after the last hit. */
 export function tamLoStealRetreatPoint(world: Pick<World, 'structures'>, self: Pick<FighterState, 'teamId' | 'x' | 'z'>): TamLoPoint {
   let best: TamLoPoint = TAM_LO_HOMES[self.teamId];
-  let bestD = Math.hypot(best.x - self.x, best.z - self.z);
+  let bestD = hypot2(best.x - self.x, best.z - self.z);
   for (const s of world.structures) {
     if (s.teamId !== self.teamId || s.hp <= 0 || s.structureKind !== 'tower') continue;
-    const d = Math.hypot(s.x - self.x, s.z - self.z);
+    const d = hypot2(s.x - self.x, s.z - self.z);
     if (d < bestD) {
       bestD = d;
       best = { x: s.x, z: s.z };
@@ -672,7 +673,7 @@ export function isTamLoRetreatClear(
 ): boolean {
   const dx = retreat.x - fromX;
   const dz = retreat.z - fromZ;
-  const len = Math.hypot(dx, dz);
+  const len = hypot2(dx, dz);
   if (len < 1e-6) return true;
   const ux = dx / len;
   const uz = dz / len;
@@ -734,7 +735,7 @@ export function pickTamLoStealLurkSpot(
 ): TamLoPoint | null {
   const rdx = retreat.x - mx;
   const rdz = retreat.z - mz;
-  const rl = Math.hypot(rdx, rdz) || 1;
+  const rl = hypot2(rdx, rdz) || 1;
   let best: TamLoPoint | null = null;
   let bestScore = -Infinity;
   for (const r of [TAM_LO_STEAL_LURK_MIN_M, (TAM_LO_STEAL_LURK_MIN_M + TAM_LO_STEAL_LURK_MAX_M) / 2, TAM_LO_STEAL_LURK_MAX_M]) {
@@ -748,10 +749,10 @@ export function pickTamLoStealLurkSpot(
       let score = ((ux * rdx + uz * rdz) / rl) * 3;
       if (getTamLoBushIndex(x, z) >= 0) score += 4;
       let nearE = Infinity;
-      for (const e of visibleEnemies) nearE = Math.min(nearE, Math.hypot(e.x - x, e.z - z));
+      for (const e of visibleEnemies) nearE = Math.min(nearE, hypot2(e.x - x, e.z - z));
       if (nearE > enemyVisionM) score += 2;
       else score -= (enemyVisionM - nearE) * 0.15;
-      score -= Math.hypot(x - self.x, z - self.z) * 0.08;
+      score -= hypot2(x - self.x, z - self.z) * 0.08;
       if (score > bestScore + 1e-9) {
         bestScore = score;
         best = { x, z };

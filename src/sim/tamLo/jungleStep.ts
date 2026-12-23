@@ -1,3 +1,4 @@
+import { hypot2 } from '../hypot';
 import {
   applyDamageAndCheckDeath,
   clearKepBanksOnDeath,
@@ -149,7 +150,7 @@ function inReach(m: MonsterState, f: { readonly x: number; readonly z: number })
 }
 
 function isValidCampTarget(camp: JungleCampDef, f: FighterState | undefined): f is FighterState {
-  return f !== undefined && isFighterActive(f) && Math.hypot(f.x - camp.x, f.z - camp.z) <= camp.leash + EPS;
+  return f !== undefined && isFighterActive(f) && hypot2(f.x - camp.x, f.z - camp.z) <= camp.leash + EPS;
 }
 
 function recordDamager(m: MonsterState, id: number, tick: number): void {
@@ -263,7 +264,7 @@ function pickFleePoint(world: World, camp: JungleCampDef, m: MonsterState): void
     const r = Math.sqrt(r2.value) * JUNGLE_CAT_RUN_RADIUS;
     const px = camp.x + Math.cos(a) * r;
     const pz = camp.z + Math.sin(a) * r;
-    if (isTamLoBodyClearAt(px, pz) && Math.hypot(px - m.x, pz - m.z) > 1.5) {
+    if (isTamLoBodyClearAt(px, pz) && hypot2(px - m.x, pz - m.z) > 1.5) {
       m.fleeX = px;
       m.fleeZ = pz;
       return;
@@ -344,11 +345,11 @@ export function stepTamLoJungle(world: World, events: SimEvent[]): void {
         }
         m.state = 'flee';
         if (m.rootTicks > 0) continue;
-        if (Math.hypot(m.fleeX - m.x, m.fleeZ - m.z) <= 0.3) pickFleePoint(world, camp, m);
+        if (hypot2(m.fleeX - m.x, m.fleeZ - m.z) <= 0.3) pickFleePoint(world, camp, m);
         const bx = m.x;
         const bz = m.z;
         stepMinionToward(world, m, m.fleeX, m.fleeZ, m.moveSpeed / world.config.tickRate, true);
-        if (Math.hypot(m.x - bx, m.z - bz) < 1e-3) pickFleePoint(world, camp, m);
+        if (hypot2(m.x - bx, m.z - bz) < 1e-3) pickFleePoint(world, camp, m);
       }
       if (world.tick - c.lastHitTick > JUNGLE_CAT_CALM_TICKS) c.mode = 0;
       continue;
@@ -386,7 +387,7 @@ export function stepTamLoJungle(world: World, events: SimEvent[]): void {
           continue;
         }
         stepMinionToward(world, m, home.x, home.z, JUNGLE_RETURN_SPEED / world.config.tickRate, true);
-        if (Math.hypot(m.x - home.x, m.z - home.z) <= ARRIVE_DIST) restoreAtHome(m, home);
+        if (hypot2(m.x - home.x, m.z - home.z) <= ARRIVE_DIST) restoreAtHome(m, home);
         else allHome = false;
       }
       if (allHome) c.mode = 0;
@@ -447,7 +448,7 @@ function separateCamp(world: World, list: readonly MonsterState[]): void {
       const want = Math.max(JUNGLE_SEPARATION, (a.radius + b.radius) * 0.9);
       const dx = b.x - a.x;
       const dz = b.z - a.z;
-      const d = Math.hypot(dx, dz);
+      const d = hypot2(dx, dz);
       if (d >= want) continue;
       const nx = d > 1e-6 ? dx / d : 1;
       const nz = d > 1e-6 ? dz / d : 0;

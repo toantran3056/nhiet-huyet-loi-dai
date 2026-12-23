@@ -1,3 +1,4 @@
+import { hypot2 } from './hypot';
 import {
   findBoss,
   handleBossDeath,
@@ -271,7 +272,7 @@ function stepFighterToward(
       true,
     );
     // Only report arrival when stepping directly toward the snapped final goal (not an intermediate waypoint).
-    const onFinalLeg = Math.hypot(wp.x - goal.x, wp.z - goal.z) <= 1e-4;
+    const onFinalLeg = hypot2(wp.x - goal.x, wp.z - goal.z) <= 1e-4;
     return onFinalLeg && reachedWp;
   }
   return stepTowardsInBounds(

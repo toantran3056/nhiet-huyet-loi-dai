@@ -90,6 +90,7 @@ import {
   type AiController,
   type OpponentPolicyMode,
 } from './ai';
+import { runAiBatch } from './aiBatch';
 import {
   ARENA_CAMERA_COLLIDERS,
   CAMERA_LIMITS,
@@ -1763,13 +1764,15 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     }
     if (aiControllers.length > 0) {
       if (!isLargeFactionMode || world.phase === 'fighting') {
-        for (const entry of aiControllers) {
-          const bf = world.fighters.find((item) => item.id === entry.id);
-          if (bf && (bf.state === 'dead' || bf.state === 'respawnHidden')) {
-            continue;
+        runAiBatch(world, () => {
+          for (const entry of aiControllers) {
+            const bf = world.fighters.find((item) => item.id === entry.id);
+            if (bf && (bf.state === 'dead' || bf.state === 'respawnHidden')) {
+              continue;
+            }
+            cmds.push(...entry.ctrl.nextCommands(world));
           }
-          cmds.push(...entry.ctrl.nextCommands(world));
-        }
+        });
       }
     } else if (!isTeamMode) {
       cmds.push(...computeOpponentCommands(world, 1, dummyMode));
