@@ -10,6 +10,7 @@ import { TAM_LO_TICKS_PER_REAL_SEC } from '../../sim/tamLo/mapConfig';
 import { isActorVisibleToTeam, isTamLoPointVisibleToTeam } from '../../sim/tamLo/vision';
 import type { JungleMonsterKind, MonsterState, SimEvent, TeamId, World } from '../../sim/types';
 import { createCharacterAnimController, type CharacterAnimController } from '../character/anims';
+import { getBodyLodThresholds, pickLodLevel } from '../character/lod';
 import { createCharacterModel, preloadCharacterAssets, type CharacterModelHandle } from '../character/model';
 import { getCharacterEnvMap } from '../character/textures';
 import { createBuildQueue, type BuildQueue } from '../buildQueue';
@@ -200,6 +201,7 @@ interface MonsterVisual {
   readonly telegraph: THREE.Mesh | null;
   readonly telegraphMat: THREE.MeshBasicMaterial | null;
   model: CharacterModelHandle | null;
+  lod: number;
   anim: CharacterAnimController | null;
   staticRoot: THREE.Object3D | null;
   parts: { jaw?: THREE.Object3D; head?: THREE.Object3D; budL?: THREE.Object3D; budR?: THREE.Object3D };
@@ -445,6 +447,7 @@ export function createTamLoJungle(
       telegraph,
       telegraphMat,
       model: null,
+      lod: 0,
       anim: null,
       staticRoot: null,
       parts: {},
@@ -917,6 +920,11 @@ export function createTamLoJungle(
 
         if (!onScreen) continue;
         animatedCount += 1;
+        // Same distance levels as the heroes: a boss has 53k triangles up close.
+        if (v.model?.setBodyLod) {
+          v.lod = pickLodLevel(camera.position.distanceTo(_cull), v.lod, getBodyLodThresholds(), v.model.bodyLodLevels ?? 1);
+          v.model.setBodyLod(v.lod);
+        }
         const swingRel = jungleSwingPhase(m, simNow, tickFrac, targetInReach(w, m));
         if (v.spec.staticKey) animateStatic(v, m, dt, time, moving, swingRel);
         else animateSkinned(v, m, dt, moving, swingRel);

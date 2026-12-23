@@ -2,6 +2,7 @@ import type { MatchResultSummary } from '../game/flow';
 import { t } from '../i18n';
 import styles from './styles/ui.module.css';
 import { buildScoreboardTable, buildTheLucChienLeaderboard } from './ScoreboardScreen';
+import { keepCardFitted } from './fitCard';
 import { attachCloudCorners } from './svgIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
 
@@ -34,11 +35,11 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
       const isFactionMode = isTlcMode || isTamLoMode;
 
       root = document.createElement('div');
-      root.className = `${styles.modalBackdrop ?? ''} ${styles.overlayInteractive ?? ''}`;
+      root.className = `${styles.modalBackdrop ?? ''} ${styles.fitBackdrop ?? ''} ${styles.overlayInteractive ?? ''}`;
       root.dataset.testid = 'result-screen';
 
       const card = document.createElement('div');
-      card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''} ${isTlcMode ? (styles.tlcSummaryCard ?? '') : ''}`;
+      card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''} ${styles.fitCard ?? ''} ${isTlcMode ? (styles.tlcSummaryCard ?? '') : ''}`;
       attachCloudCorners(card);
 
       const isWin = isFactionMode ? summary.winnerTeam === 0 : summary.winner === 0;
@@ -194,6 +195,7 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
       }
       root.appendChild(card);
       container.appendChild(root);
+      cleanups.push(keepCardFitted(root, card));
     },
     unmount(): void {
       for (const fn of cleanups) fn();

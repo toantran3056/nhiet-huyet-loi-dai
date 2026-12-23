@@ -622,10 +622,17 @@ export async function createCharacterModel(
   const allowShadows = cfg.castShadow !== false;
   skinnedBody.castShadow = allowShadows;
   skinnedBody.receiveShadow = allowShadows;
-  skinnedBody.frustumCulled = false;
-  // Only its centre is used (draw order). Left empty, three.js skins every vertex on the CPU in the first frame that shows the model.
+  // Left empty, three.js skins every vertex on the CPU in the first frame that shows the model. The bind pose reaches ~1 m from
+  // the hips; the margin covers every pose, leap and knock-back, so nothing is cut at the edge of the picture.
   if (!skinnedBody.geometry.boundingSphere) skinnedBody.geometry.computeBoundingSphere();
   skinnedBody.boundingSphere = skinnedBody.geometry.boundingSphere!.clone();
+  skinnedBody.boundingSphere.radius = skinnedBody.boundingSphere.radius * 2 + 1;
+  // Drawn once wherever it stands (its textures reach the GPU while loading), from then on only when it is on screen.
+  skinnedBody.frustumCulled = false;
+  skinnedBody.onAfterRender = () => {
+    skinnedBody.frustumCulled = true;
+    skinnedBody.onAfterRender = () => undefined;
+  };
 
   group.add(clonedRoot);
 

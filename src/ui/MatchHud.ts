@@ -43,6 +43,7 @@ import {
   type TlcLeaderboardRowDom,
 } from './ScoreboardScreen';
 import styles from './styles/ui.module.css';
+import { fitCard } from './fitCard';
 import {
   attachCloudCorners,
   createHpPotionSvg,
@@ -364,6 +365,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let tamLoRecallTextEl: HTMLDivElement | null = null;
   let tamLoRecallFillEl: HTMLDivElement | null = null;
   let tlcTabBackdrop: HTMLDivElement | null = null;
+  let tlcTabCard: HTMLDivElement | null = null;
+  let tlcTabHeight = -1;
   let tlcTabTimerEl: HTMLSpanElement | null = null;
   let tlcTabTitleEl: HTMLElement | null = null;
   let tlcTabScoreEls: [HTMLSpanElement | null, HTMLSpanElement | null] = [null, null];
@@ -843,6 +846,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const grid = document.createElement('div');
     setClass(grid, styles.tlcDualGrid ?? '');
     setData(grid, 'testid', 'tlc-tab-grid');
+    if (opts.mode) setData(grid, 'mode', opts.mode);
     for (const team of [0, 1] as const) {
       const panelDom = createTlcFactionPanelDom({
         team,
@@ -860,6 +864,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     }
 
     card.append(topBar, grid);
+    tlcTabCard = card;
     tlcTabBackdrop.appendChild(card);
     root.appendChild(tlcTabBackdrop);
   };
@@ -909,6 +914,17 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
     const ss = String(remSec % 60).padStart(2, '0');
     return `${mm}:${ss}`;
+  };
+
+  /** The open board fills the screen of any device; measured again only when its content grew or the screen changed. */
+  const fitTlcTab = (force: boolean): void => {
+    if (!tlcTabBackdrop || !tlcTabCard) return;
+    if (!force && tlcTabCard.scrollHeight === tlcTabHeight) return;
+    fitCard(tlcTabBackdrop, tlcTabCard);
+    tlcTabHeight = tlcTabCard.scrollHeight;
+  };
+  const onTlcTabResize = (): void => {
+    if (tlcTabOpen) fitTlcTab(true);
   };
 
   const refreshTlcTabScoreboard = (world: World): void => {
@@ -981,6 +997,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
     tlcTabRefreshCount += 1;
     setData(tlcTabBackdrop, 'refreshCount', String(tlcTabRefreshCount));
+    if (tlcTabOpen) fitTlcTab(false);
   };
 
   const setTlcTabOpen = (open: boolean): void => {
@@ -992,6 +1009,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       setData(tlcTabBackdrop, 'visible', 'true');
       tlcTabForceRefresh = true;
       tlcTabAccumDt = 0;
+      tlcTabHeight = -1;
       if (lastWorldRef) {
         refreshTlcTabScoreboard(lastWorldRef);
         tlcTabForceRefresh = false;
@@ -1007,6 +1025,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   return {
     mount(container: HTMLElement): void {
       if (root) return;
+      window.addEventListener('resize', onTlcTabResize);
       root = document.createElement('div');
       setClass(root, styles.hudRoot ?? '');
       setData(root, 'testid', 'match-hud');
@@ -1969,6 +1988,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tamLoShop?.dispose();
       tamLoShop = null;
       tlcTabBackdrop = null;
+      tlcTabCard = null;
+      window.removeEventListener('resize', onTlcTabResize);
       tlcTabTimerEl = null;
       tlcTabScoreEls = [null, null];
       tlcTabTbodies = [null, null];

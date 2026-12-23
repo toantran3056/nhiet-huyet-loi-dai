@@ -3468,3 +3468,88 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
+/* Cards that src/ui/fitCard.ts keeps inside the screen. */
+.fitBackdrop {
+  box-sizing: border-box;
+  padding: max(0.4rem, env(safe-area-inset-top, 0px)) max(0.5rem, env(safe-area-inset-right, 0px))
+    max(0.4rem, env(safe-area-inset-bottom, 0px)) max(0.5rem, env(safe-area-inset-left, 0px));
+}
+
+.fitCard {
+  box-sizing: border-box;
+}
+
+/* Low screens (phones held sideways): the headline takes one line and rows are tight, so the text stays large. */
+@media (max-height: 560px) {
+  .fitCard {
+    width: min(56rem, 100%);
+    padding: 0.45rem 0.9rem;
+    flex-flow: row wrap;
+    justify-content: center;
+    gap: 0.3rem 1rem;
+  }
+
+  .fitCard > :global(*) {
+    flex: 0 1 auto;
+  }
+
+  .fitCard > table,
+  .fitCard > .tlcDualGrid,
+  .fitCard > .resultActions {
+    flex: 0 0 100%;
+  }
+
+  .fitCard .resultOutcome,
+  .fitCard .scoreBanner {
+    font-size: 1.35rem;
+  }
+
+  .fitCard .resultScore {
+    font-size: 0.95rem;
+  }
+
+  .fitCard .resultDifficulty {
+    padding: 0.1rem 0.7rem;
+    font-size: 0.75rem;
+  }
+
+  .fitCard .statsTable:not(.tlcLeaderboardTable) th,
+  .fitCard .statsTable:not(.tlcLeaderboardTable) td {
+    padding: 0.13rem 0.6rem;
+    line-height: 1.25;
+  }
+
+  .fitCard .resultActions {
+    margin-top: 0;
+  }
+
+  .fitCard .resultActions button {
+    padding: 0.36rem 1.3rem;
+    font-size: 0.95rem;
+  }
+
+  .tlcDualGrid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  /* Tam Lo: room for gold and items. */
+  [data-mode='tamLo'] table th:nth-child(1),
+  [data-mode='tamLo'] table td:nth-child(1) {
+    width: 6%;
+  }
+
+  [data-mode='tamLo'] table th:nth-child(3),
+  [data-mode='tamLo'] table td:nth-child(3) {
+    width: 13%;
+  }
+
+  [data-mode='tamLo'] table th:nth-child(2),
+  [data-mode='tamLo'] table td:nth-child(2) {
+    width: 21%;
+  }
+
+  [data-mode='tamLo'] table th:nth-child(4),
+  [data-mode='tamLo'] table td:nth-child(4) {
+    width: 29%;
+  }
+}

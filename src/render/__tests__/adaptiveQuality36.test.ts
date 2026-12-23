@@ -41,6 +41,19 @@ describe('chất lượng đồ họa 4 mục (36)', () => {
     expect(a.scale).toBeCloseTo(0.7);
   });
 
+  it('Tự động (47): máy rất chậm (10 hình/giây) xuống mức nhẹ nhất trong vài giây; khựng ngắn lúc tải thì không', () => {
+    const a = createAdaptiveQuality('auto', 'medium');
+    run(a, 10, 3);
+    expect([a.preset, a.scale]).toEqual(['medium', 0.7]);
+    run(a, 10, 5);
+    expect(a.preset).toBe('low');
+    const b = createAdaptiveQuality('auto', 'medium');
+    run(b, 2.5, 2);
+    run(b, 60, 5);
+    expect(b.preset).toBe('medium');
+    expect(b.scale).toBeGreaterThanOrEqual(0.9);
+  });
+
   it('Tự động: máy mượt lại thì độ phân giải tăng lại; chọn mức cố định thì về đúng mức đó', () => {
     const a = createAdaptiveQuality('auto');
     run(a, 30, 6);

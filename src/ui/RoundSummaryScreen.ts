@@ -2,6 +2,7 @@ import type { RoundFighterSummaryRow, RoundSummaryData } from '../game/roundStat
 import { t } from '../i18n';
 import { getCharacter } from '../sim/characters';
 import { SIM_TICK_RATE } from '../sim/config';
+import { fitCard } from './fitCard';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
 
@@ -58,6 +59,10 @@ export function createRoundSummaryScreen(
   let lastContentKey = '';
   let lastSec = -1;
   let visible = false;
+  let cardEl: HTMLDivElement | null = null;
+  const fit = (): void => {
+    if (visible && root && cardEl) fitCard(root, cardEl);
+  };
 
   const renderSummary = (summary: RoundSummaryData): void => {
     if (!bannerEl || !scoreEl || !tbodyEl) return;
@@ -134,13 +139,14 @@ export function createRoundSummaryScreen(
     mount(container: HTMLElement): void {
       if (root) return;
       root = document.createElement('div');
-      root.className = styles.roundSummaryBackdrop ?? '';
+      root.className = `${styles.roundSummaryBackdrop ?? ''} ${styles.fitBackdrop ?? ''}`;
       root.dataset.testid = 'round-summary-screen';
       root.dataset.visible = 'false';
       root.style.display = 'none';
 
       const card = document.createElement('div');
-      card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''} ${styles.scoreCard ?? ''} ${styles.roundSummaryCard ?? ''}`;
+      card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''} ${styles.scoreCard ?? ''} ${styles.roundSummaryCard ?? ''} ${styles.fitCard ?? ''}`;
+      cardEl = card;
       attachCloudCorners(card);
 
       bannerEl = document.createElement('h2');
@@ -181,6 +187,7 @@ export function createRoundSummaryScreen(
       card.append(bannerEl, scoreEl, timerEl, table);
       root.appendChild(card);
       container.appendChild(root);
+      window.addEventListener('resize', fit);
     },
     update(summary: RoundSummaryData | null, ticksLeft: number = 0): void {
       if (!root) return;
@@ -205,6 +212,7 @@ export function createRoundSummaryScreen(
       if (key !== lastContentKey) {
         lastContentKey = key;
         renderSummary(summary);
+        fit();
       }
 
       if (timerEl) {
@@ -216,7 +224,9 @@ export function createRoundSummaryScreen(
       }
     },
     unmount(): void {
+      window.removeEventListener('resize', fit);
       root?.remove();
+      cardEl = null;
       root = null;
       bannerEl = null;
       scoreEl = null;

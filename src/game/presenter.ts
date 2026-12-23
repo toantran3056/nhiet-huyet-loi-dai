@@ -484,6 +484,9 @@ export function createMatchPresenter(
   let lastGroundModeIsTamLo = false;
   let cachedTamLoEnv: TamLoSceneEnv | null = null;
   const _tamLoFocus = new THREE.Vector3();
+  const _viewFrustum = new THREE.Frustum();
+  const _viewProj = new THREE.Matrix4();
+  const _shadowSphere = new THREE.Sphere();
   const _occHeroPos = new THREE.Vector3();
 
   const resolveTamLoEnv = (): TamLoSceneEnv | null => {
@@ -1594,6 +1597,10 @@ export function createMatchPresenter(
 
       const dt = Math.max(0, deltaSeconds);
       const turnAlpha = 1 - Math.exp(-FACING_DAMPING * dt);
+      if (isTamLoMode && camera) {
+        camera.updateMatrixWorld();
+        _viewFrustum.setFromProjectionMatrix(_viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      }
 
       for (let i = 0; i < visuals.length; i += 1) {
         const v = visuals[i]!;
@@ -1703,7 +1710,8 @@ export function createMatchPresenter(
             !isRespawnHidden &&
             !fogHidden &&
             a > 0.5 &&
-            (!isTlcMode || f.id === localPlayerId || camDist <= 16);
+            (!isTlcMode || f.id === localPlayerId || camDist <= 16) &&
+            (!isTamLoMode || !camera || _viewFrustum.intersectsSphere(_shadowSphere.set(v.model.group.position, 6)));
           if (wantShadow !== v.shadowEnabled) {
             v.shadowEnabled = wantShadow;
             v.model.group.traverse((obj) => {

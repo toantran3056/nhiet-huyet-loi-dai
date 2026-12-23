@@ -23,11 +23,15 @@ const MIN_SCALE = 0.7;
 const SLOW_FRAME_SEC = 1 / 40;
 /** Longer gaps are a covered / background window (browsers throttle it to ~1 fps), not a slow machine. */
 const MAX_FRAME_SEC = 0.6;
+/** Under ~22 fps small steps take too long: straight to the lowest resolution, then to the lighter presets. */
+const VERY_SLOW_FRAME_SEC = 1 / 22;
+/** A few long frames (something loading) are not a slow machine. */
+const VERY_SLOW_FRAMES = 12;
 const FAST_FRAME_SEC = 0.0182; // ~55 fps
 
 /**
  * 'auto' starts at `autoStart` (high on computers, lower on phones). Under ~40 fps for 2 s the resolution drops in 0.1 steps (floor 0.7x); if that is not enough
- * the effects preset drops high -> medium -> low. Resolution climbs back in 0.05 steps after 5 s above ~55 fps; a level that
+ * (a very slow machine goes there at once) the effects preset drops high -> medium -> low. Resolution climbs back in 0.05 steps after 5 s above ~55 fps; a level that
  * bounced back down quickly is a ceiling for 60 s so it cannot oscillate. A dropped preset stays down until the setting is
  * picked again or the page reloads (switching presets recompiles shaders, which is itself a hitch).
  */
@@ -39,6 +43,7 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
   let ceilingTimer = 0;
   let ema = 1 / 60;
   let slow = 0;
+  let verySlowFrames = 0;
   let fast = 0;
   let cooldown = 0;
   let sinceRaise = 99;
@@ -51,6 +56,7 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
     ceilingTimer = 0;
     ema = 1 / 60;
     slow = 0;
+    verySlowFrames = 0;
     fast = 0;
     cooldown = 0;
     sinceRaise = 99;
@@ -60,7 +66,8 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
   const changed = (): true => {
     slow = 0;
     fast = 0;
-    cooldown = 3;
+    cooldown = verySlowFrames >= VERY_SLOW_FRAMES ? 1.5 : 3;
+    verySlowFrames = 0;
     ema = 1 / 45;
     return true;
   };
@@ -90,11 +97,12 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
         if (ceilingTimer <= 0) ceiling = 1;
       }
       slow = ema > SLOW_FRAME_SEC ? slow + dt : 0;
+      verySlowFrames = ema > VERY_SLOW_FRAME_SEC ? verySlowFrames + 1 : 0;
       fast = ema < FAST_FRAME_SEC ? fast + dt : 0;
       if (cooldown > 0) return false;
       if (slow >= 2) {
         if (scale > MIN_SCALE + 0.0001) {
-          scale = Math.max(MIN_SCALE, scale - 0.1);
+          scale = verySlowFrames >= VERY_SLOW_FRAMES ? MIN_SCALE : Math.max(MIN_SCALE, scale - 0.1);
           if (sinceRaise < 10) {
             ceiling = scale;
             ceilingTimer = 60;

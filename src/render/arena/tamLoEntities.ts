@@ -19,6 +19,7 @@ import type { MinionKind, MinionState, SimEvent, StructureState, TeamId, World }
 import type { TamLoSceneEnv } from './tamLoArena';
 import { attachTamLoFogToMaterial } from './tamLoFog';
 import { tamLoGroundHeight } from './tamLoHeight';
+import { getMeshLods } from '../character/lod';
 import {
   createCharacterAnimController,
   type CharacterAnimController,
@@ -123,7 +124,9 @@ async function loadStaticGlb(key: StaticModelKey): Promise<StaticGlbAsset | null
         mat.envMap = getCharacterEnvMap();
         mat.envMapIntensity = 0.85;
         mat.side = THREE.FrontSide;
-        const asset: StaticGlbAsset = { geometry: mesh.geometry, material: mat };
+        // Phones / tablets: a building fills a small part of a small screen; 40% of the triangles look the same there.
+        const light = getMemoryTier() === 'full' || key === 'siege' ? null : await getMeshLods(mesh.geometry, [1, 0.4]).catch(() => null);
+        const asset: StaticGlbAsset = { geometry: light?.geometries[1] ?? mesh.geometry, material: mat };
         staticAssetCache.set(key, asset);
         return asset;
       } catch {

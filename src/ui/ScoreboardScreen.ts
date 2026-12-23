@@ -3,6 +3,7 @@ import { t } from '../i18n';
 import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
 import type { FighterTier } from '../sim/types';
 import styles from './styles/ui.module.css';
+import { keepCardFitted } from './fitCard';
 import { attachCloudCorners } from './svgIcons';
 import { createTamLoItemIcon } from './tamLoItemIcons';
 import { bindUiHoverAudio, type UiAudioController } from './uiAudio';
@@ -405,11 +406,11 @@ export function createScoreboardScreen(opts: ScoreboardScreenOptions): Scoreboar
       const isTamLo = summary.mode === 'tamLo';
       const isFaction = isTlc || isTamLo;
       root = document.createElement('div');
-      root.className = `${styles.modalBackdrop ?? ''} ${styles.overlayInteractive ?? ''}`;
+      root.className = `${styles.modalBackdrop ?? ''} ${styles.fitBackdrop ?? ''} ${styles.overlayInteractive ?? ''}`;
       root.dataset.testid = 'scoreboard-screen';
 
       const card = document.createElement('div');
-      card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''} ${isTlc ? (styles.tlcSummaryCard ?? '') : (styles.scoreCard ?? '')}`;
+      card.className = `${styles.scrollCard ?? ''} ${styles.resultCard ?? ''} ${styles.fitCard ?? ''} ${isTlc ? (styles.tlcSummaryCard ?? '') : (styles.scoreCard ?? '')}`;
       attachCloudCorners(card);
 
       const wt = summary.winnerTeam ?? null;
@@ -463,6 +464,7 @@ export function createScoreboardScreen(opts: ScoreboardScreenOptions): Scoreboar
       }
       root.appendChild(card);
       container.appendChild(root);
+      cleanups.push(keepCardFitted(root, card));
     },
     unmount(): void {
       for (const fn of cleanups) fn();
