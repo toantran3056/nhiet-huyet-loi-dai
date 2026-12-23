@@ -274,7 +274,6 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
   let matchRoster: WireFighterInit[] = [];
 
   const snapshots = new Map<number, WorldSnapshot>();
-  const hashes = new Map<number, number>();
   const tickCmds = new Map<number, Command[]>();
   const queuedFutureCmds = new Map<number, Command[]>();
   const commandLog = new Map<number, Command[]>();
@@ -457,12 +456,10 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     });
 
     snapshots.clear();
-    hashes.clear();
     tickCmds.clear();
     queuedFutureCmds.clear();
 
     snapshots.set(0, snapshotWorld(world));
-    hashes.set(0, hashWorld(world));
 
     matchStartMs = nowMs;
     ticksRun = 0;
@@ -498,9 +495,6 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     if (minKeep <= 0) return;
     for (const k of snapshots.keys()) {
       if (k < minKeep) snapshots.delete(k);
-    }
-    for (const k of hashes.keys()) {
-      if (k < minKeep) hashes.delete(k);
     }
     for (const k of tickCmds.keys()) {
       if (k < minKeep) tickCmds.delete(k);
@@ -558,7 +552,6 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     }
 
     snapshots.set(world.tick, snapshotWorld(world));
-    hashes.set(world.tick, hashWorld(world));
     pruneHistory(world.tick);
 
     const phaseAfter = world.phase as MatchPhase;
@@ -572,9 +565,9 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
 
     const finalizedTick = world.tick - MAX_ROLLBACK_TICKS;
     if (finalizedTick > 0 && finalizedTick % HASH_INTERVAL_TICKS === 0) {
-      const h = hashes.get(finalizedTick);
-      if (h !== undefined) {
-        broadcast([MSG_S_HASH, finalizedTick, h]);
+      const snap = snapshots.get(finalizedTick);
+      if (snap) {
+        broadcast([MSG_S_HASH, finalizedTick, hashWorld(snap as World)]);
       }
     }
     if (finalizedTick > 0 && finalizedTick % SNAPSHOT_INTERVAL_TICKS === 0) {
@@ -651,7 +644,6 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
           const tCmds = sortCommandsCanonical(tickCmds.get(t) ?? []);
           step(world, tCmds);
           snapshots.set(t + 1, snapshotWorld(world));
-          hashes.set(t + 1, hashWorld(world));
         }
 
         if ((world.phase as string) !== 'matchEnd') {
@@ -992,7 +984,8 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
     },
     getHashAt(tick: number): number | undefined {
       if (world && tick === world.tick) return hashWorld(world);
-      return hashes.get(tick);
+      const snap = snapshots.get(tick);
+      return snap ? hashWorld(snap as World) : undefined;
     },
     getCommandLog(): ReadonlyMap<number, readonly Command[]> {
       return commandLog;

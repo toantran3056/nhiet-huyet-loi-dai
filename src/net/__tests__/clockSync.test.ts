@@ -100,4 +100,24 @@ describe('tick pacer (time dilation)', () => {
     expect(q.plan(33, 50, 50 + HARD_RESYNC_TICKS + 5, 8)).toBe(8);
     expect(q.hardResyncs).toBe(1);
   });
+
+  it('45: tick + fraction advances evenly at 60 fps, so online movement is drawn without steps', () => {
+    const p = createTickPacer();
+    let tick = 100;
+    let now = 0;
+    let target = 100;
+    p.plan(now, tick, target, 8);
+    let last = -1;
+    for (let i = 0; i < 300; i += 1) {
+      now += 1000 / 60;
+      target += 1000 / 60 / SIM_TICK_MS;
+      tick += p.plan(now, tick, target, 8);
+      const drawn = tick + p.fraction;
+      if (last >= 0) {
+        expect(drawn - last).toBeGreaterThan(0.85 * (1000 / 60 / SIM_TICK_MS));
+        expect(drawn - last).toBeLessThan(1.15 * (1000 / 60 / SIM_TICK_MS));
+      }
+      last = drawn;
+    }
+  });
 });

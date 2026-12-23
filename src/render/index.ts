@@ -365,11 +365,29 @@ export function createArenaScene(
       renderer.compile(scene, targetCamera ?? camera);
       // Characters turn see-through when they fade or hide: that is another program, wanted before the first time it shows.
       const solid = new Set<THREE.Material>();
-      scene.traverse((o) => {
-        if (!(o as THREE.SkinnedMesh).isSkinnedMesh && !o.name.startsWith('held-weapon')) return;
+      const fading = (o: THREE.Object3D): void => {
         const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
         for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) if (!m.transparent) solid.add(m);
+      };
+      scene.traverse((o) => {
+        if ((o as THREE.SkinnedMesh).isSkinnedMesh || o.name.startsWith('held-weapon')) fading(o);
+        // Siege minions and the monsters without bones fade out as they die, too.
+        else if (/^tam-lo-(minion|monster)-/.test(o.name)) o.traverse(fading);
       });
+      // Same for the pictures of the minions: every match shows them, a whole wave at once. Monsters may stay unseen, so
+      // devices with little memory load theirs when they are met.
+      const soon = getMemoryTier() === 'full' ? /^tam-lo-(minion|monster)-/ : /^tam-lo-minion-/;
+      const pictures = new Set<THREE.Texture>();
+      scene.traverse((o) => {
+        if (!soon.test(o.name)) return;
+        o.traverse((k) => {
+          const mat = (k as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+          for (const m of Array.isArray(mat) ? mat : mat ? [mat] : []) {
+            for (const v of Object.values(m)) if (v instanceof THREE.Texture && v.image && !v.isRenderTargetTexture) pictures.add(v);
+          }
+        });
+      });
+      pictures.forEach((p) => renderer.initTexture(p));
       const flip = (transparent: boolean): void =>
         solid.forEach((m) => {
           m.transparent = transparent;

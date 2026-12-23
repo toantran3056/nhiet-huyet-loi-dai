@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { skipHiddenMatrices } from '../matrixUpdate';
 import { SIM_TICK_RATE } from '../../sim/config';
 import type { FighterTier, TeamId } from '../../sim/types';
 import type { CharacterModelHandle } from '../character/model';
@@ -519,6 +520,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
   const initialVfxIntensity = syncSharedVfxIntensityUniform();
   const group = new THREE.Group();
   group.name = 'vfx-system';
+  skipHiddenMatrices(group);
   let groundHeightFn: ((x: number, z: number) => number) | null = null;
   const groundY = (x: number, z: number): number => (groundHeightFn ? groundHeightFn(x, z) : 0);
   const thienMaDragon = new ThienMaDragonFxPool(group);

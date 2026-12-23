@@ -223,6 +223,8 @@ interface MonsterVisual {
   lastSlamTick: number;
   fleeing: boolean;
   ready: Promise<void>;
+  /** Used before, back in the pool: goes back to the idle pose when it is first shown. */
+  poseReset: boolean;
 }
 
 interface SlamWave {
@@ -466,6 +468,7 @@ export function createTamLoJungle(
       lastSlamTick: m.slamTick,
       fleeing: false,
       ready: Promise.resolve(),
+      poseReset: false,
     };
 
     if (spec.staticKey) {
@@ -538,7 +541,6 @@ export function createTamLoJungle(
     v.hpGroup.visible = false;
     restoreFade(v);
     for (const [p, e] of v.partBase) p.rotation.copy(e);
-    v.anim?.play('idle', 0);
   };
 
   const acquire = (m: MonsterState): MonsterVisual => {
@@ -598,6 +600,7 @@ export function createTamLoJungle(
   };
 
   const release = (v: MonsterVisual): void => {
+    v.poseReset = true;
     v.root.visible = false;
     restoreFade(v);
     let pool = pools.get(v.kind);
@@ -877,7 +880,14 @@ export function createTamLoJungle(
           v.prevZ = m.z;
           continue;
         }
-        v.root.visible = true;
+        if (!v.root.visible) {
+          v.root.visible = true;
+          v.root.updateMatrixWorld(true); // hidden models keep old matrices; the animation below reads them
+        }
+        if (v.poseReset) {
+          v.poseReset = false;
+          v.anim?.play('idle', 0);
+        }
         if (Math.hypot(m.x - v.prevX, m.z - v.prevZ) > 0.002) v.moveHold = 0.22;
         else v.moveHold = Math.max(0, v.moveHold - dt);
         v.prevX = m.x;

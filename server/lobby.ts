@@ -323,6 +323,8 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     const room = p.roomId ? rooms.get(p.roomId) : undefined;
     p.roomId = null;
     p.gameHandler = null;
+    // Leaving with the summary already closed must not carry over: the next match would throw this player out.
+    p.backFromSummary = false;
     if (!room) return;
     const idx = room.slots.findIndex((s) => s.player === p);
     if (idx >= 0) {
@@ -457,6 +459,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
     room.endedAtMs = null;
     // Everyone must press Sẵn sàng again after the match, as before a first match.
     for (const s of room.slots) s.ready = false;
+    for (const h of humansOf(room)) h.backFromSummary = false;
     game.startNow(clock.now());
     broadcastRoom(room);
   };
@@ -492,11 +495,13 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
 
   const sendHello = (p: Player): void => {
     const room = p.roomId ? rooms.get(p.roomId) : undefined;
-    const resume = !room ? 'none' : room.stage === 'playing' ? 'match' : 'room';
+    // Already back from the summary: this player waits in the room while others still read the scoreboard.
+    const inMatch = room?.stage === 'playing' && !p.backFromSummary;
+    const resume = !room ? 'none' : inMatch ? 'match' : 'room';
     rawSend(p, [MSG_S_HELLO, p.token, p.nick, resume, bootId]);
     if (room) {
       rawSend(p, [MSG_S_ROOM, viewFor(room, p)]);
-      if (room.stage === 'playing') {
+      if (inMatch) {
         const idx = room.slots.findIndex((s) => s.player === p);
         const fid = room.fighterOfSlot.get(idx);
         if (fid !== undefined && room.game) {
@@ -1017,7 +1022,14 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
           room.allGoneAtMs = null;
         }
         if (room.stage === 'playing' && room.game) {
-          room.game.update(nowMs);
+          try {
+            room.game.update(nowMs);
+          } catch (err) {
+            // One broken match must not stop the server: its players go back to their room, the other rooms go on.
+            console.error('[HKGH-Server] match closed after an error:', err);
+            returnToWaiting(room);
+            continue;
+          }
           if (room.game.stage === 'ended') {
             const hs = humansOf(room);
             if (hs.length > 0 && hs.every((h) => h.backFromSummary || h.conn === null)) {

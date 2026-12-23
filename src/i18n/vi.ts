@@ -512,6 +512,7 @@ export const vi: Record<string, string> = {
   'online.waking': 'Đang đánh thức máy chủ, chờ khoảng 1 phút…',
   'online.reconnecting': 'Mất kết nối, đang vào lại ({s}s)...',
   'online.connectFailed': 'Không kết nối được máy chủ',
+  'online.loadFailed': 'Không tải được trận đấu, hãy kiểm tra mạng rồi vào lại phòng',
   'online.stalled': 'Mạng chập chờn, đang giữ kết nối…',
   'online.serverRestarted': 'Máy chủ vừa khởi động lại, hãy tạo phòng mới',
   'online.sessionExpired': 'Phiên đã hết hạn, hãy vào lại phòng',

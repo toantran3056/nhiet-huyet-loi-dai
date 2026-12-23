@@ -22,6 +22,8 @@ interface CellEls {
   readonly hpFill: HTMLDivElement;
   portraitUrl: string | null | undefined;
   lastSeenPct: number;
+  /** What the cell shows now (all fields joined). */
+  shown: string;
 }
 
 const cls = (...names: Array<string | false | undefined>): string =>
@@ -61,7 +63,7 @@ export function createTamLoRoster(): TamLoRosterHandle {
       hpFill.className = cls(styles.tamLoCellHpFill, f.teamId === 1 ? styles.tamLoCellHpEnemy : styles.tamLoCellHpBlue);
       hpTrack.appendChild(hpFill);
       root.append(portrait, level, timer, hpTrack);
-      cells.set(f.id, { root, portrait, level, timer, hpFill, portraitUrl: undefined, lastSeenPct: 100 });
+      cells.set(f.id, { root, portrait, level, timer, hpFill, portraitUrl: undefined, lastSeenPct: 100, shown: '' });
       nodes[f.teamId === localTeam ? 0 : 1].push(root);
     }
     rowEls[0].replaceChildren(...nodes[0]);
@@ -88,18 +90,27 @@ export function createTamLoRoster(): TamLoRosterHandle {
         const pct = dead ? 0 : Math.max(0, Math.min(100, (f.hp / Math.max(1, f.maxHp)) * 100));
         if (seen) c.lastSeenPct = pct;
         const shownPct = dead ? 0 : seen ? pct : c.lastSeenPct;
-        c.hpFill.style.width = `${shownPct.toFixed(1)}%`;
-        c.level.textContent = String(f.level);
-        c.timer.textContent = dead ? String(Math.max(1, Math.ceil(f.respawnTicks / TAM_LO_TICKS_PER_REAL_SEC))) : '';
-        c.root.className = cls(
+        // Runs every frame: touch the page only when something really changed.
+        const width = `${shownPct.toFixed(1)}%`;
+        const level = String(f.level);
+        const timer = dead ? String(Math.max(1, Math.ceil(f.respawnTicks / TAM_LO_TICKS_PER_REAL_SEC))) : '';
+        const className = cls(
           styles.tamLoCell,
           f.teamId === 1 ? styles.tamLoCellEnemy : styles.tamLoCellAlly,
           f.id === localPlayerId && styles.tamLoCellSelf,
           dead && styles.tamLoCellDead,
           !dead && !seen && styles.tamLoCellUnseen
         );
-        c.root.dataset.dead = dead ? 'true' : 'false';
-        c.root.dataset.seen = seen ? 'true' : 'false';
+        const shown = `${width}|${level}|${timer}|${dead}|${seen}|${className}`;
+        if (c.shown !== shown) {
+          c.shown = shown;
+          c.hpFill.style.width = width;
+          c.level.textContent = level;
+          c.timer.textContent = timer;
+          c.root.className = className;
+          c.root.dataset.dead = dead ? 'true' : 'false';
+          c.root.dataset.seen = seen ? 'true' : 'false';
+        }
         const url = portraits.get(f.id) ?? null;
         if (c.portraitUrl !== url) {
           c.portraitUrl = url;

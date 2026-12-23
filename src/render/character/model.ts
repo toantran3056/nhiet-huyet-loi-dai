@@ -623,6 +623,9 @@ export async function createCharacterModel(
   skinnedBody.castShadow = allowShadows;
   skinnedBody.receiveShadow = allowShadows;
   skinnedBody.frustumCulled = false;
+  // Only its centre is used (draw order). Left empty, three.js skins every vertex on the CPU in the first frame that shows the model.
+  if (!skinnedBody.geometry.boundingSphere) skinnedBody.geometry.computeBoundingSphere();
+  skinnedBody.boundingSphere = skinnedBody.geometry.boundingSphere!.clone();
 
   group.add(clonedRoot);
 

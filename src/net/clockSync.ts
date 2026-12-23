@@ -112,6 +112,8 @@ export interface TickPacer {
   /** Ticks to run this frame (0..maxSteps) so the predicted tick converges on `target` without jumps. */
   plan(nowMs: number, currentTick: number, target: number, maxSteps: number): number;
   readonly hardResyncs: number;
+  /** Part of the next tick that has already elapsed (0..1), for drawing between two ticks. */
+  readonly fraction: number;
 }
 
 /**
@@ -126,6 +128,9 @@ export function createTickPacer(): TickPacer {
   return {
     get hardResyncs() {
       return hardResyncs;
+    },
+    get fraction() {
+      return Math.max(0, Math.min(1, accum));
     },
     plan(nowMs, currentTick, target, maxSteps): number {
       const dtTicks = lastMs < 0 ? 0 : Math.min(12, Math.max(0, (nowMs - lastMs) / getTickMs()));

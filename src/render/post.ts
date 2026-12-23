@@ -18,6 +18,7 @@ import {
   VignetteEffect,
 } from 'postprocessing';
 import { getMemoryLimits, getMemoryTier } from './deviceTier';
+import { updateSceneMatrices } from './matrixUpdate';
 import { PALETTE } from './palette';
 
 export type RenderQuality = 'high' | 'medium' | 'low';
@@ -372,7 +373,14 @@ export function setupLightingAndPost(
         const slow = deltaSeconds !== undefined && deltaSeconds > 1 / 24;
         if (slow || (shadowFrame & 1) === 0 || !sunLight.shadow.map) sunLight.shadow.needsUpdate = true;
       }
-      composer.render(deltaSeconds);
+      // Once for all passes: the color and the normal pass would each recompute every matrix of the scene.
+      updateSceneMatrices(scene);
+      scene.matrixWorldAutoUpdate = false;
+      try {
+        composer.render(deltaSeconds);
+      } finally {
+        scene.matrixWorldAutoUpdate = true;
+      }
     },
     setSize(width: number, height: number): void {
       composer.setSize(width, height);

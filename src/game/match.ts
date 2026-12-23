@@ -1636,6 +1636,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
             prevPoses[i]!.z = f.z;
             prevPoses[i]!.facing = f.facing;
           }
+          for (let i = 0; i < predWorld.bosses.length && i < bossPrevPoses.length; i += 1) {
+            const b = predWorld.bosses[i]!;
+            bossPrevPoses[i]!.x = b.x;
+            bossPrevPoses[i]!.z = b.z;
+            bossPrevPoses[i]!.facing = b.facing;
+          }
         },
         onPredictedEvents(events, predWorld) {
           if (!modelsReady) return;
@@ -1704,16 +1710,23 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
             for (let i = 0; i < afterWorld.fighters.length; i += 1) {
               const af = afterWorld.fighters[i]!;
               const bf = beforePos[i];
+              // The previous pose moves by the same correction, so drawing between two ticks goes on without a hitch.
+              let shiftX = af.x - prevPoses[i]!.x;
+              let shiftZ = af.z - prevPoses[i]!.z;
               if (bf && bf.id === af.id) {
                 const dx = bf.x - af.x;
                 const dz = bf.z - af.z;
                 const dist = Math.hypot(dx, dz);
+                if (dist < 5.0) {
+                  shiftX = -dx;
+                  shiftZ = -dz;
+                }
                 if (dist > ROLLBACK_SMOOTH_THRESHOLD_M && dist < 5.0) {
                   presenter?.applyPositionCorrection(af.id, dx, dz, ROLLBACK_SMOOTH_DURATION_SEC);
                 }
               }
-              prevPoses[i]!.x = af.x;
-              prevPoses[i]!.z = af.z;
+              prevPoses[i]!.x += shiftX;
+              prevPoses[i]!.z += shiftZ;
               prevPoses[i]!.facing = af.facing;
               currPoses[i]!.x = af.x;
               currPoses[i]!.z = af.z;
@@ -2207,6 +2220,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         let alpha = 1;
         if (online && onlineCallbacks) {
           online.client.stepPrediction(performance.now(), onlineCallbacks, 8);
+          alpha = online.client.getRenderAlpha();
           world = getWorld();
           for (let i = 0; i < world.fighters.length; i += 1) {
             const f = world.fighters[i]!;

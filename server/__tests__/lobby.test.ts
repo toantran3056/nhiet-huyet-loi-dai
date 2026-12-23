@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   MSG_C_ADD_BOT,
   MSG_C_CHAR,
@@ -545,6 +545,60 @@ describe('lobby rooms', () => {
     b.send(MSG_C_BACK);
     expect(b.room!.stage).toBe('waiting');
     expect(a.room!.stage).toBe('waiting');
+  });
+
+  it('45: leaving after Trở lại does not carry over: the next match keeps the player inside', () => {
+    const { hello, advance } = setup();
+    const a = hello('An');
+    const b = hello('Binh');
+    const id = create(a, 'R', '', 1, 1);
+    b.send(MSG_C_ROOM_JOIN, id, '');
+    advance(300);
+    b.send(MSG_C_SLOT, 5);
+    a.send(MSG_C_READY, 1);
+    b.send(MSG_C_READY, 1);
+    a.send(MSG_C_START);
+    a.send(MSG_C_LOADED);
+    b.send(MSG_C_LOADED);
+    advance(300);
+    a.send(MSG_C_BACK);
+    expect(a.room!.stage).toBe('waiting');
+    // Reconnecting now resumes the room, not the finished match.
+    a.drop();
+    const a2 = hello('An', a.token);
+    expect((a2.last(MSG_S_HELLO) ?? [])[3]).toBe('room');
+    expect(a2.count(MSG_S_MATCH_START)).toBe(0);
+    a2.send(MSG_C_LEAVE);
+    advance(300);
+    create(a2, 'R2', '', 1, 1);
+    a2.send(MSG_C_ADD_BOT, 5, 'easy');
+    a2.send(MSG_C_READY, 1);
+    a2.send(MSG_C_START);
+    expect(a2.room!.stage).toBe('playing');
+  });
+
+  it('45: a broken match only sends its own players back to their room', () => {
+    const { hello, advance, lobby } = setup();
+    const a = hello('An');
+    const b = hello('Binh');
+    const rooms = [a, b].map((p, i) => {
+      const id = create(p, `R${i}`, '', 1, 1);
+      p.send(MSG_C_ADD_BOT, 5, 'easy');
+      p.send(MSG_C_READY, 1);
+      p.send(MSG_C_START);
+      p.send(MSG_C_LOADED);
+      return id;
+    });
+    const game = lobby.getGame(rooms[0]!)!;
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    (game as { update: () => void }).update = () => {
+      throw new Error('boom');
+    };
+    advance(300);
+    expect(log).toHaveBeenCalledTimes(1);
+    log.mockRestore();
+    expect(a.room!.stage).toBe('waiting');
+    expect(b.room!.stage).toBe('playing');
   });
 
   it('shows truthful room state after a match: summary status, not-ready on return, Start gated', () => {

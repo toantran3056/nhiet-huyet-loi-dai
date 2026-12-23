@@ -136,6 +136,8 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
   let lastToken = '';
   let everHello = false;
   let inRoomBeforeDrop = false;
+  /** Shown in the lobby after the match could not be loaded. */
+  let loadFailed = false;
   let disposed = false;
   let reconnectDeadlineMs = 0;
   let reconnectAttempt = 0;
@@ -413,6 +415,10 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         })
         .catch((err) => {
           console.error('Failed to load online match:', err);
+          if (disposed || seq !== matchSeq) return;
+          // Without this the player would sit on the loading screen for the whole match.
+          loadFailed = true;
+          lc?.leaveRoom();
         });
     });
   };
@@ -439,6 +445,13 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
       session?.removeItem(SESSION_KEY);
       showMessage(null);
       lc = null;
+      // A clean start: the next try waits for the server to wake up again and is not judged by the lost session.
+      everHello = false;
+      reconnectDeadlineMs = 0;
+      reconnectAttempt = 0;
+      lastToken = '';
+      lastBoot = '';
+      inRoomBeforeDrop = false;
       showNick(t('online.connectFailed'));
       return;
     }
@@ -522,7 +535,9 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         preloader.pause();
         inRoomBeforeDrop = false;
         disposeMatch();
-        showLobby(reason === 'kicked' ? t('online.kicked') : undefined);
+        const failed = loadFailed;
+        loadFailed = false;
+        showLobby(reason === 'kicked' ? t('online.kicked') : failed ? t('online.loadFailed') : undefined);
       },
       onError: (code, message) => {
         const text = describeLobbyError(code, message);

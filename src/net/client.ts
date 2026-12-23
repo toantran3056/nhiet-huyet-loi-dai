@@ -121,6 +121,8 @@ export interface NetMatchClient {
     callbacks?: NetStepCallbacks,
     maxSteps?: number
   ): { stepsRun: number; reconciled: boolean };
+  /** How far the drawn frame is between the last two predicted ticks (0..1). */
+  getRenderAlpha(): number;
   queueLocalCommands(cmds: readonly Command[], targetTick?: number): void;
   getDebugStats(nowMs?: number): NetDebugStats;
   getConfirmedHash(tick: number): number | undefined;
@@ -180,7 +182,6 @@ export function createNetMatchClient(
 
   const confirmedSnapshots = new Map<number, WorldSnapshot>();
   const confirmedCmdsByTick = new Map<number, Command[]>();
-  const confirmedHashes = new Map<number, number>();
   const pendingServerHashes = new Map<number, number>();
   const futureBatches = new Map<number, FutureBatch>();
   const unackedLocalCmds: UnackedLocalCmd[] = [];
@@ -253,19 +254,22 @@ export function createNetMatchClient(
     for (const k of confirmedCmdsByTick.keys()) {
       if (k < minKeep) confirmedCmdsByTick.delete(k);
     }
-    for (const k of confirmedHashes.keys()) {
-      if (k < minKeep) confirmedHashes.delete(k);
-    }
     for (const k of pendingServerHashes.keys()) {
       if (k < minKeep) pendingServerHashes.delete(k);
     }
+  };
+
+  /** Hash of the confirmed state at `tick`, computed only when somebody asks (hashing every tick is wasted work). */
+  const confirmedHashAt = (tick: number): number | undefined => {
+    const snap = confirmedSnapshots.get(tick);
+    return snap ? hashWorld(snap as World) : undefined;
   };
 
   const verifyServerHashesUpTo = (tickLimit: number): void => {
     for (const [hTick, srvHash] of pendingServerHashes.entries()) {
       if (hTick > tickLimit) continue;
       pendingServerHashes.delete(hTick);
-      const localHash = confirmedHashes.get(hTick);
+      const localHash = confirmedHashAt(hTick);
       if (localHash === undefined) continue;
       if (localHash !== srvHash) {
         desyncCount += 1;
@@ -332,7 +336,6 @@ export function createNetMatchClient(
     const events = step(confirmedWorld, cmds);
     const nextTick = tick + 1;
     confirmedSnapshots.set(nextTick, snapshotWorld(confirmedWorld));
-    confirmedHashes.set(nextTick, hashWorld(confirmedWorld));
     callbacks?.onConfirmedStep?.(tick, events, confirmedWorld, isReplay);
   };
 
@@ -464,13 +467,11 @@ export function createNetMatchClient(
       predictionDirty = false;
       confirmedSnapshots.clear();
       confirmedCmdsByTick.clear();
-      confirmedHashes.clear();
       pendingServerHashes.clear();
       futureBatches.clear();
       unackedLocalCmds.length = 0;
 
       confirmedSnapshots.set(0, snapshotWorld(world));
-      confirmedHashes.set(0, hashWorld(world));
 
       clockSync.anchorAt(payload.currentTick, nowMs);
       gateWaiting = payload.gate === 1;
@@ -635,7 +636,7 @@ export function createNetMatchClient(
       const snapWorld = restoreWorld(snap);
       const snapHash = hashWorld(snapWorld);
 
-      const localHashAtSnap = confirmedHashes.get(snap.tick);
+      const localHashAtSnap = confirmedHashAt(snap.tick);
       if (localHashAtSnap === snapHash && confirmedWorld.tick >= snap.tick) {
         unrecoveredDesyncs = 0;
         return;
@@ -647,9 +648,6 @@ export function createNetMatchClient(
       for (const k of confirmedSnapshots.keys()) {
         if (k < snap.tick) confirmedSnapshots.delete(k);
       }
-      for (const k of confirmedHashes.keys()) {
-        if (k < snap.tick) confirmedHashes.delete(k);
-      }
       for (const k of confirmedCmdsByTick.keys()) {
         if (k < snap.tick) confirmedCmdsByTick.delete(k);
       }
@@ -660,7 +658,6 @@ export function createNetMatchClient(
       }
 
       confirmedSnapshots.set(snap.tick, snapshotWorld(confirmedWorld));
-      confirmedHashes.set(snap.tick, snapHash);
       unrecoveredDesyncs = 0;
       activeCallbacks?.onSnapshotApplied?.(confirmedWorld);
       drainContiguousBatches(activeCallbacks);
@@ -857,6 +854,7 @@ export function createNetMatchClient(
 
       return { stepsRun, reconciled: false };
     },
+    getRenderAlpha: () => pacer.fraction,
     queueLocalCommands,
     getDebugStats(nowMs: number = clock.now()): NetDebugStats {
       const rbCutoff = nowMs - 1000;
@@ -898,7 +896,7 @@ export function createNetMatchClient(
       };
     },
     getConfirmedHash(tick: number): number | undefined {
-      return confirmedHashes.get(tick);
+      return confirmedHashAt(tick);
     },
     dispose(): void {
       disposed = true;

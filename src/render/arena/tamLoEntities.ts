@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { skipHiddenMatrices } from '../matrixUpdate';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { getMemoryTier, loadGlb } from '../deviceTier';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -290,6 +291,8 @@ interface MinionVisual {
   moveHold: number;
   /** 23d: faint frost ring while an allied Hàn Băng holder stands within 10m (created on first use). */
   iceRing: THREE.Mesh | null;
+  /** Used before, back in the pool: goes back to the idle pose when it is first shown (a whole wave at once would stall the frame). */
+  poseReset: boolean;
 }
 
 interface TowerProjectile {
@@ -357,6 +360,7 @@ export function createTamLoEntities(
 ): TamLoEntitiesHandle {
   const group = new THREE.Group();
   group.name = 'tam-lo-entities';
+  skipHiddenMatrices(group);
   scene.add(group);
 
   const localPlayerId = options.localPlayerId ?? 0;
@@ -364,6 +368,8 @@ export function createTamLoEntities(
   const ownedDisposables: Array<{ dispose(): void }> = [];
   const buildQueue = createBuildQueue();
   let prewarmParked = false;
+  /** In the scene only while loading, so that their shaders are ready. */
+  const warmupOnly: THREE.Object3D[] = [];
 
   // Shared geometry / materials for lightweight UI & culling overhead
   const hpBgGeo = new THREE.PlaneGeometry(1.0, 1.0);
@@ -796,6 +802,7 @@ export function createTamLoEntities(
       visFacing: m.facing,
       moveHold: 0,
       iceRing: null,
+      poseReset: false,
     };
 
     if (m.minionKind === 'siege') {
@@ -887,9 +894,6 @@ export function createTamLoEntities(
     slot.root.rotation.y = m.facing;
     slot.root.visible = true;
     restoreSlotSharedMaterial(slot);
-    if (slot.anim) {
-      slot.anim.play('idle', 0);
-    }
     return slot;
   };
 
@@ -1276,6 +1280,8 @@ export function createTamLoEntities(
       if (prewarmParked && dt > 0) {
         // They stayed in the scene for the shader warm-up; from now on only models in use are part of it.
         prewarmParked = false;
+        for (const o of warmupOnly) group.remove(o);
+        warmupOnly.length = 0;
         for (const team of Object.values(freePools)) for (const list of Object.values(team)) for (const slot of list) group.remove(slot.root);
       }
       camera.updateMatrixWorld();
@@ -1443,7 +1449,14 @@ export function createTamLoEntities(
           continue;
         }
 
-        mv.root.visible = true;
+        if (!mv.root.visible) {
+          mv.root.visible = true;
+          mv.root.updateMatrixWorld(true); // hidden models keep old matrices; the arm fitting below reads them
+        }
+        if (mv.poseReset) {
+          mv.poseReset = false;
+          mv.anim?.play('idle', 0);
+        }
         if (Math.hypot(m.x - mv.prevX, m.z - mv.prevZ) > 0.002) mv.moveHold = 0.22;
         else mv.moveHold = Math.max(0, mv.moveHold - dt);
         const moved = mv.moveHold > 0;
@@ -1537,6 +1550,7 @@ export function createTamLoEntities(
             dyingMinions.splice(i, 1);
             const teamPool = freePools[dv.teamId][dv.kind];
             if (teamPool.length < 48) {
+              dv.poseReset = true;
               teamPool.push(dv);
               group.remove(dv.root); // pooled models cost nothing per frame outside the scene
             } else {
@@ -1672,9 +1686,10 @@ export function createTamLoEntities(
 
     async prewarm(): Promise<void> {
       if (skipAssetFetch || typeof fetch !== 'function') return;
-      const jobs: Promise<unknown>[] = [jungle.prewarm()];
+      // The siege engine's own material must be there too, or its shader is built in the middle of the match.
+      const jobs: Promise<unknown>[] = [jungle.prewarm(), preloadTamLoModels()];
       for (const teamId of [0, 1] as const) {
-        for (const [minionKind, perLane] of [['melee', TAM_LO_MELEE_PER_WAVE], ['ranged', TAM_LO_RANGED_PER_WAVE]] as const) {
+        for (const [minionKind, perLane] of [['melee', TAM_LO_MELEE_PER_WAVE], ['ranged', TAM_LO_RANGED_PER_WAVE], ['siege', 1]] as const) {
           for (let i = 0; i < perLane * 3; i += 1) {
             const slot = createMinionSlot({ id: i, minionKind, teamId, x: 0, z: 0, facing: 0 } as MinionState);
             slot.root.visible = false;
@@ -1682,6 +1697,14 @@ export function createTamLoEntities(
             jobs.push(slot.ready);
           }
         }
+      }
+      // Stand-in shown for a moment when a wave needs more models than were built ahead.
+      for (const mat of [fallbackMinionBlueMat, fallbackMinionRedMat]) {
+        const standIn = new THREE.Mesh(fallbackMinionGeo, mat);
+        standIn.name = 'tam-lo-minion-stand-in';
+        standIn.visible = false;
+        warmupOnly.push(standIn);
+        group.add(standIn);
       }
       await Promise.all(jobs);
       buildQueue.spread = true;

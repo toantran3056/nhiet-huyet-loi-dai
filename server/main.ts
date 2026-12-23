@@ -37,19 +37,30 @@ function parseAllowedOrigins(): ReadonlySet<string> {
   );
 }
 
+/** A bad message or a broken room is logged and dropped; it never takes the other rooms down with it. */
+function guarded(what: string, fn: () => void): boolean {
+  try {
+    fn();
+    return true;
+  } catch (err) {
+    console.error(`[HKGH-Server] ${what} failed:`, err);
+    return false;
+  }
+}
+
 function adaptWsConnection(ws: WebSocket): NetConnection {
   let msgHandler: ((data: string) => void) | null = null;
   let closeHandler: (() => void) | null = null;
 
   ws.on('message', (buf) => {
     if (NET_PERF) perfStats.msgsIn += 1;
-    msgHandler?.(typeof buf === 'string' ? buf : buf.toString('utf8'));
+    guarded('message', () => msgHandler?.(typeof buf === 'string' ? buf : buf.toString('utf8')));
   });
   ws.on('close', () => {
-    closeHandler?.();
+    guarded('close', () => closeHandler?.());
   });
   ws.on('error', () => {
-    closeHandler?.();
+    guarded('close', () => closeHandler?.());
   });
 
   return {
@@ -149,10 +160,14 @@ export function startNetServer(portOverride?: number): Promise<NetServerHandle> 
 
     const nowMs = SYSTEM_CLOCK.now();
     let minDelay = 100;
-    lobby.update(nowMs);
+    guarded('lobby update', () => lobby.update(nowMs));
     minDelay = Math.min(minDelay, lobby.getNextWakeDelayMs(nowMs));
     for (const [id, room] of rooms.entries()) {
-      room.update(nowMs);
+      if (!guarded('room update', () => room.update(nowMs))) {
+        room.dispose();
+        rooms.delete(id);
+        continue;
+      }
       if (room.getClientCount() === 0 && room.stage !== 'waiting') {
         room.dispose();
         rooms.delete(id);
