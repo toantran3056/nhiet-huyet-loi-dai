@@ -89,6 +89,27 @@ export function markHeavyLoad(): () => void {
   return clear;
 }
 
+const AUTO_PRESET_KEY = 'hkghpvp.auto.preset';
+const AUTO_PRESET_DAYS = 1;
+
+/** 'Auto' had to go down to this preset here: the next visits start on it instead of lagging again until it is found out. */
+export function rememberAutoPreset(preset: 'medium' | 'low' | null): void {
+  try {
+    if (preset) store('localStorage')?.setItem(AUTO_PRESET_KEY, `${preset}:${Date.now()}`);
+    else store('localStorage')?.removeItem(AUTO_PRESET_KEY);
+  } catch {
+    // Storage blocked: the level is found out again on every visit.
+  }
+}
+
+/** Forgotten after a day, so a faster game version or a repaired machine gets its picture back. */
+export function getRememberedAutoPreset(): 'medium' | 'low' | null {
+  const [preset, at] = (store('localStorage')?.getItem(AUTO_PRESET_KEY) ?? '').split(':');
+  if (preset !== 'medium' && preset !== 'low') return null;
+  const age = Date.now() - Number(at);
+  return age >= 0 && age < AUTO_PRESET_DAYS * 86_400_000 ? preset : null;
+}
+
 const GFX_LOST_KEY = 'hkghpvp.gfx.lost';
 
 /** The browser took the graphics context away once in this tab: later matches start on the lightest preset (Auto quality only). */

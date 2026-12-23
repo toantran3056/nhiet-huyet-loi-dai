@@ -135,7 +135,7 @@ export function createBladeTrailMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uCutAlpha: { value: 1.0 },
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
@@ -186,7 +186,7 @@ export function createDashRibbonMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uCutAlpha: { value: 1.0 },
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
@@ -231,7 +231,7 @@ export function createDashStreakMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
@@ -366,7 +366,7 @@ export function createRingEffectMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
@@ -461,7 +461,7 @@ export function createPillarMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
@@ -543,7 +543,7 @@ export function createBaguaSealMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
@@ -643,7 +643,7 @@ export function createFootprintMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {},
     vertexShader: /* glsl */ `
 attribute float aAlpha;
@@ -687,7 +687,7 @@ export function createWhirlwindMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
@@ -766,7 +766,7 @@ export function createLightningBoltMaterial(slotCount = 8): THREE.ShaderMaterial
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uSlotAlpha: { value: new Array(slotCount).fill(0) },
       uSlotProg: { value: new Array(slotCount).fill(0) },
@@ -853,7 +853,7 @@ export function createGroundCrackMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
@@ -936,7 +936,7 @@ export function createPoisonMistMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
@@ -1006,7 +1006,7 @@ export function createRageAuraMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },
@@ -1076,7 +1076,7 @@ export function createTeamAuraMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },

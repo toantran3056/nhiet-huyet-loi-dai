@@ -163,7 +163,7 @@ export function createSpearVfx(): SpearVfx {
       toneMapped: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      side: THREE.DoubleSide, forceSinglePass: true,
     });
 
   for (let i = 0; i < SLOT_COUNT; i += 1) {
@@ -195,7 +195,7 @@ export function createSpearVfx(): SpearVfx {
       toneMapped: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      side: THREE.DoubleSide, forceSinglePass: true,
     });
 
     const obj = new THREE.Group();

@@ -5,6 +5,11 @@ export function skipHiddenMatrices(group: THREE.Object3D): void {
   group.userData.skipHiddenMatrices = true;
 }
 
+/** Marks a model that is moved with `matrixAutoUpdate` on: while hidden it is left out, and catches up when shown again. */
+export function skipWhenHidden(root: THREE.Object3D): void {
+  root.userData.skipWhenHidden = true;
+}
+
 const baseUpdate = THREE.Object3D.prototype.updateMatrixWorld;
 
 /** `Object3D.updateMatrixWorld()` without the hidden subtrees; they catch up in the first frame they are shown again. */
@@ -42,6 +47,7 @@ export function updateSceneMatrices(scene: THREE.Scene): void {
   const children = scene.children;
   for (let i = 0; i < children.length; i += 1) {
     const child = children[i]!;
+    if (child.userData.skipWhenHidden === true && !child.visible) continue;
     if (child.userData.skipHiddenMatrices === true) updateShown(child, force);
     else child.updateMatrixWorld(force);
   }

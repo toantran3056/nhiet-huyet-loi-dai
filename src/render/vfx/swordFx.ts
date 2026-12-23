@@ -56,7 +56,7 @@ function createArcMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uAge: { value: 0 },
       uSweep: { value: ARC_SWEEP_SECONDS },
@@ -106,7 +106,7 @@ function createGlowMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uLevel: { value: 0 },
       uTime: { value: 0 },

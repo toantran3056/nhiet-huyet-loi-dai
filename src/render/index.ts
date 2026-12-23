@@ -15,7 +15,14 @@ import { setArmIkPasses } from './character/rig';
 import { setBodyLodThresholds } from './character/lod';
 import { createSnowCitadelArena, type SnowCitadelArenaHandle } from './arena';
 import { mergeNormalized, transformGeometry } from './arena/geometryUtils';
-import { dropToMinimalTier, getMemoryTier, hadGraphicsLoss, rememberGraphicsLoss } from './deviceTier';
+import {
+  dropToMinimalTier,
+  getMemoryTier,
+  getRememberedAutoPreset,
+  hadGraphicsLoss,
+  rememberAutoPreset,
+  rememberGraphicsLoss,
+} from './deviceTier';
 import { createAdaptiveQuality, type QualitySetting } from './adaptiveQuality';
 import { getQualityPixelRatio, setupLightingAndPost, type RenderQuality } from './post';
 
@@ -175,7 +182,7 @@ export function createArenaScene(
     preserveDrawingBuffer: Boolean(options.preserveDrawingBuffer),
   });
   let currentSetting: QualitySetting = options.quality ?? 'high';
-  const adaptive = createAdaptiveQuality(currentSetting, hadGraphicsLoss() ? 'low' : AUTO_START[getMemoryTier()]);
+  const adaptive = createAdaptiveQuality(currentSetting, hadGraphicsLoss() ? 'low' : (getRememberedAutoPreset() ?? AUTO_START[getMemoryTier()]));
   renderer.setPixelRatio(options.pixelRatio ?? getQualityPixelRatio(adaptive.preset, window.devicePixelRatio || 1));
   renderer.setSize(width, height);
   renderer.domElement.style.display = 'block';
@@ -188,7 +195,7 @@ export function createArenaScene(
   const applyCharacterQuality = (q: RenderQuality): void => {
     setArmIkPasses(q === 'low' ? 4 : 8);
     setSpringWarmupTicks(q === 'low' ? 6 : 24);
-    setBodyLodThresholds(q === 'low' ? { d1: 4, d2: 9.5 } : q === 'medium' ? { d1: 5.5, d2: 13 } : { d1: 6.5, d2: 16 });
+    setBodyLodThresholds(q === 'low' ? { d1: 4, d2: 9.5, d3: 17 } : q === 'medium' ? { d1: 5.5, d2: 13, d3: 21 } : { d1: 6.5, d2: 16 });
   };
   applyCharacterQuality(adaptive.preset);
   // Tam Lo ground detail texture layer: skipped on the 'low' quality preset.
@@ -241,6 +248,7 @@ export function createArenaScene(
     const dt = lastFrameMs > 0 ? (now - lastFrameMs) / 1000 : 0;
     lastFrameMs = now;
     if (!adaptiveAllowed || !adaptive.step(dt)) return;
+    if (adaptive.preset !== post.getQuality() && adaptive.preset !== 'high') rememberAutoPreset(adaptive.preset);
     applyPreset(adaptive.preset);
     fitWindow();
   };
@@ -315,7 +323,8 @@ export function createArenaScene(
     setQuality(quality: QualitySetting): void {
       if (quality === currentSetting) return;
       currentSetting = quality;
-      adaptive.reset(quality);
+      if (quality === 'auto') rememberAutoPreset(null);
+      adaptive.reset(quality, AUTO_START[getMemoryTier()]);
       applyPreset(adaptive.preset);
       if (!options.disableAutoResize) fitWindow();
       syncDiagDataset();

@@ -194,7 +194,7 @@ export function createPhongLoiFx(sink: PhongLoiParticleSink): PhongLoiFx {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: { uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM },
     vertexShader: /* glsl */ `
 attribute vec4 aParams;
@@ -310,7 +310,7 @@ void main() {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: { uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM },
     vertexShader: /* glsl */ `
 attribute vec4 aParams;

@@ -448,7 +448,7 @@ export class ThienMaDragonFxPool {
       transparent: true,
       opacity: this.intensity,
       blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      side: THREE.DoubleSide, forceSinglePass: true,
       depthWrite: false,
     });
     const bodyMesh = new THREE.Mesh(bodyGeo, bodyMat);
@@ -463,7 +463,7 @@ export class ThienMaDragonFxPool {
       transparent: true,
       opacity: this.intensity,
       blending: THREE.AdditiveBlending,
-      side: THREE.DoubleSide,
+      side: THREE.DoubleSide, forceSinglePass: true,
       depthWrite: false,
     });
     const headMesh = new THREE.Mesh(this.sharedHeadGeo, headMat);

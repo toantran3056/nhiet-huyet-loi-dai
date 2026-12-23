@@ -1515,7 +1515,10 @@ uniform float uMacroTintReady;
 
     const gateGeo = mergeNormalized(gateParts);
     for (const gp of gateParts) gp.dispose();
-    const gateMesh = new THREE.Mesh(gateGeo, baseWallMat);
+    // One tinted instance like the walls: a plain mesh on the same material makes three.js switch shaders in every frame.
+    const gateMesh = new THREE.InstancedMesh(gateGeo, baseWallMat, 1);
+    gateMesh.setMatrixAt(0, new THREE.Matrix4());
+    gateMesh.setColorAt(0, new THREE.Color(1, 1, 1));
     gateMesh.name = 'tam-lo-base-gate-posts';
     gateMesh.castShadow = true;
     gateMesh.receiveShadow = true;

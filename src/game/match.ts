@@ -106,6 +106,7 @@ import { findTamLoWardByTargetId } from '../sim/tamLo/wards';
 import { createMatchDebugHud, type MatchDebugHudHandle } from './debugHud';
 import { isQualitySetting } from '../render/adaptiveQuality';
 import { markHeavyLoad } from '../render/deviceTier';
+import { skipWhenHidden } from '../render/matrixUpdate';
 import { createStatsOverlay } from './statsOverlay';
 import { createRoundStatsTracker, type RoundStatsSnapshot } from './roundStats';
 import {
@@ -2059,9 +2060,11 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       }
 
       for (const m of models) {
+        skipWhenHidden(m.group);
         sceneHandle.scene.add(m.group);
       }
       for (const m of bossModels) {
+        skipWhenHidden(m.group);
         sceneHandle.scene.add(m.group);
       }
       if (isTamLoMode) {

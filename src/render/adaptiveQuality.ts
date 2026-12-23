@@ -11,8 +11,8 @@ export interface AdaptiveQuality {
   readonly preset: RenderQuality;
   /** Multiplier on the preset's pixel ratio (1 = full). */
   readonly scale: number;
-  /** Picks a setting and starts over. */
-  reset(setting: QualitySetting): void;
+  /** Picks a setting and starts over ('auto' begins at `autoStart`, or where it began the last time). */
+  reset(setting: QualitySetting, autoStart?: RenderQuality): void;
   /** The graphics context was taken away: continue on the lightest preset ('auto' only; a fixed preset stays). True when it changed. */
   dropToLow(): boolean;
   /** Feed one frame; true when `preset` or `scale` changed. Fixed presets never change. */
@@ -48,7 +48,8 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
   let cooldown = 0;
   let sinceRaise = 99;
 
-  const reset = (setting: QualitySetting): void => {
+  const reset = (setting: QualitySetting, nextStart: RenderQuality = autoStart): void => {
+    autoStart = nextStart;
     auto = setting === 'auto';
     preset = setting === 'auto' ? autoStart : setting;
     scale = 1;

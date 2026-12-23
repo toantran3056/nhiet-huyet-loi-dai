@@ -487,6 +487,7 @@ export function createMatchPresenter(
   const _viewFrustum = new THREE.Frustum();
   const _viewProj = new THREE.Matrix4();
   const _shadowSphere = new THREE.Sphere();
+  const _viewSphere = new THREE.Sphere();
   const _occHeroPos = new THREE.Vector3();
 
   const resolveTamLoEnv = (): TamLoSceneEnv | null => {
@@ -1597,7 +1598,8 @@ export function createMatchPresenter(
 
       const dt = Math.max(0, deltaSeconds);
       const turnAlpha = 1 - Math.exp(-FACING_DAMPING * dt);
-      if (isTamLoMode && camera) {
+      const cullOffscreen = (isTamLoMode || isTlcMode) && camera !== undefined;
+      if (cullOffscreen) {
         camera.updateMatrixWorld();
         _viewFrustum.setFromProjectionMatrix(_viewProj.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
       }
@@ -1711,7 +1713,7 @@ export function createMatchPresenter(
             !fogHidden &&
             a > 0.5 &&
             (!isTlcMode || f.id === localPlayerId || camDist <= 16) &&
-            (!isTamLoMode || !camera || _viewFrustum.intersectsSphere(_shadowSphere.set(v.model.group.position, 6)));
+            (!cullOffscreen || _viewFrustum.intersectsSphere(_shadowSphere.set(v.model.group.position, 6)));
           if (wantShadow !== v.shadowEnabled) {
             v.shadowEnabled = wantShadow;
             v.model.group.traverse((obj) => {
@@ -1761,6 +1763,10 @@ export function createMatchPresenter(
         }
 
         // Animation state synchronization
+        // Out of the picture (8 m around covers shadows, leaps and dashes) or invisible in the fog: no pose, no drawing.
+        const onScreen = !cullOffscreen || _viewFrustum.intersectsSphere(_viewSphere.set(v.model.group.position, 8));
+        const reappeared = v.controller.setPosed(onScreen && v.deadAlpha > 0);
+        v.model.group.visible = v.deadAlpha > 0 && (onScreen || v.model.drawnOnce?.() === false);
         let activeSkillTick = -1;
         if (f.cast === null) visualClock.update(f.id, null, 0, 0, true);
         // Thấp / TLC distant LOD: remote fighters drop the back-weapon fan (4 draw calls each).
@@ -1770,7 +1776,7 @@ export function createMatchPresenter(
           isTlcMode &&
           f.id !== localPlayerId &&
           f.state !== 'dead' &&
-          (!v.model.group.visible ||
+          (v.deadAlpha <= 0 ||
             isRespawnHidden ||
             (camDist > 40
               ? (frameSerial + i) % 6 !== 0
@@ -1780,7 +1786,8 @@ export function createMatchPresenter(
                   ? ((frameSerial + i) & 1) === 1
                   : false));
         const lodSkip =
-          tlcFarSkip || (lodOn && f.id !== localPlayerId && f.state !== 'dead' && ((frameSerial + i) & 1) === 1);
+          !reappeared &&
+          (tlcFarSkip || (lodOn && f.id !== localPlayerId && f.state !== 'dead' && ((frameSerial + i) & 1) === 1));
         const animDt = dt + (lodPendingDt[i] ?? 0);
         const _pa = pNow();
         if (lodSkip) {
@@ -2239,6 +2246,16 @@ export function createMatchPresenter(
           applyVisualAlpha(v, deadFade);
         }
 
+        const bossOnScreen = !cullOffscreen || _viewFrustum.intersectsSphere(_viewSphere.set(v.model.group.position, 9));
+        v.controller.setPosed(bossOnScreen && v.deadAlpha > 0);
+        v.model.group.visible = v.deadAlpha > 0 && (bossOnScreen || v.model.drawnOnce?.() === false);
+        if (camera && v.model.setBodyLod) {
+          // Bosses are twice as tall as heroes, so they keep their detail for twice the distance.
+          const d = Math.hypot(camera.position.x - bx, camera.position.y - 1, camera.position.z - bz) / Math.max(1, v.model.group.scale.y);
+          v.bodyLod = pickLodLevel(d, v.bodyLod, getBodyLodThresholds(), v.model.bodyLodLevels ?? 1);
+          v.model.setBodyLod(v.bodyLod);
+        }
+
         const isHovered = hoveredTargetId === b.id && !isDead;
         let flash01 = 0;
         if (v.flashTimer > 0) {
@@ -2289,7 +2306,7 @@ export function createMatchPresenter(
         );
       }
 
-      const tamLoEnv = resolveTamLoEnv();
+      const tamLoEnv = isTamLoMode ? resolveTamLoEnv() : null;
       if (isTamLoMode) {
         if (!tamLoEntities && options.scene instanceof THREE.Scene) {
           tamLoEntities = createTamLoEntities(options.scene, world, {

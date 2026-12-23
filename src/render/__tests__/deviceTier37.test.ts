@@ -44,6 +44,20 @@ describe('mức bộ nhớ theo thiết bị (37)', () => {
     expect(later.wasRecoveredFromCrash()).toBe(false);
   });
 
+  it('48: mức hình mà "Tự động" phải hạ xuống được nhớ một ngày rồi quên', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1_000_000_000_000);
+    const a = await boot(false);
+    expect(a.getRememberedAutoPreset()).toBeNull();
+    a.rememberAutoPreset('low');
+    expect((await boot(false)).getRememberedAutoPreset()).toBe('low');
+    now.mockReturnValue(1_000_000_000_000 + 25 * 3_600_000);
+    expect((await boot(false)).getRememberedAutoPreset()).toBeNull();
+    a.rememberAutoPreset('medium');
+    a.rememberAutoPreset(null);
+    expect(a.getRememberedAutoPreset()).toBeNull();
+    now.mockRestore();
+  });
+
   it('vào trận xong, hoặc tự tải lại trang: không bị coi là hết bộ nhớ', async () => {
     (await boot(true)).markHeavyLoad()();
     expect((await boot(true)).getMemoryTier()).toBe('mobile');

@@ -52,7 +52,7 @@ function createTrailMaterial(): THREE.ShaderMaterial {
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     uniforms: {
       uVfxIntensity: SHARED_VFX_INTENSITY_UNIFORM,
     },

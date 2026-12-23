@@ -218,13 +218,15 @@ describe('16ak Tam Lộ: corpses of other fighters stay until respawn', () => {
       ctrls.forEach((c) => c.dispose());
       models.forEach((m) => m.dispose());
     });
-    const poses: FighterPoseSample[] = world.fighters.map((f) => ({ x: f.x, z: f.z, facing: f.facing }));
     const cam = new THREE.PerspectiveCamera(56, 1280 / 720, 0.2, 380);
     cam.position.set(-14, 18, 0);
     cam.lookAt(0, 0.85, 0);
     cam.updateMatrixWorld();
     const run = (seconds: number): void => {
-      for (let i = 0; i < Math.round(seconds * 10); i += 1) presenter.update(world, poses, poses, 1, 0.1, cam);
+      for (let i = 0; i < Math.round(seconds * 10); i += 1) {
+        const poses: FighterPoseSample[] = world.fighters.map((f) => ({ x: f.x, z: f.z, facing: f.facing }));
+        presenter.update(world, poses, poses, 1, 0.1, cam);
+      }
     };
     return { world, models, ctrls, presenter, run };
   };
@@ -271,6 +273,30 @@ describe('16ak Tam Lộ: corpses of other fighters stay until respawn', () => {
     const mateMat = (models[1]!.group.getObjectByName('mini-body') as THREE.SkinnedMesh).material as THREE.MeshStandardMaterial;
     expect(mateMat.opacity).toBe(1);
     expect(ctrls[1]!.currentAnim).not.toBe('death');
+  });
+
+  it('48: a hero outside the picture is not drawn nor posed, and comes back with a full pose', () => {
+    const { world, models, ctrls, run } = setup();
+    const mate = world.fighters[1]!;
+    const rightArm = (): number[] => models[1]!.rig.boneMap.upperArm_R.quaternion.toArray();
+    mate.x = 3;
+    mate.z = 0;
+    run(0.5);
+    expect(models[1]!.group.visible).toBe(true);
+    const seen = rightArm();
+
+    mate.x = -60; // far behind the camera
+    run(0.5);
+    expect(models[1]!.group.visible).toBe(false);
+    expect(ctrls[1]!.setPosed(false)).toBe(false); // already off
+    const time = ctrls[1]!.currentTick;
+    run(0.3);
+    expect(ctrls[1]!.currentTick).not.toBe(time); // the clip keeps running
+
+    mate.x = 3;
+    run(0.5);
+    expect(models[1]!.group.visible).toBe(true);
+    rightArm().forEach((v, k) => expect(Math.abs(v - seen[k]!)).toBeLessThan(0.2));
   });
 
   it('a dead enemy lying outside the team vision is not drawn', () => {

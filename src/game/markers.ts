@@ -48,7 +48,7 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
     color: 0xff5a36,
     transparent: true,
     opacity: 0.9,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   const targetOuterMesh = new THREE.Mesh(targetOuterGeo, targetOuterMat);
@@ -59,7 +59,7 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
     color: 0xffd166,
     transparent: true,
     opacity: 0.88,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   const targetInnerMesh = new THREE.Mesh(targetInnerGeo, targetInnerMat);
@@ -80,7 +80,7 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
     color: 0xfef08a,
     transparent: true,
     opacity: 0.78,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   const hoverRingMesh = new THREE.Mesh(hoverRingGeo, hoverRingMat);
@@ -100,7 +100,7 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
     color: 0x38bdf8,
     transparent: true,
     opacity: 0.9,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   const clickRingMesh = new THREE.Mesh(clickRingGeo, clickRingMat);
@@ -111,7 +111,7 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
     color: 0xa7f3d0,
     transparent: true,
     opacity: 0.95,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   const clickDotMesh = new THREE.Mesh(clickDotGeo, clickDotMat);
@@ -131,7 +131,7 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
     color: 0xfde047,
     transparent: true,
     opacity: 0.95,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   const cancelRingMesh = new THREE.Mesh(cancelRingGeo, cancelRingMat);
@@ -142,7 +142,7 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
     color: 0xfef9c3,
     transparent: true,
     opacity: 0.9,
-    side: THREE.DoubleSide,
+    side: THREE.DoubleSide, forceSinglePass: true,
     depthWrite: false,
   });
   const cancelInnerMesh = new THREE.Mesh(cancelInnerGeo, cancelInnerMat);
@@ -156,8 +156,8 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
   destGroup.name = 'minimap-dest-marker';
   destGroup.visible = false;
   const destGeos: THREE.PlaneGeometry[] = [];
-  const destOutlineMat = new THREE.MeshBasicMaterial({ color: 0x1c1408, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false });
-  const destMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false });
+  const destOutlineMat = new THREE.MeshBasicMaterial({ color: 0x1c1408, transparent: true, opacity: 0.75, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
+  const destMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.95, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
   for (const [w, d, mat, y] of [
     [1.5, 0.34, destOutlineMat, 0],
     [0.34, 1.5, destOutlineMat, 0],

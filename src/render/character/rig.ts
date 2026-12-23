@@ -886,7 +886,8 @@ export function solveArmTwoBoneIK(
 
     _ikQInvParent.copy(_ikForearmWorldQ).invert();
     hand.quaternion.copy(_ikQInvParent).multiply(_ikHandQuat);
-    upperArm.updateMatrixWorld(true);
+    // Every pass starts from the shoulder again: the hand, its fingers and the weapon are only needed at the end.
+    if (isFinalPass) upperArm.updateMatrixWorld(true);
   }
 
   if (hasFingerBones(rig)) {
@@ -912,9 +913,11 @@ export function solveTwoHandWeaponIK(
   poleRightChest: THREE.Vector3 = new THREE.Vector3(-0.55, -0.60, -0.58),
   baseShoulderLQuat?: THREE.Quaternion,
   baseShoulderRQuat?: THREE.Quaternion,
-  solveLeft: boolean = true
+  solveLeft: boolean = true,
+  /** The caller keeps the model's matrices up to date before and after. */
+  modelFresh: boolean = false
 ): void {
-  modelRoot.updateWorldMatrix(true, true);
+  if (!modelFresh) modelRoot.updateWorldMatrix(true, true);
 
   _twoShaftWorld.set(0, 1, 0).applyQuaternion(desiredWeaponQuatWorld).normalize();
   _twoGripRightWorld
@@ -948,7 +951,7 @@ export function solveTwoHandWeaponIK(
 
   // 3. Solve left arm 2-bone IK to GRIP_LEFT on the pinned weapon shaft (skipped for one-handed weapons)
   if (!solveLeft) {
-    modelRoot.updateMatrixWorld(true);
+    if (!modelFresh) modelRoot.updateMatrixWorld(true);
     return;
   }
   const solveLeftGrip = () => {
@@ -979,7 +982,7 @@ export function solveTwoHandWeaponIK(
     solveLeftGrip();
   }
 
-  modelRoot.updateMatrixWorld(true);
+  if (!modelFresh) modelRoot.updateMatrixWorld(true);
 }
 
 function wrapMocapHandWrist(
@@ -1022,9 +1025,11 @@ export function attachWeaponToMocapRightHandAndSolveLeftIK(
   gripLeftY: number = GRIP_LEFT_LOCAL_Y,
   poleLeftChest: THREE.Vector3 = new THREE.Vector3(0.55, -0.60, -0.58),
   baseShoulderLQuat?: THREE.Quaternion,
-  solveLeft: boolean = true
+  solveLeft: boolean = true,
+  /** The caller keeps the model's matrices up to date before and after. */
+  modelFresh: boolean = false
 ): void {
-  modelRoot.updateWorldMatrix(true, true);
+  if (!modelFresh) modelRoot.updateWorldMatrix(true, true);
 
   _twoShaftWorld.set(0, 1, 0).applyQuaternion(desiredWeaponQuatWorld).normalize();
   const handR = wrapMocapHandWrist(rig, 'R', _twoShaftWorld, _twoHandRWorldQ);
@@ -1036,7 +1041,7 @@ export function attachWeaponToMocapRightHandAndSolveLeftIK(
   handR.updateMatrixWorld(true);
 
   if (!solveLeft) {
-    modelRoot.updateMatrixWorld(true);
+    if (!modelFresh) modelRoot.updateMatrixWorld(true);
     return;
   }
   _twoGripLeftWorld.set(0, gripLeftY, 0).applyMatrix4(weapon.matrixWorld);
@@ -1051,7 +1056,7 @@ export function attachWeaponToMocapRightHandAndSolveLeftIK(
     true
   );
 
-  modelRoot.updateMatrixWorld(true);
+  if (!modelFresh) modelRoot.updateMatrixWorld(true);
 }
 
 /**

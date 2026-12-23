@@ -6,7 +6,7 @@ import { MeshoptSimplifier } from 'meshoptimizer';
  * simplified), so skinning stays exact. Each level is its own BufferGeometry object so fighters that share the same
  * source geometry (cloned scenes) can sit on different levels at the same time.
  */
-export const BODY_LOD_RATIOS: readonly number[] = [1, 0.4, 0.18];
+export const BODY_LOD_RATIOS: readonly number[] = [1, 0.4, 0.18, 0.08];
 
 export const PROP_LOD_RATIOS: readonly number[] = [1, 0.3, 0.1];
 
@@ -79,10 +79,12 @@ export async function getMeshLods(
   const weights = [0.5, 0.5, 0.5, 1, 1, 0.3, 0.3, 0.3, 0.3];
 
   const geometries: THREE.BufferGeometry[] = [source];
+  let prev: Uint32Array = baseIdx;
   for (let l = 1; l < ratios.length; l += 1) {
     const target = Math.max(3 * 12, Math.floor((baseIdx.length * ratios[l]!) / 3) * 3);
     const [out] = MeshoptSimplifier.simplifyWithAttributes(
-      baseIdx,
+      // The farthest level starts from the one before it: a fraction of the work while the match loads.
+      l >= 3 ? prev : baseIdx,
       positions,
       3,
       attrs,
@@ -93,6 +95,7 @@ export async function getMeshLods(
       0.05,
       ['Permissive']
     );
+    prev = out;
     const arr = count > 65535 ? out : Uint16Array.from(out);
     geometries.push(levelGeometry(source, arr));
   }
@@ -102,9 +105,10 @@ export async function getMeshLods(
 }
 
 export interface LodThresholds {
-  /** Camera distance (m) at which level 1 / level 2 start. */
+  /** Camera distance (m) at which level 1 / level 2 / level 3 start (no level 3 when `d3` is missing). */
   readonly d1: number;
   readonly d2: number;
+  readonly d3?: number;
 }
 
 /** Distance LOD with hysteresis so fighters hovering at a threshold do not pop. */
@@ -116,7 +120,10 @@ export function pickLodLevel(distance: number, current: number, t: LodThresholds
   if (level === 0 && up(t.d1)) level = 1;
   else if (level >= 1 && down(t.d1)) level = 0;
   if (level === 1 && up(t.d2)) level = 2;
-  else if (level === 2 && down(t.d2)) level = 1;
+  else if (level >= 2 && down(t.d2)) level = 1;
+  const d3 = t.d3 ?? Infinity;
+  if (level === 2 && up(d3)) level = 3;
+  else if (level === 3 && !(distance >= d3 * h)) level = 2;
   return Math.min(level, levels - 1);
 }
 

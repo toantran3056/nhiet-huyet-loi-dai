@@ -94,6 +94,8 @@ export interface CharacterModelHandle {
   setBodyLod?(level: number): void;
   /** Number of available body LOD levels (1 when simplification is unavailable). */
   readonly bodyLodLevels?: number;
+  /** False until the body has been drawn for the first time (its textures reach the GPU then, while the match is still loading). */
+  drawnOnce?(): boolean;
   dispose(): void;
 }
 
@@ -623,10 +625,10 @@ export async function createCharacterModel(
   skinnedBody.castShadow = allowShadows;
   skinnedBody.receiveShadow = allowShadows;
   // Left empty, three.js skins every vertex on the CPU in the first frame that shows the model. The bind pose reaches ~1 m from
-  // the hips; the margin covers every pose, leap and knock-back, so nothing is cut at the edge of the picture.
+  // the hips; the margin covers every pose, leap and dash (up to ~5 m from the root), so nothing is cut at the edge of the picture.
   if (!skinnedBody.geometry.boundingSphere) skinnedBody.geometry.computeBoundingSphere();
   skinnedBody.boundingSphere = skinnedBody.geometry.boundingSphere!.clone();
-  skinnedBody.boundingSphere.radius = skinnedBody.boundingSphere.radius * 2 + 1;
+  skinnedBody.boundingSphere.radius = skinnedBody.boundingSphere.radius * 2 + 4;
   // Drawn once wherever it stands (its textures reach the GPU while loading), from then on only when it is on screen.
   skinnedBody.frustumCulled = false;
   skinnedBody.onAfterRender = () => {
@@ -735,6 +737,7 @@ export async function createCharacterModel(
     defaultPhongLoiSourceClips,
     stats,
     bodyLodLevels: bodyLods ? bodyLods.geometries.length : 1,
+    drawnOnce: () => skinnedBody.frustumCulled,
     setBodyLod(level: number): void {
       if (!bodyLods) return;
       const l = Math.max(0, Math.min(bodyLods.geometries.length - 1, level | 0));

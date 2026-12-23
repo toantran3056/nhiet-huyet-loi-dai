@@ -245,6 +245,8 @@ export interface CharacterAnimController {
   getVisualOffset(): { readonly x: number; readonly y: number; readonly z: number };
   setSkillTarget(distance?: number): void;
   play(name: CharacterAnimName, startTick?: number): void;
+  /** Off = nobody can see it: clips keep running but the pose is not fitted. Returns true when it was just switched on again. */
+  setPosed(on: boolean): boolean;
   setTick(tick: number): void;
   setPaused(paused: boolean): void;
   cut(nextAnim?: 'idle' | 'run'): void;
@@ -3389,6 +3391,9 @@ interface SpringChannel {
   hasPrev: boolean;
 }
 
+const _springPos = new THREE.Vector3();
+const _springScale = new THREE.Vector3();
+
 /**
  * Secondary damped spring motion system for hair ribbons, skirt flaps, short cape, and weapon tassel.
  * Fixed-substepped so dynamic stiffness and damping stay identical from 30 FPS to 144 FPS.
@@ -3483,6 +3488,7 @@ class SecondarySpringRig {
     this.applyOnly();
   }
 
+  /** The model's world matrices must be up to date. */
   step(deltaSeconds: number, ampScale = 1.0): void {
     const dt = Math.min(Math.max(deltaSeconds, 0), 0.05);
     if (dt <= 1e-6) {
@@ -3498,7 +3504,7 @@ class SecondarySpringRig {
     const maxBackThigh = Math.max(0, thighRxL, thighRxR);
 
     for (const ch of this.channels) {
-      ch.bone.getWorldPosition(this.tmpWorldPos);
+      this.tmpWorldPos.setFromMatrixPosition(ch.bone.matrixWorld);
       if (!ch.hasPrev) {
         ch.prevParentPos.copy(this.tmpWorldPos);
         ch.hasPrev = true;
@@ -3508,7 +3514,7 @@ class SecondarySpringRig {
         .divideScalar(dt);
       ch.prevParentPos.copy(this.tmpWorldPos);
 
-      ch.parentBone.getWorldQuaternion(this.tmpParentWorldQuat);
+      ch.parentBone.matrixWorld.decompose(_springPos, this.tmpParentWorldQuat, _springScale);
       this.tmpInvQuat.copy(this.tmpParentWorldQuat).invert();
       ch.localVel.copy(this.tmpWorldVel).applyQuaternion(this.tmpInvQuat);
 
@@ -3571,6 +3577,18 @@ class SecondarySpringRig {
     }
 
     this.applyOnly();
+  }
+
+  drives(name: BoneName): boolean {
+    return this.channels.some((ch) => ch.name === name);
+  }
+
+  /** Brings the matrices of the swinging bones up to date (parents come first in `channels`). */
+  refreshMatrices(): void {
+    for (const ch of this.channels) {
+      ch.bone.updateMatrix();
+      ch.bone.matrixWorld.multiplyMatrices(ch.bone.parent!.matrixWorld, ch.bone.matrix);
+    }
   }
 
   private applyOnly(): void {
@@ -4310,7 +4328,6 @@ export function createCharacterAnimController(
   // Matrices are fresh right after the model refresh below, so world reads skip the per-call ancestor walk.
   const applyTwoHandGripIKInner = (): void => {
     const rig = model.rig;
-    model.group.updateMatrixWorld(true);
     const { rightY, leftY } = getActiveGripOffsets();
     const solveLeft = (model.gripMode ?? 'twoHand') === 'twoHand';
 
@@ -4413,7 +4430,8 @@ export function createCharacterAnimController(
         leftY,
         _ikPoleLeftHeroic,
         _ikShoulderLBaseQ,
-        solveLeft
+        solveLeft,
+        true
       );
       return;
     }
@@ -4574,7 +4592,8 @@ export function createCharacterAnimController(
         _ikPoleRightHeroic,
         _ikShoulderLBaseQ,
         _ikShoulderRBaseQ,
-        solveLeft
+        solveLeft,
+        true
       );
     } else {
       solveTwoHandWeaponIK(
@@ -4588,10 +4607,15 @@ export function createCharacterAnimController(
         undefined,
         undefined,
         undefined,
-        solveLeft
+        solveLeft,
+        true
       );
     }
   };
+
+  let mountLCache: THREE.Object3D | undefined;
+  const heldMountL = (): THREE.Object3D | undefined =>
+    mountLCache?.parent ? mountLCache : (mountLCache = model.rig.boneMap.hand_L.getObjectByName('held-weapon-L-mount'));
 
   /**
    * Weapon-hold dispatcher: spear = two-hand IK; one-handed weapon = right-hand IK + relaxed guard left arm;
@@ -4599,7 +4623,7 @@ export function createCharacterAnimController(
    */
   const applyTwoHandGripIK = (): void => {
     const mode = model.gripMode ?? 'twoHand';
-    const mountL = model.rig.boneMap.hand_L.getObjectByName('held-weapon-L-mount');
+    const mountL = heldMountL();
     model.group.updateMatrixWorld(true);
     if (mode !== 'none' && mode !== 'oneHandL') applyTwoHandGripIKInner();
     if (mode === 'twoHand') return;
@@ -4631,7 +4655,6 @@ export function createCharacterAnimController(
       // Keep the authored aerial balance left-arm pose from the keyframed clip.
       return;
     }
-    model.group.updateMatrixWorld(true);
     solveGuardArm(
       model.rig,
       model.group,
@@ -4671,6 +4694,47 @@ export function createCharacterAnimController(
     return Math.max(0, Math.min(len, tick));
   };
 
+  // Off-screen characters keep their clip and time but no pose: arms, weapon and cloth are fitted again when they come into view.
+  let posed = true;
+  let skillClipStale = false;
+
+  /** Fits posture, arms and weapon to the sampled clip, then lets hair, cloth and tassels follow for `dt` seconds. */
+  const finishPose = (dt: number): void => {
+    if (!posed) return;
+    applyPostureAndCutOffset();
+    applyTwoHandGripIK();
+    springs.step(dt, getSpringAmpScale());
+    model.group.updateMatrixWorld(true);
+  };
+
+  const solvedBones = (Object.keys(model.rig.boneMap) as BoneName[])
+    .filter((n) => !springs.drives(n))
+    .map((n) => model.rig.boneMap[n] as THREE.Object3D);
+  const solvedPose = new Float64Array((solvedBones.length + 1) * 7);
+  /** Remembers the solved pose; true when it is the one of the previous call. */
+  const poseSettled = (): boolean => {
+    let same = true;
+    let k = 0;
+    const put = (v: number): void => {
+      if (!(Math.abs(solvedPose[k]! - v) <= 1e-9)) same = false;
+      solvedPose[k++] = v;
+    };
+    const mountL = heldMountL();
+    for (let i = 0; i <= solvedBones.length; i += 1) {
+      const b = i < solvedBones.length ? solvedBones[i]! : mountL;
+      if (!b) continue;
+      const { position: p, quaternion: q } = b;
+      put(p.x);
+      put(p.y);
+      put(p.z);
+      put(q.x);
+      put(q.y);
+      put(q.z);
+      put(q.w);
+    }
+    return same;
+  };
+
   const applyExactTick = (
     anim: CharacterAnimName,
     tick: number,
@@ -4707,13 +4771,10 @@ export function createCharacterAnimController(
       }
     }
 
-    if (isSmallForwardStep) {
+    if (isSmallForwardStep || !posed) {
       clearAppliedOverlayState(model, overlayState);
       mixer.update(0);
-      applyPostureAndCutOffset();
-      applyTwoHandGripIK();
-      springs.step(tickDelta / SIM_TICK_RATE, getSpringAmpScale());
-      model.group.updateMatrixWorld(true);
+      finishPose(tickDelta / SIM_TICK_RATE);
       return;
     }
 
@@ -4723,8 +4784,10 @@ export function createCharacterAnimController(
     const isLoop = LOOP_ANIMS.has(anim);
     const startT = isLoop ? clamped - leadTicks : Math.max(0, clamped - leadTicks);
     const activeAction = actions[anim];
+    solvedPose.fill(NaN);
+    let prevSample = NaN;
+    let settled = false;
     for (let step = 0; step <= leadTicks; step++) {
-      clearAppliedOverlayState(model, overlayState);
       const rawSample =
         step === leadTicks ? clamped : startT + (step / leadTicks) * (clamped - startT);
       const sampleTick =
@@ -4733,10 +4796,18 @@ export function createCharacterAnimController(
           : isLoop
             ? ((rawSample % clipLen) + clipLen) % clipLen
             : rawSample;
-      activeAction.time = sampleTick / SIM_TICK_RATE;
-      mixer.update(0);
-      applyPostureAndCutOffset();
-      applyTwoHandGripIK();
+      if (settled && sampleTick === prevSample) {
+        // Same moment of the clip and the arms have stopped moving: only hair and cloth still settle.
+        springs.refreshMatrices();
+      } else {
+        clearAppliedOverlayState(model, overlayState);
+        activeAction.time = sampleTick / SIM_TICK_RATE;
+        mixer.update(0);
+        applyPostureAndCutOffset();
+        applyTwoHandGripIK();
+        settled = poseSettled() && sampleTick === prevSample;
+        prevSample = sampleTick;
+      }
       springs.step(1 / 60, getSpringAmpScale());
     }
     model.group.updateMatrixWorld(true);
@@ -4794,6 +4865,10 @@ export function createCharacterAnimController(
       if (Math.abs(clampedDist - skillTargetDistance) > 1e-4) {
         skillTargetDistance = clampedDist;
         if (!hasOverride.has('phongLoi')) {
+          if (!posed) {
+            skillClipStale = true;
+            return;
+          }
           registerClipAction(
             'phongLoi',
             buildPhongLoiClip(model, skillTargetDistance, idleBaseline),
@@ -4831,10 +4906,20 @@ export function createCharacterAnimController(
       }
       clearAppliedOverlayState(model, overlayState);
       mixer.update(0);
-      applyPostureAndCutOffset();
-      applyTwoHandGripIK();
-      springs.step(0, getSpringAmpScale());
-      model.group.updateMatrixWorld(true);
+      finishPose(0);
+    },
+    setPosed(on: boolean): boolean {
+      if (on === posed) return false;
+      posed = on;
+      if (!on) return false;
+      springs.reset();
+      if (skillClipStale) {
+        skillClipStale = false;
+        clearAppliedOverlayState(model, overlayState);
+        registerClipAction('phongLoi', buildPhongLoiClip(model, skillTargetDistance, idleBaseline), false);
+        if (currentAnim === 'phongLoi') applyExactTick('phongLoi', currentTick, true);
+      }
+      return true;
     },
     setTick(tick: number): void {
       const jump = lastExactAnim !== currentAnim || Math.abs(tick - lastExactTick) > SMALL_FORWARD_STEP_TICKS || tick < lastExactTick;
@@ -4879,6 +4964,7 @@ export function createCharacterAnimController(
         cutOffset.set(0, 0, 0);
       }
 
+      if (!posed) return;
       applyTwoHandGripIK();
       springs.step(1 / 60, getSpringAmpScale());
       model.group.updateMatrixWorld(true);
@@ -4894,17 +4980,11 @@ export function createCharacterAnimController(
         const rawTick = actions[currentAnim].time * SIM_TICK_RATE;
         currentTick = clampTick(currentAnim, rawTick);
         if (isCarryAnim(currentAnim)) carryW = Math.min(1, carryW + (dt * SIM_TICK_RATE) / CARRY_BLEND_TICKS);
-        applyPostureAndCutOffset();
-        applyTwoHandGripIK();
-        springs.step(dt, getSpringAmpScale());
-        model.group.updateMatrixWorld(true);
+        finishPose(dt);
       } else {
         clearAppliedOverlayState(model, overlayState);
         mixer.update(0);
-        applyPostureAndCutOffset();
-        applyTwoHandGripIK();
-        springs.step(0, getSpringAmpScale());
-        model.group.updateMatrixWorld(true);
+        finishPose(0);
       }
     },
     setOverrideClip(name: CharacterAnimName, clip: THREE.AnimationClip | null): void {
