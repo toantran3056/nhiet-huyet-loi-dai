@@ -153,8 +153,8 @@ describe('Task 34 — Tam Lộ updates', () => {
   });
 
   describe('3. Đao khách Nhiệt đan decay (Tam Lộ only) + 6 overhead dots', () => {
-    it('loses 1 Nhiệt đan every 336 ticks without F1, resets timer on F1 cast, and survives clone/hash/wire', () => {
-      expect(TAM_LO_NHIET_DAN_DECAY_TICKS).toBe(336);
+    it('loses 1 Nhiệt đan every 240 ticks without F1, resets timer on F1 cast, and survives clone/hash/wire', () => {
+      expect(TAM_LO_NHIET_DAN_DECAY_TICKS).toBe(240);
       const world = mkTamLo(['daoKhach', 'thietThuong', 'daoKhach', 'thietThuong']);
       const blueDao = world.fighters.find((f) => f.name === 'B1')!;
       const redDao = world.fighters.find((f) => f.name === 'R1')!;
@@ -172,7 +172,7 @@ describe('Task 34 — Tam Lộ updates', () => {
       const h0 = hashWorld(world);
       const restored = restoreWorld(snapshotWorld(world));
       const rBlue = restored.fighters.find((f) => f.id === blueDao.id)!;
-      expect(rBlue.nhietDanDecayTicks).toBe(336);
+      expect(rBlue.nhietDanDecayTicks).toBe(240);
       expect(hashWorld(restored)).toBe(h0);
       const wire = compressSnapshot(snapshotWorld(world));
       const roster = world.fighters.map((f) => ({
@@ -184,29 +184,71 @@ describe('Task 34 — Tam Lộ updates', () => {
         tier: f.tier,
       }));
       const decomp = decompressSnapshot(wire, world.config, roster);
-      expect(decomp.fighters.find((f) => f.id === blueDao.id)!.nhietDanDecayTicks).toBe(336);
+      expect(decomp.fighters.find((f) => f.id === blueDao.id)!.nhietDanDecayTicks).toBe(240);
       expect(decomp.fighters.find((f) => f.id === redDao.id)!.nhietDanDecayTicks).toBe(200);
 
-      // Step 335 ticks: still 3 orbs, timer = 1
-      for (let t = 0; t < 335; t += 1) step(world);
+      // Step 239 ticks: still 3 orbs, timer = 1
+      for (let t = 0; t < 239; t += 1) step(world);
       expect(blueDao.nhietDan).toBe(3);
       expect(blueDao.nhietDanDecayTicks).toBe(1);
 
-      // Step 1 tick: loses 1 orb (down to 2), reloads timer to 336
+      // Step 1 tick: loses 1 orb (down to 2), reloads timer to 240
       step(world);
       expect(blueDao.nhietDan).toBe(2);
-      expect(blueDao.nhietDanDecayTicks).toBe(336);
+      expect(blueDao.nhietDanDecayTicks).toBe(240);
 
-      // Step 200 ticks then cast F1 (daoPhap) -> timer resets to 336
+      // Step 200 ticks then cast F1 (daoPhap) -> timer resets to 240
       for (let t = 0; t < 200; t += 1) step(world);
-      expect(blueDao.nhietDanDecayTicks).toBe(136);
+      expect(blueDao.nhietDanDecayTicks).toBe(40);
       blueDao.targetId = redDao.id;
       step(world, [{ actor: blueDao.id, type: 'skill', skillId: 'daoPhap' }]);
       expect(blueDao.nhietDanDecayTicks).toBe(TAM_LO_NHIET_DAN_DECAY_TICKS);
 
-      // Wait another 336 ticks without F1 -> loses 1 orb
-      for (let t = 0; t < 336; t += 1) step(world);
+      // Wait another 240 ticks without F1 -> loses 1 orb
+      for (let t = 0; t < 240; t += 1) step(world);
       expect(blueDao.nhietDan).toBeLessThanOrEqual(2);
+    });
+
+    it('F1 grants Nhiệt đan at 70% on the main target and 15% per splash target, one roll per target per cast', () => {
+      const casts = 400;
+      let main = 0;
+      let splash = 0;
+      for (let i = 0; i < casts; i += 1) {
+        for (const withSplash of [false, true]) {
+          const world = mkTamLo(['daoKhach', 'thietThuong', 'thietThuong', 'thietThuong']);
+          world.rngState = (i * 7919 + 13) >>> 0;
+          const dao = world.fighters.find((f) => f.name === 'B1')!;
+          const [r1, r2] = world.fighters.filter((f) => f.teamId !== dao.teamId);
+          const ally = world.fighters.find((f) => f.teamId === dao.teamId && f !== dao)!;
+          ally.x = -30;
+          dao.x = 0;
+          dao.z = 0;
+          r1!.x = 1.1;
+          r1!.z = 0;
+          r2!.x = withSplash ? -1.1 : 30;
+          r2!.z = 0;
+          for (const r of [r1!, r2!]) {
+            r.maxHp = 50000;
+            r.hp = 50000;
+          }
+          recomputeTamLoVision(world);
+          dao.targetId = r1!.id;
+          let gained = 0;
+          for (let t = 0; t < 110; t += 1) {
+            const evs = step(world, t === 0 ? [{ actor: dao.id, type: 'skill', skillId: 'daoPhap' }] : []);
+            gained += evs.filter((e) => e.type === 'nhietDan' && e.actor === dao.id && e.count > 0).length;
+          }
+          expect(gained).toBeLessThanOrEqual(withSplash ? 2 : 1);
+          if (withSplash) splash += gained;
+          else main += gained;
+        }
+      }
+      const mainRate = main / casts;
+      const splashRate = splash / casts - mainRate;
+      expect(mainRate).toBeGreaterThan(0.6);
+      expect(mainRate).toBeLessThan(0.78);
+      expect(splashRate).toBeGreaterThan(0.05);
+      expect(splashRate).toBeLessThan(0.25);
     });
 
     it('populates 6 Nhiệt đan dots for ally and visible enemy Đao khách in Tam Lộ, hidden when in fog/bush', () => {

@@ -145,8 +145,11 @@ export const NINJA_STORED_TICKS = 300;
 
 /** Đao khách constants (F1 Đao Pháp + F2 Thiên Mã Quang Huyết + Nhiệt đan + Phản đòn). */
 export const NHIET_DAN_MAX = 6;
-/** Tam Lộ Đao khách: lose 1 Nhiệt đan every 7s real (336 base ticks at 48 ticks/s) without casting F1. */
-export const TAM_LO_NHIET_DAN_DECAY_TICKS = 7 * 48;
+/** Tam Lộ Đao khách: lose 1 Nhiệt đan every 5s real (240 base ticks at 48 ticks/s) without casting F1. */
+export const TAM_LO_NHIET_DAN_DECAY_TICKS = 5 * 48;
+/** Tam Lộ: chance that a landed non-kẹp F1 grants a Nhiệt đan, rolled once per target per cast (other modes always grant). */
+export const TAM_LO_NHIET_DAN_MAIN_CHANCE = 0.7;
+export const TAM_LO_NHIET_DAN_SPLASH_CHANCE = 0.15;
 export const THIEN_MA_BASE_DAMAGE = 550;
 export const THIEN_MA_NHIET_DAN_BONUS_PCT = 0.175;
 /** 23a Tam Lộ: Thiên Mã Quang Huyết 500 base, +15% per Nhiệt đan. */

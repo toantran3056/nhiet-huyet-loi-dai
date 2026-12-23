@@ -192,6 +192,8 @@ import {
   HOI_XUAN_MAX_TARGETS,
   NHIET_DAN_MAX,
   TAM_LO_NHIET_DAN_DECAY_TICKS,
+  TAM_LO_NHIET_DAN_MAIN_CHANCE,
+  TAM_LO_NHIET_DAN_SPLASH_CHANCE,
   QUYEN_LIEN_BONUS,
   QUYEN_LIEN_BONUS_VS_WEAK_BOT,
   QUYEN_LIEN_DAMAGE,
@@ -1754,7 +1756,7 @@ export function startCast(
       ? Math.max(1, Math.min(fighter.hp, fighter.bpHpHist.length > 1 ? fighter.bpHpHist[1]! : fighter.hp))
       : 0;
 
-  // Task 34: Tam Lộ Đao khách F1 cast resets the 7s Nhiệt đan decay countdown.
+  // Task 34: Tam Lộ Đao khách F1 cast resets the 5s Nhiệt đan decay countdown.
   if (world.config.mode === 'tamLo' && skill.id === 'daoPhap' && fighter.nhietDan > 0) {
     fighter.nhietDanDecayTicks = TAM_LO_NHIET_DAN_DECAY_TICKS;
   }
@@ -3280,14 +3282,18 @@ export function dealHitOutcome(
     incomingDmg = Math.round(incomingDmg * ITEM_CRIT_MULT);
   }
 
-  // Grant +1 Nhiệt đan once per landed non-kẹp daoPhap cast before reflect check (never on structures).
+  // Grant +1 Nhiệt đan (Tam Lộ: 70% roll) once per landed non-kẹp daoPhap cast before reflect check (never on structures).
   if (!evaded && !isReflected && !targetIsStructure && hit.grantGroupId !== undefined) {
     const gid = hit.grantGroupId;
     for (const pending of world.pendingHits) {
       if (pending.grantGroupId === gid) pending.grantGroupId = undefined;
     }
     const caster = findFighter(world, hit.attackerId);
-    if (caster && caster.nhietDan < NHIET_DAN_MAX) {
+    if (
+      caster &&
+      caster.nhietDan < NHIET_DAN_MAX &&
+      (world.config.mode !== 'tamLo' || rollChance(world, TAM_LO_NHIET_DAN_MAIN_CHANCE))
+    ) {
       caster.nhietDan += 1;
       if (world.config.mode === 'tamLo' && caster.nhietDanDecayTicks === 0) {
         caster.nhietDanDecayTicks = TAM_LO_NHIET_DAN_DECAY_TICKS;
@@ -3630,7 +3636,7 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
   }
 }
 
-/** Đao Pháp F1 2m splash: hits all other alive enemies within 2m of Đao khách at 60% base + procs; kẹp release multiplier applies to at most 2 nearest splash targets; non-kẹp grants +1 Nhiệt đan once per landed splash target per cast. */
+/** Đao Pháp F1 2m splash: hits all other alive enemies within 2m of Đao khách at 60% base + procs; kẹp release multiplier applies to at most 2 nearest splash targets; non-kẹp grants +1 Nhiệt đan (Tam Lộ: 15% roll) once per landed splash target per cast. */
 function resolveDaoPhapSplash(world: World, hit: PendingHit, events: SimEvent[]): void {
   const attacker = findFighter(world, hit.attackerId);
   if (!attacker) return;
@@ -3700,7 +3706,10 @@ function resolveDaoPhapSplash(world: World, hit: PendingHit, events: SimEvent[])
       forEachRemainingCastHit(world, hit, (p) => {
         if (!p.procs.includes(ndToken)) p.procs.push(ndToken);
       });
-      if (attacker.nhietDan < NHIET_DAN_MAX) {
+      if (
+        attacker.nhietDan < NHIET_DAN_MAX &&
+        (world.config.mode !== 'tamLo' || rollChance(world, TAM_LO_NHIET_DAN_SPLASH_CHANCE))
+      ) {
         attacker.nhietDan += 1;
         if (world.config.mode === 'tamLo' && attacker.nhietDanDecayTicks === 0) {
           attacker.nhietDanDecayTicks = TAM_LO_NHIET_DAN_DECAY_TICKS;
