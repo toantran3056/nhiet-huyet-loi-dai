@@ -23,6 +23,8 @@ import {
   rememberAutoPreset,
   rememberGraphicsLoss,
 } from './deviceTier';
+import type { TamLoSceneEnv } from './arena/tamLoArena';
+import { refreshStillShadows } from './shadows';
 import { createAdaptiveQuality, type QualitySetting } from './adaptiveQuality';
 import { getQualityPixelRatio, setupLightingAndPost, type RenderQuality } from './post';
 
@@ -83,7 +85,6 @@ export interface ArenaSceneHandle {
   /** Preset in use right now ('auto' resolves to one of the three). */
   getQuality(): RenderQuality;
   getShadowMapSize(): number;
-  isSsaoEnabled(): boolean;
   compile(targetCamera?: THREE.Camera): void;
   update(deltaSeconds: number, cameraFocus?: THREE.Vector3): void;
   getDrawCalls(): number;
@@ -183,7 +184,7 @@ export function createArenaScene(
   });
   let currentSetting: QualitySetting = options.quality ?? 'high';
   const adaptive = createAdaptiveQuality(currentSetting, hadGraphicsLoss() ? 'low' : (getRememberedAutoPreset() ?? AUTO_START[getMemoryTier()]));
-  renderer.setPixelRatio(options.pixelRatio ?? getQualityPixelRatio(adaptive.preset, window.devicePixelRatio || 1));
+  renderer.setPixelRatio(options.pixelRatio ?? getQualityPixelRatio(adaptive.preset, window.devicePixelRatio || 1, width * height));
   renderer.setSize(width, height);
   renderer.domElement.style.display = 'block';
   container.appendChild(renderer.domElement);
@@ -198,12 +199,13 @@ export function createArenaScene(
     setBodyLodThresholds(q === 'low' ? { d1: 4, d2: 9.5, d3: 17 } : q === 'medium' ? { d1: 5.5, d2: 13, d3: 21 } : { d1: 6.5, d2: 16 });
   };
   applyCharacterQuality(adaptive.preset);
-  // Tam Lo ground detail texture layer: skipped on the 'low' quality preset.
-  const applyArenaDetailQuality = (root: THREE.Object3D, q: RenderQuality): void => {
-    root.traverse((o) => {
-      const env = o.userData?.tamLoEnv as { setDetailLayer?: (on: boolean) => void } | undefined;
-      env?.setDetailLayer?.(q !== 'low');
-    });
+  /** What the arena draws once and then only reads (Tam Lo ground). */
+  const prepareArena = (lost = false): void => {
+    for (const c of arena.group.children) {
+      const env = c.userData.tamLoEnv as TamLoSceneEnv | undefined;
+      if (lost) env?.invalidate();
+      env?.prepare(renderer);
+    }
   };
   const sharedArenaTextures = createArenaTextures();
   let currentArenaMode: SimMatchMode = options.arenaMode ?? 'loiDai';
@@ -212,7 +214,6 @@ export function createArenaScene(
   let arena = createSnowCitadelArena(post.sunDirection, currentArenaMode, sharedArenaTextures);
   arenaCache.set(currentArenaMode, arena);
   scene.add(arena.group);
-  applyArenaDetailQuality(arena.group, adaptive.preset);
   // The root scene is never transformed; skipping its per-frame matrix flag stops the whole static arena from being recomputed.
   scene.matrixAutoUpdate = false;
 
@@ -226,7 +227,6 @@ export function createArenaScene(
     ds.maxAnisotropy = String(maxAnisotropy);
     ds.texMemMb = mem.totalMB.toFixed(2);
     ds.quality = post.getQuality();
-    ds.ssao = String(post.isSsaoEnabled());
     ds.shadowSize = String(post.getShadowMapSize());
   };
   syncDiagDataset();
@@ -239,7 +239,6 @@ export function createArenaScene(
     if (q === post.getQuality()) return;
     post.setQuality(q);
     applyCharacterQuality(q);
-    applyArenaDetailQuality(scene, q);
   };
   let lastFrameMs = 0;
   const stepAdaptive = (): void => {
@@ -264,7 +263,7 @@ export function createArenaScene(
     renderer.setPixelRatio(
       pixelRatioOverride ??
         options.pixelRatio ??
-        getQualityPixelRatio(post.getQuality(), window.devicePixelRatio || 1) * adaptive.scale
+        getQualityPixelRatio(post.getQuality(), window.devicePixelRatio || 1, nextWidth * nextHeight) * adaptive.scale
     );
     renderer.setSize(nextWidth, nextHeight);
     post.setSize(nextWidth, nextHeight);
@@ -301,6 +300,8 @@ export function createArenaScene(
     }, 4000);
   };
   const onContextRestored = (): void => {
+    prepareArena(true);
+    refreshStillShadows();
     window.clearTimeout(contextTimer);
     if (getMemoryTier() === 'full') return;
     // Every shader is rebuilt now anyway, so this is the cheapest moment to switch to the lightest preset.
@@ -341,7 +342,6 @@ export function createArenaScene(
       }
       arena = next;
       scene.add(arena.group);
-      applyArenaDetailQuality(arena.group, post.getQuality());
     },
     preloadArenaMode(mode: SimMatchMode): void {
       if (!arenaCache.has(mode)) {
@@ -362,9 +362,6 @@ export function createArenaScene(
     },
     getShadowMapSize(): number {
       return post.getShadowMapSize();
-    },
-    isSsaoEnabled(): boolean {
-      return post.isSsaoEnabled();
     },
     compile(targetCamera?: THREE.Camera): void {
       // The scene is drawn into the post-processing buffer: programs differ from those of the screen, so compile for a buffer.
@@ -411,7 +408,8 @@ export function createArenaScene(
     update(deltaSeconds: number, cameraFocus?: THREE.Vector3): void {
       elapsedSeconds += deltaSeconds;
       arena.update(elapsedSeconds, cameraFocus ?? defaultFocus, deltaSeconds);
-      post.render(deltaSeconds);
+      prepareArena();
+      post.render(deltaSeconds, cameraFocus);
       stepAdaptive();
     },
     getDrawCalls(): number {

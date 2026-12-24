@@ -21,8 +21,8 @@ interface TierLimits {
 }
 const LIMITS: Readonly<Record<MemoryTier, TierLimits>> = {
   full: { model: Infinity, surface: Infinity, shadow: Infinity },
-  mobile: { model: 512, surface: 512, shadow: 1024 },
-  minimal: { model: 256, surface: 256, shadow: 512 },
+  mobile: { model: 512, surface: 512, shadow: 2048 },
+  minimal: { model: 256, surface: 256, shadow: 1024 },
 };
 
 let tier: MemoryTier | null = null;
@@ -55,8 +55,13 @@ export function getMemoryTier(): MemoryTier {
   return (tier ??= detectTier());
 }
 
+/** A tablet or phone with 8 GB or more (only Chrome tells) has room for sharper textures. */
+const ROOMY_MOBILE: TierLimits = { model: 1024, surface: 1024, shadow: 2048 };
+
 export function getMemoryLimits(): TierLimits {
-  return LIMITS[getMemoryTier()];
+  const t = getMemoryTier();
+  if (t === 'mobile' && ((navigator as { deviceMemory?: number }).deviceMemory ?? 0) >= 8) return ROOMY_MOBILE;
+  return LIMITS[t];
 }
 
 /** True when this page load follows one that died while a match was loading. */

@@ -641,7 +641,6 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     readonly scene: THREE.Scene;
     readonly renderer: THREE.WebGLRenderer;
     readonly quality: string;
-    readonly ssaoEnabled: boolean;
     readonly shadowMapSize: number;
     readonly firstSecondFps: number | null;
     readonly avgMatchFps: number | null;
@@ -702,9 +701,6 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
     },
     get quality() {
       return sceneHandle.getQuality();
-    },
-    get ssaoEnabled() {
-      return sceneHandle.isSsaoEnabled();
     },
     get shadowMapSize() {
       return sceneHandle.getShadowMapSize();

@@ -19,6 +19,59 @@ export interface CourtyardHandle {
   dispose(): void;
 }
 
+const f32 = Math.fround;
+const fract = (v: number): number => f32(v - Math.floor(v));
+
+/** In 32-bit numbers like a graphics card, so the drifts lie where they always did. */
+function snowHash(x: number, y: number): number {
+  const px = fract(f32(x * f32(123.34)));
+  const py = fract(f32(y * f32(456.21)));
+  const d = f32(f32(px * f32(px + f32(45.32))) + f32(py * f32(py + f32(45.32))));
+  return fract(f32(f32(px + d) * f32(py + d)));
+}
+
+function snowFbm(x: number, y: number): number {
+  let v = 0;
+  let amp = 0.52;
+  for (let i = 0; i < 4; i += 1) {
+    const ix = Math.floor(x);
+    const iy = Math.floor(y);
+    const fx = x - ix;
+    const fy = y - iy;
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    const a = snowHash(ix, iy);
+    const b = snowHash(ix + 1, iy);
+    const c = snowHash(ix, iy + 1);
+    const d = snowHash(ix + 1, iy + 1);
+    v += amp * (a + (b - a) * ux + (c + (d - c) * ux - a - (b - a) * ux) * uy);
+    x = x * 2.03 + 17.1;
+    y = y * 2.03 + 31.7;
+    amp *= 0.5;
+  }
+  return v;
+}
+
+/** The shape of the snow drifts over the 40 m yard, worked out once instead of for every pixel of every frame. */
+function createSnowNoiseTexture(): THREE.DataTexture {
+  const size = 320;
+  const data = new Uint16Array(size * size);
+  for (let v = 0; v < size; v += 1) {
+    const z = ((v + 0.5) / size - 0.5) * 40;
+    for (let u = 0; u < size; u += 1) {
+      const x = ((u + 0.5) / size - 0.5) * 40;
+      data[v * size + u] = THREE.DataUtils.toHalfFloat(
+        snowFbm(x * 0.16 + 4.2, z * 0.16 - 2.7) * 0.72 + snowFbm(x * 0.55 - 1.9, z * 0.55 - 7.3) * 0.28,
+      );
+    }
+  }
+  const tex = new THREE.DataTexture(data, size, size, THREE.RedFormat, THREE.HalfFloatType);
+  tex.minFilter = THREE.LinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
  * Builds the 40x40m stone-paved courtyard with 2048^2 beveled herringbone tiles
  * (map + Sobel normalMap + cavity aoMap), concentric martial-arts medallion inlay,
@@ -37,22 +90,26 @@ export function createCourtyard(textures: ArenaTextureSet): CourtyardHandle {
     aoMap: textures.stone.aoMap,
   });
 
+  const snowNoise = createSnowNoiseTexture();
   groundMat.userData.arenaUniforms = {
     uMedallionMap: { value: textures.medallion.map },
+    uSnowNoise: { value: snowNoise },
     uSnowColor: { value: new THREE.Color(PALETTE.snow) },
     uSnowEdgeTint: { value: new THREE.Color(PALETTE.snowTint) },
   };
-  groundMat.customProgramCacheKey = () => 'hkgh-courtyard-floor-v2';
+  groundMat.customProgramCacheKey = () => 'hkgh-courtyard-floor-v3';
 
   groundMat.onBeforeCompile = (shader) => {
     patchSurfaceToonShader(shader, groundMat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
 
     const uniforms = groundMat.userData.arenaUniforms as {
       uMedallionMap: { value: THREE.Texture };
+      uSnowNoise: { value: THREE.DataTexture };
       uSnowColor: { value: THREE.Color };
       uSnowEdgeTint: { value: THREE.Color };
     };
     shader.uniforms.uMedallionMap = uniforms.uMedallionMap;
+    shader.uniforms.uSnowNoise = uniforms.uSnowNoise;
     shader.uniforms.uSnowColor = uniforms.uSnowColor;
     shader.uniforms.uSnowEdgeTint = uniforms.uSnowEdgeTint;
 
@@ -76,34 +133,7 @@ varying vec2 vArenaXZ;
 uniform sampler2D uMedallionMap;
 uniform vec3 uSnowColor;
 uniform vec3 uSnowEdgeTint;
-
-float arenaHash21(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
-}
-
-float arenaNoise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  vec2 u = f * f * (3.0 - 2.0 * f);
-  float a = arenaHash21(i);
-  float b = arenaHash21(i + vec2(1.0, 0.0));
-  float c = arenaHash21(i + vec2(0.0, 1.0));
-  float d = arenaHash21(i + vec2(1.0, 1.0));
-  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
-}
-
-float arenaFbm(vec2 p) {
-  float v = 0.0;
-  float amp = 0.52;
-  for (int i = 0; i < 4; i++) {
-    v += amp * arenaNoise(p);
-    p = p * 2.03 + vec2(17.1, 31.7);
-    amp *= 0.5;
-  }
-  return v;
-}`
+uniform sampler2D uSnowNoise;`
       )
       .replace(
         '#include <clipping_planes_fragment>',
@@ -128,9 +158,7 @@ float arenaSnowMask = 0.0;`
   diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.76, 0.59, 0.34), walkTrim * 0.44);
 
   // Soft procedural snow drifts around edges & planter
-  float nLarge = arenaFbm(vArenaXZ * 0.16 + vec2(4.2, -2.7));
-  float nFine = arenaFbm(vArenaXZ * 0.55 - vec2(1.9, 7.3));
-  float nCombined = nLarge * 0.72 + nFine * 0.28;
+  float nCombined = texture2D(uSnowNoise, vArenaXZ / 40.0 + 0.5).r;
 
   float edgeBox = max(abs(vArenaXZ.x), abs(vArenaXZ.y));
   float perimeterBias = smoothstep(11.5, 19.8, edgeBox) * 0.58;
@@ -171,6 +199,7 @@ normal = normalize( mix( normal, nonPerturbedNormal, arenaSnowMask * 0.88 ) );`
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
   groundMesh.receiveShadow = true;
   groundMesh.name = 'courtyard-floor';
+  groundMesh.renderOrder = 1; // after what stands on it
   group.add(groundMesh);
 
   // Low perimeter stone curb tucked just outside 40x40 inner floor
@@ -211,6 +240,7 @@ normal = normalize( mix( normal, nonPerturbedNormal, arenaSnowMask * 0.88 ) );`
     dispose(): void {
       groundGeo.dispose();
       groundMat.dispose();
+      snowNoise.dispose();
       mergedCurbGeo.dispose();
       curbMat.dispose();
     },

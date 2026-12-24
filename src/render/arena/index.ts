@@ -1,3 +1,4 @@
+import { markStillShadow } from '../shadows';
 import * as THREE from 'three';
 import type { SimMatchMode } from '../../sim/types';
 import { createArenaTextures, type ArenaTextureSet } from '../materials';
@@ -29,6 +30,7 @@ export function createSnowCitadelArena(
   sharedTextures?: ArenaTextureSet
 ): SnowCitadelArenaHandle {
   const group = new THREE.Group();
+  markStillShadow(group);
   const ownsTextures = !sharedTextures;
   const textures = sharedTextures ?? createArenaTextures();
   const backdrop = createArenaBackdrop(sunDirection, mode, textures);

@@ -18,6 +18,7 @@ import { getTamLoBushIndex, isActorVisibleToTeam, isTamLoPointVisibleToTeam } fr
 import type { MinionKind, MinionState, SimEvent, StructureState, TeamId, World } from '../../sim/types';
 import type { TamLoSceneEnv } from './tamLoArena';
 import { attachTamLoFogToMaterial } from './tamLoFog';
+import { markStillShadow, refreshStillShadows } from '../shadows';
 import { tamLoGroundHeight } from './tamLoHeight';
 import { getMeshLods } from '../character/lod';
 import {
@@ -187,8 +188,6 @@ const MINION_CULL_DIST_SQ = 56 * 56;
  */
 const _cullDir = new THREE.Vector3();
 const _cullOrigin = new THREE.Vector3();
-/** Beyond this distance (m) from the view centre a structure's shadow is off screen at the usual camera angles. */
-const STRUCT_SHADOW_NEAR_M = 42;
 
 export function resolveTamLoCullCenter(
   camera: THREE.Camera,
@@ -632,7 +631,8 @@ export function createTamLoEntities(
       cached ? cached.geometry : useNexusModel ? fallbackNexusGeo : fallbackTowerGeo,
       cached ? getFoggedStructMat(key, cached.material) : fallbackStructMat
     );
-    modelMesh.castShadow = !isNexus;
+    modelMesh.castShadow = true;
+    markStillShadow(modelMesh);
     modelMesh.receiveShadow = true;
     modelHolder.add(modelMesh);
 
@@ -1017,7 +1017,6 @@ export function createTamLoEntities(
 
   const _frustum = new THREE.Frustum();
   /** Phones / tablets: only structures near the view cast a shadow (all of them together are ~2/3 of the shadow map's triangles). */
-  const nearShadowsOnly = getMemoryTier() !== 'full';
   const _projScreen = new THREE.Matrix4();
   const _cullPt = new THREE.Vector3();
   const _cullCenter = new THREE.Vector3();
@@ -1299,10 +1298,8 @@ export function createTamLoEntities(
         const sv = structureVisuals.get(s.id);
         if (!sv) continue;
         // 16aj: model stays fixed as placed (no rotation toward targets); shots come from the top crystal.
-        if (nearShadowsOnly) {
-          sv.modelMesh.castShadow = sv.kind !== 'nexus' && Math.hypot(s.x - cullCenter.x, s.z - cullCenter.z) < STRUCT_SHADOW_NEAR_M;
-        }
         const alive = isStructureActive(s);
+        if (alive === sv.destroyed) refreshStillShadows();
         if (alive) {
           sv.destroyed = false;
           sv.sinkProgress = 0;
@@ -1330,6 +1327,7 @@ export function createTamLoEntities(
             sv.sinkProgress = Math.min(1, sv.sinkProgress + dt * 1.6);
             sv.modelHolder.position.y = -sv.sinkProgress * sv.heightM * 1.05;
             sv.modelHolder.visible = sv.sinkProgress < 1;
+            if (!sv.modelHolder.visible) refreshStillShadows();
           } else {
             sv.modelHolder.visible = false;
           }

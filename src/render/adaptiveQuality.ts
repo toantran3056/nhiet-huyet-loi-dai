@@ -21,6 +21,10 @@ export interface AdaptiveQuality {
 
 const MIN_SCALE = 0.7;
 const SLOW_FRAME_SEC = 1 / 40;
+/** Playable but not smooth (under ~50 fps): gives up some sharpness for it, never an effects preset. */
+const UNSMOOTH_FRAME_SEC = 1 / 50;
+/** Lowest resolution that is given up for smoothness alone. */
+const UNSMOOTH_MIN_SCALE = 0.8;
 /** Longer gaps are a covered / background window (browsers throttle it to ~1 fps), not a slow machine. */
 const MAX_FRAME_SEC = 0.6;
 /** Under ~22 fps small steps take too long: straight to the lowest resolution, then to the lighter presets. */
@@ -43,6 +47,7 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
   let ceilingTimer = 0;
   let ema = 1 / 60;
   let slow = 0;
+  let unsmooth = 0;
   let verySlowFrames = 0;
   let fast = 0;
   let cooldown = 0;
@@ -57,6 +62,7 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
     ceilingTimer = 0;
     ema = 1 / 60;
     slow = 0;
+    unsmooth = 0;
     verySlowFrames = 0;
     fast = 0;
     cooldown = 0;
@@ -66,6 +72,7 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
 
   const changed = (): true => {
     slow = 0;
+    unsmooth = 0;
     fast = 0;
     cooldown = verySlowFrames >= VERY_SLOW_FRAMES ? 1.5 : 3;
     verySlowFrames = 0;
@@ -98,6 +105,7 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
         if (ceilingTimer <= 0) ceiling = 1;
       }
       slow = ema > SLOW_FRAME_SEC ? slow + dt : 0;
+      unsmooth = ema > UNSMOOTH_FRAME_SEC ? unsmooth + dt : 0;
       verySlowFrames = ema > VERY_SLOW_FRAME_SEC ? verySlowFrames + 1 : 0;
       fast = ema < FAST_FRAME_SEC ? fast + dt : 0;
       if (cooldown > 0) return false;
@@ -115,6 +123,14 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
         scale = preset === 'high' ? 0.8 : 1;
         preset = preset === 'high' ? 'medium' : 'low';
         ceiling = 1;
+        return changed();
+      }
+      if (unsmooth >= 4 && scale > UNSMOOTH_MIN_SCALE + 0.001) {
+        scale = Math.max(UNSMOOTH_MIN_SCALE, scale - 0.1);
+        if (sinceRaise < 10) {
+          ceiling = scale;
+          ceilingTimer = 60;
+        }
         return changed();
       }
       const top = Math.min(1, ceiling);

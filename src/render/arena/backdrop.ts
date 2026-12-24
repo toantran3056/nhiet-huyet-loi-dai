@@ -303,6 +303,7 @@ void main() {
   const skyMesh = new THREE.Mesh(skyGeo, skyMat);
   skyMesh.name = 'sky-dome';
   skyMesh.layers.set(2);
+  skyMesh.renderOrder = 3; // last of the solid things: only where nothing covers it
   group.add(skyMesh);
   resources.push(skyGeo, skyMat);
 
@@ -385,6 +386,7 @@ float mNoise(vec2 p) {
 
   const meadowMesh = new THREE.Mesh(meadowGeo, meadowMat);
   meadowMesh.name = 'outer-meadow-terrain';
+  meadowMesh.renderOrder = 2;
   meadowMesh.receiveShadow = false;
   meadowMesh.castShadow = false;
   group.add(meadowMesh);
@@ -712,6 +714,7 @@ void main() {
   const skyMesh = new THREE.Mesh(skyGeo, skyMat);
   skyMesh.name = 'sky-dome';
   skyMesh.layers.set(2);
+  skyMesh.renderOrder = 3; // last of the solid things: only where nothing covers it
   group.add(skyMesh);
   resources.push(skyGeo, skyMat);
 
@@ -736,6 +739,7 @@ void main() {
   const outerGroundMesh = new THREE.Mesh(outerGroundGeo, outerGroundMat);
   outerGroundMesh.receiveShadow = true;
   outerGroundMesh.name = 'outer-snow-terrain';
+  outerGroundMesh.renderOrder = 2;
   group.add(outerGroundMesh);
   resources.push(outerGroundGeo, outerGroundMat);
 

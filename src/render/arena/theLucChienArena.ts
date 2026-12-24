@@ -1,3 +1,4 @@
+import { markLiveShadow } from '../shadows';
 import * as THREE from 'three';
 import {
   TLC_GATE_HALF_WIDTH,
@@ -240,6 +241,7 @@ uniform sampler2D uMedallionMap;`
   const floorMesh = new THREE.Mesh(floorGeo, floorMat);
   floorMesh.receiveShadow = true;
   floorMesh.name = 'tlc-courtyard-floor';
+  floorMesh.renderOrder = 1; // after what stands on it
   group.add(floorMesh);
 
   // Team Rally Point X Markers at (-47.5, 0) Blue & (+47.5, 0) Red
@@ -841,6 +843,7 @@ uniform sampler2D uMedallionMap;`
   const createLeafPivot = (name: string, px: number, pz: number, southLeaf: boolean): THREE.Group => {
     const pivot = new THREE.Group();
     pivot.name = name;
+    markLiveShadow(pivot);
     pivot.position.set(px, 0, pz);
 
     const holder = new THREE.Group();

@@ -1,3 +1,4 @@
+import { markShadowOnly } from '../shadows';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadGlb } from '../deviceTier';
@@ -171,6 +172,8 @@ export function createTamLoTreeField(
   const group = new THREE.Group();
   group.name = name;
   const meshes: THREE.InstancedMesh[] = [];
+  const casters: THREE.InstancedMesh[] = [];
+  const shadowOnlyMat = new THREE.MeshBasicMaterial();
   const counts = new Int32Array(TAM_LO_TREE_KINDS.length);
   TAM_LO_TREE_KINDS.forEach((kind, ki) => {
     const cap = Math.max(1, perKind[ki]!);
@@ -183,6 +186,19 @@ export function createTamLoTreeField(
     m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     m.instanceColor.setUsage(THREE.DynamicDrawUsage);
     meshes.push(m);
+    group.add(m);
+  });
+
+  // The meshes above only hold the trees in the picture; the shadows are drawn once for the whole forest.
+  TAM_LO_TREE_KINDS.forEach((kind, ki) => {
+    const list: number[] = [];
+    for (let i = 0; i < n; i += 1) if (kindIdx[i] === ki) list.push(i);
+    if (list.length === 0) return;
+    const m = new THREE.InstancedMesh(models[kind].geometry, shadowOnlyMat, list.length);
+    m.name = `${name}-${kind}-shadow`;
+    list.forEach((i, k) => (m.instanceMatrix.array as Float32Array).set(mats.subarray(i * 16, i * 16 + 16), k * 16));
+    markShadowOnly(m);
+    casters.push(m);
     group.add(m);
   });
 
@@ -231,6 +247,8 @@ export function createTamLoTreeField(
     visibleCount: () => visible,
     dispose(): void {
       for (const m of meshes) m.dispose();
+      for (const m of casters) m.dispose();
+      shadowOnlyMat.dispose();
     },
   };
 }
