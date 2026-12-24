@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OutputShaderMaterial } from '../directOutput';
 import { onVfxIntensityChange } from '../../game/fxSettings';
 import {
   SHARED_VFX_INTENSITY_UNIFORM,
@@ -52,7 +53,7 @@ function createCrescentGeometry(): THREE.BufferGeometry {
 }
 
 function createArcMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -102,7 +103,7 @@ void main() {
 }
 
 function createGlowMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -295,7 +296,7 @@ export function createSwordVfx(maxOwners: number = MAX_OWNERS): SwordVfx {
   const glintGeo = new THREE.PlaneGeometry(1, 1);
   const glints: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial; age: number; size: number; active: boolean }[] = [];
   for (let i = 0; i < GLINT_POOL; i += 1) {
-    const mat = new THREE.ShaderMaterial({
+    const mat = new OutputShaderMaterial({
       transparent: true,
       depthWrite: false,
       depthTest: false,

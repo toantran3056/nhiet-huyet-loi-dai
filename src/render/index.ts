@@ -70,6 +70,8 @@ export interface ArenaSceneOptions {
   arenaMode?: SimMatchMode;
 }
 
+export type SceneProbe = 'half' | 'noActors' | 'noArena' | 'noScene';
+
 export interface ArenaSceneHandle {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
@@ -87,6 +89,8 @@ export interface ArenaSceneHandle {
   getShadowMapSize(): number;
   compile(targetCamera?: THREE.Camera): void;
   update(deltaSeconds: number, cameraFocus?: THREE.Vector3): void;
+  /** Measuring tool (deviceProbe.ts): leaves out a part of the picture to see what it costs. null = normal. */
+  setProbe(probe: SceneProbe | null): void;
   getDrawCalls(): number;
   getTriangles(): number;
   dispose(): void;
@@ -178,7 +182,8 @@ export function createArenaScene(
 
   const renderer = new THREE.WebGLRenderer({
     powerPreference: 'high-performance',
-    antialias: false,
+    // Only when the scene is drawn straight to the screen (touch devices, see directOutput.ts).
+    antialias: getMemoryTier() !== 'full',
     stencil: false,
     preserveDrawingBuffer: Boolean(options.preserveDrawingBuffer),
   });
@@ -189,7 +194,8 @@ export function createArenaScene(
   renderer.domElement.style.display = 'block';
   container.appendChild(renderer.domElement);
 
-  const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+  // The camera looks down steeply: 2 is all the picture needs, and the full 16 is slow on phones and tablets.
+  const maxAnisotropy = Math.min(renderer.capabilities.getMaxAnisotropy(), getMemoryTier() === 'full' ? Infinity : 2);
   setTextureMaxAnisotropy(maxAnisotropy);
 
   const post = setupLightingAndPost(renderer, scene, camera, adaptive.preset);
@@ -200,11 +206,12 @@ export function createArenaScene(
   };
   applyCharacterQuality(adaptive.preset);
   /** What the arena draws once and then only reads (Tam Lo ground). */
+  const lightGround = (q: RenderQuality): boolean => q === 'low' || (q === 'medium' && getMemoryTier() !== 'full');
   const prepareArena = (lost = false): void => {
     for (const c of arena.group.children) {
       const env = c.userData.tamLoEnv as TamLoSceneEnv | undefined;
       if (lost) env?.invalidate();
-      env?.prepare(renderer);
+      env?.prepare(renderer, lightGround(post.getQuality()));
     }
   };
   const sharedArenaTextures = createArenaTextures();
@@ -253,6 +260,7 @@ export function createArenaScene(
   };
 
   let elapsedSeconds = 0;
+  let probe: SceneProbe | null = null;
   const defaultFocus = new THREE.Vector3(0, 0, 0);
 
   const setSize = (nextWidthRaw: number, nextHeightRaw: number, pixelRatioOverride?: number): void => {
@@ -263,7 +271,7 @@ export function createArenaScene(
     renderer.setPixelRatio(
       pixelRatioOverride ??
         options.pixelRatio ??
-        getQualityPixelRatio(post.getQuality(), window.devicePixelRatio || 1, nextWidth * nextHeight) * adaptive.scale
+        getQualityPixelRatio(post.getQuality(), window.devicePixelRatio || 1, nextWidth * nextHeight) * adaptive.scale * (probe === 'half' ? 0.5 : 1)
     );
     renderer.setSize(nextWidth, nextHeight);
     post.setSize(nextWidth, nextHeight);
@@ -365,7 +373,8 @@ export function createArenaScene(
     },
     compile(targetCamera?: THREE.Camera): void {
       // The scene is drawn into the post-processing buffer: programs differ from those of the screen, so compile for a buffer.
-      const buffer = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType });
+      // Touch devices draw to the screen itself.
+      const buffer = getMemoryTier() === 'full' ? new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }) : null;
       const previous = renderer.getRenderTarget();
       renderer.setRenderTarget(buffer);
       renderer.compile(scene, targetCamera ?? camera);
@@ -403,14 +412,30 @@ export function createArenaScene(
       renderer.compile(scene, targetCamera ?? camera);
       flip(false);
       renderer.setRenderTarget(previous);
-      buffer.dispose();
+      buffer?.dispose();
     },
     update(deltaSeconds: number, cameraFocus?: THREE.Vector3): void {
       elapsedSeconds += deltaSeconds;
       arena.update(elapsedSeconds, cameraFocus ?? defaultFocus, deltaSeconds);
       prepareArena();
+      if (!probe) {
+        post.render(deltaSeconds, cameraFocus);
+        stepAdaptive();
+        return;
+      }
+      if (probe === 'noScene') return;
+      const hidden = scene.children.filter(
+        (c) => c.visible && !(c as THREE.Light).isLight && (probe === 'noArena' ? c === arena.group : probe === 'noActors' && c !== arena.group)
+      );
+      for (const c of hidden) c.visible = false;
       post.render(deltaSeconds, cameraFocus);
-      stepAdaptive();
+      for (const c of hidden) c.visible = true;
+    },
+    setProbe(next: SceneProbe | null): void {
+      if (next === probe) return;
+      const resize = next === 'half' || probe === 'half';
+      probe = next;
+      if (resize) fitWindow();
     },
     getDrawCalls(): number {
       return renderer.info.render.calls;

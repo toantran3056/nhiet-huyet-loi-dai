@@ -108,6 +108,7 @@ import { isQualitySetting } from '../render/adaptiveQuality';
 import { markHeavyLoad } from '../render/deviceTier';
 import { skipWhenHidden } from '../render/matrixUpdate';
 import { createStatsOverlay } from './statsOverlay';
+import { createPerfProbe } from './deviceProbe';
 import { createRoundStatsTracker, type RoundStatsSnapshot } from './roundStats';
 import {
   DEFAULT_MATCH_CONFIG,
@@ -1088,6 +1089,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     popupPoolSize: initWorld.fighters.length > 10 ? 72 : 40,
   });
   const statsOverlay = createStatsOverlay(container);
+  const perfProbe = createPerfProbe(container, sceneHandle, config.mode ?? 'loiDai');
 
   let debugHud: MatchDebugHudHandle | null = null;
   let matchHud: MatchHudHandle | null = null;
@@ -2205,6 +2207,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     },
     stepFrame(rawDt: number, fps: number, firstMatchElapsedSec: number): void {
       if (disposed) return;
+      const frameStart = performance.now();
       ensureHudMounted();
       let world = getWorld();
 
@@ -2453,6 +2456,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           roundSummaryScreen.update(null);
         }
       }
+      if (!paused) perfProbe.frame(performance.now() - frameStart);
     },
     dispose(): void {
       if (disposed) return;
@@ -2465,6 +2469,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       markers.dispose();
       combatOverlay.dispose();
       statsOverlay.dispose();
+      perfProbe.dispose();
       debugHud?.dispose();
       touchControls?.dispose();
       matchHud?.unmount();

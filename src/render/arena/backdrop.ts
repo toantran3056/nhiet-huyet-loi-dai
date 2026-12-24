@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OutputShaderMaterial } from '../directOutput';
 import type { SimMatchMode } from '../../sim/types';
 import { PALETTE } from '../palette';
 import {
@@ -228,7 +229,7 @@ function createTamLoBackdrop(
   // 1. Bright Daytime Sky Dome with Pale-Blue Horizon Gradient & Wispy Clouds
   const skyGeo = new THREE.SphereGeometry(360, 28, 18);
   const cloudTimeUniform = { value: 0 };
-  const skyMat = new THREE.ShaderMaterial({
+  const skyMat = new OutputShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
@@ -673,7 +674,7 @@ export function createArenaBackdrop(
 
   // 1. Daytime Sky Gradient Dome
   const skyGeo = new THREE.SphereGeometry(isTlc ? 195 : 145, 24, 16);
-  const skyMat = new THREE.ShaderMaterial({
+  const skyMat = new OutputShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,

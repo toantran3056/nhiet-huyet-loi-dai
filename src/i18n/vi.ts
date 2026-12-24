@@ -474,6 +474,8 @@ export const vi: Record<string, string> = {
   'settings.displaySection': 'Hiển thị & Đồ họa',
   'settings.secondaryFx': 'Hiệu ứng phụ',
   'settings.vfxIntensity': 'Độ đậm hiệu ứng',
+  'settings.perfProbe': 'Đo máy trong trận (30 giây)',
+  'settings.perfProbeStart': 'Bắt đầu đo',
   'settings.statsOverlay': 'Hiện chỉ số FPS/mạng (phím `)',
   'settings.damageNumbers': 'Hiện số sát thương',
   'settings.graphicsQuality': 'Chất lượng đồ họa',

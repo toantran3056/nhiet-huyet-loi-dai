@@ -7,6 +7,7 @@ import {
   getVfxIntensity,
   setVfxIntensity,
 } from '../game/fxSettings';
+import { requestPerfProbe } from '../game/deviceProbe';
 import type { QualitySetting } from '../render/adaptiveQuality';
 import type { SettingsStore } from '../game/settings';
 import styles from './styles/ui.module.css';
@@ -215,6 +216,29 @@ export function createSettingsModal(opts: SettingsModalOptions): SettingsModalHa
       cleanups.push(() => stBox.removeEventListener('change', onStChange));
       stRow.append(stLbl, stBox);
       displayGroup.appendChild(stRow);
+
+      // Measures this device inside the running match (deviceProbe.ts).
+      const probeRow = document.createElement('div');
+      probeRow.className = styles.toggleRow ?? '';
+      const probeLbl = document.createElement('span');
+      probeLbl.style.fontSize = '0.82rem';
+      probeLbl.style.fontWeight = '600';
+      probeLbl.textContent = t('settings.perfProbe');
+      const probeBtn = document.createElement('button');
+      probeBtn.type = 'button';
+      probeBtn.className = styles.segBtn ?? '';
+      probeBtn.style.flex = '0 0 auto';
+      probeBtn.dataset.testid = 'btn-perf-probe';
+      probeBtn.textContent = t('settings.perfProbeStart');
+      const onProbe = () => {
+        opts.uiAudio.playClick();
+        requestPerfProbe();
+        opts.onClose();
+      };
+      probeBtn.addEventListener('click', onProbe);
+      cleanups.push(() => probeBtn.removeEventListener('click', onProbe));
+      probeRow.append(probeLbl, probeBtn);
+      displayGroup.appendChild(probeRow);
 
       // Graphics quality selector
       const qualWrap = document.createElement('div');

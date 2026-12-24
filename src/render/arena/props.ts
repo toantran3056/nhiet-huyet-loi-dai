@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OutputShaderMaterial } from '../directOutput';
 import { ARENA_PROP_POSITIONS } from '../../sim/config';
 import { PALETTE } from '../palette';
 import {
@@ -513,7 +514,7 @@ transformed.z += wave2;`
 
   flameClusterGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(flamePhases, 1));
 
-  const flameMat = new THREE.ShaderMaterial({
+  const flameMat = new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -617,7 +618,7 @@ void main() {
   sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
   sparkGeo.setAttribute('aSeed', new THREE.BufferAttribute(sparkSeed, 2));
 
-  const sparkMat = new THREE.ShaderMaterial({
+  const sparkMat = new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,

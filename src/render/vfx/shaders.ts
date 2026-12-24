@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OutputShaderMaterial } from '../directOutput';
 import { getVfxIntensity, onVfxIntensityChange } from '../../game/fxSettings';
 
 /** Single shared uniform object mutated in-place when `vfxIntensity` changes so every ShaderMaterial updates without shader recompilation. */
@@ -23,7 +24,7 @@ export function syncSharedVfxIntensityUniform(): number {
  * keeping body silhouettes light and readable.
  */
 export function createAfterimageMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
@@ -80,7 +81,7 @@ void main() {
  * Non-skinned cyan-white energy material for instanced afterimage halberd silhouettes.
  */
 export function createAfterimageWeaponMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
@@ -131,7 +132,7 @@ void main() {
  * Leading edge near the spear tip exceeds bloom luminance threshold (1.40) for crisp wuxia glow.
  */
 export function createBladeTrailMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -182,7 +183,7 @@ void main() {
  * Ice-cyan & white dash ribbon shader trailing behind the torso during high-speed Phong Lôi dashes.
  */
 export function createDashRibbonMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -227,7 +228,7 @@ void main() {
  * Pointed cyan-white spearhead dash streak shader for InstancedMesh crossed-quads.
  */
 export function createDashStreakMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -281,7 +282,7 @@ void main() {
  * 3 = soft glowing chi orb (HDR, blooms)
  */
 export function createParticleMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
@@ -362,7 +363,7 @@ void main() {
  * aParams = vec4(progress 0..1, kind 0..3, intensity, seed).
  */
 export function createRingEffectMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -457,7 +458,7 @@ void main() {
  * aParams = vec4(progress 0..1, kind 0..2, intensity, seed).
  */
 export function createPillarMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -539,7 +540,7 @@ void main() {
  * Renders Taiji center, octagon frame, all 8 solid/broken trigram bars, and expanding outer rune ring.
  */
 export function createBaguaSealMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -639,7 +640,7 @@ void main() {
  * Subtle snow footprint depression decal shader (non-HDR, never blooms).
  */
 export function createFootprintMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
@@ -683,7 +684,7 @@ void main() {
  * Procedural icy white-cyan helical wind vortex shader for `phongLoi` Dash 4 spin slash.
  */
 export function createWhirlwindMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -762,7 +763,7 @@ void main() {
  * Pooled HDR zigzag lightning bolt ribbon shader with a 3-beat electric flicker envelope.
  */
 export function createLightningBoltMaterial(slotCount = 8): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -820,7 +821,7 @@ void main() {
  * Very subtle fullscreen clip-space electric flash overlay active briefly on lightning strikes.
  */
 export function createScreenFlashMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthTest: false,
     depthWrite: false,
@@ -849,7 +850,7 @@ void main() {
  * Glowing golden radiating ground fracture decal shader (fades over 1.0s).
  */
 export function createGroundCrackMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
@@ -932,7 +933,7 @@ void main() {
  * aParams = vec4(progress 0..1, kind 0=ground/1=puff, maxOpacity, seed).
  */
 export function createPoisonMistMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
@@ -1002,7 +1003,7 @@ void main() {
  * aParams = vec4(phase, kind 0=groundRim/1=fireDust, maxOpacity, seed).
  */
 export function createRageAuraMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,
@@ -1072,7 +1073,7 @@ void main() {
  * aParams = vec4(phase, kind 0=groundDisc / 1=bodyShroud / 2=risingEmber, maxOpacity, seed).
  */
 export function createTeamAuraMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.NormalBlending,

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OutputShaderMaterial } from '../directOutput';
 import { DEFAULT_GAME_SPEED } from '../../sim/config';
 import { SHARED_VFX_INTENSITY_UNIFORM } from './shaders';
 
@@ -190,7 +191,7 @@ export function createPhongLoiFx(sink: PhongLoiParticleSink): PhongLoiFx {
   const wAttrs = makeAttrs(wallGeo, wallCap);
   const pAttrs = makeAttrs(puffGeo, puffCap);
 
-  const mat = new THREE.ShaderMaterial({
+  const mat = new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -306,7 +307,7 @@ void main() {
 }`,
   });
 
-  const puffMat = new THREE.ShaderMaterial({
+  const puffMat = new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,

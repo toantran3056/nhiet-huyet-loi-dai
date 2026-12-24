@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OutputShaderMaterial } from '../directOutput';
 import { SHARED_VFX_INTENSITY_UNIFORM, syncSharedVfxIntensityUniform } from './shaders';
 
 /**
@@ -13,7 +14,7 @@ const BURST_SECONDS = 0.45;
 const TRAIL_LINGER = 0.3;
 
 function createFlameMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -48,7 +49,7 @@ void main() {
 }
 
 function createTrailMaterial(): THREE.ShaderMaterial {
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,

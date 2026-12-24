@@ -55,13 +55,8 @@ export function getMemoryTier(): MemoryTier {
   return (tier ??= detectTier());
 }
 
-/** A tablet or phone with 8 GB or more (only Chrome tells) has room for sharper textures. */
-const ROOMY_MOBILE: TierLimits = { model: 1024, surface: 1024, shadow: 2048 };
-
 export function getMemoryLimits(): TierLimits {
-  const t = getMemoryTier();
-  if (t === 'mobile' && ((navigator as { deviceMemory?: number }).deviceMemory ?? 0) >= 8) return ROOMY_MOBILE;
-  return LIMITS[t];
+  return LIMITS[getMemoryTier()];
 }
 
 /** True when this page load follows one that died while a match was loading. */

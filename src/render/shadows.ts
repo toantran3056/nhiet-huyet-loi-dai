@@ -95,7 +95,8 @@ export interface SunShadowSizes {
 export interface SunShadows {
   /** Direction towards the sun is taken from `position`; the still map covers the given box around the middle of the map. */
   setArena(position: THREE.Vector3, box: { left: number; right: number; top: number; bottom: number; far: number }, liveHalf: number): void;
-  setSizes(sizes: SunShadowSizes): void;
+  /** null: no shadows at all (nothing drawn, nothing read by the materials). */
+  setSizes(sizes: SunShadowSizes | null): void;
   /** Call before the scene is drawn. `drawLive` false keeps the live map of the frame before. */
   update(scene: THREE.Scene, focus: THREE.Vector3 | undefined, drawLive: boolean): void;
   readonly sun: THREE.DirectionalLight;
@@ -168,11 +169,14 @@ export function createSunShadows(scene: THREE.Scene, color: number, intensity: n
       seen = -1;
     },
     setSizes(sizes): void {
+      sun.castShadow = live.castShadow = sizes !== null;
+      if (!sizes) return;
       if (sun.shadow.mapSize.x !== sizes.still) seen = -1;
       resize(sun, sizes.still);
       resize(live, sizes.live);
     },
     update(root, focus, drawLive): void {
+      if (!sun.castShadow) return;
       const refresh = seen !== refreshCount;
       if (refresh) {
         seen = refreshCount;

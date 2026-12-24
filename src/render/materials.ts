@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OutputShaderMaterial } from './directOutput';
 import { PALETTE } from './palette';
 import {
   SurfaceTextureBundle,
@@ -746,7 +747,7 @@ export function createOutlineMaterial(
   const color = new THREE.Color(options.color ?? PALETTE.outlineInk);
   const distanceScale = options.distanceScale ?? 0.00075;
 
-  return new THREE.ShaderMaterial({
+  return new OutputShaderMaterial({
     side: THREE.BackSide,
     fog: true,
     uniforms: THREE.UniformsUtils.merge([

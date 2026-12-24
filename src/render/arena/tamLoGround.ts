@@ -14,6 +14,8 @@ export interface TamLoGroundMaps {
   readonly b: THREE.Texture;
   /** rgb multiplier of the ground colour, stored / TAM_LO_GROUND_TINT_RANGE. */
   readonly tint: THREE.Texture;
+  /** `low` preset: rgb finished colour without the fine texture (square root), a which fine texture: 0 grass, 0.5 dirt, 1 flagstones. */
+  readonly lite: THREE.Texture;
 }
 
 export const TAM_LO_GROUND_TINT_RANGE = 2;
@@ -37,6 +39,7 @@ in vec2 vUv;
 layout(location = 0) out vec4 outA;
 layout(location = 1) out vec4 outB;
 layout(location = 2) out vec4 outTint;
+layout(location = 3) out vec4 outLite;
 uniform sampler2D uTerrainMaskTex;
 uniform sampler2D uTerrainSubTex;
 uniform sampler2D uMacroTint;
@@ -111,22 +114,23 @@ void main() {
   tint *= mix(vec3(1.0), vec3(0.76, 0.75, 0.72), wetBand * 0.55 * (1.0 - wPlaza));
 
   // Low-frequency tint from the blurred map art.
-  if (uMacroTintReady > 0.5) {
-    vec3 regionAvg = uDetAvg[0] * wA.r + uDetAvg[1] * wA.g + uDetAvg[2] * vec3(0.76, 0.78, 0.80) * wA.b + uDetAvg[4] * 0.78 * wA.a
+  vec3 regionAvg = uDetAvg[0] * wA.r + uDetAvg[1] * wA.g + uDetAvg[2] * vec3(0.76, 0.78, 0.80) * wA.b + uDetAvg[4] * 0.78 * wA.a
       + uDetAvg[3] * wB.r + uDetAvg[6] * vec3(0.84, 0.84, 0.82) * wB.g + uDetAvg[5] * vec3(0.74, 0.84, 0.82) * wB.b;
+  if (uMacroTintReady > 0.5) {
     vec3 ratio = clamp(texture(uMacroTint, artUv).rgb / max(regionAvg, vec3(0.035)), vec3(0.78), vec3(1.26));
     tint *= mix(vec3(1.0), ratio, uTintStrength * (1.0 - 0.70 * max(damp, underWater)) * (1.0 - 0.50 * wPlaza));
   }
   outA = wA;
   outB = vec4(wB, smoothstep(0.32, 0.68, n));
   outTint = vec4(tint / ${TAM_LO_GROUND_TINT_RANGE.toFixed(1)}, 1.0);
+  outLite = vec4(sqrt(clamp(regionAvg * tint, 0.0, 1.0)), clamp(wB.r + 0.5 * (wA.b + wB.g + wB.b + wA.a), 0.0, 1.0));
 }
 `;
 
 export function createTamLoGroundBaker(uniforms: Record<string, THREE.IUniform>): TamLoGroundBaker {
   const size = getMemoryTier() === 'full' ? 2048 : getMemoryTier() === 'mobile' ? 1536 : 1024;
   const target = new THREE.WebGLRenderTarget(size, size, {
-    count: 3,
+    count: 4,
     depthBuffer: false,
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
@@ -147,7 +151,7 @@ export function createTamLoGroundBaker(uniforms: Record<string, THREE.IUniform>)
   let doneKey = '';
 
   return {
-    maps: { a: target.textures[0]!, b: target.textures[1]!, tint: target.textures[2]! },
+    maps: { a: target.textures[0]!, b: target.textures[1]!, tint: target.textures[2]!, lite: target.textures[3]! },
     run(renderer, key): void {
       if (key === doneKey) return;
       doneKey = key;

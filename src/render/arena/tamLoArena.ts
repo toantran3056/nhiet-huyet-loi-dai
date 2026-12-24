@@ -75,7 +75,7 @@ export interface TamLoSceneEnv {
   readonly occlusionUniforms: TamLoOcclusionUniforms;
   syncVision(world: World, viewerTeam: TeamId, localBushIdx: number, deltaSeconds: number): void;
   /** Draws the pictures that are worked out once (ground); cheap when nothing changed. Call before the scene is drawn. */
-  prepare(renderer: THREE.WebGLRenderer): void;
+  prepare(renderer: THREE.WebGLRenderer, lite: boolean): void;
   /** The graphics card lost its memory. */
   invalidate(): void;
   updateOcclusion(
@@ -373,6 +373,7 @@ export function createTamLoArena(
     uGroundA: { value: groundBaker.maps.a },
     uGroundB: { value: groundBaker.maps.b },
     uGroundTint: { value: groundBaker.maps.tint },
+    uGroundLite: { value: groundBaker.maps.lite },
   };
 
   const halfCellUv = (0.5 / TAM_LO_MASK_TEX_SIZE).toFixed(6);
@@ -406,6 +407,7 @@ varying vec2 vTamLoXZ;
 uniform sampler2D uGroundA;
 uniform sampler2D uGroundB;
 uniform sampler2D uGroundTint;
+uniform sampler2D uGroundLite;
 uniform sampler2D uDetCo;
 uniform sampler2D uDetRung;
 uniform sampler2D uDetDuong;
@@ -436,6 +438,21 @@ vec3 tlOrganic(sampler2D t, vec2 p, vec2 r, vec4 dp, vec4 dr, float scaleA, floa
         '#include <map_fragment>',
         /* glsl */ `
 #include <map_fragment>
+#ifdef TL_LITE
+{
+  // Two reads instead of up to a dozen: the finished colour, and the grain of the one texture that prevails here.
+  vec2 p = vTamLoXZ;
+  vec4 lite = texture2D(uGroundLite, (p.yx + 80.0) / 160.0);
+  vec2 g0 = p * 0.2083;
+  vec2 g2 = p * 0.1923;
+  vec2 g3 = p * 0.277778;
+  vec3 grain = vec3(1.0);
+  if (lite.a > 0.72) { if (uDetHas[3] > 0.5) grain = texture(uDetDaLat, g3).rgb / uDetAvg[3]; }
+  else if (lite.a > 0.25) { if (uDetHas[2] > 0.5) grain = texture(uDetDuong, g2).rgb / uDetAvg[2]; }
+  else if (uDetHas[0] > 0.5) grain = texture(uDetCo, g0).rgb / uDetAvg[0];
+  diffuseColor.rgb = lite.rgb * lite.rgb * grain;
+}
+#else
 {
   vec2 p = vTamLoXZ;
   vec2 r = vec2(0.8 * p.x - 0.6 * p.y, 0.6 * p.x + 0.8 * p.y);
@@ -454,11 +471,12 @@ vec3 tlOrganic(sampler2D t, vec2 p, vec2 r, vec4 dp, vec4 dr, float scaleA, floa
   if (wB.g > 0.004) col += (uDetHas[6] > 0.5 ? tlOrganic(uDetBoSuoi, p, r, dp, dr, 0.2222, 0.1562, wB.a) : uDetAvg[6]) * vec3(0.84, 0.84, 0.82) * wB.g;
   diffuseColor.rgb = col * texture2D(uGroundTint, mapUv).rgb * ${TAM_LO_GROUND_TINT_RANGE.toFixed(1)};
 }
+#endif
 `
       );
   };
   if (getMemoryTier() === 'full') groundMat.defines = { ...groundMat.defines, TL_GRAD: '' };
-  groundMat.customProgramCacheKey = () => 'tam-lo-ground-v10';
+  groundMat.customProgramCacheKey = () => 'tam-lo-ground-v11';
   attachTamLoFogToMaterial(groundMat, fog.uniforms, 'ground');
 
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
@@ -1918,6 +1936,8 @@ varying float vFlamePhase;
     obj.matrixAutoUpdate = false;
   });
 
+  let groundLite = false;
+  const groundNormalMap = groundMat.normalMap;
   const tamLoEnv: TamLoSceneEnv = {
     fogUniforms: fog.uniforms,
     occlusionUniforms: occlusion.uniforms,
@@ -1925,7 +1945,16 @@ varying float vFlamePhase;
       fog.update(world, viewerTeam, deltaSeconds);
       setLocalPlayerBush(localBushIdx);
     },
-    prepare(renderer: THREE.WebGLRenderer): void {
+    prepare(renderer: THREE.WebGLRenderer, lite: boolean): void {
+      if (lite !== groundLite) {
+        groundLite = lite;
+        const defines = { ...groundMat.defines };
+        if (lite) defines.TL_LITE = '';
+        else delete defines.TL_LITE;
+        groundMat.defines = defines;
+        groundMat.normalMap = lite ? null : groundNormalMap;
+        groundMat.needsUpdate = true;
+      }
       groundBaker.run(renderer, `${terrainUniforms.uMacroTintReady.value}`);
     },
     invalidate(): void {

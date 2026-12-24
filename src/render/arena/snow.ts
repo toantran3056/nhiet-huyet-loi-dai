@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { OutputShaderMaterial } from '../directOutput';
 
 export interface SnowSystemHandle {
   points: THREE.Points;
@@ -45,7 +46,7 @@ export function createFallingSnow(): SnowSystemHandle {
   const timeUniform = { value: 0 };
   const centerUniform = { value: new THREE.Vector3(0, 0, 0) };
 
-  const material = new THREE.ShaderMaterial({
+  const material = new OutputShaderMaterial({
     transparent: true,
     depthWrite: false,
     uniforms: {
