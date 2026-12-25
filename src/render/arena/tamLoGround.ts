@@ -14,7 +14,7 @@ export interface TamLoGroundMaps {
   readonly b: THREE.Texture;
   /** rgb multiplier of the ground colour, stored / TAM_LO_GROUND_TINT_RANGE. */
   readonly tint: THREE.Texture;
-  /** `low` preset: rgb finished colour without the fine texture (square root), a which fine texture: 0 grass, 0.5 dirt, 1 flagstones. */
+  /** `low` preset: rgb finished colour without the fine texture (square root), a which fine texture: 0 grass, 0.33 dirt, 0.67 river pebbles, 1 flagstones. */
   readonly lite: THREE.Texture;
 }
 
@@ -123,7 +123,7 @@ void main() {
   outA = wA;
   outB = vec4(wB, smoothstep(0.32, 0.68, n));
   outTint = vec4(tint / ${TAM_LO_GROUND_TINT_RANGE.toFixed(1)}, 1.0);
-  outLite = vec4(sqrt(clamp(regionAvg * tint, 0.0, 1.0)), clamp(wB.r + 0.5 * (wA.b + wB.g + wB.b + wA.a), 0.0, 1.0));
+  outLite = vec4(sqrt(clamp(regionAvg * tint, 0.0, 1.0)), clamp(wB.r + 0.667 * wB.b + 0.333 * (wA.b + wB.g + wA.a), 0.0, 1.0));
 }
 `;
 

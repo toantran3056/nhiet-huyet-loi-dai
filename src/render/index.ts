@@ -89,8 +89,11 @@ export interface ArenaSceneHandle {
   getShadowMapSize(): number;
   compile(targetCamera?: THREE.Camera): void;
   update(deltaSeconds: number, cameraFocus?: THREE.Vector3): void;
-  /** Measuring tool (deviceProbe.ts): leaves out a part of the picture to see what it costs. null = normal. */
-  setProbe(probe: SceneProbe | null): void;
+  /**
+   * Measuring tool (deviceProbe.ts): leaves out a part of the picture to see what it costs. null = normal.
+   * `measuring`: the resolution stays as it is, so the steps can be compared.
+   */
+  setProbe(probe: SceneProbe | null, measuring?: boolean): void;
   getDrawCalls(): number;
   getTriangles(): number;
   dispose(): void;
@@ -188,7 +191,7 @@ export function createArenaScene(
     preserveDrawingBuffer: Boolean(options.preserveDrawingBuffer),
   });
   let currentSetting: QualitySetting = options.quality ?? 'high';
-  const adaptive = createAdaptiveQuality(currentSetting, hadGraphicsLoss() ? 'low' : (getRememberedAutoPreset() ?? AUTO_START[getMemoryTier()]));
+  const adaptive = createAdaptiveQuality(currentSetting, hadGraphicsLoss() ? 'low' : (getRememberedAutoPreset() ?? AUTO_START[getMemoryTier()]), getMemoryTier() !== 'full');
   renderer.setPixelRatio(options.pixelRatio ?? getQualityPixelRatio(adaptive.preset, window.devicePixelRatio || 1, width * height));
   renderer.setSize(width, height);
   renderer.domElement.style.display = 'block';
@@ -202,11 +205,12 @@ export function createArenaScene(
   const applyCharacterQuality = (q: RenderQuality): void => {
     setArmIkPasses(q === 'low' ? 4 : 8);
     setSpringWarmupTicks(q === 'low' ? 6 : 24);
-    setBodyLodThresholds(q === 'low' ? { d1: 4, d2: 9.5, d3: 17 } : q === 'medium' ? { d1: 5.5, d2: 13, d3: 21 } : { d1: 6.5, d2: 16 });
+    const touch = getMemoryTier() !== 'full';
+    setBodyLodThresholds(q === 'low' ? { d1: 4, d2: 9.5, d3: 17 } : q === 'medium' || touch ? { d1: 5.5, d2: 13, d3: 21 } : { d1: 6.5, d2: 16 });
   };
   applyCharacterQuality(adaptive.preset);
   /** What the arena draws once and then only reads (Tam Lo ground). */
-  const lightGround = (q: RenderQuality): boolean => q === 'low' || (q === 'medium' && getMemoryTier() !== 'full');
+  const lightGround = (q: RenderQuality): boolean => q === 'low' || getMemoryTier() !== 'full';
   const prepareArena = (lost = false): void => {
     for (const c of arena.group.children) {
       const env = c.userData.tamLoEnv as TamLoSceneEnv | undefined;
@@ -238,7 +242,7 @@ export function createArenaScene(
   };
   syncDiagDataset();
 
-  // Fixed presets keep their own resolution; only 'auto' follows the frame rate. Off under automation (headless perf / shot
+  // 'auto' follows the frame rate; on touch devices a fixed preset does so with its resolution only. Off under automation (headless perf / shot
   // scripts), with explicit pixel ratios and offscreen tiles.
   const adaptiveAllowed =
     !options.disableAutoResize && options.pixelRatio === undefined && !(typeof navigator !== 'undefined' && navigator.webdriver);
@@ -253,14 +257,15 @@ export function createArenaScene(
     const now = performance.now();
     const dt = lastFrameMs > 0 ? (now - lastFrameMs) / 1000 : 0;
     lastFrameMs = now;
-    if (!adaptiveAllowed || !adaptive.step(dt)) return;
-    if (adaptive.preset !== post.getQuality() && adaptive.preset !== 'high') rememberAutoPreset(adaptive.preset);
+    if (!adaptiveAllowed || measuring || !adaptive.step(dt)) return;
+    if (currentSetting === 'auto' && adaptive.preset !== post.getQuality() && adaptive.preset !== 'high') rememberAutoPreset(adaptive.preset);
     applyPreset(adaptive.preset);
     fitWindow();
   };
 
   let elapsedSeconds = 0;
   let probe: SceneProbe | null = null;
+  let measuring = false;
   const defaultFocus = new THREE.Vector3(0, 0, 0);
 
   const setSize = (nextWidthRaw: number, nextHeightRaw: number, pixelRatioOverride?: number): void => {
@@ -431,7 +436,8 @@ export function createArenaScene(
       post.render(deltaSeconds, cameraFocus);
       for (const c of hidden) c.visible = true;
     },
-    setProbe(next: SceneProbe | null): void {
+    setProbe(next: SceneProbe | null, active = next !== null): void {
+      measuring = active;
       if (next === probe) return;
       const resize = next === 'half' || probe === 'half';
       probe = next;

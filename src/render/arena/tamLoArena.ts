@@ -19,6 +19,7 @@ import {
   patchSurfaceToonShader,
 } from '../materials';
 import { applyVertexAO, createBeveledBoxGeometry, mergeNormalized, transformGeometry } from './geometryUtils';
+import { getMemoryTier } from '../deviceTier';
 import {
   getTamLoBaseGeometrySpec,
   TAM_LO_BASE_ELEVATION,
@@ -44,12 +45,16 @@ import {
   tamLoRiverSignedDistance,
 } from './tamLoTerrainData';
 import { refreshStillShadows } from '../shadows';
-import { getMemoryTier } from '../deviceTier';
+import { ensureSimplifierReady } from '../character/lod';
+import { MeshoptSimplifier } from 'meshoptimizer';
+import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { TAM_LO_GROUND_TINT_RANGE, createTamLoGroundBaker } from './tamLoGround';
 import { TAM_LO_DETAIL_KEYS, TAM_LO_GROUND_TEX_AVG, loadTamLoArenaTexturesAsync, type TamLoDetailTexKey } from './tamLoTextures';
 import {
   TAM_LO_TREE_KINDS,
+  createTamLoInstancedField,
   createTamLoTreeField,
+  getTamLoRockLodThresholds,
   loadTamLoTreeModels,
   tamLoTreeHash,
   tamLoTreeTint,
@@ -63,9 +68,6 @@ import {
  * are the only places that decide how a bush fades.
  */
 export const TAM_LO_BUSH_FADE_OPACITY = 0.35;
-
-/** Side (m) of the map cells the rocks are grouped by on phones / tablets. */
-const ROCK_CELL_M = 32;
 
 /** Subtle low-frequency tone pull from blurred map-art so regions keep their painted colour mood without losing sharpness. */
 const TAM_LO_MACRO_TINT_STRENGTH = 0.36;
@@ -447,8 +449,9 @@ vec3 tlOrganic(sampler2D t, vec2 p, vec2 r, vec4 dp, vec4 dr, float scaleA, floa
   vec2 g2 = p * 0.1923;
   vec2 g3 = p * 0.277778;
   vec3 grain = vec3(1.0);
-  if (lite.a > 0.72) { if (uDetHas[3] > 0.5) grain = texture(uDetDaLat, g3).rgb / uDetAvg[3]; }
-  else if (lite.a > 0.25) { if (uDetHas[2] > 0.5) grain = texture(uDetDuong, g2).rgb / uDetAvg[2]; }
+  if (lite.a > 0.83) { if (uDetHas[3] > 0.5) grain = texture(uDetDaLat, g3).rgb / uDetAvg[3]; }
+  else if (lite.a > 0.5) { if (uDetHas[5] > 0.5) grain = texture(uDetSoiSuoi, g3).rgb / uDetAvg[5]; }
+  else if (lite.a > 0.17) { if (uDetHas[2] > 0.5) grain = texture(uDetDuong, g2).rgb / uDetAvg[2]; }
   else if (uDetHas[0] > 0.5) grain = texture(uDetCo, g0).rgb / uDetAvg[0];
   diffuseColor.rgb = lite.rgb * lite.rgb * grain;
 }
@@ -476,7 +479,7 @@ vec3 tlOrganic(sampler2D t, vec2 p, vec2 r, vec4 dp, vec4 dr, float scaleA, floa
       );
   };
   if (getMemoryTier() === 'full') groundMat.defines = { ...groundMat.defines, TL_GRAD: '' };
-  groundMat.customProgramCacheKey = () => 'tam-lo-ground-v11';
+  groundMat.customProgramCacheKey = () => 'tam-lo-ground-v12';
   attachTamLoFogToMaterial(groundMat, fog.uniforms, 'ground');
 
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
@@ -1127,21 +1130,48 @@ float tlNoise(vec2 p) {
       heightScale: tr.heightScale,
       tint: tamLoTreeTint(tr.x, tr.z),
     }));
-    const kindMats = {} as Record<TamLoTreeKind, THREE.Material>;
+    const kindMats = {} as Record<TamLoTreeKind, THREE.Material[]>;
+    const kindOccMats = {} as Record<TamLoTreeKind, THREE.Material[]>;
     for (const k of TAM_LO_TREE_KINDS) {
-      const m = createSurfaceMaterial('generic', {
-        map: models[k].map,
-        normalMap: null,
-        color: 0xffffff,
-        rimStrength: 0.05,
-        specularStrength: 0,
-      });
-      attachTamLoFogToMaterial(m, fog.uniforms, `tree-${k}`);
-      attachTamLoOcclusionToMaterial(m, occlusion.uniforms, `tree-${k}`);
-      kindMats[k] = m;
-      materials.push(m);
+      const model = models[k];
+      const maps = model.lods ? [model.map, model.lods[0].map, model.lods[1].map] : [model.map];
+      const solidList: THREE.Material[] = [];
+      const occList: THREE.Material[] = [];
+      for (const map of maps) {
+        const m = createSurfaceMaterial('generic', {
+          map,
+          normalMap: null,
+          color: 0xffffff,
+          rimStrength: 0.05,
+          specularStrength: 0,
+        });
+        attachTamLoFogToMaterial(m, fog.uniforms, 'tree-solid');
+        solidList.push(m);
+        materials.push(m);
+
+        const mOcc = createSurfaceMaterial('generic', {
+          map,
+          normalMap: null,
+          color: 0xffffff,
+          rimStrength: 0.05,
+          specularStrength: 0,
+        });
+        attachTamLoFogToMaterial(mOcc, fog.uniforms, 'tree-occ');
+        attachTamLoOcclusionToMaterial(mOcc, occlusion.uniforms, 'tree-occ');
+        occList.push(mOcc);
+        materials.push(mOcc);
+      }
+      kindMats[k] = solidList;
+      kindOccMats[k] = occList;
     }
-    const field = createTamLoTreeField(models, specs, kindMats, 'tam-lo-tree');
+    const treeShadowMat = new THREE.MeshBasicMaterial();
+    treeShadowMat.userData._tamLoFogAttached = true;
+    materials.push(treeShadowMat);
+    const field = createTamLoTreeField(models, specs, kindMats, 'tam-lo-tree', {
+      occlusionMaterials: kindOccMats,
+      occlusionUniforms: occlusion.uniforms,
+      shadowMaterial: treeShadowMat,
+    });
     group.remove(trunkInst, pineInst, autumnInst);
     trunkInst.dispose();
     pineInst.dispose();
@@ -1156,21 +1186,22 @@ float tlNoise(vec2 p) {
 
   // 4b. Đá góc cạnh xám (class 2 + vách núi viền ngoài): triplanar thế giới + trung hoà sắc xám đá
   const rockGeo = buildTamLoBoulderGeometry();
-  const rockMat = createSurfaceMaterial('generic', {
-    map: textures.carvedStone.map,
-    color: 0xffffff,
-    vertexColors: true,
-    rimStrength: 0.06,
-    specularStrength: 0.04,
-    shininess: 18,
-  });
-  rockMat.onBeforeCompile = (shader) => {
-    patchSurfaceToonShader(shader, rockMat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRockWPos;\nvarying vec3 vRockWNorm;')
-      .replace(
-        '#include <begin_vertex>',
-        /* glsl */ `
+  const buildRockMaterial = (withOcclusion: boolean, fogTag: string): THREE.MeshToonMaterial => {
+    const mat = createSurfaceMaterial('generic', {
+      map: textures.carvedStone.map,
+      color: 0xffffff,
+      vertexColors: true,
+      rimStrength: 0.06,
+      specularStrength: 0.04,
+      shininess: 18,
+    });
+    mat.onBeforeCompile = (shader) => {
+      patchSurfaceToonShader(shader, mat.userData.surfaceUniforms as SurfaceToonShaderUniforms);
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRockWPos;\nvarying vec3 vRockWNorm;')
+        .replace(
+          '#include <begin_vertex>',
+          /* glsl */ `
 #include <begin_vertex>
 #ifdef USE_INSTANCING
   vec4 rW = modelMatrix * instanceMatrix * vec4(transformed, 1.0);
@@ -1182,12 +1213,12 @@ float tlNoise(vec2 p) {
   vRockWNorm = normalize(mat3(modelMatrix) * objectNormal);
 #endif
 `
-      );
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vRockWPos;\nvarying vec3 vRockWNorm;')
-      .replace(
-        '#include <map_fragment>',
-        /* glsl */ `
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vRockWPos;\nvarying vec3 vRockWNorm;')
+        .replace(
+          '#include <map_fragment>',
+          /* glsl */ `
 #ifdef USE_MAP
   vec3 nW = abs(normalize(vRockWNorm));
   vec3 tw = pow(nW, vec3(4.0));
@@ -1202,45 +1233,109 @@ float tlNoise(vec2 p) {
   diffuseColor.rgb *= vec3(0.84, 0.89, 0.96) * rockTone;
 #endif
 `
-      );
+        );
+    };
+    mat.customProgramCacheKey = () => 'tam-lo-rock-v2';
+    attachTamLoFogToMaterial(mat, fog.uniforms, fogTag);
+    if (withOcclusion) attachTamLoOcclusionToMaterial(mat, occlusion.uniforms, 'rocks');
+    return mat;
   };
-  rockMat.customProgramCacheKey = () => 'tam-lo-rock-v2';
-  attachTamLoFogToMaterial(rockMat, fog.uniforms, 'rocks');
-  attachTamLoOcclusionToMaterial(rockMat, occlusion.uniforms, 'rocks');
+  const rockMat = buildRockMaterial(true, 'rocks');
+  const rockSolidMat = buildRockMaterial(false, 'rocks-solid');
 
-  // One mesh for the whole map on computers; phones get one per map cell, so rocks outside the view are skipped.
-  const rockCells = new Map<number, Array<(typeof gridProps.rocks)[number]>>();
-  const rockCellM = getMemoryTier() === 'full' ? Infinity : ROCK_CELL_M;
-  for (const rk of gridProps.rocks) {
-    const key = rockCellM === Infinity ? 0 : (Math.floor(rk.x / rockCellM) + 32) * 64 + Math.floor(rk.z / rockCellM) + 32;
-    const cell = rockCells.get(key);
-    if (cell) cell.push(rk);
-    else rockCells.set(key, [rk]);
-  }
-  if (rockCells.size === 0) rockCells.set(0, []);
-  for (const rocks of rockCells.values()) {
-  const rockInst = new THREE.InstancedMesh(rockGeo, rockMat, Math.max(1, rocks.length));
-  rockInst.name = 'tam-lo-rocks';
-  rockInst.count = rocks.length;
-  rockInst.receiveShadow = true;
-  rockInst.castShadow = true;
-  for (let i = 0; i < rocks.length; i += 1) {
-    const rk = rocks[i]!;
+  // Task 51a: same frustum-culled, front-to-back, occlusion-split instanced field for rocks on desktop & touch.
+  // `rockMat` stays unchanged for camp stones, boss pit stones, and shore pebbles.
+  if (!rockGeo.boundingSphere) rockGeo.computeBoundingSphere();
+  const rockBs = rockGeo.boundingSphere!;
+  const rockCount = gridProps.rocks.length;
+  const rockKindIdx = new Uint8Array(rockCount);
+  const rockMats = new Float32Array(rockCount * 16);
+  const rockCols = new Float32Array(rockCount * 3);
+  const rockSpheres = new Float32Array(rockCount * 4);
+  const rockSphereTmp = new THREE.Vector3();
+  for (let i = 0; i < rockCount; i += 1) {
+    const rk = gridProps.rocks[i]!;
     dummy.position.set(rk.x, tamLoGroundHeight(rk.x, rk.z) - 0.04, rk.z);
     dummy.rotation.set(rk.rx, rk.ry, rk.rz);
     dummy.scale.set(rk.radiusXZ, rk.height, rk.radiusXZ);
     dummy.updateMatrix();
-    rockInst.setMatrixAt(i, dummy.matrix);
-    rockInst.setColorAt(i, tempCol.setHex(rk.tintHex));
+    dummy.matrix.toArray(rockMats, i * 16);
+    tempCol.setHex(rk.tintHex);
+    rockCols[i * 3] = tempCol.r;
+    rockCols[i * 3 + 1] = tempCol.g;
+    rockCols[i * 3 + 2] = tempCol.b;
+    rockSphereTmp.copy(rockBs.center).applyMatrix4(dummy.matrix);
+    rockSpheres[i * 4] = rockSphereTmp.x;
+    rockSpheres[i * 4 + 1] = rockSphereTmp.y;
+    rockSpheres[i * 4 + 2] = rockSphereTmp.z;
+    rockSpheres[i * 4 + 3] = rockBs.radius * Math.max(rk.radiusXZ, rk.height) * 1.05;
   }
-  rockInst.instanceMatrix.needsUpdate = true;
-  if (rockInst.instanceColor) rockInst.instanceColor.needsUpdate = true;
 
-  group.add(rockInst);
-  totalInstances += rockInst.count;
-  }
+  const loadRockLods = async (): Promise<readonly (readonly THREE.BufferGeometry[])[] | null> => {
+    try {
+      await ensureSimplifierReady();
+      if (disposed || !MeshoptSimplifier.supported) return null;
+      const posOnly = new THREE.BufferGeometry();
+      posOnly.setAttribute('position', rockGeo.getAttribute('position').clone());
+      const merged = mergeVertices(posOnly);
+      posOnly.dispose();
+      if (!merged.index) {
+        merged.dispose();
+        return null;
+      }
+      const bp = Float32Array.from(merged.getAttribute('position').array as ArrayLike<number>);
+      const bi = Uint32Array.from(merged.index.array as ArrayLike<number>);
+      merged.dispose();
+      const [simp] = MeshoptSimplifier.simplify(bi, bp, 3, 36 * 3, 0.5, ['Permissive']);
+      if (simp.length < 9 || simp.length >= bi.length) return null;
+      // Expand back to unindexed triangles so faceted normals and vertex AO match the 80-tri boulder.
+      const flatPos = new Float32Array(simp.length * 3);
+      for (let i = 0; i < simp.length; i += 1) {
+        const vi = simp[i]! * 3;
+        flatPos[i * 3] = bp[vi]!;
+        flatPos[i * 3 + 1] = bp[vi + 1]!;
+        flatPos[i * 3 + 2] = bp[vi + 2]!;
+      }
+      const lod1 = new THREE.BufferGeometry();
+      lod1.setAttribute('position', new THREE.BufferAttribute(flatPos, 3));
+      lod1.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(simp.length * 2), 2));
+      lod1.computeVertexNormals();
+      applyVertexAO(
+        lod1,
+        (_x, y, _z, _nx, ny) => 0.56 + 0.28 * Math.min(1, Math.max(0, y)) + 0.16 * Math.max(0, ny),
+      );
+      if (rockGeo.boundingSphere) lod1.boundingSphere = rockGeo.boundingSphere.clone();
+      if (rockGeo.boundingBox) lod1.boundingBox = rockGeo.boundingBox.clone();
+      geometries.push(lod1);
+      return [[rockGeo, lod1]];
+    } catch {
+      return null;
+    }
+  };
+
+  const rockField = createTamLoInstancedField({
+    name: 'tam-lo-rocks',
+    kinds: ['rock'],
+    baseGeometries: [rockGeo],
+    solidMaterials: [[rockSolidMat]],
+    occlusionMaterials: [[rockMat]],
+    occlusionUniforms: occlusion.uniforms,
+    kindIdx: rockKindIdx,
+    mats: rockMats,
+    cols: rockCols,
+    spheres: rockSpheres,
+    thresholds: getTamLoRockLodThresholds(),
+    maxLevels: 2,
+    casterMode: 'single-exact',
+    shadowMaterial: rockMat,
+    loadLods: loadRockLods,
+    shadowLodIndex: -1,
+  });
+  group.add(rockField.group);
+  disposers.push(() => rockField.dispose());
+  totalInstances += rockField.instanceCount;
   geometries.push(rockGeo);
-  materials.push(rockMat);
+  materials.push(rockMat, rockSolidMat);
 
   // 4c. Tường căn cứ (class 7): tường gạch đá xám ~1.4m, gờ đỉnh rộng >= 10%, cột vuông mỗi ~4m
   const baseWallGeo = buildBaseWallBlockGeometry();

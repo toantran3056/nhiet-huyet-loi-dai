@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getMemoryTier } from './deviceTier';
 
 /**
  * Sun shadows in two parts, both cast by the same sun:
@@ -40,6 +41,9 @@ float sunShadowSoft( sampler2DShadow map, vec2 size, float bias, vec4 coord ) {
   vec3 c = coord.xyz / coord.w;
   c.z += bias;
   if ( c.x <= 0.0 || c.x >= 1.0 || c.y <= 0.0 || c.y >= 1.0 || c.z >= 1.0 ) return 1.0;
+#ifdef SUN_SHADOW_ONE_READ
+  return texture( map, c );
+#else
   vec2 uv = c.xy * size;
   vec2 base = floor( uv + 0.5 );
   vec2 st = uv + 0.5 - base;
@@ -53,6 +57,7 @@ float sunShadowSoft( sampler2DShadow map, vec2 size, float bias, vec4 coord ) {
   s += w0.x * w1.y * texture( map, vec3( base + vec2( o0.x, o1.y ), c.z ) );
   s += w1.x * w1.y * texture( map, vec3( base + o1, c.z ) );
   return s * 0.0625;
+#endif
 }
 `;
 
@@ -62,8 +67,11 @@ const DIRECT_CALL = 'RE_Direct( directLight, geometryPosition, geometryNormal, g
 const SHADOW_IF = '#if defined( USE_SHADOWMAP ) && ( UNROLLED_LOOP_INDEX < NUM_DIR_LIGHT_SHADOWS )';
 
 let installed = false;
-/** Teaches every built-in three.js material the two-part sun shadow. Scenes with one shadow light keep the original code. */
-export function installSunShadowShader(): void {
+/**
+ * Teaches every built-in three.js material the two-part sun shadow. Scenes with one shadow light keep the original code.
+ * `oneRead` (touch devices): one hardware-filtered read per map instead of four.
+ */
+export function installSunShadowShader(oneRead = false): void {
   if (installed) return;
   installed = true;
   const chunk = THREE.ShaderChunk as Record<string, string>;
@@ -73,7 +81,7 @@ export function installSunShadowShader(): void {
   const shadowAt = lights.indexOf(SHADOW_IF, from);
   const callAt = lights.indexOf(DIRECT_CALL, from);
   if (!pars.includes(PARS_ANCHOR) || from < 0 || shadowAt < 0 || callAt < 0) throw new Error('three.js shadow shader changed');
-  chunk.shadowmap_pars_fragment = pars.replace(PARS_ANCHOR, `${SOFT_SHADOW}\n${PARS_ANCHOR}`);
+  chunk.shadowmap_pars_fragment = pars.replace(PARS_ANCHOR, `${oneRead ? '#define SUN_SHADOW_ONE_READ\n' : ''}${SOFT_SHADOW}\n${PARS_ANCHOR}`);
   const PAIR = 'defined( USE_SHADOWMAP ) && defined( SHADOWMAP_TYPE_PCF ) && NUM_DIR_LIGHT_SHADOWS == 2';
   chunk.lights_fragment_begin =
     `${lights.slice(0, from)}#if !( ${PAIR} && UNROLLED_LOOP_INDEX == 1 )\n${lights.slice(from, shadowAt)}` +
@@ -105,13 +113,14 @@ export interface SunShadows {
 const LIVE_DISTANCE = 45;
 
 export function createSunShadows(scene: THREE.Scene, color: number, intensity: number): SunShadows {
-  installSunShadowShader();
+  installSunShadowShader(getMemoryTier() !== 'full');
   const make = (c: number, i: number): THREE.DirectionalLight => {
     const l = new THREE.DirectionalLight(c, i);
     l.castShadow = true;
     l.shadow.autoUpdate = false;
     l.shadow.bias = -0.00025;
-    l.shadow.normalBias = 0.02;
+    // One read per pixel and the coarser maps of touch devices: sunlit slopes would shade themselves in stripes.
+    l.shadow.normalBias = getMemoryTier() === 'full' ? 0.02 : 0.07;
     l.shadow.camera.near = 6;
     scene.add(l, l.target);
     return l;

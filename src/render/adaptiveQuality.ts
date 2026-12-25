@@ -15,7 +15,7 @@ export interface AdaptiveQuality {
   reset(setting: QualitySetting, autoStart?: RenderQuality): void;
   /** The graphics context was taken away: continue on the lightest preset ('auto' only; a fixed preset stays). True when it changed. */
   dropToLow(): boolean;
-  /** Feed one frame; true when `preset` or `scale` changed. Fixed presets never change. */
+  /** Feed one frame; true when `preset` or `scale` changed. A fixed preset never changes; its sharpness may (`flexFixed`). */
   step(dt: number): boolean;
 }
 
@@ -38,8 +38,11 @@ const FAST_FRAME_SEC = 0.0182; // ~55 fps
  * (a very slow machine goes there at once) the effects preset drops high -> medium -> low. Resolution climbs back in 0.05 steps after 5 s above ~55 fps; a level that
  * bounced back down quickly is a ceiling for 60 s so it cannot oscillate. A dropped preset stays down until the setting is
  * picked again or the page reloads (switching presets recompiles shaders, which is itself a hitch).
+ *
+ * `flexFixed` (touch devices): a preset the player picked keeps all its effects, but gives up some sharpness while the
+ * device cannot keep up, down to the same floor.
  */
-export function createAdaptiveQuality(initial: QualitySetting, autoStart: RenderQuality = 'high'): AdaptiveQuality {
+export function createAdaptiveQuality(initial: QualitySetting, autoStart: RenderQuality = 'high', flexFixed = false): AdaptiveQuality {
   let auto = false;
   let preset: RenderQuality = 'high';
   let scale = 1;
@@ -96,7 +99,7 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
       return changed();
     },
     step(dt): boolean {
-      if (!auto || dt <= 0 || dt > MAX_FRAME_SEC) return false;
+      if ((!auto && !flexFixed) || dt <= 0 || dt > MAX_FRAME_SEC) return false;
       ema += (dt - ema) * 0.08;
       cooldown = Math.max(0, cooldown - dt);
       sinceRaise += dt;
@@ -118,7 +121,7 @@ export function createAdaptiveQuality(initial: QualitySetting, autoStart: Render
           }
           return changed();
         }
-        if (preset === 'low') return false;
+        if (!auto || preset === 'low') return false;
         // Medium keeps a reduced resolution (it may climb back); low already renders at 0.75x by itself.
         scale = preset === 'high' ? 0.8 : 1;
         preset = preset === 'high' ? 'medium' : 'low';

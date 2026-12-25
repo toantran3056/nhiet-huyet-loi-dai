@@ -625,11 +625,15 @@ float mNoise(vec2 p) {
     for (const sh of shrubs) {
       specs.push({ kind: 'bui', x: sh.x, y: sh.y, z: sh.z, ry: sh.ry, radius: sh.scaleXZ * 0.8, heightScale: sh.scaleY, tint: tamLoTreeTint(sh.x, sh.z) });
     }
-    const kindMats = {} as Record<TamLoTreeKind, THREE.Material>;
+    const kindMats = {} as Record<TamLoTreeKind, THREE.Material[]>;
     for (const k of TAM_LO_TREE_KINDS) {
-      const m = createSurfaceMaterial('generic', { map: models[k].map, normalMap: null, color: 0xffffff, rimStrength: 0.05, specularStrength: 0 });
-      kindMats[k] = m;
-      resources.push(m);
+      const model = models[k];
+      const maps = model.lods ? [model.map, model.lods[0].map, model.lods[1].map] : [model.map];
+      kindMats[k] = maps.map((map) => {
+        const m = createSurfaceMaterial('generic', { map, normalMap: null, color: 0xffffff, rimStrength: 0.05, specularStrength: 0 });
+        resources.push(m);
+        return m;
+      });
     }
     const field = createTamLoTreeField(models, specs, kindMats, 'outer-meadow-tree');
     group.remove(trunkInst, pineInst, broadleafInst, shrubInst);

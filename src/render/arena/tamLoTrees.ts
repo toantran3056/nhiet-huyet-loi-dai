@@ -1,19 +1,30 @@
-import { markShadowOnly } from '../shadows';
+import { markShadowOnly, refreshStillShadows } from '../shadows';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { loadGlb } from '../deviceTier';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { assetUrl } from '../../assetUrl';
+import { getMemoryTier, loadGlb } from '../deviceTier';
 import { getTextureMaxAnisotropy } from '../texgen';
+import type { TamLoOcclusionUniforms } from './tamLoOcclusion';
 
 /**
  * Task 32: the six Hunyuan-made trees (`public/models/tl-cay-*.glb`, <= 1 500 tris, one mesh + one 512px texture,
  * trunk base at (0,0,0), +Y up) that replace the code-built cones / lobes in the Tam Lo arena and its outer backdrop.
  * Placement data (position, canopy radius, height scale) is unchanged; only the drawn shape differs.
+ *
+ * Task 51a: offline-baked distance LODs (`public/models/tl-cay-*-xa.glb`: `lod1` ~45%, `lod2` ~30%, each with its
+ * own baked 512px WebP atlas and smooth normals sampled from the original surface), conservative occlusion-material
+ * split, front-to-back distance bucketing, renderOrder LOD0 < LOD1 < LOD2 < ground, zero-alloc refresh driven by a
+ * THREE.LOD node (never skipped when count === 0).
  */
 export type TamLoTreeKind = 'thong' | 'thongNon' | 'phongDo' | 'nganHanh' | 'lieu' | 'bui';
 
 export const TAM_LO_TREE_KINDS: readonly TamLoTreeKind[] = ['thong', 'thongNon', 'phongDo', 'nganHanh', 'lieu', 'bui'];
+
+export const TAM_LO_TREE_LOD_RATIOS: readonly number[] = [1, 0.45, 0.3];
+export const TAM_LO_TREE_LOD_HYSTERESIS = 0.08;
+const OCC_MARGIN = 1.15;
+const DIST_BUCKETS = 128; // 1m buckets across 0..127m (127+ in last bucket)
 
 const TREE_URLS: Readonly<Record<TamLoTreeKind, string>> = {
   thong: '/models/tl-cay-thong.glb',
@@ -24,15 +35,72 @@ const TREE_URLS: Readonly<Record<TamLoTreeKind, string>> = {
   bui: '/models/tl-cay-bui.glb',
 };
 
+const TREE_LOD_URLS: Readonly<Record<TamLoTreeKind, string>> = {
+  thong: '/models/tl-cay-thong-xa.glb',
+  thongNon: '/models/tl-cay-thong-non-xa.glb',
+  phongDo: '/models/tl-cay-phong-do-xa.glb',
+  nganHanh: '/models/tl-cay-ngan-hanh-xa.glb',
+  lieu: '/models/tl-cay-lieu-xa.glb',
+  bui: '/models/tl-cay-bui-xa.glb',
+};
+
+export interface TamLoTreeLodLevel {
+  readonly geometry: THREE.BufferGeometry;
+  readonly map: THREE.Texture;
+}
+
 export interface TamLoTreeModel {
   readonly geometry: THREE.BufferGeometry;
   readonly map: THREE.Texture;
+  /** Optional offline-baked far levels (`lod1`, `lod2`) from `tl-cay-*-xa.glb`; undefined if missing (draws level 1). */
+  readonly lods?: readonly [TamLoTreeLodLevel, TamLoTreeLodLevel];
   /** Horizontal radius containing ~90% of the vertices (stray branches excluded): the "canopy radius" of the unscaled model. */
   readonly crownRadius: number;
   readonly height: number;
 }
 
 export type TamLoTreeModels = Readonly<Record<TamLoTreeKind, TamLoTreeModel>>;
+
+export interface TamLoFieldLodThresholds {
+  /** Distance (m) where level 2 (index 1) starts. */
+  readonly d1: number;
+  /** Distance (m) where level 3 (index 2) starts (omit for 2-level fields such as rocks). */
+  readonly d2?: number;
+}
+
+export function getTamLoTreeLodThresholds(touch: boolean = getMemoryTier() !== 'full'): TamLoFieldLodThresholds {
+  return touch ? { d1: 11, d2: 21 } : { d1: 18, d2: 34 };
+}
+
+export function getTamLoRockLodThresholds(touch: boolean = getMemoryTier() !== 'full'): TamLoFieldLodThresholds {
+  return touch ? { d1: 16 } : { d1: 28 };
+}
+
+/** Distance LOD selector with downward hysteresis so instances hovering at a boundary do not pop. */
+export function pickDistanceLod(
+  distance: number,
+  current: number,
+  thresholds: TamLoFieldLodThresholds,
+  levels: number,
+  hysteresis: number = TAM_LO_TREE_LOD_HYSTERESIS,
+): number {
+  if (levels <= 1) return 0;
+  const down = 1 - hysteresis;
+  const d1 = thresholds.d1;
+  const d2 = levels >= 3 ? (thresholds.d2 ?? Infinity) : Infinity;
+  let level = Math.min(current, levels - 1);
+  if (level === 0) {
+    if (distance > d2) level = 2;
+    else if (distance > d1) level = 1;
+  } else if (level === 1) {
+    if (distance > d2) level = 2;
+    else if (distance < d1 * down) level = 0;
+  } else {
+    if (distance < d1 * down) level = 0;
+    else if (distance < d2 * down) level = 1;
+  }
+  return Math.min(level, levels - 1);
+}
 
 let modelsPromise: Promise<TamLoTreeModels | null> | null = null;
 
@@ -48,7 +116,47 @@ function measureCrownRadius(geo: THREE.BufferGeometry): { crownRadius: number; h
   return { crownRadius: Math.max(0.2, radii[Math.floor(radii.length * 0.9)]!), height: maxY };
 }
 
+function extractLodMesh(mesh: THREE.Mesh, anisotropy: number): TamLoTreeLodLevel | null {
+  const mat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial | undefined;
+  const map = mat?.map;
+  if (!map) return null;
+  map.anisotropy = anisotropy;
+  map.needsUpdate = true;
+  const geometry = mesh.geometry;
+  mesh.updateMatrixWorld(true);
+  if (!mesh.matrixWorld.equals(new THREE.Matrix4())) geometry.applyMatrix4(mesh.matrixWorld);
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+  if (!geometry.boundingBox) geometry.computeBoundingBox();
+  return { geometry, map };
+}
+
+async function loadLodPair(
+  loader: GLTFLoader,
+  kind: TamLoTreeKind,
+  anisotropy: number,
+): Promise<readonly [TamLoTreeLodLevel, TamLoTreeLodLevel] | undefined> {
+  try {
+    const gltf = await loadGlb(loader, assetUrl(TREE_LOD_URLS[kind]));
+    let m1: THREE.Mesh | null = null;
+    let m2: THREE.Mesh | null = null;
+    gltf.scene.traverse((o) => {
+      if (!(o as THREE.Mesh).isMesh) return;
+      const label = o.name || o.parent?.name || '';
+      if (label === 'lod1' && !m1) m1 = o as THREE.Mesh;
+      else if (label === 'lod2' && !m2) m2 = o as THREE.Mesh;
+    });
+    if (!m1 || !m2) return undefined;
+    const l1 = extractLodMesh(m1, anisotropy);
+    const l2 = extractLodMesh(m2, anisotropy);
+    if (!l1 || !l2) return undefined;
+    return [l1, l2];
+  } catch {
+    return undefined;
+  }
+}
+
 async function loadOne(loader: GLTFLoader, kind: TamLoTreeKind): Promise<TamLoTreeModel> {
+  const anisotropy = Math.min(4, getTextureMaxAnisotropy());
   const gltf = await loadGlb(loader, assetUrl(TREE_URLS[kind]));
   let mesh: THREE.Mesh | null = null;
   gltf.scene.traverse((o) => {
@@ -59,15 +167,16 @@ async function loadOne(loader: GLTFLoader, kind: TamLoTreeKind): Promise<TamLoTr
   const mat = (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
   const map = mat.map;
   if (!map) throw new Error(`no map in ${kind}`);
-  map.anisotropy = Math.min(4, getTextureMaxAnisotropy());
+  map.anisotropy = anisotropy;
   map.needsUpdate = true;
   const geometry = m.geometry;
   m.updateMatrixWorld(true);
   if (!m.matrixWorld.equals(new THREE.Matrix4())) geometry.applyMatrix4(m.matrixWorld);
-  return { geometry, map, ...measureCrownRadius(geometry) };
+  const lods = await loadLodPair(loader, kind, anisotropy);
+  return { geometry, map, lods, ...measureCrownRadius(geometry) };
 }
 
-/** Loads (once) all six tree models. Resolves `null` when any is missing / not loadable (callers keep the code-built trees). */
+/** Loads (once) all six tree models plus their optional `-xa.glb` far LODs. Resolves `null` if any base model fails. */
 export function loadTamLoTreeModels(): Promise<TamLoTreeModels | null> {
   if (modelsPromise) return modelsPromise;
   if (typeof fetch !== 'function' || typeof window === 'undefined') return Promise.resolve(null);
@@ -112,43 +221,486 @@ export function tamLoTreeTint(x: number, z: number): THREE.Color {
   return new THREE.Color(l * (1 + warm), l, l * (1 - warm));
 }
 
+export interface TamLoInstancedFieldConfig {
+  readonly name: string;
+  readonly kinds: readonly string[];
+  readonly baseGeometries: readonly THREE.BufferGeometry[];
+  /** Solid (non-occluding) materials indexed `[kind][lod]` (clamped to the last entry if shorter than `maxLevels`). */
+  readonly solidMaterials: readonly (readonly THREE.Material[])[];
+  /** Optional occluding materials indexed `[kind][lod]` (clamped to the last entry if shorter than `maxLevels`). */
+  readonly occlusionMaterials?: readonly (readonly THREE.Material[])[];
+  readonly occlusionUniforms?: TamLoOcclusionUniforms;
+  readonly kindIdx: Uint8Array;
+  readonly mats: Float32Array;
+  readonly cols: Float32Array;
+  readonly spheres: Float32Array;
+  readonly thresholds: TamLoFieldLodThresholds;
+  readonly hysteresis?: number;
+  readonly maxLevels: number;
+  /** 'per-kind-shadow': `${name}-${kind}-shadow` per kind; 'single-exact': `${name}` using occlusionMaterials[0][0] (for rocks). */
+  readonly casterMode?: 'per-kind-shadow' | 'single-exact';
+  /** Externally owned shadow material (not disposed by field.dispose()). */
+  readonly shadowMaterial?: THREE.Material;
+  /** Pre-built LOD geometries per kind (used synchronously on frame 1; shorter arrays limit that kind to its available levels). */
+  readonly initialLods?: readonly (readonly THREE.BufferGeometry[])[];
+  /** Optional async LOD builder (called once). Field draws level 0 until it resolves. */
+  readonly loadLods?: () => Promise<readonly (readonly THREE.BufferGeometry[])[] | null>;
+  /** LOD index swapped onto shadow casters once LODs are ready (-1 keeps LOD 0). Default: 1. */
+  readonly shadowLodIndex?: number;
+}
+
 export interface TamLoTreeField {
   readonly group: THREE.Group;
   readonly instanceCount: number;
   /** Number of instances drawn by the last refresh (inside the camera frustum). */
   visibleCount(): number;
+  /** Re-evaluates frustum culling, distance LOD, occlusion split, and front-to-back order for `camera`. */
+  refresh(camera: THREE.Camera): void;
+  /** All visible instanced meshes managed by this field (excludes shadow casters). */
+  readonly meshes: readonly THREE.InstancedMesh[];
   dispose(): void;
 }
 
+// Shared scratch objects (zero allocation inside refresh; JS is single-threaded).
 const _frustum = new THREE.Frustum();
 const _projView = new THREE.Matrix4();
 const _tmpV = new THREE.Vector3();
 const _sphereScratch = new THREE.Sphere();
 
+function visibleMeshName(fieldName: string, kind: string, singleExact: boolean, lod: number, occ: number): string {
+  if (singleExact) {
+    return `${fieldName}-lod${lod}${occ ? '-occ' : ''}`;
+  }
+  const lodSuffix = lod === 0 ? '' : `-lod${lod}`;
+  const occSuffix = occ ? '-occ' : '';
+  return `${fieldName}-${kind}${lodSuffix}${occSuffix}`;
+}
+
+function pickMaterial(matsByLod: readonly THREE.Material[], lod: number): THREE.Material {
+  return matsByLod[Math.min(lod, matsByLod.length - 1)]!;
+}
+
 /**
- * All trees of one place as one InstancedMesh per model. Every frame (from the first mesh's onBeforeRender, which gets the
- * real camera) only the instances whose bounding sphere is inside the camera frustum are packed into the instance
- * buffers, so off-screen trees cost nothing (a plain InstancedMesh draws every instance whenever its bounding sphere,
- * which covers the whole map, is visible).
+ * Reusable zero-alloc instanced field with:
+ * - per-instance frustum culling
+ * - per-kind distance LOD with downward hysteresis
+ * - conservative screen-space occlusion-material split (only potentially-occluding instances use `discard`)
+ * - front-to-back distance bucketing inside each mesh + `renderOrder` LOD0 < LOD1 < LOD2 < 1 (`tam-lo-ground`)
+ * - `THREE.LOD` hook so `refresh(camera)` always runs in `projectObject` even when every mesh has `count = 0` (`visible = false`).
+ */
+export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLoTreeField {
+  const {
+    name,
+    kinds,
+    baseGeometries,
+    solidMaterials,
+    occlusionMaterials,
+    occlusionUniforms,
+    kindIdx,
+    mats,
+    cols,
+    spheres,
+    thresholds,
+    hysteresis = TAM_LO_TREE_LOD_HYSTERESIS,
+    maxLevels,
+    casterMode = 'per-kind-shadow',
+    shadowLodIndex = 1,
+  } = cfg;
+  const n = kindIdx.length;
+  const kindCount = kinds.length;
+  const useOcclusion = Boolean(occlusionMaterials && occlusionMaterials.length === kindCount && occlusionUniforms);
+  const occVariants = useOcclusion ? 2 : 1;
+  const singleExact = casterMode === 'single-exact';
+
+  const perKind = new Int32Array(kindCount);
+  for (let i = 0; i < n; i += 1) {
+    const ki = kindIdx[i]!;
+    perKind[ki] = perKind[ki]! + 1;
+  }
+
+  const group = new THREE.Group();
+  group.name = singleExact ? `${name}-group` : name;
+
+  // Always-visible THREE.LOD driver: Three.js runs lod.update(camera) during projectObject BEFORE testing children's
+  // `visible` flags, so meshes with count === 0 stay `visible = false` (0 CPU/GPU draw cost) and reappear on the
+  // exact frame the camera turns back toward the field.
+  const refreshDriver = new THREE.LOD();
+  refreshDriver.name = `${name}-driver`;
+  refreshDriver.autoUpdate = true;
+  refreshDriver.frustumCulled = false;
+  group.add(refreshDriver);
+
+  const slotStride = maxLevels * occVariants;
+  const meshes: THREE.InstancedMesh[] = [];
+  const counts = new Int32Array(kindCount * slotStride);
+  for (let ki = 0; ki < kindCount; ki += 1) {
+    const cap = Math.max(1, perKind[ki]!);
+    const baseGeo = baseGeometries[ki]!;
+    const solidList = solidMaterials[ki]!;
+    const occList = useOcclusion ? occlusionMaterials![ki]! : solidList;
+    for (let lod = 0; lod < maxLevels; lod += 1) {
+      const initGeo = cfg.initialLods?.[ki]?.[lod] ?? baseGeo;
+      for (let occ = 0; occ < occVariants; occ += 1) {
+        const mat = occ === 1 ? pickMaterial(occList, lod) : pickMaterial(solidList, lod);
+        const m = new THREE.InstancedMesh(initGeo, mat, cap);
+        m.name = visibleMeshName(name, kinds[ki]!, singleExact, lod, occ);
+        m.receiveShadow = true;
+        m.castShadow = false;
+        m.frustumCulled = false;
+        m.count = 0;
+        m.visible = false;
+        // Strict ordering: LOD0 solid(-6) < LOD0 occ(-5) < LOD1 solid(-4) < LOD1 occ(-3) < LOD2 solid(-2) < LOD2 occ(-1) < ground(1).
+        m.renderOrder = -6 + lod * 2 + occ;
+        m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+        m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        m.instanceColor.setUsage(THREE.DynamicDrawUsage);
+        meshes.push(m);
+        refreshDriver.add(m);
+      }
+    }
+  }
+
+  // Shadow casters: drawn once for the entire map into the still shadow map.
+  const casters: THREE.InstancedMesh[] = [];
+  const ownedShadowMat = !cfg.shadowMaterial && !singleExact ? new THREE.MeshBasicMaterial() : null;
+  if (singleExact) {
+    const casterMat = cfg.shadowMaterial ?? occlusionMaterials?.[0]?.[0] ?? solidMaterials[0]![0]!;
+    const caster = new THREE.InstancedMesh(baseGeometries[0]!, casterMat, Math.max(1, n));
+    caster.name = name;
+    caster.count = n;
+    const dst = caster.instanceMatrix.array as Float32Array;
+    if (n > 0) dst.set(mats);
+    caster.instanceMatrix.needsUpdate = true;
+    markShadowOnly(caster);
+    casters.push(caster);
+    group.add(caster);
+  } else {
+    const casterMat = cfg.shadowMaterial ?? ownedShadowMat!;
+    for (let ki = 0; ki < kindCount; ki += 1) {
+      const kCount = perKind[ki]!;
+      if (kCount === 0) continue;
+      const caster = new THREE.InstancedMesh(baseGeometries[ki]!, casterMat, kCount);
+      caster.name = `${name}-${kinds[ki]!}-shadow`;
+      caster.count = kCount;
+      const dst = caster.instanceMatrix.array as Float32Array;
+      let cursor = 0;
+      for (let i = 0; i < n; i += 1) {
+        if (kindIdx[i] !== ki) continue;
+        dst.set(mats.subarray(i * 16, i * 16 + 16), cursor * 16);
+        cursor += 1;
+      }
+      caster.instanceMatrix.needsUpdate = true;
+      markShadowOnly(caster);
+      casters.push(caster);
+      group.add(caster);
+    }
+  }
+
+  // Pre-allocated scratch buffers for zero-alloc per-frame refresh + counting-bucket front-to-back sort.
+  const prevLod = new Uint8Array(n);
+  const activeLevels = new Uint8Array(kindCount);
+  for (let ki = 0; ki < kindCount; ki += 1) {
+    const initLen = cfg.initialLods?.[ki]?.length ?? 1;
+    activeLevels[ki] = Math.min(maxLevels, Math.max(1, initLen));
+  }
+  const visIdx = new Int32Array(n);
+  const visSlot = new Int16Array(n);
+  const visBucket = new Uint8Array(n);
+  const sortedIdx = new Int32Array(n);
+  const sortedSlot = new Int16Array(n);
+  const bucketCounts = new Int32Array(DIST_BUCKETS);
+  const bucketCursor = new Int32Array(DIST_BUCKETS);
+  const lastProjView = new Float64Array(16);
+
+  let lodVersion = cfg.initialLods ? 1 : 0;
+  let lastLodVersion = -1;
+  let hasRefreshed = false;
+  let lastOccActive = 0;
+  let lastOccHeroX = 0;
+  let lastOccHeroY = 0;
+  let lastOccHeroDepth = 0;
+  let lastOccRadius = 0;
+  let lastOccAspect = 0;
+  let visible = 0;
+  let disposed = false;
+
+  const applyLods = (lods: readonly (readonly THREE.BufferGeometry[])[]): void => {
+    if (disposed) return;
+    let changedCaster = false;
+    for (let ki = 0; ki < kindCount; ki += 1) {
+      const set = lods[ki];
+      if (!set || set.length === 0) continue;
+      activeLevels[ki] = Math.min(maxLevels, Math.max(1, set.length));
+      for (let lod = 0; lod < maxLevels; lod += 1) {
+        const g = set[Math.min(lod, set.length - 1)]!;
+        for (let occ = 0; occ < occVariants; occ += 1) {
+          meshes[ki * slotStride + lod * occVariants + occ]!.geometry = g;
+        }
+      }
+      if (shadowLodIndex >= 0 && set.length > shadowLodIndex) {
+        const casterGeo = set[shadowLodIndex]!;
+        if (singleExact) {
+          const caster = casters[0];
+          if (caster && caster.geometry !== casterGeo) {
+            caster.geometry = casterGeo;
+            changedCaster = true;
+          }
+        } else {
+          const wantName = `${name}-${kinds[ki]!}-shadow`;
+          const caster = casters.find((c) => c.name === wantName);
+          if (caster && caster.geometry !== casterGeo) {
+            caster.geometry = casterGeo;
+            changedCaster = true;
+          }
+        }
+      }
+    }
+    lodVersion += 1;
+    if (changedCaster) refreshStillShadows();
+  };
+
+  if (cfg.initialLods && shadowLodIndex >= 0) {
+    for (let ki = 0; ki < kindCount; ki += 1) {
+      const set = cfg.initialLods[ki];
+      if (!set || set.length <= shadowLodIndex) continue;
+      const casterGeo = set[shadowLodIndex]!;
+      if (singleExact) {
+        if (casters[0]) casters[0].geometry = casterGeo;
+      } else {
+        const wantName = `${name}-${kinds[ki]!}-shadow`;
+        const caster = casters.find((c) => c.name === wantName);
+        if (caster) caster.geometry = casterGeo;
+      }
+    }
+  } else if (cfg.loadLods) {
+    void cfg.loadLods().then((built) => {
+      if (!built || disposed) return;
+      applyLods(built);
+    }).catch(() => undefined);
+  }
+
+  const refresh = (camera: THREE.Camera): void => {
+    camera.updateMatrixWorld();
+    _projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const pve = _projView.elements;
+
+    const occHeroX = useOcclusion ? occlusionUniforms!.uTamLoOccHeroUv.value.x : 0;
+    const occHeroY = useOcclusion ? occlusionUniforms!.uTamLoOccHeroUv.value.y : 0;
+    const occHeroDepth = useOcclusion ? occlusionUniforms!.uTamLoOccHeroDepth.value : 0;
+    const occRadius = useOcclusion ? occlusionUniforms!.uTamLoOccRadius.value : 0;
+    const occAspect = useOcclusion ? occlusionUniforms!.uTamLoOccAspect.value : 1;
+    const occActive =
+      useOcclusion &&
+      occlusionUniforms!.uTamLoOccEnabled.value > 0.5 &&
+      occRadius > 1e-4 &&
+      occAspect > 0 &&
+      Number.isFinite(occHeroDepth)
+        ? 1
+        : 0;
+
+    let same = hasRefreshed && lodVersion === lastLodVersion && occActive === lastOccActive;
+    if (same && occActive === 1) {
+      same =
+        occHeroX === lastOccHeroX &&
+        occHeroY === lastOccHeroY &&
+        occHeroDepth === lastOccHeroDepth &&
+        occRadius === lastOccRadius &&
+        occAspect === lastOccAspect;
+    }
+    if (same) {
+      for (let k = 0; k < 16; k += 1) {
+        if (pve[k] !== lastProjView[k]) {
+          same = false;
+          break;
+        }
+      }
+    }
+    if (same) return;
+
+    hasRefreshed = true;
+    lastLodVersion = lodVersion;
+    lastOccActive = occActive;
+    lastOccHeroX = occHeroX;
+    lastOccHeroY = occHeroY;
+    lastOccHeroDepth = occHeroDepth;
+    lastOccRadius = occRadius;
+    lastOccAspect = occAspect;
+    for (let k = 0; k < 16; k += 1) lastProjView[k] = pve[k]!;
+
+    _frustum.setFromProjectionMatrix(_projView);
+    const mwe = camera.matrixWorld.elements;
+    const camX = mwe[12]!;
+    const camY = mwe[13]!;
+    const camZ = mwe[14]!;
+    const mwi = camera.matrixWorldInverse.elements;
+    const pe = camera.projectionMatrix.elements;
+    const camNear = Math.max(0.05, (camera as THREE.PerspectiveCamera).near || 0.1);
+    const sx = Math.abs(pe[0]!) * 0.5 * occAspect;
+    const sy = Math.abs(pe[5]!) * 0.5;
+    const sMax = sx > sy ? sx : sy;
+
+    bucketCounts.fill(0);
+    let visCount = 0;
+
+    for (let i = 0; i < n; i += 1) {
+      const sOff = i * 4;
+      const cx = spheres[sOff]!;
+      const cy = spheres[sOff + 1]!;
+      const cz = spheres[sOff + 2]!;
+      const r = spheres[sOff + 3]!;
+      _tmpV.set(cx, cy, cz);
+      if (!_frustum.intersectsSphere(_sphereScratch.set(_tmpV, r))) continue;
+
+      const ki = kindIdx[i]!;
+      const dist = Math.hypot(cx - camX, cy - camY, cz - camZ);
+      const lod = pickDistanceLod(dist, prevLod[i]!, thresholds, activeLevels[ki]!, hysteresis);
+      prevLod[i] = lod;
+
+      let occ = 0;
+      if (occActive === 1) {
+        const vx = mwi[0]! * cx + mwi[4]! * cy + mwi[8]! * cz + mwi[12]!;
+        const vy = mwi[1]! * cx + mwi[5]! * cy + mwi[9]! * cz + mwi[13]!;
+        const vz = mwi[2]! * cx + mwi[6]! * cy + mwi[10]! * cz + mwi[14]!;
+        const depth = -vz;
+        const dMin = depth - r;
+        if (dMin < occHeroDepth) {
+          if (dMin <= camNear) {
+            occ = 1;
+          } else {
+            const w = pve[3]! * cx + pve[7]! * cy + pve[11]! * cz + pve[15]!;
+            if (w <= 0.001) {
+              occ = 1;
+            } else {
+              const uvX = ((pve[0]! * cx + pve[4]! * cy + pve[8]! * cz + pve[12]!) / w) * 0.5 + 0.5;
+              const uvY = ((pve[1]! * cx + pve[5]! * cy + pve[9]! * cz + pve[13]!) / w) * 0.5 + 0.5;
+              const occDist = Math.hypot((uvX - occHeroX) * occAspect, uvY - occHeroY);
+              // Exact conservative upper bound for off-axis perspective projection of a sphere of radius `r`.
+              const shiftX = ((Math.abs(vx) * r) / (depth * dMin)) * sx;
+              const shiftY = ((Math.abs(vy) * r) / (depth * dMin)) * sy;
+              const screenR = (r / dMin) * sMax + Math.hypot(shiftX, shiftY);
+              if (occDist <= (occRadius + screenR) * OCC_MARGIN) {
+                occ = 1;
+              }
+            }
+          }
+        }
+      }
+
+      const bucket = dist >= DIST_BUCKETS - 1 ? DIST_BUCKETS - 1 : dist <= 0 ? 0 : dist | 0;
+      visIdx[visCount] = i;
+      visSlot[visCount] = ki * slotStride + lod * occVariants + occ;
+      visBucket[visCount] = bucket;
+      bucketCounts[bucket] = bucketCounts[bucket]! + 1;
+      visCount += 1;
+    }
+
+    // Counting-bucket scatter in ascending camera-distance order (O(N + B), zero allocations).
+    let running = 0;
+    for (let b = 0; b < DIST_BUCKETS; b += 1) {
+      bucketCursor[b] = running;
+      running += bucketCounts[b]!;
+    }
+    for (let k = 0; k < visCount; k += 1) {
+      const b = visBucket[k]!;
+      const dst = bucketCursor[b]!;
+      bucketCursor[b] = dst + 1;
+      sortedIdx[dst] = visIdx[k]!;
+      sortedSlot[dst] = visSlot[k]!;
+    }
+
+    counts.fill(0);
+    for (let k = 0; k < visCount; k += 1) {
+      const slot = sortedSlot[k]!;
+      const i = sortedIdx[k]!;
+      const c = counts[slot]!;
+      counts[slot] = c + 1;
+      const mesh = meshes[slot]!;
+      (mesh.instanceMatrix.array as Float32Array).set(mats.subarray(i * 16, i * 16 + 16), c * 16);
+      (mesh.instanceColor!.array as Float32Array).set(cols.subarray(i * 3, i * 3 + 3), c * 3);
+    }
+
+    visible = visCount;
+    for (let slot = 0; slot < meshes.length; slot += 1) {
+      const mesh = meshes[slot]!;
+      const c = counts[slot]!;
+      mesh.count = c;
+      if (c === 0) {
+        mesh.visible = false;
+        continue;
+      }
+      mesh.visible = true;
+      mesh.instanceMatrix.clearUpdateRanges();
+      mesh.instanceMatrix.addUpdateRange(0, c * 16);
+      mesh.instanceMatrix.needsUpdate = true;
+      mesh.instanceColor!.clearUpdateRanges();
+      mesh.instanceColor!.addUpdateRange(0, c * 3);
+      mesh.instanceColor!.needsUpdate = true;
+    }
+  };
+
+  // Skip shadow/ortho/cube cameras so the live shadow pass never clobbers the main camera's frustum-packed buffers.
+  refreshDriver.update = (camera: THREE.Camera): void => {
+    if (!(camera as THREE.PerspectiveCamera).isPerspectiveCamera) return;
+    refresh(camera);
+  };
+
+  return {
+    group,
+    instanceCount: n,
+    visibleCount: () => visible,
+    refresh,
+    meshes,
+    dispose(): void {
+      disposed = true;
+      for (const m of meshes) m.dispose();
+      for (const m of casters) m.dispose();
+      ownedShadowMat?.dispose();
+    },
+  };
+}
+
+export type TamLoTreeMaterialInput = THREE.Material | readonly THREE.Material[];
+
+export interface TamLoTreeFieldOptions {
+  /** Identical materials WITH `attachTamLoOcclusionToMaterial` (per kind, or per kind per LOD). Omit when occlusion is unused. */
+  readonly occlusionMaterials?: Readonly<Record<TamLoTreeKind, TamLoTreeMaterialInput>>;
+  /** Live occlusion uniforms (must be provided with `occlusionMaterials`). */
+  readonly occlusionUniforms?: TamLoOcclusionUniforms;
+  /** Optional externally owned shadow-only material (not disposed by field.dispose()). */
+  readonly shadowMaterial?: THREE.Material;
+  /** Optional distance LOD threshold override. */
+  readonly thresholds?: TamLoFieldLodThresholds;
+  /** Optional pre-built LOD geometries per kind (overrides `model.lods`; used synchronously). */
+  readonly initialLods?: Readonly<Record<TamLoTreeKind, readonly THREE.BufferGeometry[]>>;
+  /** Optional async LOD loader override (`null` disables async loading). */
+  readonly loadLods?: (() => Promise<Readonly<Record<TamLoTreeKind, readonly THREE.BufferGeometry[]>> | null>) | null;
+}
+
+function toMaterialList(input: TamLoTreeMaterialInput): readonly THREE.Material[] {
+  return Array.isArray(input) ? input : [input as THREE.Material];
+}
+
+/**
+ * All trees of one place as LOD-split, front-to-back ordered InstancedMeshes per model (with optional occlusion split).
  */
 export function createTamLoTreeField(
   models: TamLoTreeModels,
   trees: readonly TamLoTreeInstance[],
-  materials: Readonly<Record<TamLoTreeKind, THREE.Material>>,
+  materials: Readonly<Record<TamLoTreeKind, TamLoTreeMaterialInput>>,
   name: string,
+  options?: TamLoTreeFieldOptions,
 ): TamLoTreeField {
   const n = trees.length;
   const kindIdx = new Uint8Array(n);
   const mats = new Float32Array(n * 16);
   const cols = new Float32Array(n * 3);
   const spheres = new Float32Array(n * 4);
-  const perKind = new Array<number>(TAM_LO_TREE_KINDS.length).fill(0);
   const dummy = new THREE.Object3D();
+
   for (let i = 0; i < n; i += 1) {
     const t = trees[i]!;
     const ki = TAM_LO_TREE_KINDS.indexOf(t.kind);
     kindIdx[i] = ki;
-    perKind[ki] = perKind[ki]! + 1;
     const model = models[t.kind];
     const sxz = t.radius / model.crownRadius;
     const sy = sxz * Math.max(0.8, Math.min(1.25, Math.sqrt(t.heightScale)));
@@ -169,86 +721,45 @@ export function createTamLoTreeField(
     spheres[i * 4 + 3] = bs.radius * Math.max(sxz, sy) * 1.05;
   }
 
-  const group = new THREE.Group();
-  group.name = name;
-  const meshes: THREE.InstancedMesh[] = [];
-  const casters: THREE.InstancedMesh[] = [];
-  const shadowOnlyMat = new THREE.MeshBasicMaterial();
-  const counts = new Int32Array(TAM_LO_TREE_KINDS.length);
-  TAM_LO_TREE_KINDS.forEach((kind, ki) => {
-    const cap = Math.max(1, perKind[ki]!);
-    const m = new THREE.InstancedMesh(models[kind].geometry, materials[kind], cap);
-    m.name = `${name}-${kind}`;
-    m.receiveShadow = true;
-    m.frustumCulled = false;
-    m.count = 0;
-    m.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
-    m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-    m.instanceColor.setUsage(THREE.DynamicDrawUsage);
-    meshes.push(m);
-    group.add(m);
+  const baseGeometries = TAM_LO_TREE_KINDS.map((k) => models[k].geometry);
+  const solidMaterials = TAM_LO_TREE_KINDS.map((k) => toMaterialList(materials[k]));
+  const occlusionMaterials = options?.occlusionMaterials
+    ? TAM_LO_TREE_KINDS.map((k) => toMaterialList(options.occlusionMaterials![k]))
+    : undefined;
+  const initialLods = options?.initialLods
+    ? TAM_LO_TREE_KINDS.map((k) => options.initialLods![k])
+    : options?.loadLods
+      ? undefined
+      : TAM_LO_TREE_KINDS.map((k) => {
+          const model = models[k];
+          return model.lods ? [model.geometry, model.lods[0].geometry, model.lods[1].geometry] : [model.geometry];
+        });
+  const loadLods =
+    options?.loadLods
+      ? async () => {
+          const built = await options.loadLods!();
+          return built ? TAM_LO_TREE_KINDS.map((k) => built[k]) : null;
+        }
+      : undefined;
+
+  return createTamLoInstancedField({
+    name,
+    kinds: TAM_LO_TREE_KINDS,
+    baseGeometries,
+    solidMaterials,
+    occlusionMaterials,
+    occlusionUniforms: options?.occlusionUniforms,
+    kindIdx,
+    mats,
+    cols,
+    spheres,
+    thresholds: options?.thresholds ?? getTamLoTreeLodThresholds(),
+    hysteresis: TAM_LO_TREE_LOD_HYSTERESIS,
+    maxLevels: TAM_LO_TREE_LOD_RATIOS.length,
+    casterMode: 'per-kind-shadow',
+    shadowMaterial: options?.shadowMaterial,
+    initialLods,
+    loadLods,
+    shadowLodIndex: 1,
   });
-
-  // The meshes above only hold the trees in the picture; the shadows are drawn once for the whole forest.
-  TAM_LO_TREE_KINDS.forEach((kind, ki) => {
-    const list: number[] = [];
-    for (let i = 0; i < n; i += 1) if (kindIdx[i] === ki) list.push(i);
-    if (list.length === 0) return;
-    const m = new THREE.InstancedMesh(models[kind].geometry, shadowOnlyMat, list.length);
-    m.name = `${name}-${kind}-shadow`;
-    list.forEach((i, k) => (m.instanceMatrix.array as Float32Array).set(mats.subarray(i * 16, i * 16 + 16), k * 16));
-    markShadowOnly(m);
-    casters.push(m);
-    group.add(m);
-  });
-
-  let visible = 0;
-  let lastKey = '';
-  const refresh = (camera: THREE.Camera): void => {
-    camera.updateMatrixWorld();
-    _projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    const e = _projView.elements;
-    const key = `${e[0]},${e[1]},${e[2]},${e[3]},${e[4]},${e[5]},${e[8]},${e[9]},${e[12]},${e[13]},${e[14]},${e[15]}`;
-    if (key === lastKey) return;
-    lastKey = key;
-    _frustum.setFromProjectionMatrix(_projView);
-    counts.fill(0);
-    visible = 0;
-    for (let i = 0; i < n; i += 1) {
-      _tmpV.set(spheres[i * 4]!, spheres[i * 4 + 1]!, spheres[i * 4 + 2]!);
-      if (!_frustum.intersectsSphere(_sphereScratch.set(_tmpV, spheres[i * 4 + 3]!))) continue;
-      const ki = kindIdx[i]!;
-      const c = counts[ki]!;
-      counts[ki] = c + 1;
-      const mesh = meshes[ki]!;
-      (mesh.instanceMatrix.array as Float32Array).set(mats.subarray(i * 16, i * 16 + 16), c * 16);
-      (mesh.instanceColor!.array as Float32Array).set(cols.subarray(i * 3, i * 3 + 3), c * 3);
-      visible += 1;
-    }
-    for (let ki = 0; ki < meshes.length; ki += 1) {
-      const mesh = meshes[ki]!;
-      const c = counts[ki]!;
-      mesh.count = c;
-      mesh.instanceMatrix.clearUpdateRanges();
-      mesh.instanceMatrix.addUpdateRange(0, Math.max(1, c) * 16);
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor!.clearUpdateRanges();
-      mesh.instanceColor!.addUpdateRange(0, Math.max(1, c) * 3);
-      mesh.instanceColor!.needsUpdate = true;
-    }
-  };
-  for (const m of meshes) {
-    m.onBeforeRender = (_r, _s, camera) => refresh(camera);
-  }
-
-  return {
-    group,
-    instanceCount: n,
-    visibleCount: () => visible,
-    dispose(): void {
-      for (const m of meshes) m.dispose();
-      for (const m of casters) m.dispose();
-      shadowOnlyMat.dispose();
-    },
-  };
 }

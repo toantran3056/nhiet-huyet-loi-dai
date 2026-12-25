@@ -73,7 +73,7 @@ export function createPerfProbe(container: HTMLElement, scene: ArenaSceneHandle,
     work = [];
     const s = STEPS[i]!;
     showHud();
-    scene.setProbe(s.probe);
+    scene.setProbe(s.probe, true);
     if (s.hideHud) {
       for (const el of Array.from(container.children)) {
         if (!(el instanceof HTMLElement) || el === panel || el === scene.domElement || el.style.visibility) continue;
