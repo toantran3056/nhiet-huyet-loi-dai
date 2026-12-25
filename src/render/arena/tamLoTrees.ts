@@ -5,7 +5,21 @@ import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.j
 import { assetUrl } from '../../assetUrl';
 import { getMemoryTier, loadGlb } from '../deviceTier';
 import { getTextureMaxAnisotropy } from '../texgen';
+import type { TamLoFogUniforms } from './tamLoFog';
+import { attachTamLoFogToMaterial } from './tamLoFog';
 import type { TamLoOcclusionUniforms } from './tamLoOcclusion';
+import {
+  IMPOSTOR_ELEV_RADS,
+  TAM_LO_TREE_IMPOSTOR_DIST,
+  TAM_LO_TREE_IMPOSTOR_HYSTERESIS,
+  createTreeImpostorMaterial,
+  extractCameraYaw,
+  impostorAtlasCol,
+  pickImpostorElevIndex,
+  pickImpostorRyIndex,
+  shouldUseTreeImpostor,
+  type TamLoTreeImpostorAtlas,
+} from './treeImpostors';
 
 /**
  * Task 32: the six Hunyuan-made trees (`public/models/tl-cay-*.glb`, <= 1 500 tris, one mesh + one 512px texture,
@@ -25,6 +39,14 @@ export const TAM_LO_TREE_LOD_RATIOS: readonly number[] = [1, 0.45, 0.3];
 export const TAM_LO_TREE_LOD_HYSTERESIS = 0.08;
 const OCC_MARGIN = 1.15;
 const DIST_BUCKETS = 128; // 1m buckets across 0..127m (127+ in last bucket)
+const REFRESH_MOVE_SQ = 0.5 * 0.5;
+const REFRESH_COS_ANGLE = Math.cos((0.6 * Math.PI) / 180);
+const REFRESH_OCC_UV_EPS = 0.01;
+const REFRESH_OCC_DEPTH_EPS = 0.3;
+const REFRESH_OCC_RADIUS_EPS = 0.005;
+const CULL_PAD_CONST = 1.0;
+const CULL_PAD_DIST_RATIO = 0.012;
+const RAD_TO_DEG = 180 / Math.PI;
 
 const TREE_URLS: Readonly<Record<TamLoTreeKind, string>> = {
   thong: '/models/tl-cay-thong.glb',
@@ -70,6 +92,11 @@ export interface TamLoFieldLodThresholds {
 
 export function getTamLoTreeLodThresholds(touch: boolean = getMemoryTier() !== 'full'): TamLoFieldLodThresholds {
   return touch ? { d1: 11, d2: 21 } : { d1: 18, d2: 34 };
+}
+
+/** Task 52a touch thresholds when impostors take over from 27 m: level 2 from 10 m, level 3 from 17 m. */
+export function getTamLoTouchTreeThresholds(): TamLoFieldLodThresholds {
+  return { d1: 10, d2: 17 };
 }
 
 export function getTamLoRockLodThresholds(touch: boolean = getMemoryTier() !== 'full'): TamLoFieldLodThresholds {
@@ -247,17 +274,31 @@ export interface TamLoInstancedFieldConfig {
   readonly loadLods?: () => Promise<readonly (readonly THREE.BufferGeometry[])[] | null>;
   /** LOD index swapped onto shadow casters once LODs are ready (-1 keeps LOD 0). Default: 1. */
   readonly shadowLodIndex?: number;
+  /** Optional impostor billboard atlas (touch devices only; desktop omits it). */
+  readonly impostorAtlas?: TamLoTreeImpostorAtlas;
+  readonly impostorDist?: number;
+  readonly impostorHysteresis?: number;
+  /** Optional fog-of-war uniforms attached to the impostor material (omitted for `outer-meadow-tree`). */
+  readonly impostorFogUniforms?: TamLoFogUniforms;
+  /** Per-instance `(sxz, sy)` scale pairs (used to size impostor billboards). */
+  readonly instanceScales?: Float32Array;
+  /** Per-instance world base position `(x, y, z)` triples (used to anchor impostor billboards). */
+  readonly instanceBasePos?: Float32Array;
+  /** Per-instance Y rotation (rad) (used to pick the nearest impostor rotation cell). */
+  readonly instanceRys?: Float32Array;
 }
 
 export interface TamLoTreeField {
   readonly group: THREE.Group;
   readonly instanceCount: number;
-  /** Number of instances drawn by the last refresh (inside the camera frustum). */
+  /** Number of instances drawn by the last refresh (inside the camera frustum, including impostors). */
   visibleCount(): number;
-  /** Re-evaluates frustum culling, distance LOD, occlusion split, and front-to-back order for `camera`. */
+  /** Re-evaluates frustum culling, distance LOD, impostor selection, occlusion split, and front-to-back order for `camera`. */
   refresh(camera: THREE.Camera): void;
-  /** All visible instanced meshes managed by this field (excludes shadow casters). */
+  /** All visible instanced geometry meshes managed by this field (excludes shadow casters and impostor mesh). */
   readonly meshes: readonly THREE.InstancedMesh[];
+  /** Single instanced quad mesh for distant impostor trees (undefined when impostors are disabled). */
+  readonly impostorMesh?: THREE.InstancedMesh;
   dispose(): void;
 }
 
@@ -305,12 +346,20 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
     maxLevels,
     casterMode = 'per-kind-shadow',
     shadowLodIndex = 1,
+    impostorAtlas,
+    impostorDist = TAM_LO_TREE_IMPOSTOR_DIST,
+    impostorHysteresis = TAM_LO_TREE_IMPOSTOR_HYSTERESIS,
+    impostorFogUniforms,
+    instanceScales,
+    instanceBasePos,
+    instanceRys,
   } = cfg;
   const n = kindIdx.length;
   const kindCount = kinds.length;
   const useOcclusion = Boolean(occlusionMaterials && occlusionMaterials.length === kindCount && occlusionUniforms);
   const occVariants = useOcclusion ? 2 : 1;
   const singleExact = casterMode === 'single-exact';
+  const useImpostor = Boolean(impostorAtlas && instanceScales && instanceBasePos && instanceRys && n > 0);
 
   const perKind = new Int32Array(kindCount);
   for (let i = 0; i < n; i += 1) {
@@ -360,6 +409,59 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
     }
   }
 
+  // Optional single instanced billboard quad mesh (4 verts) for all distant non-occluding trees of this field.
+  let impostorGeo: THREE.PlaneGeometry | null = null;
+  let impostorMat: THREE.ShaderMaterial | null = null;
+  let impostorMesh: THREE.InstancedMesh | undefined;
+  let impSizeAttr: THREE.InstancedBufferAttribute | null = null;
+  let impCellAttr: THREE.InstancedBufferAttribute | null = null;
+  let impTintAttr: THREE.InstancedBufferAttribute | null = null;
+  let impMats: Float32Array | null = null;
+  let impSizes: Float32Array | null = null;
+  let impCells: Float32Array | null = null;
+  let impTints: Float32Array | null = null;
+  let prevImpostor: Uint8Array | null = null;
+  if (useImpostor && impostorAtlas) {
+    impostorGeo = new THREE.PlaneGeometry(1, 1);
+    impSizes = new Float32Array(n * 2);
+    impCells = new Float32Array(n * 3);
+    impTints = new Float32Array(n * 3);
+    impSizeAttr = new THREE.InstancedBufferAttribute(impSizes, 2);
+    impCellAttr = new THREE.InstancedBufferAttribute(impCells, 3);
+    impTintAttr = new THREE.InstancedBufferAttribute(impTints, 3);
+    impSizeAttr.setUsage(THREE.DynamicDrawUsage);
+    impCellAttr.setUsage(THREE.DynamicDrawUsage);
+    impTintAttr.setUsage(THREE.DynamicDrawUsage);
+    impostorGeo.setAttribute('aSize', impSizeAttr);
+    impostorGeo.setAttribute('aCell', impCellAttr);
+    impostorGeo.setAttribute('aTint', impTintAttr);
+
+    impostorMat = createTreeImpostorMaterial(impostorAtlas);
+    if (impostorFogUniforms) {
+      attachTamLoFogToMaterial(impostorMat, impostorFogUniforms, `${name}-impostor`);
+    }
+    impostorMesh = new THREE.InstancedMesh(impostorGeo, impostorMat, n);
+    impostorMesh.name = `${name}-impostor`;
+    impostorMesh.castShadow = false;
+    impostorMesh.receiveShadow = false;
+    impostorMesh.frustumCulled = false;
+    impostorMesh.count = 0;
+    impostorMesh.visible = false;
+    // After LOD2 occ (-1), before tam-lo-ground (1).
+    impostorMesh.renderOrder = 0;
+    impostorMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    impMats = impostorMesh.instanceMatrix.array as Float32Array;
+    for (let i = 0; i < n; i += 1) {
+      const o = i * 16;
+      impMats[o] = 1;
+      impMats[o + 5] = 1;
+      impMats[o + 10] = 1;
+      impMats[o + 15] = 1;
+    }
+    prevImpostor = new Uint8Array(n);
+    refreshDriver.add(impostorMesh);
+  }
+
   // Shadow casters: drawn once for the entire map into the still shadow map.
   const casters: THREE.InstancedMesh[] = [];
   const ownedShadowMat = !cfg.shadowMaterial && !singleExact ? new THREE.MeshBasicMaterial() : null;
@@ -386,7 +488,9 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
       let cursor = 0;
       for (let i = 0; i < n; i += 1) {
         if (kindIdx[i] !== ki) continue;
-        dst.set(mats.subarray(i * 16, i * 16 + 16), cursor * 16);
+        const srcOff = i * 16;
+        const dstOff = cursor * 16;
+        for (let k = 0; k < 16; k += 1) dst[dstOff + k] = mats[srcOff + k]!;
         cursor += 1;
       }
       caster.instanceMatrix.needsUpdate = true;
@@ -410,11 +514,22 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
   const sortedSlot = new Int16Array(n);
   const bucketCounts = new Int32Array(DIST_BUCKETS);
   const bucketCursor = new Int32Array(DIST_BUCKETS);
-  const lastProjView = new Float64Array(16);
+  const lastProj = new Float64Array(16);
 
   let lodVersion = cfg.initialLods ? 1 : 0;
   let lastLodVersion = -1;
+  let lastAtlasVersion = -1;
+  let lastAtlasReady = false;
   let hasRefreshed = false;
+  let lastCamX = 0;
+  let lastCamY = 0;
+  let lastCamZ = 0;
+  let lastFwdX = 0;
+  let lastFwdY = 0;
+  let lastFwdZ = -1;
+  let lastUpX = 0;
+  let lastUpY = 1;
+  let lastUpZ = 0;
   let lastOccActive = 0;
   let lastOccHeroX = 0;
   let lastOccHeroY = 0;
@@ -481,8 +596,23 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
 
   const refresh = (camera: THREE.Camera): void => {
     camera.updateMatrixWorld();
-    _projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-    const pve = _projView.elements;
+    const mwe = camera.matrixWorld.elements;
+    const camX = mwe[12]!;
+    const camY = mwe[13]!;
+    const camZ = mwe[14]!;
+    if (impostorAtlas) {
+      impostorAtlas.setCameraYaw(extractCameraYaw(camera, impostorAtlas.bakeYaw));
+    }
+
+    const fwdLen = Math.sqrt(mwe[8]! * mwe[8]! + mwe[9]! * mwe[9]! + mwe[10]! * mwe[10]!) || 1;
+    const fwdX = -mwe[8]! / fwdLen;
+    const fwdY = -mwe[9]! / fwdLen;
+    const fwdZ = -mwe[10]! / fwdLen;
+    const upLen = Math.sqrt(mwe[4]! * mwe[4]! + mwe[5]! * mwe[5]! + mwe[6]! * mwe[6]!) || 1;
+    const upX = mwe[4]! / upLen;
+    const upY = mwe[5]! / upLen;
+    const upZ = mwe[6]! / upLen;
+    const pe = camera.projectionMatrix.elements;
 
     const occHeroX = useOcclusion ? occlusionUniforms!.uTamLoOccHeroUv.value.x : 0;
     const occHeroY = useOcclusion ? occlusionUniforms!.uTamLoOccHeroUv.value.y : 0;
@@ -498,18 +628,41 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
         ? 1
         : 0;
 
-    let same = hasRefreshed && lodVersion === lastLodVersion && occActive === lastOccActive;
+    const atlasReady = Boolean(useImpostor && impostorAtlas?.isReady());
+    const atlasVersion = impostorAtlas ? impostorAtlas.version : -1;
+
+    let same =
+      hasRefreshed &&
+      lodVersion === lastLodVersion &&
+      atlasVersion === lastAtlasVersion &&
+      atlasReady === lastAtlasReady &&
+      occActive === lastOccActive;
+    if (same) {
+      const dx = camX - lastCamX;
+      const dy = camY - lastCamY;
+      const dz = camZ - lastCamZ;
+      if (dx * dx + dy * dy + dz * dz > REFRESH_MOVE_SQ) same = false;
+    }
+    if (same) {
+      const fwdDot = fwdX * lastFwdX + fwdY * lastFwdY + fwdZ * lastFwdZ;
+      const upDot = upX * lastUpX + upY * lastUpY + upZ * lastUpZ;
+      if (fwdDot < REFRESH_COS_ANGLE || upDot < REFRESH_COS_ANGLE) same = false;
+    }
     if (same && occActive === 1) {
-      same =
-        occHeroX === lastOccHeroX &&
-        occHeroY === lastOccHeroY &&
-        occHeroDepth === lastOccHeroDepth &&
-        occRadius === lastOccRadius &&
-        occAspect === lastOccAspect;
+      const duvX = occHeroX - lastOccHeroX;
+      const duvY = occHeroY - lastOccHeroY;
+      if (
+        duvX * duvX + duvY * duvY > REFRESH_OCC_UV_EPS * REFRESH_OCC_UV_EPS ||
+        Math.abs(occHeroDepth - lastOccHeroDepth) > REFRESH_OCC_DEPTH_EPS ||
+        Math.abs(occRadius - lastOccRadius) > REFRESH_OCC_RADIUS_EPS ||
+        Math.abs(occAspect - lastOccAspect) > 1e-4
+      ) {
+        same = false;
+      }
     }
     if (same) {
       for (let k = 0; k < 16; k += 1) {
-        if (pve[k] !== lastProjView[k]) {
+        if (pe[k] !== lastProj[k]) {
           same = false;
           break;
         }
@@ -519,28 +672,45 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
 
     hasRefreshed = true;
     lastLodVersion = lodVersion;
+    lastAtlasVersion = atlasVersion;
+    lastAtlasReady = atlasReady;
+    lastCamX = camX;
+    lastCamY = camY;
+    lastCamZ = camZ;
+    lastFwdX = fwdX;
+    lastFwdY = fwdY;
+    lastFwdZ = fwdZ;
+    lastUpX = upX;
+    lastUpY = upY;
+    lastUpZ = upZ;
     lastOccActive = occActive;
     lastOccHeroX = occHeroX;
     lastOccHeroY = occHeroY;
     lastOccHeroDepth = occHeroDepth;
     lastOccRadius = occRadius;
     lastOccAspect = occAspect;
-    for (let k = 0; k < 16; k += 1) lastProjView[k] = pve[k]!;
+    for (let k = 0; k < 16; k += 1) lastProj[k] = pe[k]!;
 
+    if (impostorMat && impostorAtlas && atlasReady) {
+      impostorMat.uniforms.uAtlas!.value = impostorAtlas.texture;
+      impostorMat.uniforms.uBakeYaw!.value = impostorAtlas.bakeYaw;
+    }
+
+    _projView.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    const pve = _projView.elements;
     _frustum.setFromProjectionMatrix(_projView);
-    const mwe = camera.matrixWorld.elements;
-    const camX = mwe[12]!;
-    const camY = mwe[13]!;
-    const camZ = mwe[14]!;
     const mwi = camera.matrixWorldInverse.elements;
-    const pe = camera.projectionMatrix.elements;
     const camNear = Math.max(0.05, (camera as THREE.PerspectiveCamera).near || 0.1);
     const sx = Math.abs(pe[0]!) * 0.5 * occAspect;
     const sy = Math.abs(pe[5]!) * 0.5;
     const sMax = sx > sy ? sx : sy;
+    const occHeroDepthPad = occHeroDepth + REFRESH_OCC_DEPTH_EPS;
+    const occRadiusPad = occRadius + REFRESH_OCC_UV_EPS;
 
     bucketCounts.fill(0);
     let visCount = 0;
+    let impCount = 0;
+    const bakeYaw = impostorAtlas ? impostorAtlas.bakeYaw : 0;
 
     for (let i = 0; i < n; i += 1) {
       const sOff = i * 4;
@@ -548,22 +718,24 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
       const cy = spheres[sOff + 1]!;
       const cz = spheres[sOff + 2]!;
       const r = spheres[sOff + 3]!;
+      const ddx = cx - camX;
+      const ddy = cy - camY;
+      const ddz = cz - camZ;
+      const dist = Math.sqrt(ddx * ddx + ddy * ddy + ddz * ddz);
+      const pad = CULL_PAD_CONST + dist * CULL_PAD_DIST_RATIO;
+      const rCull = r + pad;
       _tmpV.set(cx, cy, cz);
-      if (!_frustum.intersectsSphere(_sphereScratch.set(_tmpV, r))) continue;
+      if (!_frustum.intersectsSphere(_sphereScratch.set(_tmpV, rCull))) continue;
 
       const ki = kindIdx[i]!;
-      const dist = Math.hypot(cx - camX, cy - camY, cz - camZ);
-      const lod = pickDistanceLod(dist, prevLod[i]!, thresholds, activeLevels[ki]!, hysteresis);
-      prevLod[i] = lod;
-
       let occ = 0;
       if (occActive === 1) {
         const vx = mwi[0]! * cx + mwi[4]! * cy + mwi[8]! * cz + mwi[12]!;
         const vy = mwi[1]! * cx + mwi[5]! * cy + mwi[9]! * cz + mwi[13]!;
         const vz = mwi[2]! * cx + mwi[6]! * cy + mwi[10]! * cz + mwi[14]!;
         const depth = -vz;
-        const dMin = depth - r;
-        if (dMin < occHeroDepth) {
+        const dMin = depth - rCull;
+        if (dMin < occHeroDepthPad) {
           if (dMin <= camNear) {
             occ = 1;
           } else {
@@ -574,17 +746,74 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
               const uvX = ((pve[0]! * cx + pve[4]! * cy + pve[8]! * cz + pve[12]!) / w) * 0.5 + 0.5;
               const uvY = ((pve[1]! * cx + pve[5]! * cy + pve[9]! * cz + pve[13]!) / w) * 0.5 + 0.5;
               const occDist = Math.hypot((uvX - occHeroX) * occAspect, uvY - occHeroY);
-              // Exact conservative upper bound for off-axis perspective projection of a sphere of radius `r`.
-              const shiftX = ((Math.abs(vx) * r) / (depth * dMin)) * sx;
-              const shiftY = ((Math.abs(vy) * r) / (depth * dMin)) * sy;
-              const screenR = (r / dMin) * sMax + Math.hypot(shiftX, shiftY);
-              if (occDist <= (occRadius + screenR) * OCC_MARGIN) {
+              // Exact conservative upper bound for off-axis perspective projection of padded sphere `rCull`.
+              const shiftX = ((Math.abs(vx) * rCull) / (depth * dMin)) * sx;
+              const shiftY = ((Math.abs(vy) * rCull) / (depth * dMin)) * sy;
+              const screenR = (rCull / dMin) * sMax + Math.hypot(shiftX, shiftY);
+              if (occDist <= (occRadiusPad + screenR) * OCC_MARGIN) {
                 occ = 1;
               }
             }
           }
         }
       }
+
+      if (
+        useImpostor &&
+        prevImpostor &&
+        impostorAtlas &&
+        impMats &&
+        impSizes &&
+        impCells &&
+        impTints &&
+        instanceBasePos &&
+        instanceScales &&
+        instanceRys &&
+        shouldUseTreeImpostor(dist, prevImpostor[i] === 1, occ === 1, atlasReady, impostorDist, impostorHysteresis)
+      ) {
+        prevImpostor[i] = 1;
+        prevLod[i] = 2;
+        const bx = instanceBasePos[i * 3]!;
+        const by = instanceBasePos[i * 3 + 1]!;
+        const bz = instanceBasePos[i * 3 + 2]!;
+        const sxz = instanceScales[i * 2]!;
+        const syScale = instanceScales[i * 2 + 1]!;
+        const toCamX = camX - bx;
+        const toCamY = camY - cy;
+        const toCamZ = camZ - bz;
+        const d3 = Math.sqrt(toCamX * toCamX + toCamY * toCamY + toCamZ * toCamZ) || 1;
+        const elevDeg = Math.asin(Math.max(-1, Math.min(1, toCamY / d3))) * RAD_TO_DEG;
+        const elevIdx = pickImpostorElevIndex(elevDeg);
+        const viewYaw = toCamX * toCamX + toCamZ * toCamZ > 1e-4 ? Math.atan2(toCamX, toCamZ) : bakeYaw;
+        const ryIdx = pickImpostorRyIndex(instanceRys[i]!, viewYaw, bakeYaw);
+        const frame = impostorAtlas.getFrame(ki, elevIdx);
+
+        const mOff = impCount * 16;
+        impMats[mOff + 12] = bx;
+        impMats[mOff + 13] = by + frame.centerY * syScale;
+        impMats[mOff + 14] = bz;
+
+        const szOff = impCount * 2;
+        impSizes[szOff] = frame.halfW * 2 * sxz;
+        impSizes[szOff + 1] = frame.halfH * 2 * syScale;
+
+        const clOff = impCount * 3;
+        impCells[clOff] = impostorAtlasCol(elevIdx, ryIdx);
+        impCells[clOff + 1] = ki;
+        impCells[clOff + 2] = IMPOSTOR_ELEV_RADS[elevIdx];
+
+        const tSrc = i * 3;
+        impTints[clOff] = cols[tSrc]!;
+        impTints[clOff + 1] = cols[tSrc + 1]!;
+        impTints[clOff + 2] = cols[tSrc + 2]!;
+        impCount += 1;
+        continue;
+      }
+
+      const prevGeoLod = prevImpostor && prevImpostor[i] === 1 ? 2 : prevLod[i]!;
+      if (prevImpostor) prevImpostor[i] = 0;
+      const lod = pickDistanceLod(dist, prevGeoLod, thresholds, activeLevels[ki]!, hysteresis);
+      prevLod[i] = lod;
 
       const bucket = dist >= DIST_BUCKETS - 1 ? DIST_BUCKETS - 1 : dist <= 0 ? 0 : dist | 0;
       visIdx[visCount] = i;
@@ -615,11 +844,34 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
       const c = counts[slot]!;
       counts[slot] = c + 1;
       const mesh = meshes[slot]!;
-      (mesh.instanceMatrix.array as Float32Array).set(mats.subarray(i * 16, i * 16 + 16), c * 16);
-      (mesh.instanceColor!.array as Float32Array).set(cols.subarray(i * 3, i * 3 + 3), c * 3);
+      const mDst = mesh.instanceMatrix.array as Float32Array;
+      const mBaseDst = c * 16;
+      const mBaseSrc = i * 16;
+      mDst[mBaseDst] = mats[mBaseSrc]!;
+      mDst[mBaseDst + 1] = mats[mBaseSrc + 1]!;
+      mDst[mBaseDst + 2] = mats[mBaseSrc + 2]!;
+      mDst[mBaseDst + 3] = mats[mBaseSrc + 3]!;
+      mDst[mBaseDst + 4] = mats[mBaseSrc + 4]!;
+      mDst[mBaseDst + 5] = mats[mBaseSrc + 5]!;
+      mDst[mBaseDst + 6] = mats[mBaseSrc + 6]!;
+      mDst[mBaseDst + 7] = mats[mBaseSrc + 7]!;
+      mDst[mBaseDst + 8] = mats[mBaseSrc + 8]!;
+      mDst[mBaseDst + 9] = mats[mBaseSrc + 9]!;
+      mDst[mBaseDst + 10] = mats[mBaseSrc + 10]!;
+      mDst[mBaseDst + 11] = mats[mBaseSrc + 11]!;
+      mDst[mBaseDst + 12] = mats[mBaseSrc + 12]!;
+      mDst[mBaseDst + 13] = mats[mBaseSrc + 13]!;
+      mDst[mBaseDst + 14] = mats[mBaseSrc + 14]!;
+      mDst[mBaseDst + 15] = mats[mBaseSrc + 15]!;
+      const cDst = mesh.instanceColor!.array as Float32Array;
+      const cBaseDst = c * 3;
+      const cBaseSrc = i * 3;
+      cDst[cBaseDst] = cols[cBaseSrc]!;
+      cDst[cBaseDst + 1] = cols[cBaseSrc + 1]!;
+      cDst[cBaseDst + 2] = cols[cBaseSrc + 2]!;
     }
 
-    visible = visCount;
+    visible = visCount + impCount;
     for (let slot = 0; slot < meshes.length; slot += 1) {
       const mesh = meshes[slot]!;
       const c = counts[slot]!;
@@ -636,6 +888,27 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
       mesh.instanceColor!.addUpdateRange(0, c * 3);
       mesh.instanceColor!.needsUpdate = true;
     }
+
+    if (impostorMesh && impSizeAttr && impCellAttr && impTintAttr) {
+      impostorMesh.count = impCount;
+      if (impCount === 0) {
+        impostorMesh.visible = false;
+      } else {
+        impostorMesh.visible = true;
+        impostorMesh.instanceMatrix.clearUpdateRanges();
+        impostorMesh.instanceMatrix.addUpdateRange(0, impCount * 16);
+        impostorMesh.instanceMatrix.needsUpdate = true;
+        impSizeAttr.clearUpdateRanges();
+        impSizeAttr.addUpdateRange(0, impCount * 2);
+        impSizeAttr.needsUpdate = true;
+        impCellAttr.clearUpdateRanges();
+        impCellAttr.addUpdateRange(0, impCount * 3);
+        impCellAttr.needsUpdate = true;
+        impTintAttr.clearUpdateRanges();
+        impTintAttr.addUpdateRange(0, impCount * 3);
+        impTintAttr.needsUpdate = true;
+      }
+    }
   };
 
   // Skip shadow/ortho/cube cameras so the live shadow pass never clobbers the main camera's frustum-packed buffers.
@@ -650,10 +923,14 @@ export function createTamLoInstancedField(cfg: TamLoInstancedFieldConfig): TamLo
     visibleCount: () => visible,
     refresh,
     meshes,
+    impostorMesh,
     dispose(): void {
       disposed = true;
       for (const m of meshes) m.dispose();
       for (const m of casters) m.dispose();
+      impostorMesh?.dispose();
+      impostorGeo?.dispose();
+      impostorMat?.dispose();
       ownedShadowMat?.dispose();
     },
   };
@@ -674,6 +951,12 @@ export interface TamLoTreeFieldOptions {
   readonly initialLods?: Readonly<Record<TamLoTreeKind, readonly THREE.BufferGeometry[]>>;
   /** Optional async LOD loader override (`null` disables async loading). */
   readonly loadLods?: (() => Promise<Readonly<Record<TamLoTreeKind, readonly THREE.BufferGeometry[]>> | null>) | null;
+  /** Optional impostor billboard atlas for distant non-occluding trees. */
+  readonly impostorAtlas?: TamLoTreeImpostorAtlas;
+  readonly impostorDist?: number;
+  readonly impostorHysteresis?: number;
+  /** Optional fog-of-war uniforms attached to the impostor material (omitted for `outer-meadow-tree`). */
+  readonly impostorFogUniforms?: TamLoFogUniforms;
 }
 
 function toMaterialList(input: TamLoTreeMaterialInput): readonly THREE.Material[] {
@@ -695,6 +978,9 @@ export function createTamLoTreeField(
   const mats = new Float32Array(n * 16);
   const cols = new Float32Array(n * 3);
   const spheres = new Float32Array(n * 4);
+  const instanceScales = options?.impostorAtlas ? new Float32Array(n * 2) : undefined;
+  const instanceBasePos = options?.impostorAtlas ? new Float32Array(n * 3) : undefined;
+  const instanceRys = options?.impostorAtlas ? new Float32Array(n) : undefined;
   const dummy = new THREE.Object3D();
 
   for (let i = 0; i < n; i += 1) {
@@ -704,6 +990,14 @@ export function createTamLoTreeField(
     const model = models[t.kind];
     const sxz = t.radius / model.crownRadius;
     const sy = sxz * Math.max(0.8, Math.min(1.25, Math.sqrt(t.heightScale)));
+    if (instanceScales && instanceBasePos && instanceRys) {
+      instanceScales[i * 2] = sxz;
+      instanceScales[i * 2 + 1] = sy;
+      instanceBasePos[i * 3] = t.x;
+      instanceBasePos[i * 3 + 1] = t.y;
+      instanceBasePos[i * 3 + 2] = t.z;
+      instanceRys[i] = t.ry;
+    }
     dummy.position.set(t.x, t.y, t.z);
     dummy.rotation.set(0, t.ry, 0);
     dummy.scale.set(sxz, sy, sxz);
@@ -761,5 +1055,12 @@ export function createTamLoTreeField(
     initialLods,
     loadLods,
     shadowLodIndex: 1,
+    impostorAtlas: options?.impostorAtlas,
+    impostorDist: options?.impostorDist,
+    impostorHysteresis: options?.impostorHysteresis,
+    impostorFogUniforms: options?.impostorFogUniforms,
+    instanceScales,
+    instanceBasePos,
+    instanceRys,
   });
 }

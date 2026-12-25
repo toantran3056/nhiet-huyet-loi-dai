@@ -2,15 +2,19 @@ import * as THREE from 'three';
 import { OutputShaderMaterial } from '../directOutput';
 import type { SimMatchMode } from '../../sim/types';
 import { PALETTE } from '../palette';
+import { getMemoryTier } from '../deviceTier';
 import {
   TAM_LO_TREE_KINDS,
   createTamLoTreeField,
+  getTamLoTouchTreeThresholds,
   loadTamLoTreeModels,
   tamLoTreeHash,
   tamLoTreeTint,
   type TamLoTreeInstance,
   type TamLoTreeKind,
 } from './tamLoTrees';
+import { createVertexLitSceneryMaterial } from './sceneryMaterial';
+import { TAM_LO_TREE_IMPOSTOR_DIST, acquireTamLoTreeImpostorAtlas } from './treeImpostors';
 import {
   createSurfaceMaterial,
   patchSurfaceToonShader,
@@ -625,17 +629,26 @@ float mNoise(vec2 p) {
     for (const sh of shrubs) {
       specs.push({ kind: 'bui', x: sh.x, y: sh.y, z: sh.z, ry: sh.ry, radius: sh.scaleXZ * 0.8, heightScale: sh.scaleY, tint: tamLoTreeTint(sh.x, sh.z) });
     }
+    const touchScenery = getMemoryTier() !== 'full';
     const kindMats = {} as Record<TamLoTreeKind, THREE.Material[]>;
     for (const k of TAM_LO_TREE_KINDS) {
       const model = models[k];
       const maps = model.lods ? [model.map, model.lods[0].map, model.lods[1].map] : [model.map];
       kindMats[k] = maps.map((map) => {
-        const m = createSurfaceMaterial('generic', { map, normalMap: null, color: 0xffffff, rimStrength: 0.05, specularStrength: 0 });
+        const m = touchScenery
+          ? createVertexLitSceneryMaterial({ map, color: 0xffffff, rimStrength: 0.05, specularStrength: 0, cacheTag: 'outer-tree' })
+          : createSurfaceMaterial('generic', { map, normalMap: null, color: 0xffffff, rimStrength: 0.05, specularStrength: 0 });
         resources.push(m);
         return m;
       });
     }
-    const field = createTamLoTreeField(models, specs, kindMats, 'outer-meadow-tree');
+    const atlasLease = touchScenery ? acquireTamLoTreeImpostorAtlas(models) : null;
+    if (atlasLease) resources.push({ dispose: () => atlasLease.release() });
+    const field = createTamLoTreeField(models, specs, kindMats, 'outer-meadow-tree', {
+      thresholds: touchScenery ? getTamLoTouchTreeThresholds() : undefined,
+      impostorAtlas: atlasLease?.atlas,
+      impostorDist: TAM_LO_TREE_IMPOSTOR_DIST,
+    });
     group.remove(trunkInst, pineInst, broadleafInst, shrubInst);
     trunkInst.dispose();
     pineInst.dispose();

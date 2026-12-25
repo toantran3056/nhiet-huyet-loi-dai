@@ -84,6 +84,8 @@ export interface TamLoEntitiesHandle {
 interface StaticGlbAsset {
   readonly geometry: THREE.BufferGeometry;
   readonly material: THREE.MeshStandardMaterial;
+  /** Drawn from `STRUCTURE_FAR_M` on (touch devices only). */
+  readonly far: THREE.BufferGeometry | null;
 }
 
 type StaticModelKey = 'tower' | 'nexus' | 'siege';
@@ -126,8 +128,8 @@ async function loadStaticGlb(key: StaticModelKey): Promise<StaticGlbAsset | null
         mat.envMapIntensity = 0.85;
         mat.side = THREE.FrontSide;
         // Phones / tablets: a building fills a small part of a small screen; 40% of the triangles look the same there.
-        const light = getMemoryTier() === 'full' || key === 'siege' ? null : await getMeshLods(mesh.geometry, [1, 0.4]).catch(() => null);
-        const asset: StaticGlbAsset = { geometry: light?.geometries[1] ?? mesh.geometry, material: mat };
+        const light = getMemoryTier() === 'full' || key === 'siege' ? null : await getMeshLods(mesh.geometry, [1, 0.4, 0.12]).catch(() => null);
+        const asset: StaticGlbAsset = { geometry: light?.geometries[1] ?? mesh.geometry, far: light?.geometries[2] ?? null, material: mat };
         staticAssetCache.set(key, asset);
         return asset;
       } catch {
@@ -214,6 +216,8 @@ const STRUCTURE_SCALE = 0.75;
 
 /** Rubble rock radius (DodecahedronGeometry) before the per-chunk and group scale. */
 export const TAM_LO_RUBBLE_ROCK_RADIUS = 0.55;
+/** Camera distance (m) from which phones and tablets draw a building with its fewest triangles. */
+const STRUCTURE_FAR_M = 34;
 /** Scale of the rubble group (same as the structure model scale). */
 export const TAM_LO_RUBBLE_GROUP_SCALE = STRUCTURE_SCALE;
 
@@ -386,11 +390,13 @@ export function createTamLoEntities(
   });
   const blueStructHpMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
+    transparent: true, // drawn after the ground, which would paint over it
     depthWrite: false,
     side: THREE.DoubleSide, forceSinglePass: true,
   });
   const redStructHpMat = new THREE.MeshBasicMaterial({
     color: 0xf87171,
+    transparent: true, // drawn after the ground, which would paint over it
     depthWrite: false,
     side: THREE.DoubleSide, forceSinglePass: true,
   });
@@ -596,9 +602,11 @@ export function createTamLoEntities(
     hpGroup.position.y = y;
     const bg = new THREE.Mesh(hpBgGeo, hpBgMat);
     bg.scale.set(width + 0.08, height + 0.06, 1);
+    bg.renderOrder = 10;
     const hpFill = new THREE.Mesh(hpFillGeo, fillMat);
     hpFill.scale.set(width, height, 1);
     hpFill.position.set(-width * 0.5, 0, 0.004);
+    hpFill.renderOrder = 11;
     hpGroup.add(bg, hpFill);
     return { hpGroup, hpFill };
   };
@@ -1311,6 +1319,12 @@ export function createTamLoEntities(
           sv.accentCrystal.position.y = (sv.heightM + STRUCTURE_TOP_LIFT + Math.sin(elapsedSeconds * 3.0 + s.id) * 0.14) / sv.modelScale;
           sv.hpGroup.visible = true;
           sv.hpGroup.quaternion.copy(camera.quaternion);
+          const asset = staticAssetCache.get(sv.kind === 'tower' ? 'tower' : 'nexus');
+          if (asset?.far && (sv.modelMesh.geometry === asset.geometry || sv.modelMesh.geometry === asset.far)) {
+            const isFar = sv.modelMesh.geometry === asset.far;
+            const d = camera.position.distanceTo(sv.root.position);
+            if (isFar ? d < STRUCTURE_FAR_M * 0.93 : d > STRUCTURE_FAR_M) sv.modelMesh.geometry = isFar ? asset.geometry : asset.far;
+          }
           const ratio = Math.max(0.001, Math.min(1, s.hp / Math.max(1, s.maxHp)));
           sv.hpFill.scale.x = sv.hpBarW * ratio;
 

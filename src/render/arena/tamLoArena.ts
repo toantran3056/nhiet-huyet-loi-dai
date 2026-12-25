@@ -55,12 +55,20 @@ import {
   createTamLoInstancedField,
   createTamLoTreeField,
   getTamLoRockLodThresholds,
+  getTamLoTouchTreeThresholds,
   loadTamLoTreeModels,
   tamLoTreeHash,
   tamLoTreeTint,
   type TamLoTreeInstance,
   type TamLoTreeKind,
 } from './tamLoTrees';
+import { createVertexLitSceneryMaterial } from './sceneryMaterial';
+import {
+  TAM_LO_TREE_IMPOSTOR_DIST,
+  acquireTamLoTreeImpostorAtlas,
+  extractCameraYaw,
+  type TamLoTreeImpostorAtlas,
+} from './treeImpostors';
 
 /**
  * Opacity of the bush the local hero stands in (the whole tuft group of that bush is drawn with `bushFadedMat`).
@@ -1110,6 +1118,8 @@ float tlNoise(vec2 p) {
   totalInstances += trunkInst.count + pineInst.count + autumnInst.count;
   const codeTreeInstances = trunkInst.count + pineInst.count + autumnInst.count;
 
+  const touchScenery = getMemoryTier() !== 'full';
+  let treeImpostorAtlas: TamLoTreeImpostorAtlas | null = null;
   // 4a'. Task 32: once the six tree models are loaded (one swap, no flicker) they replace the code-built trees above,
   // which stay as the fallback when the models cannot be loaded. Same placements, canopy radii and height scale.
   void loadTamLoTreeModels().then((models) => {
@@ -1138,24 +1148,28 @@ float tlNoise(vec2 p) {
       const solidList: THREE.Material[] = [];
       const occList: THREE.Material[] = [];
       for (const map of maps) {
-        const m = createSurfaceMaterial('generic', {
-          map,
-          normalMap: null,
-          color: 0xffffff,
-          rimStrength: 0.05,
-          specularStrength: 0,
-        });
+        const m = touchScenery
+          ? createVertexLitSceneryMaterial({ map, color: 0xffffff, rimStrength: 0.05, specularStrength: 0, cacheTag: 'tree-solid' })
+          : createSurfaceMaterial('generic', {
+              map,
+              normalMap: null,
+              color: 0xffffff,
+              rimStrength: 0.05,
+              specularStrength: 0,
+            });
         attachTamLoFogToMaterial(m, fog.uniforms, 'tree-solid');
         solidList.push(m);
         materials.push(m);
 
-        const mOcc = createSurfaceMaterial('generic', {
-          map,
-          normalMap: null,
-          color: 0xffffff,
-          rimStrength: 0.05,
-          specularStrength: 0,
-        });
+        const mOcc = touchScenery
+          ? createVertexLitSceneryMaterial({ map, color: 0xffffff, rimStrength: 0.05, specularStrength: 0, cacheTag: 'tree-occ' })
+          : createSurfaceMaterial('generic', {
+              map,
+              normalMap: null,
+              color: 0xffffff,
+              rimStrength: 0.05,
+              specularStrength: 0,
+            });
         attachTamLoFogToMaterial(mOcc, fog.uniforms, 'tree-occ');
         attachTamLoOcclusionToMaterial(mOcc, occlusion.uniforms, 'tree-occ');
         occList.push(mOcc);
@@ -1167,10 +1181,24 @@ float tlNoise(vec2 p) {
     const treeShadowMat = new THREE.MeshBasicMaterial();
     treeShadowMat.userData._tamLoFogAttached = true;
     materials.push(treeShadowMat);
+
+    const atlasLease = touchScenery ? acquireTamLoTreeImpostorAtlas(models) : null;
+    if (atlasLease) {
+      treeImpostorAtlas = atlasLease.atlas;
+      disposers.push(() => {
+        if (treeImpostorAtlas === atlasLease.atlas) treeImpostorAtlas = null;
+        atlasLease.release();
+      });
+    }
+
     const field = createTamLoTreeField(models, specs, kindMats, 'tam-lo-tree', {
       occlusionMaterials: kindOccMats,
       occlusionUniforms: occlusion.uniforms,
       shadowMaterial: treeShadowMat,
+      thresholds: touchScenery ? getTamLoTouchTreeThresholds() : undefined,
+      impostorAtlas: atlasLease?.atlas,
+      impostorDist: TAM_LO_TREE_IMPOSTOR_DIST,
+      impostorFogUniforms: fog.uniforms,
     });
     group.remove(trunkInst, pineInst, autumnInst);
     trunkInst.dispose();
@@ -1187,6 +1215,21 @@ float tlNoise(vec2 p) {
   // 4b. Đá góc cạnh xám (class 2 + vách núi viền ngoài): triplanar thế giới + trung hoà sắc xám đá
   const rockGeo = buildTamLoBoulderGeometry();
   const buildRockMaterial = (withOcclusion: boolean, fogTag: string): THREE.MeshToonMaterial => {
+    if (touchScenery) {
+      const mat = createVertexLitSceneryMaterial({
+        map: textures.carvedStone.map,
+        color: 0xffffff,
+        vertexColors: true,
+        rimStrength: 0.06,
+        specularStrength: 0.04,
+        shininess: 18,
+        rockTriplanarMajorAxis: true,
+        cacheTag: withOcclusion ? 'rocks-occ' : 'rocks-solid',
+      });
+      attachTamLoFogToMaterial(mat, fog.uniforms, fogTag);
+      if (withOcclusion) attachTamLoOcclusionToMaterial(mat, occlusion.uniforms, 'rocks');
+      return mat;
+    }
     const mat = createSurfaceMaterial('generic', {
       map: textures.carvedStone.map,
       color: 0xffffff,
@@ -1271,23 +1314,51 @@ float tlNoise(vec2 p) {
     rockSpheres[i * 4 + 3] = rockBs.radius * Math.max(rk.radiusXZ, rk.height) * 1.05;
   }
 
+  const buildRockLod2Geometry = (): THREE.BufferGeometry => {
+    // 20-triangle perturbed faceted icosahedron matching buildTamLoBoulderGeometry()'s silhouette for touch > 45 m.
+    const g = new THREE.IcosahedronGeometry(1.0, 0);
+    const pos = g.getAttribute('position');
+    for (let i = 0; i < pos.count; i += 1) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const h1 = Math.sin(x * 5.3 + y * 3.1 + z * 4.7);
+      const h2 = Math.cos(x * 2.9 - y * 6.1 + z * 3.7);
+      const taper = y > 0 ? 1.0 - y * 0.24 : 1.0;
+      const facXZ = (0.86 + 0.24 * h1 + 0.10 * h2) * taper;
+      const ny = y < -0.08 ? -0.08 + (y + 0.08) * 0.14 : y * (0.94 + 0.14 * h2);
+      pos.setXYZ(i, x * facXZ, (ny + 0.20) / 1.24, z * facXZ);
+    }
+    g.computeVertexNormals();
+    applyVertexAO(
+      g,
+      (_x, y, _z, _nx, ny) => 0.56 + 0.28 * Math.min(1, Math.max(0, y)) + 0.16 * Math.max(0, ny),
+    );
+    if (rockGeo.boundingSphere) g.boundingSphere = rockGeo.boundingSphere.clone();
+    if (rockGeo.boundingBox) g.boundingBox = rockGeo.boundingBox.clone();
+    geometries.push(g);
+    return g;
+  };
+
+  const rockLod2 = touchScenery ? buildRockLod2Geometry() : null;
+
   const loadRockLods = async (): Promise<readonly (readonly THREE.BufferGeometry[])[] | null> => {
     try {
       await ensureSimplifierReady();
-      if (disposed || !MeshoptSimplifier.supported) return null;
+      if (disposed || !MeshoptSimplifier.supported) return rockLod2 ? [[rockGeo, rockGeo, rockLod2]] : null;
       const posOnly = new THREE.BufferGeometry();
       posOnly.setAttribute('position', rockGeo.getAttribute('position').clone());
       const merged = mergeVertices(posOnly);
       posOnly.dispose();
       if (!merged.index) {
         merged.dispose();
-        return null;
+        return rockLod2 ? [[rockGeo, rockGeo, rockLod2]] : null;
       }
       const bp = Float32Array.from(merged.getAttribute('position').array as ArrayLike<number>);
       const bi = Uint32Array.from(merged.index.array as ArrayLike<number>);
       merged.dispose();
       const [simp] = MeshoptSimplifier.simplify(bi, bp, 3, 36 * 3, 0.5, ['Permissive']);
-      if (simp.length < 9 || simp.length >= bi.length) return null;
+      if (simp.length < 9 || simp.length >= bi.length) return rockLod2 ? [[rockGeo, rockGeo, rockLod2]] : null;
       // Expand back to unindexed triangles so faceted normals and vertex AO match the 80-tri boulder.
       const flatPos = new Float32Array(simp.length * 3);
       for (let i = 0; i < simp.length; i += 1) {
@@ -1307,9 +1378,9 @@ float tlNoise(vec2 p) {
       if (rockGeo.boundingSphere) lod1.boundingSphere = rockGeo.boundingSphere.clone();
       if (rockGeo.boundingBox) lod1.boundingBox = rockGeo.boundingBox.clone();
       geometries.push(lod1);
-      return [[rockGeo, lod1]];
+      return rockLod2 ? [[rockGeo, lod1, rockLod2]] : [[rockGeo, lod1]];
     } catch {
-      return null;
+      return rockLod2 ? [[rockGeo, rockGeo, rockLod2]] : null;
     }
   };
 
@@ -1324,8 +1395,8 @@ float tlNoise(vec2 p) {
     mats: rockMats,
     cols: rockCols,
     spheres: rockSpheres,
-    thresholds: getTamLoRockLodThresholds(),
-    maxLevels: 2,
+    thresholds: touchScenery ? { d1: 16, d2: 45 } : getTamLoRockLodThresholds(false),
+    maxLevels: touchScenery ? 3 : 2,
     casterMode: 'single-exact',
     shadowMaterial: rockMat,
     loadLods: loadRockLods,
@@ -2051,11 +2122,21 @@ varying float vFlamePhase;
         groundMat.needsUpdate = true;
       }
       groundBaker.run(renderer, `${terrainUniforms.uMacroTintReady.value}`);
+      if (treeImpostorAtlas?.needsBake()) {
+        let root: THREE.Object3D = group;
+        while (root.parent) root = root.parent;
+        treeImpostorAtlas.bake(renderer, root);
+      }
     },
     invalidate(): void {
       groundBaker.invalidate();
+      treeImpostorAtlas?.invalidate();
     },
     updateOcclusion(heroPos, isAlive, camera, deltaSeconds): void {
+      if (camera && treeImpostorAtlas) {
+        camera.updateMatrixWorld();
+        treeImpostorAtlas.setCameraYaw(extractCameraYaw(camera, treeImpostorAtlas.bakeYaw));
+      }
       occlusion.update({
         heroPos,
         isAlive,
