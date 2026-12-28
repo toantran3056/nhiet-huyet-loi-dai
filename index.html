@@ -32,6 +32,22 @@
         -webkit-text-size-adjust: 100%;
         text-size-adjust: 100%;
       }
+      html,
+      body,
+      body * {
+        -webkit-user-select: none;
+        user-select: none;
+        -webkit-touch-callout: none;
+      }
+      input,
+      textarea,
+      [contenteditable='true'],
+      [contenteditable=''],
+      [contenteditable='plaintext-only'] {
+        -webkit-user-select: text;
+        user-select: text;
+        -webkit-touch-callout: default;
+      }
     </style>
   </head>
   <body>

@@ -38,9 +38,9 @@ export interface GlobalContextMenuGuardHandle {
 }
 
 /**
- * Suppresses the native browser right-click context menu across the entire application
- * (all screens, overlays, HUD, pause/result modals, `?view=char`) while preserving it
- * inside editable text inputs and allowing right-drag camera/model rotation to proceed.
+ * Suppresses the native browser right-click context menu and accidental text selection
+ * (drag-select, double-click select, long-press callout, Ctrl/Cmd+A, dragstart) across the
+ * entire application while preserving them inside editable text inputs.
  */
 export function attachGlobalContextMenuGuard(
   target: Pick<Window, 'addEventListener' | 'removeEventListener'> | undefined = typeof window !==
@@ -59,11 +59,40 @@ export function attachGlobalContextMenuGuard(
     e.preventDefault();
   };
 
+  const onSelectStart = (e: Event): void => {
+    if (isEditableTextTarget(e.target)) {
+      return;
+    }
+    e.preventDefault();
+  };
+
+  const onDragStart = (e: Event): void => {
+    if (isEditableTextTarget(e.target)) {
+      return;
+    }
+    e.preventDefault();
+  };
+
+  const onKeyDown = (e: Event): void => {
+    const ke = e as KeyboardEvent;
+    if (!(ke.ctrlKey || ke.metaKey)) return;
+    if (typeof ke.key === 'string' && ke.key.toLowerCase() === 'a') {
+      if (isEditableTextTarget(ke.target)) return;
+      ke.preventDefault();
+    }
+  };
+
   target.addEventListener('contextmenu', onContextMenu);
+  target.addEventListener('selectstart', onSelectStart, true);
+  target.addEventListener('dragstart', onDragStart, true);
+  target.addEventListener('keydown', onKeyDown, true);
 
   return {
     dispose(): void {
       target.removeEventListener('contextmenu', onContextMenu);
+      target.removeEventListener('selectstart', onSelectStart, true);
+      target.removeEventListener('dragstart', onDragStart, true);
+      target.removeEventListener('keydown', onKeyDown, true);
     },
   };
 }
