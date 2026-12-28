@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createWorld, step } from '../world';
-
-import { CHUONG_SKILL, COMBO_EXPIRE_TICKS, QUYEN_LIEN_SKILL } from '../skills';
+import { buildTamLoRoster, createTamLoWorld, createWorld, recomputeTamLoVision, step } from '../index';
+import { CHUONG_COMBO_BONUS, CHUONG_SKILL, COMBO_EXPIRE_TICKS, QUYEN_LIEN_SKILL } from '../skills';
 import { setForcedProcs } from '../procs';
+import { tamLoWardTargetId } from '../tamLo/wards';
 import type { Command, SimEvent, World } from '../types';
 
 function mk(dist: number): World {
@@ -97,5 +97,88 @@ describe('16i Lướt refreshes combo timer', () => {
     const w2 = mk(6);
     run(w2, 3, (t) => (t === 1 ? [{ actor: 0, type: 'skill', skillId: 'luot' }] : []));
     expect(w2.fighters[0]!.combo).toBe(0);
+  });
+});
+
+describe('54 Quyền sư builds & spends combo on any targetable object (structures, minions, monsters, wards)', () => {
+  function mkTamLo(seed: number): World {
+    const roster = buildTamLoRoster([], seed).map((s) => (s.id === 0 ? { ...s, characterId: 'quyenSu' } : s));
+    const w = createTamLoWorld({ seed, roster });
+    w.phase = 'fighting';
+    w.phaseTicksLeft = 0;
+    w.minions.length = 0;
+    for (const f of w.fighters) {
+      if (f.id !== 0) {
+        f.hp = 0;
+        f.state = 'dead';
+        f.respawnTicks = 1e9;
+      }
+    }
+    return w;
+  }
+
+  it('builds combo on a Tam Lộ structure with F2, refreshes with F1, and spends with F3 for full combo bonus', () => {
+    const w = mkTamLo(5401);
+    setForcedProcs([]);
+    const qs = w.fighters[0]!;
+    qs.maxHp = 50000;
+    qs.hp = 50000;
+    const enemyOuter = w.structures.find((s) => s.teamId === 1 && s.tier === 'outer')!;
+    qs.x = enemyOuter.x - enemyOuter.radius - 0.9;
+    qs.z = enemyOuter.z;
+    qs.targetId = enemyOuter.id;
+    recomputeTamLoVision(w);
+
+    // 1st F2 on structure -> combo 1 (200 dmg)
+    const hp0 = enemyOuter.hp;
+    run(w, 60, (t) => (t === 0 ? [{ actor: qs.id, type: 'skill', skillId: 'quyenLien' }] : []));
+    expect(qs.combo).toBe(1);
+    expect(hp0 - enemyOuter.hp).toBe(200);
+
+    // 2nd F2 on structure -> combo 2 (250 dmg)
+    const hp1 = enemyOuter.hp;
+    run(w, 60, (t) => (t === 0 ? [{ actor: qs.id, type: 'skill', skillId: 'quyenLien' }] : []));
+    expect(qs.combo).toBe(2);
+    expect(hp1 - enemyOuter.hp).toBe(250);
+
+    // F1 Lướt on structure refreshes combo timer
+    qs.comboTicks = 30;
+    run(w, 10, (t) => (t === 0 ? [{ actor: qs.id, type: 'skill', skillId: 'luot' }] : []));
+    expect(qs.combo).toBe(2);
+    expect(qs.comboTicks).toBeGreaterThan(COMBO_EXPIRE_TICKS - 15);
+
+    // F3 Chưởng on structure -> spends combo 2 (+80% => base * 1.8) and resets combo to 0
+    const hp2 = enemyOuter.hp;
+    const chuongBase = CHUONG_SKILL.hits.reduce((sum, h) => sum + h.damage, 0);
+    run(w, 80, (t) => (t === 0 ? [{ actor: qs.id, type: 'skill', skillId: 'chuong' }] : []));
+    expect(qs.combo).toBe(0);
+    expect(hp2 - enemyOuter.hp).toBe(Math.round(chuongBase * (1 + CHUONG_COMBO_BONUS[2]!)));
+    setForcedProcs(null);
+  });
+
+  it('builds and spends combo on enemy wards', () => {
+    const w = mkTamLo(5402);
+    setForcedProcs([]);
+    const qs = w.fighters[0]!;
+    qs.x = 0;
+    qs.z = 0;
+    w.tamLo!.wards.push({
+      id: 99,
+      teamId: 1,
+      ownerId: 5,
+      x: 1.0,
+      z: 0,
+      hp: 3,
+      expireTick: w.tick + 3000,
+    });
+    recomputeTamLoVision(w);
+    qs.targetId = tamLoWardTargetId(w.tamLo!.wards[0]!);
+
+    run(w, 60, (t) => (t === 0 ? [{ actor: qs.id, type: 'skill', skillId: 'quyenLien' }] : []));
+    expect(qs.combo).toBe(1);
+
+    run(w, 80, (t) => (t === 0 ? [{ actor: qs.id, type: 'skill', skillId: 'chuong' }] : []));
+    expect(qs.combo).toBe(0);
+    setForcedProcs(null);
   });
 });

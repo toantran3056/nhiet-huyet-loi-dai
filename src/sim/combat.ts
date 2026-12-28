@@ -1299,6 +1299,14 @@ export function triggerCommit(
         hitIndex: Math.max(0, skill.hits.length - 1),
         multiplier: 1,
       });
+      if (skill.combo === 'build') {
+        fighter.combo = Math.min(COMBO_MAX, fighter.combo + 1);
+        fighter.comboTicks = COMBO_EXPIRE_TICKS;
+        events.push({ type: 'combo', tick: world.tick, actor: fighter.id, count: fighter.combo });
+      } else if (skill.combo === 'spend') {
+        fighter.combo = 0;
+        fighter.comboTicks = 0;
+      }
       hitTamLoWard(world, fighter, ward, events);
     }
     return;
@@ -1307,8 +1315,8 @@ export function triggerCommit(
   const earlyTarget = findAnyCombatTarget(world, targetId);
   const earlyIsStructure = earlyTarget !== undefined && isStructureActor(earlyTarget);
 
-  // Quyền Liên builds its combo stack on commit (never on structures).
-  if (skill.combo === 'build' && !earlyIsStructure) {
+  // 54: Quyền Liên builds its combo stack on commit on any targetable object (including structures).
+  if (skill.combo === 'build') {
     fighter.combo = Math.min(COMBO_MAX, fighter.combo + 1);
     fighter.comboTicks = COMBO_EXPIRE_TICKS;
     events.push({ type: 'combo', tick: world.tick, actor: fighter.id, count: fighter.combo });
@@ -1387,9 +1395,9 @@ export function triggerCommit(
       : skill;
   const dmgTiming = dmgSkill === skill ? timing : skillTiming(dmgSkill, fighter.cast.variant);
   // Quyền Liên: base damage depends on the combo stack this cast produces (capped at COMBO_MAX), split evenly over its hits.
-  // 16e: +50 per combo level, or +120 against normal/easy bots (never on structures).
+  // 16e: +50 per combo level, or +120 against normal/easy bots. 54: applies on structures too.
   const comboBase =
-    !targetIsStructure && dmgSkill.combo === 'build'
+    dmgSkill.combo === 'build'
       ? QUYEN_LIEN_DAMAGE[fighter.combo]! +
         (targetFighter !== null && (targetFighter.tier === 'normal' || targetFighter.tier === 'easy')
           ? QUYEN_LIEN_BONUS_VS_WEAK_BOT
@@ -1432,8 +1440,8 @@ export function triggerCommit(
     if (skill.id === 'luot') {
       // 16e: Lướt only dashes — no auto normal attack after arriving (F2/F3 must be pressed).
       fighter.autoAttack = false;
-      // 16i: Lướt refreshes an existing combo's expiry timer (does not add a stack).
-      if (!targetIsStructure && fighter.combo > 0) fighter.comboTicks = COMBO_EXPIRE_TICKS;
+      // 16i: Lướt refreshes an existing combo's expiry timer (does not add a stack). 54: works on structures too.
+      if (fighter.combo > 0) fighter.comboTicks = COMBO_EXPIRE_TICKS;
       // 16e: a moving enemy fighter (not bosses/minions/structures) loses its current move click and stops where it is.
       if (targetFighter !== null && targetFighter.teamId !== fighter.teamId && (targetFighter.moveTarget !== null || targetFighter.rememberedMove !== null)) {
         targetFighter.moveTarget = null;
@@ -1545,6 +1553,13 @@ export function triggerCommit(
   let flatTotal = 0;
   let stored = 0;
   let tuKiemFlat = 0;
+  let chuongStructureBase: number | undefined;
+  if (!castDodged && targetIsStructure && skill.combo === 'spend') {
+    // 54: Quyền sư F3 Chưởng can spend its combo on structures too (folded into base damage since structures ignore hit.bonus).
+    chuongStructureBase = Math.round(baseTotal * (1 + (CHUONG_COMBO_BONUS[fighter.combo] ?? 0)) + 1e-9);
+    fighter.combo = 0;
+    fighter.comboTicks = 0;
+  }
   if (!castDodged && !targetIsStructure) {
     for (const p of procDefs) {
       if (!procs.includes(p.id)) continue;
@@ -1625,15 +1640,17 @@ export function triggerCommit(
     const dmgHitDef = dmgTiming.hits[hitIndex] ?? hitDef;
 
     const hitBase =
-      (thienMaBase !== undefined
+      (chuongStructureBase !== undefined
+        ? Math.floor((chuongStructureBase * (hitIndex + 1)) / hitCount) - Math.floor((chuongStructureBase * hitIndex) / hitCount)
+        : thienMaBase !== undefined
         ? thienMaBase
         : bachBase !== undefined
           ? bachBase
           : v2Base !== undefined
             ? v2Base
-          : comboBase !== undefined
-          ? Math.floor((comboBase * (hitIndex + 1)) / hitCount) - Math.floor((comboBase * hitIndex) / hitCount)
-          : dmgHitDef.damage) +
+            : comboBase !== undefined
+            ? Math.floor((comboBase * (hitIndex + 1)) / hitCount) - Math.floor((comboBase * hitIndex) / hitCount)
+            : dmgHitDef.damage) +
       Math.floor((poisonBase * (hitIndex + 1)) / hitCount) -
       Math.floor((poisonBase * hitIndex) / hitCount);
     const hitBonus = castDodged
