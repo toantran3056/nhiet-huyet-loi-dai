@@ -333,9 +333,10 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
       setForcedProcs([]);
     });
 
-    it('Ngũ Tinh kẹp release dodged by side Ninja / Kiếm khách still deals accumulated kẹp splash damage', () => {
+    it('Ngũ Tinh kẹp release: side Ninja / Kiếm khách only receive a single hit (no kẹp multiplier), so dodging avoids all splash damage', () => {
       setForcedProcs(['nguTinh']);
       let ninjaDodgedSide = false;
+      let ninjaHitSide = false;
       let kiemDodgedSide = false;
 
       for (let seed = 1; seed <= 60; seed += 1) {
@@ -353,23 +354,29 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         if (h2.some((e) => e.evaded)) {
           ninjaDodgedSide = true;
           expect(h2.filter((e) => e.evaded)).toHaveLength(1);
-          expect(h2.filter((e) => !e.evaded).reduce((s, e) => s + e.dmg, 0)).toBe(280 * 2);
-          expect(10000 - w.fighters[2]!.hp).toBe(280 * 2);
+          expect(h2.filter((e) => !e.evaded)).toHaveLength(0);
+          expect(w.fighters[2]!.hp).toBe(10000);
+        } else {
+          ninjaHitSide = true;
+          expect(10000 - w.fighters[2]!.hp).toBe(280);
         }
 
         const h3 = hitsOn(ev, 3);
         const evaded3 = h3.filter((e) => e.evaded).length;
-        if (evaded3 > 0 && evaded3 < 6) {
+        if (evaded3 > 0) {
           kiemDodgedSide = true;
-          const expected3 = h3.filter((e) => !e.evaded).reduce((s, e) => s + e.dmg, 0);
+          expect(h3.filter((e) => !e.evaded)).toHaveLength(0);
+          expect(w.fighters[3]!.hp).toBe(10000);
+        } else {
           const hutMauHeal3 = ev
             .filter((e): e is Extract<SimEvent, { type: 'proc' }> => e.type === 'proc' && e.procId === 'hutMau' && e.actor === 3)
             .reduce((s, e) => s + (e.heal ?? 0), 0);
-          expect(10000 - w.fighters[3]!.hp + hutMauHeal3).toBe(expected3);
+          expect(10000 - w.fighters[3]!.hp + hutMauHeal3).toBe(280);
         }
       }
 
       expect(ninjaDodgedSide).toBe(true);
+      expect(ninjaHitSide).toBe(true);
       expect(kiemDodgedSide).toBe(true);
       setForcedProcs([]);
     });

@@ -1676,7 +1676,8 @@ export function triggerCommit(
         hitIndex,
         triggerTick: world.tick + SPEAR_FLIGHT_TICKS,
         baseDamage: hitBase * castDamageScale,
-        multiplier: effectiveMultiplier,
+        // 53: Ngũ Tinh splash always hits as a single attack (never multiplied by kẹp stacks).
+        multiplier: 1,
         bonus: hitBonus * castDamageScale,
         procs: ['nguTinh'],
         nguTinhOnly: true,
@@ -3582,7 +3583,7 @@ function markHutMauSideExcluded(world: World, hit: PendingHit, targetId: number)
   });
 }
 
-/** Ngũ Tinh Thương: on every hit of the cast, up to 4 other nearby enemies each take exactly the main hit's damage (same base, multiplier and bonus). */
+/** Ngũ Tinh Thương: on every hit of the cast, up to 4 other nearby enemies each take a single-hit splash (same base and bonus, never multiplied by kẹp). */
 function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void {
   const attacker = findFighter(world, hit.attackerId);
   if (!attacker || !isFighterActive(attacker)) return;
@@ -3601,7 +3602,7 @@ function resolveNguTinh(world: World, hit: PendingHit, events: SimEvent[]): void
       hit,
       f,
       castBaseDamage,
-      hit.multiplier,
+      1,
       hit.bonus,
       hit.baseDamage,
       'nguTinh',

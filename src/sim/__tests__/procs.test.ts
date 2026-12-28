@@ -161,7 +161,7 @@ describe('Thương Khách procs', () => {
     setForcedProcs(null);
   });
 
-  it('Ngũ Tinh kẹp release: side targets take the same x3 damage as the main target, hit for hit', () => {
+  it('Ngũ Tinh kẹp release: main target takes x3 kẹp damage while side targets only take a single hit (x1, no kẹp multiplier)', () => {
     setForcedProcs([]);
     const w = mk(1, [{ id: 2, x: 2, z: 1 }, { id: 3, x: 2, z: -2 }]);
     for (const f of w.fighters) {
@@ -183,13 +183,13 @@ describe('Thương Khách procs', () => {
     expect(rel && rel.type === 'kepRelease' ? rel.multiplier : 0).toBe(3);
     const mainHits = hitsOn(ev, 1).filter((e) => e.type === 'hit' && e.proc === undefined && e.tick >= 280);
     expect(mainHits.length).toBe(PHONG_LOI_SKILL.hits.length);
+    expect(dmgOn(ev, 1)).toBe(280 * 3 + 224);
     for (const id of [2, 3]) {
       const side = hitsOn(ev, id);
       expect(side.length).toBe(PHONG_LOI_SKILL.hits.length);
-      side.forEach((e, i) => {
-        const m = mainHits[i]!;
-        expect(e.type === 'hit' && m.type === 'hit' ? e.dmg - m.dmg : -1).toBe(0);
-        expect(e.type === 'hit' ? e.multiplier : 0).toBe(3);
+      expect(dmgOn(ev, id)).toBe(280 + 224);
+      side.forEach((e) => {
+        expect(e.type === 'hit' ? e.multiplier : 0).toBe(1);
       });
     }
     setForcedProcs(null);
