@@ -13,6 +13,7 @@ export type TamLoTaskKind =
   | 'rescueAlly' // an ally about to die, reachable in time
   | 'bossContested' // an objective / own buff being taken by enemy heroes
   | 'bossBacHai' // G
+  | 'imminentCombat' // 57: grouped with allies right next to visible enemies (likely combat here)
   | 'bossViking' // H
   | 'defendTower' // an outer tower under a non-urgent threat
   | 'pushTower' // team push plan / siege
@@ -29,6 +30,7 @@ export const TAM_LO_TASK_VALUE: Readonly<Record<TamLoTaskKind, number>> = {
   rescueAlly: 90,
   bossContested: 85,
   bossBacHai: 80,
+  imminentCombat: 78,
   bossViking: 70,
   defendTower: 45,
   pushTower: 45,

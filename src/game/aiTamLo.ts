@@ -1339,10 +1339,173 @@ export function computeTamLoCombatAdvantage(params: {
 }
 
 /**
+ * 57: Inspects how many enemy barracks are currently destroyed, which lanes have super-minion pressure
+ * vs living barracks, shortest barracks respawn timer, and how many of our minions are already inside
+ * the enemy base around the enemy Nexus. Pure & deterministic.
+ */
+export interface TamLoEnemyBarracksInfo {
+  readonly downCount: number;
+  readonly downLanes: readonly TamLoLaneId[];
+  readonly aliveLanes: readonly TamLoLaneId[];
+  readonly minRespawnTicks: number;
+  readonly superMinionsAtBase: number;
+  readonly waveCountAtBase: number;
+}
+
+export function analyzeEnemyBarracksState(
+  world: Pick<World, 'structures' | 'minions'>,
+  selfTeamId: TeamId,
+): TamLoEnemyBarracksInfo {
+  const enemyTeam: TeamId = selfTeamId === 0 ? 1 : 0;
+  const downLanes: TamLoLaneId[] = [];
+  const aliveLanes: TamLoLaneId[] = [];
+  let minRespawnTicks = Infinity;
+  let enemyNexus: StructureState | null = null;
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (s.teamId !== enemyTeam) continue;
+    if (s.structureKind === 'nexus') {
+      enemyNexus = s;
+    } else if (s.structureKind === 'barracks' && s.lane !== 'base') {
+      if (isStructureActive(s)) {
+        aliveLanes.push(s.lane);
+      } else {
+        downLanes.push(s.lane);
+        if (s.respawnTicks > 0 && s.respawnTicks < minRespawnTicks) {
+          minRespawnTicks = s.respawnTicks;
+        }
+      }
+    }
+  }
+  let superMinionsAtBase = 0;
+  let waveCountAtBase = 0;
+  if (enemyNexus) {
+    for (let i = 0; i < world.minions.length; i += 1) {
+      const m = world.minions[i]!;
+      if (m.teamId !== selfTeamId || !isMinionActive(m)) continue;
+      if (hypot2(m.x - enemyNexus.x, m.z - enemyNexus.z) <= 28.0) {
+        waveCountAtBase += 1;
+        if (m.minionKind === 'brute' || m.minionKind === 'siege') superMinionsAtBase += 1;
+      }
+    }
+  }
+  return {
+    downCount: downLanes.length,
+    downLanes,
+    aliveLanes,
+    minRespawnTicks: Number.isFinite(minRespawnTicks) ? minRespawnTicks : 0,
+    superMinionsAtBase,
+    waveCountAtBase,
+  };
+}
+
+/**
+ * 57: True when `self` is healthy (>= 40% HP), grouped with >= 1 living ally within 14m,
+ * and at least one visible enemy hero is within 18m of `self` or an accompanying ally
+ * (high likelihood of combat right here — do not casually wander off to distant low-priority tasks).
+ */
+export function detectLocalCombatStandoff(
+  world: Pick<World, 'fighters'>,
+  self: FighterState,
+  visibleEnemies: readonly FighterState[],
+): { readonly active: boolean; readonly allyCount: number; readonly enemyCount: number } {
+  if (!isFighterActive(self) || self.hp / Math.max(1, self.maxHp) < 0.40 || visibleEnemies.length === 0) {
+    return { active: false, allyCount: 1, enemyCount: 0 };
+  }
+  const nearAllies: FighterState[] = [self];
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const a = world.fighters[i]!;
+    if (a.id === self.id || a.teamId !== self.teamId || !isFighterActive(a)) continue;
+    if (a.hp / Math.max(1, a.maxHp) < 0.35) continue;
+    if (hypot2(a.x - self.x, a.z - self.z) <= 14.0) nearAllies.push(a);
+  }
+  if (nearAllies.length < 2) {
+    return { active: false, allyCount: 1, enemyCount: 0 };
+  }
+  let enemyCount = 0;
+  for (let i = 0; i < visibleEnemies.length; i += 1) {
+    const e = visibleEnemies[i]!;
+    if (!isFighterActive(e)) continue;
+    if (hypot2(e.x - self.x, e.z - self.z) > 20.0) continue;
+    for (let j = 0; j < nearAllies.length; j += 1) {
+      const a = nearAllies[j]!;
+      if (hypot2(e.x - a.x, e.z - a.z) <= 18.0) {
+        enemyCount += 1;
+        break;
+      }
+    }
+  }
+  return { active: enemyCount > 0, allyCount: nearAllies.length, enemyCount };
+}
+
+export interface TamLoBaseFinishAssessment {
+  /** True when our team has broken >= 2 enemy barracks (or exposed Nexus with a wave) and holds clear advantage to push into the enemy base and end (still avoiding fountain). */
+  readonly commitAssault: boolean;
+  /** True when >= 2 enemy barracks are down but enemies are still full-strength with no wave inside yet -> choke jungle/bosses or reset to buy instead of hovering at the stairs. */
+  readonly needMacroChokeOrReset: boolean;
+  readonly alliesAtBase: number;
+  readonly enemiesAtBase: number;
+  readonly deadEnemies: number;
+}
+
+export function evaluateBaseFinishOpportunity(
+  world: Pick<World, 'fighters' | 'structures' | 'minions'>,
+  self: FighterState,
+  visibleEnemies: readonly FighterState[],
+  barracksInfo: TamLoEnemyBarracksInfo,
+): TamLoBaseFinishAssessment {
+  const enemyTeam: TeamId = self.teamId === 0 ? 1 : 0;
+  const enemyNexus = world.structures.find((s) => s.teamId === enemyTeam && s.structureKind === 'nexus' && isStructureActive(s));
+  if (!enemyNexus || isStructureInvulnerable(world, enemyNexus)) {
+    return { commitAssault: false, needMacroChokeOrReset: false, alliesAtBase: 0, enemiesAtBase: 0, deadEnemies: 0 };
+  }
+  let alliesAtBase = 0;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId !== self.teamId || !isFighterActive(f)) continue;
+    if (f.hp / Math.max(1, f.maxHp) < 0.38) continue;
+    if (hypot2(f.x - enemyNexus.x, f.z - enemyNexus.z) <= 38.0) alliesAtBase += 1;
+  }
+  let enemiesAtBase = 0;
+  for (let i = 0; i < visibleEnemies.length; i += 1) {
+    const e = visibleEnemies[i]!;
+    if (!isFighterActive(e)) continue;
+    if (hypot2(e.x - enemyNexus.x, e.z - enemyNexus.z) <= 34.0) enemiesAtBase += 1;
+  }
+  let deadEnemies = 0;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.teamId === enemyTeam && !isFighterActive(f)) deadEnemies += 1;
+  }
+  const hasWavePressure = barracksInfo.superMinionsAtBase >= 1 || barracksInfo.waveCountAtBase >= 4;
+  const numericAdvantage =
+    (deadEnemies >= 2 && alliesAtBase >= 2) ||
+    (alliesAtBase >= 3 && alliesAtBase >= enemiesAtBase + 1) ||
+    (barracksInfo.downCount >= 2 && hasWavePressure && alliesAtBase >= 3 && alliesAtBase >= enemiesAtBase) ||
+    (barracksInfo.downCount >= 3 && hasWavePressure && alliesAtBase >= 2 && alliesAtBase + 1 >= enemiesAtBase);
+  const commitAssault = (barracksInfo.downCount >= 2 || hasWavePressure) && numericAdvantage;
+  const needMacroChokeOrReset = barracksInfo.downCount >= 2 && !commitAssault && !hasWavePressure;
+  return { commitAssault, needMacroChokeOrReset, alliesAtBase, enemiesAtBase, deadEnemies };
+}
+
+/**
  * From 8:00 real onward, picks the lane with the weakest alive vulnerable enemy tower
  * (lowest HP; if all enemy towers are down, returns `'mid'` to push the Nexus).
+ * 57: When exactly 1 enemy barracks is down, obey the pro "push the lane without super minions" rule
+ * by preferring lanes that still have a living enemy barracks / tower instead of crowding the super-minion lane.
  */
 export function pickTamLoWeakestEnemyLane(world: Pick<World, 'structures'>, enemyTeam: TeamId): TamLoLaneId {
+  const selfTeam: TeamId = enemyTeam === 0 ? 1 : 0;
+  const downBarracksLanes = new Set<TamLoLaneId>();
+  const aliveBarracksLanes: TamLoLaneId[] = [];
+  for (let i = 0; i < world.structures.length; i += 1) {
+    const s = world.structures[i]!;
+    if (s.teamId === enemyTeam && s.structureKind === 'barracks' && s.lane !== 'base') {
+      if (isStructureActive(s)) aliveBarracksLanes.push(s.lane);
+      else downBarracksLanes.add(s.lane);
+    }
+  }
+  const avoidSuperLane = downBarracksLanes.size === 1 && aliveBarracksLanes.length > 0;
   let bestTower: StructureState | null = null;
   for (let i = 0; i < world.structures.length; i += 1) {
     const s = world.structures[i]!;
@@ -1354,6 +1517,7 @@ export function pickTamLoWeakestEnemyLane(world: Pick<World, 'structures'>, enem
     ) {
       continue;
     }
+    if (avoidSuperLane && s.lane !== 'base' && downBarracksLanes.has(s.lane)) continue;
     if (
       !bestTower ||
       s.hp < bestTower.hp ||
@@ -1364,6 +1528,25 @@ export function pickTamLoWeakestEnemyLane(world: Pick<World, 'structures'>, enem
   }
   if (bestTower && bestTower.lane !== 'base') {
     return bestTower.lane;
+  }
+  // 57: If 1 barracks is down and remaining lanes only have vulnerable barracks left, target the weakest living barracks lane.
+  if (avoidSuperLane && selfTeam !== enemyTeam) {
+    let bestBarracks: StructureState | null = null;
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const s = world.structures[i]!;
+      if (
+        s.teamId === enemyTeam &&
+        s.structureKind === 'barracks' &&
+        isStructureActive(s) &&
+        !isStructureInvulnerable(world, s) &&
+        s.lane !== 'base'
+      ) {
+        if (!bestBarracks || s.hp < bestBarracks.hp || (s.hp === bestBarracks.hp && s.id < bestBarracks.id)) {
+          bestBarracks = s;
+        }
+      }
+    }
+    if (bestBarracks && bestBarracks.lane !== 'base') return bestBarracks.lane;
   }
   return 'mid';
 }
@@ -4488,7 +4671,7 @@ interface PushCandidate {
   readonly targetStruct: StructureState;
   readonly assignedIds: readonly number[];
   readonly rallyPoint: TamLoPoint;
-  readonly reason: 'dead_window' | 'split_enemies' | 'counter_engage';
+  readonly reason: 'dead_window' | 'split_enemies' | 'counter_engage' | 'base_finish';
   readonly score: number;
 }
 
@@ -4531,6 +4714,7 @@ function findPushCandidate(params: {
       : Infinity;
 
   const lanesToTry = forceLane ? [forceLane] : LANES;
+  const barracksInfo = analyzeEnemyBarracksState(world, teamId);
   let best: PushCandidate | null = null;
 
   for (let i = 0; i < lanesToTry.length; i += 1) {
@@ -4552,7 +4736,11 @@ function findPushCandidate(params: {
         break;
       }
     }
-    if (!forceCounterEngage && !hasWave) continue;
+    const baseFinishWave =
+      barracksInfo.downCount >= 2 &&
+      (targetStruct.structureKind === 'nexus' || targetStruct.structureKind === 'barracks') &&
+      (barracksInfo.superMinionsAtBase >= 1 || barracksInfo.waveCountAtBase >= 4 || hasWave);
+    if (!forceCounterEngage && !hasWave && !baseFinishWave) continue;
 
     let seenNear = 0;
     let seenHealthyNear = 0;
@@ -4569,7 +4757,13 @@ function findPushCandidate(params: {
         if (d < minFarDist) minFarDist = d;
       }
     }
-    if (!forceCounterEngage && seenNear > 1) continue;
+    // 57: When >= 2 enemy barracks are down and our super-minion wave is crashing the base with >= 3 healthy bots,
+    // allow a coordinated base_finish siege even if multiple enemies are defending inside their base.
+    const canBaseFinish =
+      baseFinishWave &&
+      eligible.length >= 3 &&
+      (deadEnemyHeroes.length >= 1 || eligible.length >= seenHealthyNear + 1 || (barracksInfo.downCount >= 3 && eligible.length >= seenHealthyNear));
+    if (!forceCounterEngage && !canBaseFinish && seenNear > 1) continue;
     if (forceCounterEngage && seenHealthyNear >= 2) continue;
 
     let windowSec = 0;
@@ -4578,6 +4772,9 @@ function findPushCandidate(params: {
       const enemyWalkSec = hypot2(targetStruct.x - enemyFnt.x, targetStruct.z - enemyFnt.z) / TAM_LO_HERO_BASE_SPEED_PER_REAL_SEC;
       windowSec = minDeadRespawnSec + enemyWalkSec;
       reason = 'dead_window';
+    } else if (canBaseFinish) {
+      windowSec = Infinity;
+      reason = 'base_finish';
     } else if (
       seenFarCount >= 2 &&
       deadEnemyHeroes.length + seenFarCount >= Math.max(2, totalEnemyHeroes - 2) &&
@@ -4603,17 +4800,21 @@ function findPushCandidate(params: {
     const time3 = targetStruct.hp / Math.max(1, dps3);
     const wantFour =
       sortedBots.length >= 4 &&
-      (deadWith10s.length >= 3 || seenFarCount >= 3 || forceCounterEngage || time3 > windowSec * 0.85);
+      (reason === 'base_finish' || deadWith10s.length >= 3 || seenFarCount >= 3 || forceCounterEngage || time3 > windowSec * 0.85);
     const chosenBots = wantFour ? sortedBots.slice(0, 4) : threeBots;
     const totalDps = estimateGroupStructureDps(world, chosenBots, teamId, lane, targetStruct);
     const destroyTimeSec = targetStruct.hp / Math.max(1, totalDps);
-    if (!forceCounterEngage && destroyTimeSec > windowSec) continue;
+    if (!forceCounterEngage && reason !== 'base_finish' && destroyTimeSec > windowSec) continue;
 
     const avgBotDist =
       chosenBots.reduce((acc, b) => acc + hypot2(b.x - targetStruct.x, b.z - targetStruct.z), 0) /
       Math.max(1, chosenBots.length);
+    // 57: When 1 barracks is down, favour lanes with a living barracks instead of crowding the super-minion lane.
+    const crossLaneBonus =
+      barracksInfo.downCount === 1 && barracksInfo.aliveLanes.includes(lane) ? 18 : 0;
     const score =
-      (reason === 'dead_window' ? 50 : 20) +
+      (reason === 'base_finish' ? 65 : reason === 'dead_window' ? 50 : 20) +
+      crossLaneBonus +
       (prevLane === lane ? 25 : 0) +
       (hasWave ? 15 : 0) -
       destroyTimeSec -
@@ -7187,9 +7388,13 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             alliesNear += 1;
           }
         }
+        const barracksHere = analyzeEnemyBarracksState(world, self.teamId);
+        const baseFinishHere = evaluateBaseFinishOpportunity(world, self, visibleEnemiesScratch, barracksHere);
         const localAdvantage =
-          (alliesNear >= enemyNearStruct + 1 || (minionsAtNexus && alliesNear >= enemyNearStruct)) &&
-          self.hp / Math.max(1, self.maxHp) >= 0.45 &&
+          (alliesNear >= enemyNearStruct + 1 ||
+            (minionsAtNexus && alliesNear >= enemyNearStruct) ||
+            (baseFinishHere.commitAssault && (s.structureKind === 'nexus' || s.structureKind === 'barracks'))) &&
+          self.hp / Math.max(1, self.maxHp) >= 0.42 &&
           enemyTeam !== self.teamId;
         if (!localAdvantage) continue;
       }
@@ -9026,7 +9231,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return null;
   };
 
-  /** 31: plan assignment declined in favour of the local boss job (latched: >= 1s, urgent calls skip the wait). */
+  /** 31/57: plan assignment declined in favour of the local boss job OR an imminent local combat standoff (latched: >= 1s, urgent calls skip the wait). */
   const planDeclineLatch = createTamLoDecisionLatch(false);
   let planDeclineReason = '';
   const declinesPlanCall = (world: World, self: FighterState, teamPlan: TamLoTeamPlan | null, assigned: boolean): boolean => {
@@ -9034,11 +9239,21 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     let urgent = false;
     if (teamPlan !== null && assigned && isFighterActive(self)) {
       const call = planCallOption(world, self, teamPlan);
-      const local = call !== null ? localBossJob(world, self) : null;
-      if (call !== null && local !== null) {
-        decline = !shouldSwitchTamLoTask({ kind: campTaskKind(local.idx), distM: local.distM }, call);
+      if (call !== null) {
         urgent = call.urgent === true;
-        planDeclineReason = decline ? `boss:${local.idx}>${call.reason}` : `${call.reason}>boss:${local.idx}`;
+        const local = localBossJob(world, self);
+        if (local !== null) {
+          decline = !shouldSwitchTamLoTask({ kind: campTaskKind(local.idx), distM: local.distM }, call);
+          planDeclineReason = decline ? `boss:${local.idx}>${call.reason}` : `${call.reason}>boss:${local.idx}`;
+        } else {
+          // 57: When grouped with allies next to visible enemies (combat likely right here), stay instead of
+          // walking away to a distant non-urgent task.
+          const standoff = detectLocalCombatStandoff(world, self, visibleEnemiesScratch);
+          if (standoff.active && call.distM > 24.0) {
+            decline = !shouldSwitchTamLoTask({ kind: 'imminentCombat', distM: 0 }, call);
+            planDeclineReason = decline ? `combat_standoff>${call.reason}` : `${call.reason}>combat_standoff`;
+          }
+        }
       }
     }
     updateTamLoDecisionLatch(planDeclineLatch, {
@@ -11358,16 +11573,22 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     // Chase bound: a hero past its inner-tower line or in its fountain zone is not followed, unless the kill is
     // guaranteed right now and the way back out of the base is clear of living towers. Dropping it leaves the bot
     // in MỤC TIÊU, which walks the committed base exit.
-    // 33b: when an ally (incl. human) is actively fighting inside the enemy base OUTSIDE the fountain zone and outside
-    // living enemy tower rings, join the fight instead of hovering back at the stairs.
+    // 33b/57: when an ally (incl. human) is actively fighting inside the enemy base OUTSIDE the fountain zone and outside
+    // living enemy tower rings, OR when >= 2 enemy barracks are down and our squad has base-finish advantage with a wave,
+    // join/open the fight instead of hovering back at the stairs.
+    const barracksState = analyzeEnemyBarracksState(world, self.teamId);
+    const baseFinish = evaluateBaseFinishOpportunity(world, self, visibleEnemiesScratch, barracksState);
     if (engageCandidate !== null && isInEnemyCore(engageCandidate.x, engageCandidate.z, self.teamId)) {
       const enemyFnt = TAM_LO_FOUNTAINS[self.teamId === 0 ? 1 : 0];
       const inEnemyFountainZone = hypot2(engageCandidate.x - enemyFnt.x, engageCandidate.z - enemyFnt.z) <= TAM_LO_FOUNTAIN_RADIUS + 4.0;
       const allowCoreHelp =
         !inEnemyFountainZone &&
         towers.unsafeTargetTower === null &&
-        hypot2(engageCandidate.x - self.x, engageCandidate.z - self.z) <= 13.5 &&
-        ((adv.group.allyN >= 2 && outnumberHold) || allyEngagedCommit);
+        ((hypot2(engageCandidate.x - self.x, engageCandidate.z - self.z) <= 13.5 &&
+          ((adv.group.allyN >= 2 && outnumberHold) || allyEngagedCommit)) ||
+          (baseFinish.commitAssault &&
+            selfHpFrac >= 0.42 &&
+            hypot2(engageCandidate.x - self.x, engageCandidate.z - self.z) <= 18.0));
       if (!allowCoreHelp) {
         const effHp = Math.max(0, engageCandidate.hp) + Math.max(0, engageCandidate.shield);
         const dTarget = hypot2(engageCandidate.x - self.x, engageCandidate.z - self.z);
@@ -11424,10 +11645,16 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             });
       const alreadyLockedThis = hardRegime === 'engage' && lockedTargetId === engageCandidate.id;
       const canDive = towers.diveStructId !== null;
+      const groupEngageReady =
+        towers.unsafeTargetTower === null &&
+        selfHpFrac >= 0.45 &&
+        (baseFinish.commitAssault ||
+          (targetAdv.group.allyN >= 2 &&
+            (targetAdv.group.ratio >= 1.15 || targetAdv.group.allyN > targetAdv.group.enemyN)));
       if (alreadyLockedThis) {
         if (
           targetAdv.advantage > -0.10 ||
-          (now < engageCommitUntil && (canDive || allyEngagedCommit)) ||
+          (now < engageCommitUntil && (canDive || allyEngagedCommit || groupEngageReady)) ||
           ambushSpringMatch ||
           outnumberHold ||
           allyEngagedCommit ||
@@ -11447,9 +11674,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             ? -0.25
             : defendBias || outnumberHold
               ? -0.1
-              : now - lastSurviveExitTick < TAM_LO_REENGAGE_COOLDOWN_TICKS
-                ? 0.25
-                : 0.1) ||
+              : groupEngageReady && now - lastSurviveExitTick >= TAM_LO_REENGAGE_COOLDOWN_TICKS
+                ? 0.0
+                : now - lastSurviveExitTick < TAM_LO_REENGAGE_COOLDOWN_TICKS
+                  ? 0.25
+                  : 0.1) ||
         canDive ||
         // 21d: an enemy hero under our tower is the priority target while we hold the tower
         (homeTowerHold && isEnemyUnderOwnTower(world, engageCandidate, self.teamId)) ||
@@ -13034,6 +13263,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
     // In the enemy base a bot stays only to hit a structure it may hit right now (vulnerable, safe / minion-covered),
     // healthy and not just after dropping a chase; otherwise it leaves by the committed exit route.
+    const objBarracksInfo = analyzeEnemyBarracksState(world, self.teamId);
+    const objBaseFinish = evaluateBaseFinishOpportunity(world, self, visibleEnemiesScratch, objBarracksInfo);
+    const objCombatStandoff = detectLocalCombatStandoff(world, self, visibleEnemiesScratch);
     if (isSelfInEnemyBase(self)) {
       const pushPlanned = teamPlan !== null && inAssignedPlan && teamPlan.mode === 'PUSH_TOWER';
       const pushableHere = findPushableEnemyStructure(world, self, activeLane);
@@ -13047,13 +13279,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             hypot2(a.x - pushableHere.x, a.z - pushableHere.z) <= 14.0 &&
             (a.targetId === pushableHere.id || a.cast?.targetId === pushableHere.id),
         );
+      const minStayHp = objBaseFinish.commitAssault ? 0.42 : 0.5;
       const mayStay =
-        selfHpFrac >= 0.5 &&
+        selfHpFrac >= minStayHp &&
         now - chaseDropTick > 4 * TAM_LO_TICKS_PER_REAL_SEC &&
         towers.pullBackTower === null &&
         towers.mustEscapeTower === null &&
         !(inAssignedPlan && teamPlan?.mode === 'DEFEND_LANE') &&
-        (pushPlanned || pushableHere !== null || allyPushingHere);
+        (pushPlanned || pushableHere !== null || allyPushingHere || objBaseFinish.commitAssault);
       if (!mayStay) {
         macroMode = 'lane';
         const cmds: Command[] = [];
@@ -13084,10 +13317,16 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
     if (defenseStruct !== null) return executeHardDefense(world, self, defenseStruct, clampOpts);
 
-    // Soft recall / shopping trip only when safely out of combat
-    if (!inCriticalTeamPlan && cfg.safeRecall && cfg.softRecallHpFrac > 0 && self.cast === null) {
+    // Soft recall / shopping trip only when safely out of combat (57: never abandon allies during a local combat standoff;
+    // when >= 2 enemy barracks are down but base assault isn't open yet, reset to spend gold / top off HP instead of hovering at the stairs).
+    const wantLateReset =
+      objBaseFinish.needMacroChokeOrReset &&
+      !objCombatStandoff.active &&
+      nearestVisEnemyDist > 12 &&
+      (selfHpFrac < 0.65 || self.inv.gold >= 1200);
+    if (!inCriticalTeamPlan && !objCombatStandoff.active && cfg.safeRecall && cfg.softRecallHpFrac > 0 && self.cast === null) {
       const softThr = now < idleRescueUntil ? Math.max(cfg.softRecallHpFrac, 0.7) : cfg.softRecallHpFrac;
-      if (selfHpFrac < softThr && nearestVisEnemyDist > 10) {
+      if ((selfHpFrac < softThr && nearestVisEnemyDist > 10) || wantLateReset) {
         if (shouldWalkHomeInsteadOfRecall(world, self, cfg)) {
           healingToFull = true;
           macroMode = 'retreat_recall';
@@ -13387,7 +13626,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             readyCount += 1;
           }
         }
-        const neededGathered = Math.min(activeAssigned, Math.max(2, activeAssigned - 1));
+        const neededGathered =
+          teamPlan.reason === 'base_finish'
+            ? Math.min(activeAssigned, 2)
+            : Math.min(activeAssigned, Math.max(2, activeAssigned - 1));
         const towerSafe = !isStructureInvulnerable(world, pushStruct) && isEnemyTowerSafeToEnter(world, pushStruct, self.teamId);
         if (towerSafe && readyCount >= neededGathered) {
           macroMode = 'push';
@@ -13412,8 +13654,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
     }
 
-    // 25: jungler / objective / lane-camp layer (null = nothing to do: plain lane / du kích plan)
-    if (!inCriticalTeamPlan) {
+    // 25/57: jungler / objective / lane-camp layer (null = nothing to do: plain lane / du kích plan).
+    // Never wander off into jungle camps when grouped with allies in an imminent local combat standoff.
+    if (!inCriticalTeamPlan && !objCombatStandoff.active) {
       const jungleCmds = runJungleLayer(world, self, cfg, tier, activeLane, objectiveClampOpts, nearestVisEnemyDist);
       if (jungleCmds !== null) return jungleCmds;
     }
