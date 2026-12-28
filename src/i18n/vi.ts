@@ -847,7 +847,7 @@ export const vi: Record<string, string> = {
   'item.ngocTinhTam.desc': 'Giữ tâm tĩnh, chiêu thức mau hồi.',
   'item.buaHoThan.desc': 'Bùa giấy tăng cơ hội né đòn.',
   'item.doatMenhDao.desc': '12% mỗi đòn trúng tướng thành bạo kích, gây 160% sát thương.',
-  'item.huyetAmKiem.desc': 'Hút máu 10% sát thương gây lên tướng, 5% lên lính.',
+  'item.huyetAmKiem.desc': 'Hút máu 10% sát thương gây lên tướng, 5% lên lính (không tác dụng trên công trình).',
   'item.lienHoanDai.desc': 'Đòn kẹp chiêu thành công gây thêm 20% sát thương.',
   'item.phaGiapChuy.desc': 'Đòn trúng tướng: mục tiêu nhận thêm 3% sát thương mỗi lớp, tối đa 4 lớp, kéo dài 4s.',
   'item.docXaCham.desc': 'Đòn trúng tướng: tẩm độc 3% máu tối đa mục tiêu trong 3s (mỗi mục tiêu hồi lại 2s).',

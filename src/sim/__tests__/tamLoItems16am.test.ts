@@ -494,6 +494,27 @@ describe('16am item effects', () => {
     expect(f.hp).toBe(155);
   });
 
+  it('55: no lifesteal (Huyết Ẩm Kiếm, Kiếm khách v2 leech, Kiếm khách v1 lifesteal) heals when hitting structures', () => {
+    // 1. Huyết Ẩm Kiếm + Kiếm khách v2 leech on a Tam Lộ outer tower
+    for (const balance of ['v2', 'v1'] as const) {
+      const world = makeWorld();
+      world.config = { ...world.config, balance };
+      const kiem = findFighter(world, A0)!;
+      kiem.characterId = 'kiemKhach';
+      give(world, A0, ['huyetAmKiem']);
+      const enemyOuter = world.structures.find((s) => s.teamId === 1 && s.tier === 'outer')!;
+      place(world, A0, enemyOuter.x - enemyOuter.radius - 0.8, enemyOuter.z);
+      kiem.maxHp = 5000;
+      kiem.hp = 1000;
+      const towerHpBefore = enemyOuter.hp;
+      for (let i = 0; i < 40; i += 1) {
+        deal(world, 'kiemPhap', A0, enemyOuter.id, 200);
+      }
+      expect(enemyOuter.hp).toBeLessThan(towerHpBefore);
+      expect(kiem.hp).toBe(1000);
+    }
+  });
+
   it('Liên Hoàn Đai: a kẹp release hits +20% harder, a plain hit does not', () => {
     const world = makeWorld();
     place(world, A0, 0, 0);

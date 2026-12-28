@@ -2933,7 +2933,8 @@ function applyTamLoItemHitEffects(
   if (isHeroTarget && attacker.inv.buffRed > 0 && isFighterActive(attacker)) applyTamLoRedBuffOnHit(world, attacker, target);
   if (attacker.inv.slots.length === 0 && !(isHeroTarget && target.inv.slots.length > 0)) return;
   if (isFighterActive(attacker)) {
-    if (hasTamLoItem(attacker, 'huyetAmKiem') && (isHeroTarget || isMinionTarget)) {
+    // 55: No lifesteal of any kind heals when hitting structures.
+    if (!isStructureActor(target) && hasTamLoItem(attacker, 'huyetAmKiem') && (isHeroTarget || isMinionTarget)) {
       healTamLoFighterBy(attacker, Math.round(dmg * (isHeroTarget ? ITEM_LEECH_HERO : ITEM_LEECH_MINION)));
     }
     if (isHeroTarget && isFighterActive(target)) {
@@ -3016,6 +3017,8 @@ function tryTriggerHutMau(
   events: SimEvent[],
 ): void {
   if (world.phase === 'tlcWait' || !kiem || !isFighterActive(kiem)) return;
+  // 55: No lifesteal of any kind triggers against structures.
+  if (opponent && isStructureActor(opponent)) return;
   const ls = getCharacter(kiem.characterId, world.config.balance, world.config.mode).lifesteal;
   if (!ls) return;
   const chance = scaledProcChance(ls.chance, kiem, 'damage');
