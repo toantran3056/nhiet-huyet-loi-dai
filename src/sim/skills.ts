@@ -222,8 +222,8 @@ export const TAM_LO_HOI_XUAN_LINGER_TICKS = 384;
 export const TAM_LO_THAN_CHUONG_DURATION = 106;
 /** 26a Tam Lộ: Suy Nhược radius 7m (Giải Độc / Hồi Xuân stay 6m). */
 export const TAM_LO_SUY_NHUOC_RADIUS = TAM_LO_DAI_PHU_RADIUS + 1;
-/** 26a Tam Lộ: the Suy Nhược debuff lands 0.8s real after cast start (0.8 x 48 ticks/s real, rounded down = 38 ticks). */
-export const TAM_LO_SUY_NHUOC_EFFECT_TICK = Math.floor(0.8 * TAM_LO_TICKS_PER_REAL_SEC);
+/** 26a/64 Tam Lộ: Suy Nhược debuff lands 0.5s real earlier (0.8s -> 0.3s real = 14 ticks). */
+export const TAM_LO_SUY_NHUOC_EFFECT_TICK = Math.floor(0.3 * TAM_LO_TICKS_PER_REAL_SEC);
 export function suyNhuocRadiusOf(mode: SimMatchMode | undefined): number {
   return mode === 'tamLo' ? TAM_LO_SUY_NHUOC_RADIUS : SUY_NHUOC_RADIUS;
 }
@@ -254,7 +254,8 @@ export const THAN_CHUONG_SKILL: SkillDef = {
 export const SUY_NHUOC_SKILL: SkillDef = {
   id: 'suyNhuoc',
   duration: 90,
-  commitTick: 90,
+  // 64: effect lands 0.5s real (24 ticks) earlier: 90 -> 66.
+  commitTick: 66,
   range: SUY_NHUOC_RADIUS,
   fixedRange: true,
   selfAoE: true,
@@ -277,7 +278,8 @@ export const SUY_NHUOC_SKILL: SkillDef = {
 export const GIAI_DOC_SKILL: SkillDef = {
   id: 'giaiDoc',
   duration: 90,
-  commitTick: 90,
+  // 64: effect lands 0.5s real (24 ticks) earlier: 90 -> 66.
+  commitTick: 66,
   range: GIAI_DOC_RADIUS,
   fixedRange: true,
   selfAoE: true,

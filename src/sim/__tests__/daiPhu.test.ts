@@ -117,13 +117,13 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(THAN_CHUONG_SKILL.range).toBe(6);
 
     expect(SUY_NHUOC_SKILL.duration).toBe(90);
-    expect(SUY_NHUOC_SKILL.commitTick).toBe(90);
+    expect(SUY_NHUOC_SKILL.commitTick).toBe(66);
     expect(SUY_NHUOC_SKILL.selfAoE).toBe(true);
     expect(SUY_NHUOC_SKILL.uninterruptible).toBe(true);
     expect(SUY_NHUOC_SKILL.cooldown).toBe(900);
 
     expect(GIAI_DOC_SKILL.duration).toBe(90);
-    expect(GIAI_DOC_SKILL.commitTick).toBe(90);
+    expect(GIAI_DOC_SKILL.commitTick).toBe(66);
     expect(GIAI_DOC_SKILL.selfAoE).toBe(true);
     expect(GIAI_DOC_SKILL.uninterruptible).toBe(true);
     expect(GIAI_DOC_SKILL.cooldown).toBe(720);
@@ -223,22 +223,21 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       { id: 2, teamId: 1, x: 2.5, z: 0, characterId: 'thietThuong' }, // enemy inside 4m -> debuffed!
       { id: 3, teamId: 1, x: 4.4, z: 0, characterId: 'cungThu' }, // enemy outside 4m -> NOT debuffed
     ]);
-    // Run first 90 ticks (ticks 0..89 -> cast.tick reaches 89): NOT committed yet!
-    const preEv = run(w, 90, (tick) =>
+    // Run first 66 ticks (ticks 0..65 -> cast.tick reaches 65): NOT committed yet!
+    const preEv = run(w, 66, (tick) =>
       tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'suyNhuoc' }] : []
     );
     expect(preEv.some((e) => e.type === 'commit' && e.skillId === 'suyNhuoc')).toBe(false);
     expect(w.fighters[2]!.suyNhuocTicks).toBe(0);
     expect(w.fighters[2]!.maxHp).toBe(1000);
     expect(w.fighters[0]!.cast?.skillId).toBe('suyNhuoc');
-    expect(w.fighters[0]!.cast?.tick).toBe(89);
+    expect(w.fighters[0]!.cast?.tick).toBe(65);
 
-    // Tick 90: exact commit and Suy Nhược application!
+    // Tick 66: exact commit and Suy Nhược application (0.5s real earlier than before)!
     const commitEv = step(w, []);
-    expect(commitEv.some((e) => e.type === 'commit' && e.skillId === 'suyNhuoc' && e.tick === 90)).toBe(true);
-    expect(commitEv.some((e) => e.type === 'status' && e.status === 'suyNhuoc' && e.targetId === 2 && e.tick === 90)).toBe(true);
-    expect(w.fighters[0]!.cast).toBeNull();
-    expect(w.fighters[0]!.cooldowns.suyNhuoc).toBe(SUY_NHUOC_COOLDOWN - 90);
+    expect(commitEv.some((e) => e.type === 'commit' && e.skillId === 'suyNhuoc' && e.tick === 66)).toBe(true);
+    expect(commitEv.some((e) => e.type === 'status' && e.status === 'suyNhuoc' && e.targetId === 2 && e.tick === 66)).toBe(true);
+    expect(w.fighters[0]!.cooldowns.suyNhuoc).toBe(SUY_NHUOC_COOLDOWN - 66);
     expect(w.fighters[1]!.suyNhuocTicks).toBe(0);
     expect(w.fighters[3]!.suyNhuocTicks).toBe(0);
 
@@ -290,7 +289,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     run(w, 95, (tick) => (tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'suyNhuoc' }] : []));
     expect(f2Target.maxHp).toBe(900);
     expect(f2Target.hp).toBe(700);
-    expect(f2Target.suyNhuocTicks).toBeGreaterThan(465);
+    expect(f2Target.suyNhuocTicks).toBeGreaterThan(445);
 
     // Run until expiry (480 ticks): maxHp returns to 1000, current hp stays at 700!
     run(w, SUY_NHUOC_DURATION + 5);
@@ -311,7 +310,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       ]);
       const evNoTgt = run(wNoTgt, 95, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId }] : []));
       expect(evNoTgt.some((e) => e.type === 'castStart' && e.skillId === skillId && e.tick === 0)).toBe(true);
-      expect(evNoTgt.some((e) => e.type === 'commit' && e.skillId === skillId && e.tick === 90)).toBe(true);
+      expect(evNoTgt.some((e) => e.type === 'commit' && e.skillId === skillId && e.tick === 66)).toBe(true);
       expect(wNoTgt.fighters[0]!.x).toBe(0);
       expect(wNoTgt.fighters[0]!.z).toBe(0);
       expect(wNoTgt.fighters[0]!.targetId).toBeNull();
@@ -344,7 +343,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       const evStopChase = run(wChasing, 85, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId }] : []));
       expect(evStopChase.some((e) => e.type === 'castStart' && e.skillId === skillId && e.tick === 10)).toBe(true);
       expect(wChasing.fighters[0]!.x).toBe(xBeforeCast);
-      expect(wChasing.fighters[0]!.state).toBe('startup');
+      expect(wChasing.fighters[0]!.state).toBe('recovery');
     }
 
     // 2. Uninterruptible by move, target, duplicate skill, other skill, and potion; effect still fires at exact tick 90!
@@ -375,13 +374,13 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       expect(evSpam.some((e) => e.type === 'whiff')).toBe(false);
       expect(evSpam.some((e) => e.type === 'potion' && e.actor === 0 && e.tick === 40)).toBe(true);
       const commit = evSpam.find((e) => e.type === 'commit' && e.skillId === skillId);
-      expect(commit?.tick).toBe(90);
+      expect(commit?.tick).toBe(66);
       // Stayed at origin until tick 90, then queued thanChuong started at tick 90!
       expect(wSpam.fighters[0]!.x).toBe(0);
       expect(wSpam.fighters[0]!.hp).toBe(700);
       expect(evSpam.some((e) => e.type === 'castStart' && e.skillId === 'thanChuong' && e.tick === 90)).toBe(true);
       if (skillId === 'suyNhuoc') {
-        expect(wSpam.fighters[2]!.suyNhuocTicks).toBeGreaterThan(470);
+        expect(wSpam.fighters[2]!.suyNhuocTicks).toBeGreaterThan(450);
       } else {
         expect(wSpam.fighters[1]!.poisonTicks).toBe(0);
       }
@@ -449,16 +448,16 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     ally1.comboTicks = 200;
     ally1.nhietDan = 5;
 
-    // Verify NOT cleansed before tick 90:
-    const preEv = run(w, 90, (tick) => (tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'giaiDoc' }] : []));
+    // Verify NOT cleansed before tick 66:
+    const preEv = run(w, 66, (tick) => (tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'giaiDoc' }] : []));
     expect(preEv.some((e) => e.type === 'cleanse')).toBe(false);
     expect(w.fighters[0]!.poisonTicks).toBeGreaterThan(400);
     expect(ally1.suyNhuocTicks).toBeGreaterThan(300);
     expect(ally1.rootTicks).toBeGreaterThan(100);
 
-    // At tick 90: cleansed!
+    // At tick 66: cleansed (0.5s real earlier than before)!
     const commitEv = step(w, []);
-    expect(commitEv.some((e) => e.type === 'commit' && e.skillId === 'giaiDoc' && e.tick === 90)).toBe(true);
+    expect(commitEv.some((e) => e.type === 'commit' && e.skillId === 'giaiDoc' && e.tick === 66)).toBe(true);
     const cleanseEvs = commitEv.filter((e): e is Extract<SimEvent, { type: 'cleanse' }> => e.type === 'cleanse');
     expect(cleanseEvs.filter((e) => e.targetId === 0).map((e) => e.status)).toEqual(['poison', 'suyNhuoc', 'root']);
     expect(cleanseEvs.filter((e) => e.targetId === 1).map((e) => e.status)).toEqual(['poison', 'suyNhuoc', 'root']);
