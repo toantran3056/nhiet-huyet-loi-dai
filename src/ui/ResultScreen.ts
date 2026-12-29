@@ -24,6 +24,7 @@ export interface ResultScreenHandle {
  */
 export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandle {
   let root: HTMLDivElement | null = null;
+  let reopenBtn: HTMLButtonElement | null = null;
   const cleanups: Array<() => void> = [];
 
   return {
@@ -193,6 +194,47 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
         const useScoreboard = (isTeamMode || isTamLoMode) && (summary.participants?.length ?? 0) > 0;
         card.append(outcomeEl, scoreEl, modeEl, useScoreboard ? buildScoreboardTable(summary) : table, actions);
       }
+      if (isFactionMode) {
+        // 66: Allow hiding/reopening the post-match summary in Tam Lộ and Thế Lực Chiến to explore the arena freely.
+        const hideBtn = document.createElement('button');
+        hideBtn.type = 'button';
+        hideBtn.className = styles.btnSecondary ?? '';
+        hideBtn.dataset.testid = 'btn-hide-result';
+        hideBtn.textContent = t('result.hideSummary');
+
+        reopenBtn = document.createElement('button');
+        reopenBtn.type = 'button';
+        reopenBtn.className = `${styles.btnPrimary ?? ''} ${styles.overlayInteractive ?? ''}`;
+        reopenBtn.dataset.testid = 'btn-show-result';
+        reopenBtn.textContent = t('result.showSummary');
+        reopenBtn.style.cssText =
+          'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:80;display:none;padding:0.42rem 1.05rem;font-size:0.85rem;';
+
+        const setHidden = (hidden: boolean): void => {
+          if (root) root.style.display = hidden ? 'none' : '';
+          if (reopenBtn) reopenBtn.style.display = hidden ? 'inline-flex' : 'none';
+        };
+        const onHide = (): void => {
+          opts.uiAudio.playClick();
+          setHidden(true);
+        };
+        const onShow = (): void => {
+          opts.uiAudio.playClick();
+          setHidden(false);
+        };
+        hideBtn.addEventListener('click', onHide);
+        reopenBtn.addEventListener('click', onShow);
+        cleanups.push(
+          bindUiHoverAudio(hideBtn, opts.uiAudio),
+          bindUiHoverAudio(reopenBtn, opts.uiAudio),
+          () => {
+            hideBtn.removeEventListener('click', onHide);
+            reopenBtn?.removeEventListener('click', onShow);
+          }
+        );
+        actions.appendChild(hideBtn);
+        container.appendChild(reopenBtn);
+      }
       root.appendChild(card);
       container.appendChild(root);
       cleanups.push(keepCardFitted(root, card));
@@ -202,6 +244,8 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
       cleanups.length = 0;
       root?.remove();
       root = null;
+      reopenBtn?.remove();
+      reopenBtn = null;
     },
   };
 }

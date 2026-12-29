@@ -465,6 +465,8 @@ export const vi: Record<string, string> = {
   'roundSummary.colPotions': 'Bình máu',
   'result.rematch': 'Đấu lại',
   'result.backToSelect': 'Về chọn nhân vật',
+  'result.hideSummary': 'Ẩn bảng',
+  'result.showSummary': 'Hiện bảng tổng kết',
 
   'settings.title': 'Cài Đặt',
   'settings.audioSection': 'Âm thanh',

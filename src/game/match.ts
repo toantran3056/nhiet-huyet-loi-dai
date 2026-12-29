@@ -544,9 +544,11 @@ export function syncMatchCamera(
   lookAt?: { readonly x: number; readonly z: number } | null
 ): boolean {
   const localPlayer = world.fighters.find((f) => f.id === localPlayerId) ?? world.fighters[0];
+  const isFactionEndFreeCam =
+    world.phase === 'matchEnd' && (world.config.mode === 'tamLo' || world.config.mode === 'theLucChien');
   const localDead =
     localPlayer.state === 'dead' || (localPlayer.hp <= 0 && localPlayer.state !== 'respawnHidden');
-  if (localDead) {
+  if (localDead || isFactionEndFreeCam) {
     if (!orbitCamera.isFreeMode()) {
       orbitCamera.setFreeMode(true);
     }
@@ -2195,7 +2197,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       touchControls?.setPaused(paused);
       if (paused) {
         input.setDisabled(true);
-        orbitCamera.clearFreeKeys();
+        const ph = getWorld().phase;
+        if (!(ph === 'matchEnd' && isLargeFactionMode)) {
+          orbitCamera.clearFreeKeys();
+        }
       } else {
         accumulator.reset();
         const ph = getWorld().phase;
@@ -2351,7 +2356,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       }
       markers.setDestMarker(minimapDest !== null, minimapDest?.x ?? 0, minimapDest?.z ?? 0);
       lastCamPhase = world.phase;
-      orbitCamera.update(paused ? 0 : renderDt);
+      // 66: Keep free camera interactive at matchEnd in Tam Lộ / Thế Lực Chiến even while paused for the result overlay.
+      const camDt =
+        paused && !(world.phase === 'matchEnd' && isLargeFactionMode)
+          ? 0
+          : Math.min(Math.max(0, rawDt), 0.1);
+      orbitCamera.update(camDt);
 
       const activeTargetId =
         !isFreeCam && localPlayer.targetId !== null ? localPlayer.targetId : null;
@@ -2399,7 +2409,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       }
 
       const _p2 = pNow();
-      sceneHandle.update(paused ? 0 : renderDt, orbitCamera.getTarget());
+      sceneHandle.update(camDt, orbitCamera.getTarget());
       pAdd('sceneHandle.update(render)', _p2);
       const _p3 = pNow();
       combatOverlay.syncNametags(world, getFighterPos, localPlayerId, hoveredId);
