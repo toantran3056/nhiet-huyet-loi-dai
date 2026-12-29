@@ -10136,16 +10136,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
     }
 
-    let destPt: TamLoPoint;
-    if (!cfg.safeLongNav && selfProj.distToLane <= 10 && Math.abs(desiredProg - selfProj.progress) > 20) {
-      const stepProg =
-        desiredProg > selfProj.progress
-          ? Math.min(desiredProg, selfProj.progress + 18)
-          : Math.max(desiredProg, selfProj.progress - 18);
-      destPt = pointAtLaneProgress(self.teamId, activeLane, stepProg);
-    } else {
-      destPt = pointAtLaneProgress(self.teamId, activeLane, desiredProg);
-    }
+    // 60: Always aim directly at the final lane destination and let terrain A* take the shortest path
+    // instead of stepping in 18m chunks around the right-angle minion corners.
+    const destPt: TamLoPoint = pointAtLaneProgress(self.teamId, activeLane, desiredProg);
 
     const cmds: Command[] = [];
     const distToDest = hypot2(destPt.x - self.x, destPt.z - self.z);
@@ -10478,24 +10471,62 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       });
     };
 
-    // Home-ward along an own lane (passes the own towers, never a cross-map detour): a point 18 m closer to base on
-    // the nearby lane whose way there crosses the fewest living enemy tower rings (then the nearest lane).
+    // 60: Prefer the fastest A* route to safety (nearest own tower / fountain) and maximizing distance from
+    // the chaser rather than tracing minion lane waypoints around the 90-degree map corners.
+    const chaserGapBonus = (px: number, pz: number): number => {
+      if (nearestEnemy === null) return 0;
+      const gain = hypot2(px - nearestEnemy.x, pz - nearestEnemy.z) - enemyD;
+      return Math.max(-10, Math.min(18, gain)) * 0.45;
+    };
+    const anchor = findNearestOwnSafeAnchor(world, self, activeLane);
+    const anchorStep = pointAlongNavRoute(world, self, anchor.x, anchor.z, 18);
+    if (anchorStep !== null) {
+      addCand(
+        anchorStep.x,
+        anchorStep.z,
+        2 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [anchorStep]) * 10 - chaserGapBonus(anchorStep.x, anchorStep.z),
+      );
+    }
+    const fntStep = pointAlongNavRoute(world, self, fnt.x, fnt.z, 18);
+    if (fntStep !== null) {
+      addCand(
+        fntStep.x,
+        fntStep.z,
+        4 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [fntStep]) * 10 - chaserGapBonus(fntStep.x, fntStep.z),
+      );
+    }
+    // Direct flee-away vector biased slightly toward home: keeps maximum separation from the chaser on open ground.
+    if (nearestEnemy !== null) {
+      const hx = ownHome.x - self.x;
+      const hz = ownHome.z - self.z;
+      const hl = hypot2(hx, hz) || 1;
+      const bx = ax * 0.72 + (hx / hl) * 0.28;
+      const bz = az * 0.72 + (hz / hl) * 0.28;
+      const bl = hypot2(bx, bz) || 1;
+      for (const dist of [16, 12]) {
+        const rawX = self.x + (bx / bl) * dist;
+        const rawZ = self.z + (bz / bl) * dist;
+        const p = nearestTamLoWalkablePoint(rawX, rawZ, TAM_LO_BODY_RADIUS);
+        if (hypot2(p.x - rawX, p.z - rawZ) <= 3.0 && hypot2(p.x - self.x, p.z - self.z) >= 6.0) {
+          addCand(
+            p.x,
+            p.z,
+            5 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [p]) * 10 - chaserGapBonus(p.x, p.z),
+            false,
+          );
+        }
+      }
+    }
+    // Keep lane-back point only as a lower-priority fallback (score +18) so heroes never detour into minion corners.
     for (const lane of ['top', 'mid', 'bot'] as const) {
       const proj = projectOntoTeamLane(self.x, self.z, self.teamId, lane);
       if (proj.distToLane > 14 || proj.progress <= 14) continue;
       const cand = pointAtLaneProgress(self.teamId, lane, proj.progress - 18);
-      addCand(cand.x, cand.z, tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [cand]) * 10 + proj.distToLane);
-    }
-    // The fountain (off-lane / near base) and the nearest own tower anchor: the goal is the point <= 18 m along the
-    // sim's own nav route there (short hops are walked by that route, so the first-leg check matches the walk).
-    const fntStep = pointAlongNavRoute(world, self, fnt.x, fnt.z, 18);
-    if (fntStep !== null) {
-      addCand(fntStep.x, fntStep.z, 20 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [fntStep]) * 10);
-    }
-    const anchor = findNearestOwnSafeAnchor(world, self, activeLane);
-    const anchorStep = pointAlongNavRoute(world, self, anchor.x, anchor.z, 18);
-    if (anchorStep !== null) {
-      addCand(anchorStep.x, anchorStep.z, 22 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [anchorStep]) * 10);
+      addCand(
+        cand.x,
+        cand.z,
+        18 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [cand]) * 10 + proj.distToLane - chaserGapBonus(cand.x, cand.z),
+      );
     }
 
     if (nearestEnemy !== null) {
