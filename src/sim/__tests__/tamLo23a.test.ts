@@ -9,6 +9,7 @@ import { getSkill, getSkillFor, thienMaDamageOf } from '../skills';
 import { handleUseItemCommand } from '../tamLo/itemsStep';
 import { isTamLoBodyClearAt, isTamLoSightClear } from '../tamLo/nav';
 import { TAM_LO_FOUNTAINS } from '../tamLo/mapConfig';
+import { createTamLoMinion } from '../tamLo/tamLo';
 import { recomputeTamLoVision } from '../tamLo/vision';
 import type { Command, FighterState, PendingHit, SimEvent, World } from '../types';
 import { createTamLoWorld, createTheLucChienWorld, createWorld, step } from '../world';
@@ -388,28 +389,63 @@ describe('23a Tam Lộ character stats', () => {
     expect(tl.castTicks).toBeGreaterThanOrEqual(105);
   });
 
-  it('7. Bách Phong F2 from full HP: 250 + 300 in Tam Lộ (250 + 400 in Lôi đài), still pays 400', () => {
-    const f2 = (w: World, caster: FighterState, target: FighterState): number => {
-      noPassives(target);
-      target.maxHp = target.hp = 5000;
+  it('7. Bách Phong F1/F2 in Tam Lộ: +50% lost HP vs heroes, +30% vs minions (Lôi đài stays 100%)', () => {
+    const castDamage = (w: World, caster: FighterState, targetId: number, skillId: 'bachPhongF1' | 'bachPhongF2', keepMinions = false): number => {
+      caster.cast = null;
+      caster.state = 'idle';
+      caster.cooldowns = {};
+      caster.autoAttack = false;
+      caster.queuedSkillId = null;
       setForcedProcs([]);
-      const ev = run(w, 120, castOn(caster.id, target.id, 'bachPhongF2'));
-      expect(caster.hp).toBe(caster.maxHp - 400);
-      return hitsBy(ev, caster.id).filter((h) => h.skillId === 'bachPhongF2').reduce((s, h) => s + h.dmg, 0);
+      if (w.config.mode === 'tamLo') recomputeTamLoVision(w);
+      const ev: SimEvent[] = [];
+      for (let k = 0; k < 120; k += 1) {
+        ev.push(...step(w, castOn(caster.id, targetId, skillId)(k)));
+        if (w.config.mode === 'tamLo' && !keepMinions) w.minions.length = 0;
+      }
+      return hitsBy(ev, caster.id).filter((h) => h.skillId === skillId).reduce((s, h) => s + h.dmg, 0);
     };
+    // Tam Lộ F2 from full HP vs hero: pays 400 HP -> 250 + 50% * 400 = 450
     const { w, by, at } = mkTamLo([
       { name: 'B', characterId: 'bachPhong', teamId: 0 },
       { name: 'T', characterId: 'thietThuong', teamId: 1 },
     ]);
     const b = by('B');
     const tgt = by('T');
+    noPassives(tgt);
+    tgt.maxHp = tgt.hp = 5000;
     b.x = at.x;
     b.z = at.z;
     tgt.x = at.x + 5;
     tgt.z = at.z;
-    expect(f2(w, b, tgt)).toBe(550);
+    expect(castDamage(w, b, tgt.id, 'bachPhongF2')).toBe(250 + 200);
+    expect(b.hp).toBe(b.maxHp - 400);
+
+    // Tam Lộ F1 with 600 lost HP vs hero -> 300 + 50% * 600 = 600
+    b.hp = b.maxHp - 600;
+    b.bpHpHist = [];
+    expect(castDamage(w, b, tgt.id, 'bachPhongF1')).toBe(300 + 300);
+
+    // Tam Lộ F1 with 600 lost HP vs minion -> 300 + 30% * 600 = 480
+    const minion = createTamLoMinion(9001, 'melee', 'mid', 1, at.x + 2, at.z, 0, 0);
+    minion.maxHp = minion.hp = 5000;
+    minion.moveSpeed = 0;
+    w.minions.push(minion);
+    recomputeTamLoVision(w);
+    b.hp = b.maxHp - 600;
+    b.bpHpHist = [];
+    expect(castDamage(w, b, minion.id, 'bachPhongF1', true)).toBe(300 + 180);
+
+    // Tam Lộ F2 from full HP vs minion: pays 400 HP -> 250 + 30% * 400 = 370
+    b.hp = b.maxHp;
+    b.bpHpHist = [];
+    expect(castDamage(w, b, minion.id, 'bachPhongF2', true)).toBe(250 + 120);
+
+    // Lôi Đài unchanged: F2 from full HP -> 250 + 100% * 400 = 650
     const ld = mkLoiDai('bachPhong', 'thietThuong', 5);
-    expect(f2(ld, ld.fighters[0]!, ld.fighters[1]!)).toBe(650);
+    noPassives(ld.fighters[1]!);
+    ld.fighters[1]!.maxHp = ld.fighters[1]!.hp = 5000;
+    expect(castDamage(ld, ld.fighters[0]!, ld.fighters[1]!.id, 'bachPhongF2')).toBe(650);
   });
 
   it('8. Chưởng tooltip says 1,3m melee; Tam Lộ tooltips carry the Tam Lộ numbers', () => {

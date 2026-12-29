@@ -170,7 +170,8 @@ import {
   BACH_PHONG_F2_BASE_DAMAGE,
   BACH_PHONG_F2_SELF_COST,
   BACH_PHONG_F2_SELF_THRESHOLD,
-  TAM_LO_BACH_PHONG_F2_SELF_CREDIT,
+  TAM_LO_BACH_PHONG_LOST_HP_HERO,
+  TAM_LO_BACH_PHONG_LOST_HP_MINION,
   hoiXuanLingerTicksOf,
   hoiXuanRadiusOf,
   rootTicksOf,
@@ -1358,16 +1359,22 @@ export function triggerCommit(
     !isBossActor(target) && !targetIsStructure && !isMinionActor(target) && !isMonsterActor(target) ? target : null;
 
   // 16l Bách Phong: base damage depends on the HP lost at commit (never on structures).
+  // 58 Tam Lộ: lost-HP bonus is 50% vs enemy heroes and 30% vs minions/monsters (100% in Lôi Đài / TLC).
   let bachBase: number | undefined;
   if (!targetIsStructure) {
     const lowSeen = fighter.bpLowHp > 0 ? fighter.bpLowHp : fighter.hp;
+    const lostHpMult =
+      world.config.mode === 'tamLo'
+        ? targetFighter !== null
+          ? TAM_LO_BACH_PHONG_LOST_HP_HERO
+          : TAM_LO_BACH_PHONG_LOST_HP_MINION
+        : 1;
     if (skill.id === 'bachPhongF1') {
-      bachBase = BACH_PHONG_F1_BASE_DAMAGE + Math.max(0, fighter.maxHp - lowSeen);
+      const lostHp = Math.max(0, fighter.maxHp - lowSeen);
+      bachBase = BACH_PHONG_F1_BASE_DAMAGE + Math.round(lostHp * lostHpMult);
       fighter.bpLowHp = 0;
     } else if (skill.id === 'bachPhongF2') {
-      let selfPaid = false;
       if (fighter.hp > BACH_PHONG_F2_SELF_THRESHOLD) {
-        selfPaid = true;
         fighter.hp -= BACH_PHONG_F2_SELF_COST;
         events.push({
           type: 'proc',
@@ -1378,10 +1385,8 @@ export function triggerCommit(
           dmg: BACH_PHONG_F2_SELF_COST,
         });
       }
-      // 23a Tam Lộ: only 300 of the 400 HP paid on this cast counts toward the damage (enemy damage still counts fully).
-      const selfDiscount =
-        selfPaid && world.config.mode === 'tamLo' ? BACH_PHONG_F2_SELF_COST - TAM_LO_BACH_PHONG_F2_SELF_CREDIT : 0;
-      bachBase = BACH_PHONG_F2_BASE_DAMAGE + Math.max(0, fighter.maxHp - Math.min(lowSeen, fighter.hp) - selfDiscount);
+      const lostHp = Math.max(0, fighter.maxHp - Math.min(lowSeen, fighter.hp));
+      bachBase = BACH_PHONG_F2_BASE_DAMAGE + Math.round(lostHp * lostHpMult);
       fighter.bpLowHp = 0;
     }
   } else {

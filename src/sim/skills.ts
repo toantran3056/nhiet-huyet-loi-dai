@@ -295,8 +295,9 @@ export const BACH_PHONG_F1_BASE_DAMAGE = 300;
 export const BACH_PHONG_F2_BASE_DAMAGE = 250;
 export const BACH_PHONG_F2_SELF_COST = 400;
 export const BACH_PHONG_F2_SELF_THRESHOLD = 450;
-/** 23a Tam Lộ: of the 400 HP F2 pays itself, only 300 counts toward its damage (250 + lost - 100 on a paying cast). */
-export const TAM_LO_BACH_PHONG_F2_SELF_CREDIT = 300;
+/** 58 Tam Lộ: Bách Phong F1/F2 bonus damage from lost HP is 50% vs heroes and 30% vs minions/monsters (100% elsewhere). */
+export const TAM_LO_BACH_PHONG_LOST_HP_HERO = 0.5;
+export const TAM_LO_BACH_PHONG_LOST_HP_MINION = 0.3;
 export const BACH_PHONG_UNDYING_HP = 450;
 export const BACH_PHONG_SELF_CUT_PROC = 'bachPhongSelfCut';
 export const BACH_PHONG_UNDYING_PROC = 'batTu';

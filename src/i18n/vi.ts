@@ -363,7 +363,8 @@ export const vi: Record<string, string> = {
   'skilldesc.tamLo.thanChuong': 'Phóng Thần Chưởng tầm 6m gây 200 sát thương (2,2s, kẹp được); 20% Chân Vũ (+200%), 30% Diệu Thủ (+35%), khi nổ 25% Song Diệu nâng lên +70%.',
   'skilldesc.tamLo.suyNhuoc': 'Ra chiêu ngay tại chỗ (1,5s, không bị ngắt): hiệu lực từ 0,8s sau khi ra chiêu, mọi địch quanh 7m bị −10% sát thương, −10% phòng thủ (+10% sát thương nhận), −10% HP tối đa trong 8s. Hồi chiêu 15 giây.',
   'skilldesc.tamLo.giaiDoc': 'Ra chiêu ngay tại chỗ (1,5s, không bị ngắt): sau 1,5s gỡ mọi hiệu ứng bất lợi (độc, Suy Nhược, trói, Cấm Dược, Phá Khí, Phá Thể, Chảy Máu) và hồi ngay 150 máu cho đồng đội (gồm bản thân) quanh 6m. Hồi chiêu 12 giây (không reset khi chết).',
-  'skilldesc.tamLo.bachPhongF2': 'Tung chưởng tầm 6m (1,9s): nếu máu > 450 thì tự trừ 400 máu (không thể tự sát), rồi gây 250 + máu đã mất sát thương; trong 400 máu tự trừ chỉ 300 được tính vào sát thương. Chỉ đánh một lần. 30% Chân Vũ (+100%).',
+  'skilldesc.tamLo.bachPhongF1': 'Tung chưởng tầm 6m (1,9s), gây 300 + 50% máu đã mất lên tướng (+30% lên lính/quái, tính theo mức máu thấp nhất trong 1s quanh lúc ra chiêu); tự đánh liên tục. 30% Chân Vũ (+100%).',
+  'skilldesc.tamLo.bachPhongF2': 'Tung chưởng tầm 6m (1,9s): nếu máu > 450 thì tự trừ 400 máu (không thể tự sát), rồi gây 250 + 50% máu đã mất lên tướng (+30% lên lính/quái). Chỉ đánh một lần. 30% Chân Vũ (+100%).',
 
   'loading.title': 'Đang Chuẩn Bị Lôi Đài',
   'loading.models': 'Đang tải mô hình võ giả...',
