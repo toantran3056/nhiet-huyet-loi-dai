@@ -304,6 +304,18 @@ export function buildTheLucChienLeaderboard(summary: MatchResultSummary): HTMLDi
   return wrap;
 }
 
+/** 67: Format a Tam Lộ scoreboard row name as "Tên người chơi / Máy + độ khó (Tên tướng)". */
+export function formatTamLoScoreboardName(p: Pick<ParticipantStat, 'name' | 'characterId' | 'tier'>): string {
+  const charName = t(getCharacter(p.characterId ?? DEFAULT_CHARACTER_ID).nameKey);
+  if (p.tier && p.tier !== 'human') {
+    const tierLabel = t(`tlc.tier.${p.tier}` as Parameters<typeof t>[0]);
+    const hasTier = p.name.toLowerCase().includes(tierLabel.toLowerCase());
+    const base = hasTier ? p.name : `${p.name} ${tierLabel}`;
+    return `${base} (${charName})`;
+  }
+  return `${p.name} (${charName})`;
+}
+
 /** Scoreboard table of ALL participants (bots included), grouped by team, my team first. */
 export function buildScoreboardTable(summary: MatchResultSummary): HTMLTableElement {
   const list = summary.participants ?? [];
@@ -354,7 +366,7 @@ export function buildScoreboardTable(summary: MatchResultSummary): HTMLTableElem
       }
       const cells: Array<[string, boolean]> = isTamLo
         ? [
-            [me ? `${p.name} (${t('score.you')})` : p.name, true],
+            [formatTamLoScoreboardName(p), true],
             [String(p.kills), false],
             [String(p.deaths), false],
             [String(p.assists ?? 0), false],
