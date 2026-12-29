@@ -221,7 +221,7 @@ export const vi: Record<string, string> = {
 
   'title.badge': 'Quảng Trường Tuyết Thành',
   'title.subtitle': 'Võ Hiệp Đối Kháng · Kẹp Chiêu Định Đoạt',
-  'title.start': 'Bắt đầu',
+  'title.start': 'Chơi Offline',
   'title.settings': 'Cài đặt',
 
   'select.heading': 'Chọn Võ Giả',
