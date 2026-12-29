@@ -508,6 +508,18 @@ export function tickV2Effects(world: World, events: SimEvent[]): void {
       }
       if (f.bleedTicks % CHAY_MAU_INTERVAL === 0 && dps > 0) {
         applyDamageAndCheckDeath(world, f, src, dps, events, true);
+        events.push({
+          type: 'hit',
+          tick: world.tick,
+          actor: src,
+          targetId: f.id,
+          skillId: 'chayMau',
+          dmg: dps,
+          evaded: false,
+          hitIndex: 0,
+          multiplier: 1,
+          proc: 'chayMau',
+        });
       }
     }
   }

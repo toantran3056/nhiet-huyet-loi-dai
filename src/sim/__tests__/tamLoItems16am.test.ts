@@ -579,6 +579,46 @@ describe('16am item effects', () => {
     expect(findFighter(w2, A0)!.inv.gold).toBe(g + 400);
   });
 
+  it('59: poison / bleed / burn DoT ticks emit damage hit events on every HP loss', () => {
+    // 1. Độc Xà Châm (3 pulses over 3s)
+    const world = makeWorld(5901);
+    place(world, A0, 0, 0);
+    place(world, B1, 1, 0);
+    give(world, A0, ['docXaCham']);
+    const v = findFighter(world, B1)!;
+    v.maxHp = v.hp = 10000;
+    v.shield = 0;
+    deal(world, 'normal', A0, B1, 100);
+    const evVenom: SimEvent[] = [];
+    for (let i = 0; i < 144; i += 1) tickTamLoItems(world, v, evVenom);
+    const venomHits = evVenom.filter((e) => e.type === 'hit' && e.proc === 'docXaCham');
+    expect(venomHits).toHaveLength(3);
+    expect(venomHits.reduce((s, e) => s + (e.type === 'hit' ? e.dmg : 0), 0)).toBe(300);
+
+    // 2. Buff Đỏ burn (3 pulses over 3s)
+    v.hp = 10000;
+    v.inv.burnTicks = 144;
+    v.inv.burnTotal = 600;
+    v.inv.burnSrc = A0;
+    const evBurn: SimEvent[] = [];
+    for (let i = 0; i < 144; i += 1) tickTamLoItems(world, v, evBurn);
+    const burnHits = evBurn.filter((e) => e.type === 'hit' && e.proc === 'buffRed');
+    expect(burnHits).toHaveLength(3);
+    expect(burnHits.reduce((s, e) => s + (e.type === 'hit' ? e.dmg : 0), 0)).toBe(600);
+
+    // 3. Chảy Máu (Ninja v2 bleed, every 60 ticks)
+    world.config = { ...world.config, balance: 'v2' };
+    v.hp = 10000;
+    v.bleedTicks = 180;
+    v.bleedDps = 45;
+    v.bleedSrc = A0;
+    const evBleed: SimEvent[] = [];
+    for (let i = 0; i < 180; i += 1) evBleed.push(...step(world, []));
+    const bleedHits = evBleed.filter((e) => e.type === 'hit' && e.proc === 'chayMau');
+    expect(bleedHits).toHaveLength(3);
+    expect(bleedHits.every((e) => e.type === 'hit' && e.dmg === 45)).toBe(true);
+  });
+
   it('Tán Huyết Phấn: -40% healing for 3s', () => {
     const world = makeWorld();
     place(world, A0, 0, 0);

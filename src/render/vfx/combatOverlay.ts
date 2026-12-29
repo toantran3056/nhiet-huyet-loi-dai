@@ -840,11 +840,19 @@ export function feedCombatOverlayEvents(
           applyPopupTypography(slot, baseReleaseSize, true, isTlc, 'release');
         } else {
           const isCrit = ev.crit === true;
+          const dotColor =
+            ev.proc === 'docXaCham'
+              ? '#4ade80'
+              : ev.proc === 'chayMau'
+                ? '#fb7185'
+                : ev.proc === 'buffRed'
+                  ? '#fb923c'
+                  : null;
           slot.kind = 'damage';
           slot.duration = DAMAGE_POPUP_DURATION;
           slot.worldY = baseY;
           slot.riseMeters = isCrit ? 0.70 : 0.55;
-          slot.color = isCrit ? '#fde047' : ev.actor === localId ? '#ff6b2b' : '#f87171';
+          slot.color = dotColor ?? (isCrit ? '#fde047' : ev.actor === localId ? '#ff6b2b' : '#f87171');
           slot.critPrefix = isCrit ? t('combat.crit') : '';
           slot.badgeText = '';
           slot.text = String(ev.dmg);
@@ -988,7 +996,10 @@ export function feedCombatOverlayEvents(
         applyPopupTypography(slot, ev.type === 'nhietDan' ? 21 : 30, false, isTlc, 'proc');
         stackPopupOnTarget(state, ev.actor, slot, isTlc);
 
-        if (ev.type === 'proc' && (ev.procId === 'hutMau' || (ev.heal !== undefined && ev.heal > 0))) {
+        if (
+          ev.type === 'proc' &&
+          (ev.procId === 'hutMau' || ev.procId === 'chayMau' || (ev.heal !== undefined && ev.heal > 0))
+        ) {
           if (ev.heal !== undefined && ev.heal > 0) {
             const healSlot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
             healSlot.active = true;
@@ -1027,7 +1038,8 @@ export function feedCombatOverlayEvents(
             dmgSlot.worldY = tgtY;
             dmgSlot.worldZ = tgtPos.z;
             dmgSlot.riseMeters = 0.55;
-            dmgSlot.color = ev.actor === localId ? '#4ade80' : '#f87171';
+            dmgSlot.color =
+              ev.procId === 'chayMau' ? '#fb7185' : ev.actor === localId ? '#4ade80' : '#f87171';
             dmgSlot.critPrefix = '';
             dmgSlot.badgeText = '';
             dmgSlot.text = String(ev.dmg);

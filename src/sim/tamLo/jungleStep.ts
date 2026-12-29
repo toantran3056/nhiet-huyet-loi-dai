@@ -642,14 +642,30 @@ export function tickTamLoJungleBuffs(world: World, f: FighterState, events: SimE
   if (!isFighterActive(f) || !world.tamLo) return;
 
   if (inv.burnTicks > 0) {
-    const elapsed = BUFF_RED_BURN_TICKS - inv.burnTicks;
-    const dmg =
-      Math.floor((inv.burnTotal * (elapsed + 1)) / BUFF_RED_BURN_TICKS) - Math.floor((inv.burnTotal * elapsed) / BUFF_RED_BURN_TICKS);
+    // 59: Buff Đỏ burn ticks once per real second (3 pulses over 3s) and emits a damage hit event so floating numbers show each tick.
     inv.burnTicks -= 1;
+    const total = inv.burnTotal;
     if (inv.burnTicks === 0) inv.burnTotal = 0;
-    if (dmg > 0) {
-      applyDamageAndCheckDeath(world, f, inv.burnSrc, dmg, events, true);
-      if (!isFighterActive(f)) return;
+    if (inv.burnTicks % TAM_LO_TICKS_PER_REAL_SEC === 0 && total > 0) {
+      const pulses = Math.max(1, Math.round(BUFF_RED_BURN_TICKS / TAM_LO_TICKS_PER_REAL_SEC));
+      const pulseIdx = Math.max(0, Math.min(pulses - 1, pulses - 1 - Math.floor(inv.burnTicks / TAM_LO_TICKS_PER_REAL_SEC)));
+      const dmg = Math.floor((total * (pulseIdx + 1)) / pulses) - Math.floor((total * pulseIdx) / pulses);
+      if (dmg > 0) {
+        applyDamageAndCheckDeath(world, f, inv.burnSrc, dmg, events, true);
+        events.push({
+          type: 'hit',
+          tick: world.tick,
+          actor: inv.burnSrc,
+          targetId: f.id,
+          skillId: 'buffRed',
+          dmg,
+          evaded: false,
+          hitIndex: pulseIdx,
+          multiplier: 1,
+          proc: 'buffRed',
+        });
+        if (!isFighterActive(f)) return;
+      }
     }
   }
   if (inv.buffRed > 0 && inv.idleTicks >= BUFF_RED_REGEN_CALM_TICKS && f.hp < f.maxHp) {

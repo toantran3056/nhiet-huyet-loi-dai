@@ -1096,6 +1096,10 @@ export function createMatchPresenter(
               }
               break;
             }
+            // 59: Poison / bleed / burn DoT ticks show floating numbers in combatOverlay without physical hit sparks or hit-react.
+            if (ev.proc === 'docXaCham' || ev.proc === 'chayMau' || ev.proc === 'buffRed') {
+              break;
+            }
             const actorIsNonHero =
               world.config.mode === 'tamLo' &&
               !world.fighters.some((f) => f.id === ev.actor) &&

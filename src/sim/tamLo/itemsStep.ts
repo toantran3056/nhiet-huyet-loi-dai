@@ -78,16 +78,33 @@ export function tickTamLoItems(world: World, f: FighterState, events: SimEvent[]
   const n = world.tamLo.elapsedTicks;
 
   if (inv.venomTicks > 0) {
-    const elapsed = ITEM_VENOM_TICKS - inv.venomTicks;
-    const dmg =
-      Math.floor((inv.venomTotal * (elapsed + 1)) / ITEM_VENOM_TICKS) - Math.floor((inv.venomTotal * elapsed) / ITEM_VENOM_TICKS);
+    // 59: Độc Xà Châm deals its total damage in 1-real-second pulses (3 ticks over 3s) and emits a floating damage hit each pulse.
     inv.venomTicks -= 1;
+    const total = inv.venomTotal;
     if (inv.venomTicks === 0) inv.venomTotal = 0;
-    if (dmg > 0) {
-      // Credited to the poisoner: the last-hit rule (gold/XP) applies to a lethal tick, like any hero damage.
-      const src = findFighter(world, inv.venomSrc);
-      applyDamageAndCheckDeath(world, f, src ? src.id : inv.venomSrc, dmg, events, true);
-      if (!isFighterActive(f)) return;
+    if (inv.venomTicks % TAM_LO_TICKS_PER_REAL_SEC === 0 && total > 0) {
+      const pulses = Math.max(1, Math.round(ITEM_VENOM_TICKS / TAM_LO_TICKS_PER_REAL_SEC));
+      const pulseIdx = Math.max(0, Math.min(pulses - 1, pulses - 1 - Math.floor(inv.venomTicks / TAM_LO_TICKS_PER_REAL_SEC)));
+      const dmg = Math.floor((total * (pulseIdx + 1)) / pulses) - Math.floor((total * pulseIdx) / pulses);
+      if (dmg > 0) {
+        // Credited to the poisoner: the last-hit rule (gold/XP) applies to a lethal tick, like any hero damage.
+        const src = findFighter(world, inv.venomSrc);
+        const srcId = src ? src.id : inv.venomSrc;
+        applyDamageAndCheckDeath(world, f, srcId, dmg, events, true);
+        events.push({
+          type: 'hit',
+          tick: world.tick,
+          actor: srcId,
+          targetId: f.id,
+          skillId: 'docXaCham',
+          dmg,
+          evaded: false,
+          hitIndex: pulseIdx,
+          multiplier: 1,
+          proc: 'docXaCham',
+        });
+        if (!isFighterActive(f)) return;
+      }
     }
   }
 
