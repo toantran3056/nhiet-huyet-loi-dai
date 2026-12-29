@@ -553,8 +553,22 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
     active.push(m);
   }
 
-  // Symmetric pairwise soft separation (order-independent delta accumulation).
+  // 65: Pre-check which minions are currently anchored in attack range of a valid target so crowds behind them
+  // cannot shove anchored attackers out of position.
   const n = active.length;
+  const anchored = new Uint8Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const m = active[i]!;
+    if (m.returning || m.targetId === null) continue;
+    const target = findAnyCombatTarget(world, m.targetId);
+    if (!target || !isActorActive(target) || target.teamId === m.teamId) continue;
+    const effDist = Math.max(0, distanceBetween(m, target) - bossExtraRadius(target));
+    if (effDist <= m.attackRange + RANGE_EPSILON) {
+      anchored[i] = 1;
+    }
+  }
+
+  // Symmetric pairwise soft separation (order-independent delta accumulation).
   if (n > 1) {
     if (sepX.length < n) {
       sepX = new Float64Array(n * 2);
@@ -565,6 +579,7 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
     const sep = TAM_LO_MINION_SEPARATION_DIST;
     for (let i = 0; i < n; i += 1) {
       const a = active[i]!;
+      const aAnchored = anchored[i] === 1;
       for (let j = i + 1; j < n; j += 1) {
         const b = active[j]!;
         const dx = b.x - a.x;
@@ -573,6 +588,22 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
         if (dz > sep || dz < -sep) continue;
         const dist = hypot2(dx, dz);
         if (dist >= sep) continue;
+        const bAnchored = anchored[j] === 1;
+        // 65: Anchored minions fighting a target are never shoved out of position by approaching crowds.
+        // Only if two anchored minions overlap tightly (< 0.45 * sep) apply a tiny gentle nudge.
+        let wa = 1;
+        let wb = 1;
+        if (aAnchored && bAnchored) {
+          if (dist >= sep * 0.45) continue;
+          wa = 0.25;
+          wb = 0.25;
+        } else if (aAnchored) {
+          wa = 0;
+          wb = 1;
+        } else if (bAnchored) {
+          wa = 1;
+          wb = 0;
+        }
         let nx: number;
         let nz: number;
         if (dist > 1e-6) {
@@ -583,17 +614,28 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
           nx = a.teamId === 0 ? 1 : -1;
           nz = 0;
         }
-        const push = Math.min(0.06, (sep - dist) * 0.25);
-        sepX[i] = sepX[i]! - nx * push;
-        sepZ[i] = sepZ[i]! - nz * push;
-        sepX[j] = sepX[j]! + nx * push;
-        sepZ[j] = sepZ[j]! + nz * push;
+        const push = Math.min(0.05, (sep - dist) * 0.22);
+        if (wa > 0) {
+          sepX[i] = sepX[i]! - nx * push * wa;
+          sepZ[i] = sepZ[i]! - nz * push * wa;
+        }
+        if (wb > 0) {
+          sepX[j] = sepX[j]! + nx * push * wb;
+          sepZ[j] = sepZ[j]! + nz * push * wb;
+        }
       }
     }
+    const maxSep = 0.05;
     for (let i = 0; i < n; i += 1) {
-      const sx = sepX[i]!;
-      const sz = sepZ[i]!;
+      let sx = sepX[i]!;
+      let sz = sepZ[i]!;
       if (sx !== 0 || sz !== 0) {
+        const mag = hypot2(sx, sz);
+        if (mag > maxSep) {
+          const s = maxSep / mag;
+          sx *= s;
+          sz *= s;
+        }
         const m = active[i]!;
         const resolved = resolvePositionWithObstacles(
           m.x + sx,
@@ -680,17 +722,44 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
       m.targetId = null;
     }
 
+    const route = TAM_LO_LANE_ROUTES[m.teamId][m.lane];
+    // 65: Never walk backward to an already-passed waypoint after combat. Advance waypointIndex forward along
+    // the route whenever the minion has already moved past the current waypoint toward the next one.
+    while (m.waypointIndex + 1 < route.waypoints.length) {
+      const curWp = route.waypoints[m.waypointIndex]!;
+      const nextWp = route.waypoints[m.waypointIndex + 1]!;
+      if (distanceBetween(m, curWp) <= 1.5) {
+        m.waypointIndex += 1;
+        continue;
+      }
+      const segX = nextWp.x - curWp.x;
+      const segZ = nextWp.z - curWp.z;
+      const segLenSq = segX * segX + segZ * segZ;
+      if (segLenSq > 1e-6) {
+        const dot = (m.x - curWp.x) * segX + (m.z - curWp.z) * segZ;
+        // Minion is already ahead of curWp along the segment toward nextWp -> advance forward.
+        if (dot > 0 && dot / segLenSq <= 1.15) {
+          m.waypointIndex += 1;
+          continue;
+        }
+      }
+      break;
+    }
+
     if (m.returning) {
-      stepMinionToward(world, m, lanePt.x, lanePt.z, stepDist, true);
+      // 65: Merge back onto the lane while moving forward instead of stepping backward to lanePt.
+      const fwdWp = route.waypoints[m.waypointIndex] ?? route.waypoints[route.waypoints.length - 1]!;
+      const toFwdX = fwdWp.x - lanePt.x;
+      const toFwdZ = fwdWp.z - lanePt.z;
+      const toFwdLen = hypot2(toFwdX, toFwdZ);
+      const mergeDist = Math.min(8.0, toFwdLen);
+      const mergeX = toFwdLen > 1e-4 ? lanePt.x + (toFwdX / toFwdLen) * mergeDist : lanePt.x;
+      const mergeZ = toFwdLen > 1e-4 ? lanePt.z + (toFwdZ / toFwdLen) * mergeDist : lanePt.z;
+      stepMinionToward(world, m, mergeX, mergeZ, stepDist, true);
       continue;
     }
 
-    const route = TAM_LO_LANE_ROUTES[m.teamId][m.lane];
-    let wp = route.waypoints[m.waypointIndex] ?? route.waypoints[route.waypoints.length - 1]!;
-    if (distanceBetween(m, wp) <= 1.5 && m.waypointIndex + 1 < route.waypoints.length) {
-      m.waypointIndex += 1;
-      wp = route.waypoints[m.waypointIndex]!;
-    }
+    const wp = route.waypoints[m.waypointIndex] ?? route.waypoints[route.waypoints.length - 1]!;
     stepMinionToward(world, m, wp.x, wp.z, stepDist);
   }
 
