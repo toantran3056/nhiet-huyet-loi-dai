@@ -9353,20 +9353,63 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       reason = 'low_hp';
     } else {
       let enemies = 0;
+      let enemyAttackingSelf = false;
+      const nearbyEnemies: FighterState[] = [];
       for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
         const e = visibleEnemiesScratch[i]!;
-        if (hypot2(e.x - self.x, e.z - self.z) <= TAM_LO_BOSS_COMMIT_ENEMY_M) enemies += 1;
-      }
-      let allies = 0;
-      if (enemies > 0) {
-        for (const a of world.fighters) {
-          if (a.teamId === self.teamId && isFighterActive(a) && hypot2(a.x - self.x, a.z - self.z) <= TAM_LO_BOSS_COMMIT_ENEMY_M) allies += 1;
+        if (hypot2(e.x - self.x, e.z - self.z) <= TAM_LO_BOSS_COMMIT_ENEMY_M || hypot2(e.x - m.x, e.z - m.z) <= TAM_LO_BOSS_COMMIT_ENEMY_M) {
+          enemies += 1;
+          nearbyEnemies.push(e);
+          if (e.targetId === self.id || e.cast?.targetId === self.id || isEnemyHittingSelf(e, self, now)) {
+            enemyAttackingSelf = true;
+          }
         }
       }
+      const bossAllies: FighterState[] = [];
+      if (enemies > 0) {
+        for (const a of world.fighters) {
+          if (a.teamId === self.teamId && isFighterActive(a) && hypot2(a.x - m.x, a.z - m.z) <= TAM_LO_BOSS_COMMIT_ENEMY_M) {
+            bossAllies.push(a);
+          }
+        }
+      }
+      const allies = bossAllies.length;
       if (enemies > allies) {
         hardExit = true;
         reason = 'outnumbered';
-      } else {
+      } else if (enemies > 0) {
+        // 61: Never let the whole squad ignore an enemy hero harassing/hitting us at a boss pit.
+        // Split deterministically: keep 1 bot on the boss (or up to 2 when boss <= 35% HP to finish it fast)
+        // preferring bots NOT directly targeted by enemies; everyone else (and the attacked bot) turns to fight the enemy.
+        const bossHpFrac = m.hp / Math.max(1, m.maxHp);
+        const keepOnBoss =
+          allies <= 2
+            ? 0
+            : bossHpFrac <= 0.35
+              ? Math.min(2, Math.max(1, allies - Math.max(1, enemies)))
+              : 1;
+        let stayOnBoss = false;
+        if (keepOnBoss > 0 && !enemyAttackingSelf) {
+          const botAllies = bossAllies
+            .filter((a) => a.tier !== 'human')
+            .sort((a, b) => {
+              const aHit = nearbyEnemies.some((e) => e.targetId === a.id || e.cast?.targetId === a.id) ? 1 : 0;
+              const bHit = nearbyEnemies.some((e) => e.targetId === b.id || e.cast?.targetId === b.id) ? 1 : 0;
+              if (aHit !== bHit) return aHit - bHit;
+              const da = hypot2(a.x - m.x, a.z - m.z);
+              const db = hypot2(b.x - m.x, b.z - m.z);
+              if (Math.abs(da - db) > 1e-4) return da - db;
+              return a.id - b.id;
+            });
+          const rank = botAllies.findIndex((a) => a.id === self.id);
+          stayOnBoss = rank >= 0 && rank < keepOnBoss;
+        }
+        if (!stayOnBoss) {
+          hardExit = true;
+          reason = 'boss_peel_enemy';
+        }
+      }
+      if (!hardExit) {
         const part = bossParticipants(world, self, m);
         const d = hypot2(m.x - self.x, m.z - self.z);
         const est = estimateTamLoBossGroupFight(m, part.dpsPerTick, m.targetId === self.id, d <= JUNGLE_SLAM_RADIUS + m.radius + 0.5, fighterDefMult(self));
