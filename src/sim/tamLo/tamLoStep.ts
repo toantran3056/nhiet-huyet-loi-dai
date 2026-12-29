@@ -723,8 +723,9 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
     }
 
     const route = TAM_LO_LANE_ROUTES[m.teamId][m.lane];
-    // 65: Never walk backward to an already-passed waypoint after combat. Advance waypointIndex forward along
-    // the route whenever the minion has already moved past the current waypoint toward the next one.
+    // 65: Never walk backward to an already-passed waypoint after combat. Advance waypointIndex forward only
+    // when the minion is within 1.5m of curWp OR is already clearly on the next segment (past curWp along
+    // [curWp -> nextWp] and closer to that segment than to the incoming segment).
     while (m.waypointIndex + 1 < route.waypoints.length) {
       const curWp = route.waypoints[m.waypointIndex]!;
       const nextWp = route.waypoints[m.waypointIndex + 1]!;
@@ -736,11 +737,27 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
       const segZ = nextWp.z - curWp.z;
       const segLenSq = segX * segX + segZ * segZ;
       if (segLenSq > 1e-6) {
-        const dot = (m.x - curWp.x) * segX + (m.z - curWp.z) * segZ;
-        // Minion is already ahead of curWp along the segment toward nextWp -> advance forward.
-        if (dot > 0 && dot / segLenSq <= 1.15) {
-          m.waypointIndex += 1;
-          continue;
+        const tNext = ((m.x - curWp.x) * segX + (m.z - curWp.z) * segZ) / segLenSq;
+        if (tNext > 0.05 && tNext <= 1.05) {
+          const projX = curWp.x + segX * tNext;
+          const projZ = curWp.z + segZ * tNext;
+          const distToNextSeg = hypot2(m.x - projX, m.z - projZ);
+          if (distToNextSeg <= 10.0) {
+            if (m.waypointIndex === 0) {
+              m.waypointIndex += 1;
+              continue;
+            }
+            const prevWp = route.waypoints[m.waypointIndex - 1]!;
+            const pSegX = curWp.x - prevWp.x;
+            const pSegZ = curWp.z - prevWp.z;
+            const pSegLenSq = pSegX * pSegX + pSegZ * pSegZ;
+            const tPrev = pSegLenSq > 1e-6 ? Math.max(0, Math.min(1, ((m.x - prevWp.x) * pSegX + (m.z - prevWp.z) * pSegZ) / pSegLenSq)) : 1;
+            const distToPrevSeg = hypot2(m.x - (prevWp.x + pSegX * tPrev), m.z - (prevWp.z + pSegZ * tPrev));
+            if (distToNextSeg + 1.0 < distToPrevSeg) {
+              m.waypointIndex += 1;
+              continue;
+            }
+          }
         }
       }
       break;

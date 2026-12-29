@@ -546,13 +546,13 @@ export function syncMatchCamera(
   const localPlayer = world.fighters.find((f) => f.id === localPlayerId) ?? world.fighters[0];
   const isFactionEndFreeCam =
     world.phase === 'matchEnd' && (world.config.mode === 'tamLo' || world.config.mode === 'theLucChien');
+  // 14b: in TLC respawnHidden returns camera to spawn X (player can move there); dead keeps free cam everywhere.
   const localDead =
     localPlayer.state === 'dead' || (localPlayer.hp <= 0 && localPlayer.state !== 'respawnHidden');
   if (localDead || isFactionEndFreeCam) {
     if (!orbitCamera.isFreeMode()) {
       orbitCamera.setFreeMode(true);
     }
-    if (lookAt) orbitCamera.setTarget(lookAt.x, CAMERA_LIMITS.lowTargetY, lookAt.z, true);
     return true;
   }
 
@@ -1158,6 +1158,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         : CAMERA_LIMITS.maxDistance,
     dragThresholdPx: RIGHT_CLICK_MAX_MOVE_PX,
     colliders: isTamLoMode ? [] : isTlcMode ? TLC_CAMERA_COLLIDERS : ARENA_CAMERA_COLLIDERS,
+    freeMoveSpeed: isTamLoMode ? 26 : isTlcMode ? 20 : CAMERA_LIMITS.freeMoveSpeed,
     freeBounds: isTamLoMode
       ? { minX: -79, maxX: 79, minZ: -79, maxZ: 79 }
       : isTlcMode
@@ -1441,7 +1442,13 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           minimapDest = { x, z, sinceMs: performance.now() };
         },
         onMinimapCamera: (p) => {
-          minimapLook = p ? { x: p.x, z: p.z } : null;
+          // 68: In free camera mode, jump once on minimap click/drag without pinning every frame so WASD never fights lookAt.
+          if (orbitCamera.isFreeMode()) {
+            minimapLook = null;
+            if (p) orbitCamera.setTarget(p.x, CAMERA_LIMITS.lowTargetY, p.z, true);
+          } else {
+            minimapLook = p ? { x: p.x, z: p.z } : null;
+          }
         },
         getMinimapMoveDest: () => minimapDest,
         onCommand: (cmd) => {

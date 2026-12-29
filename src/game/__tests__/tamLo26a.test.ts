@@ -200,7 +200,7 @@ describe('26a assists', () => {
       const heads = table.find('TH').map((x) => x.textContent);
       expect(heads.slice(0, 6)).toEqual(['Tên', 'Hạ gục', 'Bại', 'Hỗ trợ', 'Vàng', 'Sát thương']);
       const row0 = table.find('TR').find((r) => r.dataset.testid === 'score-row-0')!;
-      expect(row0.find('TD').map((c) => c.textContent)).toEqual(['A (Bạn)', '2', '1', '4', '3210', '900']);
+      expect(row0.find('TD').map((c) => c.textContent)).toEqual(['A (Thương Khách)', '2', '1', '4', '3210', '900']);
       const other = buildScoreboardTable({ ...summary, mode: undefined } as MatchResultSummary) as unknown as StubEl;
       expect(other.find('TH').slice(0, 5).map((x) => x.textContent)).toEqual(['Tên', 'Hạ gục', 'Bại', 'Kẹp liên tiếp', 'Sát thương']);
     } finally {
@@ -210,15 +210,15 @@ describe('26a assists', () => {
 });
 
 describe('26a balance + jungle timing', () => {
-  it('Suy Nhược (Tam Lộ): 7m radius, nothing at cast tick 37, applied at 38', () => {
+  it('Suy Nhược (Tam Lộ): 7m radius, nothing at cast tick 13, applied at 14 (64: 0.5s earlier)', () => {
     expect(TAM_LO_SUY_NHUOC_RADIUS).toBe(7);
     expect(suyNhuocRadiusOf('tamLo')).toBe(7);
     expect(suyNhuocRadiusOf(undefined)).toBe(4);
     const sk = getSkill('suyNhuoc', 'tamLo')!;
     expect(sk.effect?.type === 'suyNhuoc' ? sk.effect.radius : 0).toBe(7);
-    expect(TAM_LO_SUY_NHUOC_EFFECT_TICK).toBe(38);
-    expect(sk.commitTick).toBe(38);
-    expect(getSkill('suyNhuoc')!.commitTick).toBe(90); // other modes unchanged
+    expect(TAM_LO_SUY_NHUOC_EFFECT_TICK).toBe(14);
+    expect(sk.commitTick).toBe(14);
+    expect(getSkill('suyNhuoc')!.commitTick).toBe(66); // 64: 0.5s earlier (90 -> 66)
 
     const world = makeWorld(2611, { 2: 'daiPhu', 5: 'kiemKhach', 6: 'thietThuong' });
     const d = findFighter(world, 2)!;
@@ -231,8 +231,8 @@ describe('26a balance + jungle timing', () => {
     for (const f of [near, far]) f.inv.invulnTicks = 0;
     step(world, [{ actor: d.id, type: 'skill', skillId: 'suyNhuoc' }]);
     expect(d.cast?.skillId).toBe('suyNhuoc');
-    for (let i = 0; i < 37; i += 1) step(world);
-    expect(d.cast?.tick).toBe(37);
+    for (let i = 0; i < 13; i += 1) step(world);
+    expect(d.cast?.tick).toBe(13);
     expect(near.suyNhuocTicks).toBe(0);
     step(world);
     expect(near.suyNhuocTicks).toBeGreaterThan(0);

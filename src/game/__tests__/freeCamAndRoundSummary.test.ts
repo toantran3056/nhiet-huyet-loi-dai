@@ -566,4 +566,55 @@ describe('13i: Free Camera on Death & 3s Inter-Round Summary', () => {
     expect(tracker.getLastRoundSummary()?.winnerTeam).toBeNull();
     expect(tracker.getLastRoundSummary()?.scores).toEqual([0, 0]);
   });
+
+  it('68/66: free camera stays active during respawnHidden and Tam Lo matchEnd and moves smoothly with WASD without snapping back', () => {
+    const env = installDomEnv();
+    restoreDom = env.restore;
+    const win = env.winStub;
+    const dom = new StubElement('canvas');
+    const cam = new THREE.PerspectiveCamera(45, 16 / 9, 0.1, 200);
+    const orbit = createOrbitCamera(cam, dom as unknown as HTMLElement, {
+      yaw: 0,
+      pitchDeg: 50,
+      distance: 20,
+      target: { x: 0, y: CAMERA_LIMITS.lowTargetY, z: 0 },
+      freeBounds: { minX: -79, maxX: 79, minZ: -79, maxZ: 79 },
+      freeMoveSpeed: 26,
+      colliders: [],
+    });
+
+    const world = createWorld({
+      seed: 68,
+      config: { countdownTicks: 0, mode: 'tamLo' },
+      fighters: [
+        { id: 0, teamId: 0, x: 0, z: 0, hp: 0 },
+        { id: 1, teamId: 1, x: 10, z: 0, hp: 500 },
+      ],
+    });
+    // Waiting to respawn in Tam Lo (state === 'dead', respawnTicks > 0): free cam must stay ON and WASD must pan cleanly even if a stale lookAt is passed
+    world.fighters[0]!.state = 'dead';
+    world.fighters[0]!.respawnTicks = 480;
+    const freeRespawn = syncMatchCamera(orbit, world, 0, () => ({ x: 0, z: 0 }), undefined, { x: 0, z: 0 });
+    expect(freeRespawn).toBe(true);
+    expect(orbit.isFreeMode()).toBe(true);
+
+    win.dispatch('keydown', { code: 'KeyW', key: 'w' });
+    for (let i = 0; i < 30; i += 1) {
+      syncMatchCamera(orbit, world, 0, () => ({ x: 0, z: 0 }), undefined, { x: 0, z: 0 });
+      orbit.update(1 / 60);
+    }
+    win.dispatch('keyup', { code: 'KeyW', key: 'w' });
+    // Moved cleanly ~10m+ along -Z without snapping back to (0, 0)
+    expect(orbit.getTarget().z).toBeLessThan(-8);
+
+    // Alive hero at Tam Lo matchEnd: free cam must stay enabled
+    world.fighters[0]!.state = 'idle';
+    world.fighters[0]!.hp = 500;
+    world.phase = 'matchEnd';
+    const freeEnd = syncMatchCamera(orbit, world, 0, () => ({ x: 0, z: 0 }));
+    expect(freeEnd).toBe(true);
+    expect(orbit.isFreeMode()).toBe(true);
+
+    orbit.dispose();
+  });
 });

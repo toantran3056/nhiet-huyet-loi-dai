@@ -710,9 +710,8 @@ export function createOrbitCamera(
     if (!freeMode || isEditableKeyboardTarget(e.target)) return;
     const dir = mapFreeMoveKey(e);
     if (!dir) return;
-    if (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-      e.preventDefault();
-    }
+    // 68: Prevent default for WASD as well as arrows in free-cam mode so IME / browser shortcuts don't interrupt movement.
+    e.preventDefault();
     const token = getFreeKeyToken(e);
     if (token) heldFreeKeys.set(token, dir);
   };

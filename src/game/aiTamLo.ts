@@ -10103,29 +10103,34 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         if (!(self.state === 'chase' && self.targetId === chosenMinion.id && self.chaseSkillId === normalSkillIdOfTamLo(self, minionSkill))) {
           cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
         }
-      } else if (d <= minionRange) {
-        cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
-      } else {
-        const dx = self.x - chosenMinion.x;
-        const dz = self.z - chosenMinion.z;
-        const len = d || 1;
-        const standR = Math.max(0.4, normalRange - 0.25);
-        const before = cmds.length;
-        issueSafeMove(
-          self,
-          world,
-          chosenMinion.x + (dx / len) * standR,
-          chosenMinion.z + (dz / len) * standR,
-          cmds,
-          clampOpts,
-          true,
-          { bypassHopDeadband: true },
-        );
-        // 26a: the safe clamp left no step toward a minion just out of melee reach (bot froze ~14s next to the wave):
-        // attack it anyway, the sim's chase covers the last metre.
-        if (cmds.length === before && d <= minionRange + 1.5) cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
+        return cmds;
       }
-      return cmds;
+      if (d <= minionRange) {
+        cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
+        return cmds;
+      }
+      const dx = self.x - chosenMinion.x;
+      const dz = self.z - chosenMinion.z;
+      const len = d || 1;
+      const standR = Math.max(0.4, normalRange - 0.25);
+      const before = cmds.length;
+      issueSafeMove(
+        self,
+        world,
+        chosenMinion.x + (dx / len) * standR,
+        chosenMinion.z + (dz / len) * standR,
+        cmds,
+        clampOpts,
+        true,
+        { bypassHopDeadband: true },
+      );
+      // 26a: the safe clamp left no step toward a minion just out of melee reach (bot froze ~14s next to the wave):
+      // attack it anyway, the sim's chase covers the last metre.
+      if (cmds.length === before && d <= minionRange + 1.5) cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
+      // Target minion is outside attack reach and blocked by safety clamp: fall through to lane positioning instead of freezing.
+      if (!(cmds.length === before && self.state === 'idle')) {
+        return cmds;
+      }
     }
 
     if (hasWaveAhead) idleAdvance = false;
@@ -10179,9 +10184,16 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
     }
 
-    // 60: Always aim directly at the final lane destination and let terrain A* take the shortest path
-    // instead of stepping in 18m chunks around the right-angle minion corners.
-    const destPt: TamLoPoint = pointAtLaneProgress(self.teamId, activeLane, desiredProg);
+    let destPt: TamLoPoint;
+    if (!cfg.safeLongNav && selfProj.distToLane <= 10 && Math.abs(desiredProg - selfProj.progress) > 20) {
+      const stepProg =
+        desiredProg > selfProj.progress
+          ? Math.min(desiredProg, selfProj.progress + 18)
+          : Math.max(desiredProg, selfProj.progress - 18);
+      destPt = pointAtLaneProgress(self.teamId, activeLane, stepProg);
+    } else {
+      destPt = pointAtLaneProgress(self.teamId, activeLane, desiredProg);
+    }
 
     const cmds: Command[] = [];
     const distToDest = hypot2(destPt.x - self.x, destPt.z - self.z);
@@ -10201,6 +10213,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         latPt.z + perpZ * patrolSign * 1.8,
         cmds,
         clampOpts,
+        true,
+        { bypassHopDeadband: true },
       );
     } else if (
       self.state !== 'move' &&
@@ -10514,20 +10528,24 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       });
     };
 
-    // 60: Prefer the fastest A* route to safety (nearest own tower / fountain) and maximizing distance from
-    // the chaser rather than tracing minion lane waypoints around the 90-degree map corners.
+    // 60: Near the two 90-degree minion corners (top-left / bot-right), prefer direct A* routes to tower/fountain
+    // and maximizing distance from the chaser rather than tracing right-angle minion waypoints.
+    const nearCornerForRetreat =
+      hypot2(self.x + 68, self.z - 68) <= 36 || hypot2(self.x - 68, self.z + 68) <= 36;
     const chaserGapBonus = (px: number, pz: number): number => {
-      if (nearestEnemy === null) return 0;
+      if (!nearCornerForRetreat || nearestEnemy === null) return 0;
       const gain = hypot2(px - nearestEnemy.x, pz - nearestEnemy.z) - enemyD;
       return Math.max(-10, Math.min(18, gain)) * 0.45;
     };
-    const anchor = findNearestOwnSafeAnchor(world, self, activeLane);
-    const anchorStep = pointAlongNavRoute(world, self, anchor.x, anchor.z, 18);
-    if (anchorStep !== null) {
+    for (const lane of ['top', 'mid', 'bot'] as const) {
+      const proj = projectOntoTeamLane(self.x, self.z, self.teamId, lane);
+      if (proj.distToLane > 14 || proj.progress <= 14) continue;
+      const cand = pointAtLaneProgress(self.teamId, lane, proj.progress - 18);
+      const cornerPenalty = nearCornerForRetreat && lane !== 'mid' ? 28 : 0;
       addCand(
-        anchorStep.x,
-        anchorStep.z,
-        2 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [anchorStep]) * 10 - chaserGapBonus(anchorStep.x, anchorStep.z),
+        cand.x,
+        cand.z,
+        cornerPenalty + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [cand]) * 10 + proj.distToLane - chaserGapBonus(cand.x, cand.z),
       );
     }
     const fntStep = pointAlongNavRoute(world, self, fnt.x, fnt.z, 18);
@@ -10535,11 +10553,19 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       addCand(
         fntStep.x,
         fntStep.z,
-        4 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [fntStep]) * 10 - chaserGapBonus(fntStep.x, fntStep.z),
+        (nearCornerForRetreat ? 4 : 20) + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [fntStep]) * 10 - chaserGapBonus(fntStep.x, fntStep.z),
       );
     }
-    // Direct flee-away vector biased slightly toward home: keeps maximum separation from the chaser on open ground.
-    if (nearestEnemy !== null) {
+    const anchor = findNearestOwnSafeAnchor(world, self, activeLane);
+    const anchorStep = pointAlongNavRoute(world, self, anchor.x, anchor.z, 18);
+    if (anchorStep !== null) {
+      addCand(
+        anchorStep.x,
+        anchorStep.z,
+        (nearCornerForRetreat ? 2 : 22) + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [anchorStep]) * 10 - chaserGapBonus(anchorStep.x, anchorStep.z),
+      );
+    }
+    if (nearCornerForRetreat && nearestEnemy !== null) {
       const hx = ownHome.x - self.x;
       const hz = ownHome.z - self.z;
       const hl = hypot2(hx, hz) || 1;
@@ -10559,17 +10585,6 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           );
         }
       }
-    }
-    // Keep lane-back point only as a lower-priority fallback (score +18) so heroes never detour into minion corners.
-    for (const lane of ['top', 'mid', 'bot'] as const) {
-      const proj = projectOntoTeamLane(self.x, self.z, self.teamId, lane);
-      if (proj.distToLane > 14 || proj.progress <= 14) continue;
-      const cand = pointAtLaneProgress(self.teamId, lane, proj.progress - 18);
-      addCand(
-        cand.x,
-        cand.z,
-        18 + tamLoRouteTowerExposure(world, self.teamId, self.x, self.z, [cand]) * 10 + proj.distToLane - chaserGapBonus(cand.x, cand.z),
-      );
     }
 
     if (nearestEnemy !== null) {
