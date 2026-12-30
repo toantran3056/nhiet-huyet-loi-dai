@@ -34,8 +34,8 @@ export const TAM_LO_SUB_SKILLS: Readonly<Record<TamLoSubSkillId, TamLoSubSkillDe
   ghost: { id: 'ghost', cooldownSec: 150, cooldownTicks: 150 * T, targetKind: 'self', range: 0 },
   heal: { id: 'heal', cooldownSec: 240, cooldownTicks: 240 * T, targetKind: 'self', range: 12.0 },
   barrier: { id: 'barrier', cooldownSec: 180, cooldownTicks: 180 * T, targetKind: 'self', range: 0 },
-  ignite: { id: 'ignite', cooldownSec: 180, cooldownTicks: 180 * T, targetKind: 'enemyHero', range: 8.5 },
-  exhaust: { id: 'exhaust', cooldownSec: 240, cooldownTicks: 240 * T, targetKind: 'enemyHero', range: 8.5 },
+  ignite: { id: 'ignite', cooldownSec: 180, cooldownTicks: 180 * T, targetKind: 'enemyHero', range: 10.0 },
+  exhaust: { id: 'exhaust', cooldownSec: 240, cooldownTicks: 240 * T, targetKind: 'enemyHero', range: 10.0 },
   cleanse: { id: 'cleanse', cooldownSec: 240, cooldownTicks: 240 * T, targetKind: 'self', range: 0 },
   teleport: { id: 'teleport', cooldownSec: 240, cooldownTicks: 240 * T, targetKind: 'allyMap', range: 999 },
 };
@@ -54,11 +54,11 @@ export const SUB_BARRIER_TICKS = Math.round(2.5 * T);
 export const SUB_IGNITE_BASE = 200;
 export const SUB_IGNITE_PER_LV = 35;
 export const SUB_IGNITE_TICKS = 5 * T;
-export const SUB_IGNITE_RANGE = 8.5;
+export const SUB_IGNITE_RANGE = 10.0;
 export const SUB_EXHAUST_TICKS = 5 * T;
 export const SUB_EXHAUST_SLOW_MULT = 0.6;
 export const SUB_EXHAUST_DMG_MULT = 0.7;
-export const SUB_EXHAUST_RANGE = 8.5;
+export const SUB_EXHAUST_RANGE = 10.0;
 export const SUB_CLEANSE_TENACITY_TICKS = 4 * T;
 export const SUB_CLEANSE_TENACITY_MULT = 0.25; // 75% CC duration reduction
 export const SUB_TP_CHANNEL_TICKS = 3 * T;
@@ -383,11 +383,11 @@ function pickTeleportDestination(
     }
   }
 
-  // 2. Nearest allied structure / minion / ward to (cmdX, cmdZ) within 14m (generous for minimap clicks)
+  // 2. Nearest allied structure / minion / ward to (cmdX, cmdZ) within 24m (generous for 3D / minimap clicks)
   const refX = cmdX ?? caster.x;
   const refZ = cmdZ ?? caster.z;
   let best: { x: number; z: number } | null = null;
-  let bestD = cmdX !== undefined && cmdZ !== undefined ? 18.0 : Infinity;
+  let bestD = cmdX !== undefined && cmdZ !== undefined ? 24.0 : Infinity;
 
   const consider = (x: number, z: number): void => {
     if (Math.hypot(x - caster.x, z - caster.z) < minSelfDist) return;

@@ -951,6 +951,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           teamId: f.teamId,
           name: f.name,
           characterId: f.characterId,
+          ...(f.subSkills ? { subSkills: f.subSkills } : {}),
           ...(f.tier !== undefined ? { tier: f.tier } : {}),
           ...(f.x !== undefined ? { x: f.x } : {}),
           ...(f.z !== undefined ? { z: f.z } : {}),
@@ -982,6 +983,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         characterId: p.init.characterId ?? DEFAULT_CHARACTER_ID,
         tier: p.init.tier ?? 'normal',
         isHuman: p.aiDifficulty === null,
+        ...(p.init.subSkills ? { subSkills: p.init.subSkills } : {}),
         spawn: {
           x: p.init.x ?? 0,
           z: p.init.z ?? 0,
@@ -1012,6 +1014,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         characterId: p.init.characterId ?? DEFAULT_CHARACTER_ID,
         tier: p.init.tier ?? 'normal',
         isHuman: p.aiDifficulty === null,
+        ...(p.init.subSkills ? { subSkills: p.init.subSkills } : {}),
         spawn: {
           x: p.init.x ?? 0,
           z: p.init.z ?? 0,
@@ -1452,6 +1455,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           minimapDest = { x, z, sinceMs: performance.now() };
         },
         onMinimapCamera: (p) => {
+          if (p && input.confirmTeleportAt(p.x, p.z)) return;
           // 68: In free camera mode, jump once on minimap click/drag without pinning every frame so WASD never fights lookAt.
           if (orbitCamera.isFreeMode()) {
             minimapLook = null;

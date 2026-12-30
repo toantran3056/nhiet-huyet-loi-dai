@@ -187,13 +187,16 @@ export const TU_LUC_DMG_MULT = 1.15;
 export const AN_SAT_MAX = 5;
 export const AN_SAT_TICKS = 360;
 export const AN_SAT_BURST_PER_MARK = 60;
-export const CHAY_MAU_BASE = 25;
+// 74: Ninja Bạo Độc / Chảy Máu per-tick damage raised from 35 (25+10) to 50 (40+10) + 10 per Ninja level.
+export const CHAY_MAU_BASE = 40;
 export const CHAY_MAU_PER_MARK = 10;
+export const CHAY_MAU_PER_LV = 10;
 export const CHAY_MAU_TICKS = 300;
 export const CHAY_MAU_INTERVAL = 60;
-/** 16s Đại Phu v2: Hồi Xuân Trận regen (HP per second) and Giải Độc instant heal. */
+/** 16s/73 Đại Phu v2: Hồi Xuân Trận regen (HP per second) and Giải Độc instant heal (500 + 30/lv). */
 export const HOI_XUAN_REGEN_PER_SEC_V2 = 25;
-export const GIAI_DOC_HEAL_V2 = 150;
+export const GIAI_DOC_HEAL_V2 = 500;
+export const GIAI_DOC_HEAL_PER_LV = 30;
 /** 16r Bạo Độc v2: poisoned targets take +7% damage while poisoned. */
 export const BAO_DOC_V2_VULN_MULT = 1.07;
 /** Khiên Khí: 40% of damage goes to the shield first (16s: 35% -> 40%). */

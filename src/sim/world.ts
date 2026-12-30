@@ -1464,6 +1464,11 @@ export function hashWorld(world: World): number {
       h = fnvMixU32(h, m.poisonTicks);
       h = fnvMixU32(h, m.suyNhuocTicks);
       h = fnvMixF64(h, m.suyNhuocHpCut);
+      if ((m.bleedTicks ?? 0) > 0) {
+        h = fnvMixU32(h, m.bleedTicks ?? 0);
+        h = fnvMixU32(h, m.bleedDps ?? 0);
+        h = fnvMixU32(h, m.bleedSrc ?? 0);
+      }
       h = fnvMixU32(h, m.visibleMask ?? 3);
       h = fnvMixU32(h, m.revealTicks?.[0] ?? 0);
       h = fnvMixU32(h, m.revealTicks?.[1] ?? 0);
@@ -1529,6 +1534,11 @@ export function hashWorld(world: World): number {
         h = fnvMixU32(h, m.poisonTicks);
         h = fnvMixU32(h, m.suyNhuocTicks);
         h = fnvMixF64(h, m.suyNhuocHpCut);
+        if ((m.bleedTicks ?? 0) > 0) {
+          h = fnvMixU32(h, m.bleedTicks ?? 0);
+          h = fnvMixU32(h, m.bleedDps ?? 0);
+          h = fnvMixU32(h, m.bleedSrc ?? 0);
+        }
       }
       // 24a Mắt canh wards.
       h = fnvMixU32(h, world.tamLo.nextWardId);

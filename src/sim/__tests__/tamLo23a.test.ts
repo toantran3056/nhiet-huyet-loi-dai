@@ -351,8 +351,8 @@ describe('23a Tam Lộ character stats', () => {
     expect(ld.fighters[1]!.poisonTicks).toBeGreaterThan(0);
   });
 
-  it('6. Thần Chưởng lasts 106 ticks in Tam Lộ (180 in Lôi đài), hit still at tick 36', () => {
-    expect(getSkillFor({ characterId: 'daiPhu' }, 'thanChuong', undefined, undefined, 'tamLo')!.duration).toBe(106);
+  it('6. Thần Chưởng lasts 91 ticks in Tam Lộ (180 in Lôi đài), hit still at tick 36', () => {
+    expect(getSkillFor({ characterId: 'daiPhu' }, 'thanChuong', undefined, undefined, 'tamLo')!.duration).toBe(91);
     expect(getSkillFor({ characterId: 'daiPhu' }, 'thanChuong')!.duration).toBe(180);
     const timing = (w: World, caster: FighterState, target: FighterState): { commit: number; castTicks: number } => {
       noPassives(target);
@@ -384,9 +384,9 @@ describe('23a Tam Lộ character stats', () => {
     const ld = mkLoiDai('daiPhu', 'thietThuong', 5);
     const lo = timing(ld, ld.fighters[0]!, ld.fighters[1]!);
     expect(tl.commit).toBe(lo.commit);
-    expect(lo.castTicks - tl.castTicks).toBe(180 - 106);
-    expect(tl.castTicks).toBeLessThanOrEqual(106);
-    expect(tl.castTicks).toBeGreaterThanOrEqual(105);
+    expect(lo.castTicks - tl.castTicks).toBe(180 - 91);
+    expect(tl.castTicks).toBeLessThanOrEqual(91);
+    expect(tl.castTicks).toBeGreaterThanOrEqual(90);
   });
 
   it('7. Bách Phong F1/F2 in Tam Lộ: +50% lost HP vs heroes, +30% vs minions (Lôi đài stays 100%)', () => {
@@ -452,7 +452,7 @@ describe('23a Tam Lộ character stats', () => {
     expect(t('skilldesc.chuong')).toContain('1,3m');
     expect(t('skilldesc.v2.chuong')).toContain('1,3m');
     expect(t('skilldesc.chuong')).not.toContain('5m');
-    expect(tMode('skilldesc.thanChuong', 'v2', 'tamLo')).toContain('2,2s');
+    expect(tMode('skilldesc.thanChuong', 'v2', 'tamLo')).toContain('1,9s');
     expect(tMode('skilldesc.thanChuong', 'v2', 'theLucChien')).toBe(t('skilldesc.v2.thanChuong'));
     expect(tMode('skilldesc.thienMaQuangHuyet', 'v2', 'tamLo')).toContain('500');
     expect(tMode('skilldesc.chuong', 'v2', 'tamLo')).toBe(t('skilldesc.v2.chuong'));

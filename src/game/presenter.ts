@@ -11,7 +11,7 @@ import { isBossActive, isBossActor } from '../sim/boss';
 import { findAnyCombatTarget, isActorActive } from '../sim/entity';
 import { isFighterActor, isMinionActor, isStructureActor } from '../sim/tamLo/tamLo';
 import { getTamLoBushIndex, isActorVisibleToTeam, isTamLoFighterBodyVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
-import { findTamLoWardByTargetId, isTamLoWardTargetId } from '../sim/tamLo/wards';
+import { findTamLoWardByTargetId, isTamLoWardTargetId, tamLoWardTargetId } from '../sim/tamLo/wards';
 import {
   shouldShowTamLoCasterAtPoint,
   shouldShowTamLoCasterFx,
@@ -699,9 +699,22 @@ export function createMatchPresenter(
         lastKnownActorPos.set(m.id, { x: m.x, z: m.z });
       }
     }
+    if (world.tamLo) {
+      for (const mon of world.tamLo.monsters) {
+        if (mon.hp > 0) lastKnownActorPos.set(mon.id, { x: mon.x, z: mon.z });
+      }
+      // 75: Record live ward positions so skill VFX still renders on the killing hit after the ward is removed.
+      for (const w of world.tamLo.wards) {
+        if (w.hp > 0) lastKnownActorPos.set(tamLoWardTargetId(w), { x: w.x, z: w.z });
+      }
+    }
     if (lastKnownActorPos.size > 256) {
       const keep = new Set<number>();
       for (const m of world.minions) keep.add(m.id);
+      if (world.tamLo) {
+        for (const mon of world.tamLo.monsters) keep.add(mon.id);
+        for (const w of world.tamLo.wards) keep.add(tamLoWardTargetId(w));
+      }
       for (const h of world.pendingHits) keep.add(h.targetId);
       for (const pl of phongLoiTargetByActor.values()) keep.add(pl.targetId);
       for (const id of lastKnownActorPos.keys()) {
@@ -935,6 +948,15 @@ export function createMatchPresenter(
                 } else if (ward) {
                   _fxChest.set(ward.x, (isTamLoMode ? tamLoGroundHeight(ward.x, ward.z) : 0) + 0.9, ward.z);
                   skillFx.spawnBeam(_fxFrom, _fxChest, 0.35, ev.skillId === 'thanChuong' ? 0x2dd4bf : 0xffb35c);
+                } else {
+                  // 73/75: Render F1 Thần Chưởng / Chưởng beam on minions, jungle monsters, structures, and just-killed wards.
+                  const tPos = resolveTrackedActorPos(world, ev.targetId, ev.actor);
+                  if (tPos) {
+                    const tActor = findAnyCombatTarget(world, ev.targetId);
+                    const yOff = tActor && isStructureActor(tActor) ? 2.4 : 0.95;
+                    _fxChest.set(tPos.x, (isTamLoMode ? tamLoGroundHeight(tPos.x, tPos.z) : 0) + yOff, tPos.z);
+                    skillFx.spawnBeam(_fxFrom, _fxChest, 0.35, ev.skillId === 'thanChuong' ? 0x2dd4bf : 0xffb35c);
+                  }
                 }
               }
             } else if (cv && ev.skillId === 'suyNhuoc' && casterShown(ev.actor)) {

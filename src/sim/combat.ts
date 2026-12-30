@@ -98,12 +98,14 @@ import {
   TAM_LO_PHA_KHI_TICKS,
   CHAY_MAU_BASE,
   CHAY_MAU_INTERVAL,
+  CHAY_MAU_PER_LV,
   CHAY_MAU_PER_MARK,
   CHAY_MAU_TICKS,
   CHIEN_HON_DEALT_MULT,
   CHIEN_HON_RADIUS,
   CHIEN_HON_TAKEN_MULT,
   CHIEN_HON_TICKS,
+  GIAI_DOC_HEAL_PER_LV,
   GIAI_DOC_HEAL_V2,
   HOI_XUAN_REGEN_PER_SEC_V2,
   NO_TAM_DEALT_MULT,
@@ -773,6 +775,18 @@ function resolveBaoDoc(
       victims.push(m);
     }
   }
+  // 74: Bạo Độc also affects Tam Lộ jungle monsters in range.
+  if (world.tamLo) {
+    for (const mon of world.tamLo.monsters) {
+      if (
+        isMonsterActive(mon) &&
+        !isMonsterInvulnerable(mon) &&
+        distanceBetween(caster, mon) <= effect.radius + mon.radius + RANGE_EPSILON
+      ) {
+        victims.push(mon);
+      }
+    }
+  }
   victims.sort((a, b) => a.id - b.id);
 
   // 16s v2 Ấn Sát: casting Bạo Độc spends every mark (not while Phá Khí switched the passive off).
@@ -799,18 +813,31 @@ function resolveBaoDoc(
     } else {
       applyPoisonEffect(victim, effect);
       events.push({ type: 'status', tick: world.tick, actor: caster.id, targetId: victim.id, status: 'poison' });
-      if (marks > 0) {
-        // 16s: 60 x marks extra damage right away + Chảy Máu (25 + 10 x marks HP per second for 300 ticks).
-        const burst = AN_SAT_BURST_PER_MARK * marks;
+      if (marks > 0 || world.config.mode === 'tamLo') {
+        const effMarks = Math.max(1, marks);
+        const bleedDps = CHAY_MAU_BASE + CHAY_MAU_PER_MARK * effMarks + CHAY_MAU_PER_LV * Math.max(0, caster.level - 1);
+        const burst = marks > 0 ? AN_SAT_BURST_PER_MARK * marks : 0;
         if (isBossActor(victim)) {
-          applyDamageToBoss(world, victim, caster.id, burst, events);
+          if (burst > 0) applyDamageToBoss(world, victim, caster.id, burst, events);
         } else if (isMinionActor(victim)) {
-          applyDamageToMinion(world, victim, caster.id, burst, events);
+          if (burst > 0) applyDamageToMinion(world, victim, caster.id, burst, events);
+          if (isMinionActive(victim)) {
+            victim.bleedTicks = CHAY_MAU_TICKS;
+            victim.bleedDps = bleedDps;
+            victim.bleedSrc = caster.id;
+          }
+        } else if (isMonsterActor(victim)) {
+          if (burst > 0) applyDamageToMonster(world, victim, caster.id, burst, events);
+          if (isMonsterActive(victim)) {
+            victim.bleedTicks = CHAY_MAU_TICKS;
+            victim.bleedDps = bleedDps;
+            victim.bleedSrc = caster.id;
+          }
         } else if (victimIsFighter && isFighterActive(victim)) {
-          applyDamageAndCheckDeath(world, victim, caster.id, burst, events, true);
+          if (burst > 0) applyDamageAndCheckDeath(world, victim, caster.id, burst, events, true);
           if (isFighterActive(victim)) {
             victim.bleedTicks = CHAY_MAU_TICKS;
-            victim.bleedDps = CHAY_MAU_BASE + CHAY_MAU_PER_MARK * marks;
+            victim.bleedDps = bleedDps;
             victim.bleedSrc = caster.id;
             events.push({ type: 'proc', tick: world.tick, actor: caster.id, procId: 'chayMau', targetId: victim.id, dmg: burst });
             events.push({ type: 'status', tick: world.tick, actor: caster.id, targetId: victim.id, status: 'chayMau' });
@@ -1116,6 +1143,14 @@ function resolveSuyNhuoc(
     if (distanceBetween(caster, minion) > effect.radius + RANGE_EPSILON) continue;
     applyVictim(minion);
   }
+  // 73: Suy Nhược also debuffs Tam Lộ jungle monsters in range.
+  if (world.tamLo) {
+    for (const mon of world.tamLo.monsters) {
+      if (!isMonsterActive(mon) || isMonsterInvulnerable(mon)) continue;
+      if (distanceBetween(caster, mon) > effect.radius + mon.radius + RANGE_EPSILON) continue;
+      applyVictim(mon);
+    }
+  }
   hitVisibleEnemyWardsInRadius(world, caster, effect.radius, 'suyNhuoc', events);
 }
 
@@ -1184,11 +1219,43 @@ function resolveGiaiDoc(
         events.push({ type: 'cleanse', tick: world.tick, actor: caster.id, targetId: ally.id, status: 'chayMau' });
       }
       // 16am Hồi Xuân Ngọc: +15% for heals cast by the item's owner; Tán Huyết Phấn cuts what the ally receives.
-      const skillHeal = hasTamLoItem(caster, 'hoiXuanNgoc') ? Math.round(GIAI_DOC_HEAL_V2 * (1 + ITEM_AURA_SKILL_HEAL)) : GIAI_DOC_HEAL_V2;
+      // 73: Giải Độc heals 500 + 30 per level of Đại Phu.
+      const baseHeal = GIAI_DOC_HEAL_V2 + GIAI_DOC_HEAL_PER_LV * Math.max(0, caster.level - 1);
+      const skillHeal = hasTamLoItem(caster, 'hoiXuanNgoc') ? Math.round(baseHeal * (1 + ITEM_AURA_SKILL_HEAL)) : baseHeal;
       const healed = Math.max(0, Math.min(ally.maxHp - ally.hp, tamLoHealAmount(ally, skillHeal)));
       if (healed > 0) {
         ally.hp += healed;
         events.push({ type: 'proc', tick: world.tick, actor: caster.id, procId: 'giaiDoc', targetId: ally.id, heal: healed });
+      }
+    }
+  }
+  // 73 Tam Lộ: Giải Độc also cleanses & heals allied minions in range.
+  if (world.config.mode === 'tamLo') {
+    const baseHeal = GIAI_DOC_HEAL_V2 + GIAI_DOC_HEAL_PER_LV * Math.max(0, caster.level - 1);
+    const skillHeal = hasTamLoItem(caster, 'hoiXuanNgoc') ? Math.round(baseHeal * (1 + ITEM_AURA_SKILL_HEAL)) : baseHeal;
+    for (const minion of world.minions) {
+      if (minion.teamId !== caster.teamId || !isMinionActive(minion)) continue;
+      if (distanceBetween(caster, minion) > effect.radius + RANGE_EPSILON) continue;
+      if (minion.poisonTicks > 0) {
+        minion.poisonTicks = 0;
+        minion.maxHp += POISON_CUT;
+      }
+      if (minion.suyNhuocTicks > 0) {
+        minion.suyNhuocTicks = 0;
+        if (minion.suyNhuocHpCut > 0) {
+          minion.maxHp += minion.suyNhuocHpCut;
+          minion.suyNhuocHpCut = 0;
+        }
+      }
+      if (minion.rootTicks > 0) minion.rootTicks = 0;
+      if ((minion.bleedTicks ?? 0) > 0) {
+        minion.bleedTicks = 0;
+        minion.bleedDps = 0;
+        minion.bleedSrc = 0;
+      }
+      const healed = Math.max(0, Math.min(minion.maxHp - minion.hp, skillHeal));
+      if (healed > 0) {
+        minion.hp += healed;
       }
     }
   }

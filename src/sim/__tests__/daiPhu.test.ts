@@ -123,7 +123,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(SUY_NHUOC_SKILL.cooldown).toBe(900);
 
     expect(GIAI_DOC_SKILL.duration).toBe(90);
-    expect(GIAI_DOC_SKILL.commitTick).toBe(66);
+    expect(GIAI_DOC_SKILL.commitTick).toBe(18);
     expect(GIAI_DOC_SKILL.selfAoE).toBe(true);
     expect(GIAI_DOC_SKILL.uninterruptible).toBe(true);
     expect(GIAI_DOC_SKILL.cooldown).toBe(720);
@@ -310,7 +310,8 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       ]);
       const evNoTgt = run(wNoTgt, 95, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId }] : []));
       expect(evNoTgt.some((e) => e.type === 'castStart' && e.skillId === skillId && e.tick === 0)).toBe(true);
-      expect(evNoTgt.some((e) => e.type === 'commit' && e.skillId === skillId && e.tick === 66)).toBe(true);
+      const expectedCommit = skillId === 'giaiDoc' ? 18 : 66;
+      expect(evNoTgt.some((e) => e.type === 'commit' && e.skillId === skillId && e.tick === expectedCommit)).toBe(true);
       expect(wNoTgt.fighters[0]!.x).toBe(0);
       expect(wNoTgt.fighters[0]!.z).toBe(0);
       expect(wNoTgt.fighters[0]!.targetId).toBeNull();
@@ -374,7 +375,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       expect(evSpam.some((e) => e.type === 'whiff')).toBe(false);
       expect(evSpam.some((e) => e.type === 'potion' && e.actor === 0 && e.tick === 40)).toBe(true);
       const commit = evSpam.find((e) => e.type === 'commit' && e.skillId === skillId);
-      expect(commit?.tick).toBe(66);
+      expect(commit?.tick).toBe(skillId === 'giaiDoc' ? 18 : 66);
       // Stayed at origin until tick 90, then queued thanChuong started at tick 90!
       expect(wSpam.fighters[0]!.x).toBe(0);
       expect(wSpam.fighters[0]!.hp).toBe(700);
@@ -448,16 +449,16 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     ally1.comboTicks = 200;
     ally1.nhietDan = 5;
 
-    // Verify NOT cleansed before tick 66:
-    const preEv = run(w, 66, (tick) => (tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'giaiDoc' }] : []));
+    // Verify NOT cleansed before tick 18 (73: F3 effect moved to 0.3s):
+    const preEv = run(w, 18, (tick) => (tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'giaiDoc' }] : []));
     expect(preEv.some((e) => e.type === 'cleanse')).toBe(false);
     expect(w.fighters[0]!.poisonTicks).toBeGreaterThan(400);
     expect(ally1.suyNhuocTicks).toBeGreaterThan(300);
     expect(ally1.rootTicks).toBeGreaterThan(100);
 
-    // At tick 66: cleansed (0.5s real earlier than before)!
+    // At tick 18: cleansed (0.3s)!
     const commitEv = step(w, []);
-    expect(commitEv.some((e) => e.type === 'commit' && e.skillId === 'giaiDoc' && e.tick === 66)).toBe(true);
+    expect(commitEv.some((e) => e.type === 'commit' && e.skillId === 'giaiDoc' && e.tick === 18)).toBe(true);
     const cleanseEvs = commitEv.filter((e): e is Extract<SimEvent, { type: 'cleanse' }> => e.type === 'cleanse');
     expect(cleanseEvs.filter((e) => e.targetId === 0).map((e) => e.status)).toEqual(['poison', 'suyNhuoc', 'root']);
     expect(cleanseEvs.filter((e) => e.targetId === 1).map((e) => e.status)).toEqual(['poison', 'suyNhuoc', 'root']);

@@ -954,6 +954,22 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       }
       return;
     }
+    if (id === 'ignite' || id === 'exhaust') {
+      let targetId: number | undefined;
+      if (!fromTouch && hasPointerPos) {
+        const pick = pickOpponentDetailsAt(lastClientX, lastClientY).target;
+        if (pick && pick.teamId !== me.teamId && !isMinionActor(pick) && !isMonsterActor(pick) && !isStructureActor(pick)) {
+          targetId = pick.id;
+        }
+      }
+      pendingCommands.push({
+        actor: playerId,
+        type: 'subSkill',
+        slot,
+        ...(targetId !== undefined ? { targetId } : {}),
+      });
+      return;
+    }
     pendingCommands.push({ actor: playerId, type: 'subSkill', slot });
   };
 

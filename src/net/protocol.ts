@@ -408,6 +408,9 @@ export type WireMinionEntry = readonly [
   visibleMask?: number,
   reveal0?: number,
   reveal1?: number,
+  bleedTicks?: number,
+  bleedDps?: number,
+  bleedSrc?: number,
 ];
 
 export type WireTamLoState = readonly [
@@ -471,6 +474,7 @@ export interface WireMonsterSparse {
   readonly pt?: number;
   readonly sn?: number;
   readonly sh?: number;
+  readonly bl?: readonly [number, number, number];
   /** 27: fog visibility mask (omitted when 0). */
   readonly vm?: number;
 }
@@ -520,6 +524,7 @@ function encodeJungle(tl: TamLoWorldState): WireJungleState {
     if (m.suyNhuocTicks !== 0) sp.sn = m.suyNhuocTicks;
     if (m.suyNhuocHpCut !== 0) sp.sh = m.suyNhuocHpCut;
     if (m.visibleMask !== 0) sp.vm = m.visibleMask;
+    if ((m.bleedTicks ?? 0) > 0) sp.bl = [m.bleedTicks!, m.bleedDps ?? 0, m.bleedSrc ?? 0];
     const base = [
       m.id,
       JUNGLE_KIND_ORDER.indexOf(m.monsterKind),
@@ -589,6 +594,7 @@ function decodeJungle(w: WireJungleState | undefined, into: TamLoWorldState): vo
       poisonTicks: sp.pt ?? 0,
       suyNhuocTicks: sp.sn ?? 0,
       suyNhuocHpCut: sp.sh ?? 0,
+      ...(sp.bl ? { bleedTicks: sp.bl[0], bleedDps: sp.bl[1], bleedSrc: sp.bl[2] } : {}),
       visibleMask: sp.vm ?? 0,
     };
     into.monsters.push(monster);
@@ -1151,6 +1157,9 @@ export function compressSnapshot(
       m.visibleMask ?? 3,
       m.revealTicks?.[0] ?? 0,
       m.revealTicks?.[1] ?? 0,
+      m.bleedTicks ?? 0,
+      m.bleedDps ?? 0,
+      m.bleedSrc ?? 0,
     ]);
   }
   if (snap.tamLo !== null) {
@@ -1509,6 +1518,7 @@ export function decompressSnapshot(
       suyNhuocHpCut: arr[20],
       visibleMask: arr[21] ?? 3,
       revealTicks: [arr[22] ?? 0, arr[23] ?? 0],
+      ...((arr[24] ?? 0) > 0 ? { bleedTicks: arr[24], bleedDps: arr[25] ?? 0, bleedSrc: arr[26] ?? 0 } : {}),
     };
   });
 

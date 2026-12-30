@@ -491,12 +491,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const layout = hotbarStore.get(hotCharId, mode);
     if (pickedSlot === null) {
       const a = layout[id];
-      // 26b/70 Tam Lộ: clicking potion / ward / sub-skill uses it (rearrange them by drag-and-drop, or pick another slot first).
-      if (mode === 'tamLo' && (a === HP_POTION_ACTION || a === WARD_ACTION || a === SUB_SKILL_0_ACTION || a === SUB_SKILL_1_ACTION)) {
+      // 26b/71 Tam Lộ: clicking potion / ward uses it; sub-skills follow normal skill slot pick-and-swap on left click.
+      if (mode === 'tamLo' && (a === HP_POTION_ACTION || a === WARD_ACTION)) {
         const me = lastWorldRef?.fighters.find((f) => f.id === (opts.localPlayerId ?? 0));
         if (a === WARD_ACTION) opts.onWardAim?.();
-        else if (a === SUB_SKILL_0_ACTION) opts.onSubSkill?.(0);
-        else if (a === SUB_SKILL_1_ACTION) opts.onSubSkill?.(1);
         else if (me) opts.onCommand?.({ actor: me.id, type: 'useItem', kind: 'potion' });
       } else if (a) pickedSlot = id;
     } else if (pickedSlot === id) {

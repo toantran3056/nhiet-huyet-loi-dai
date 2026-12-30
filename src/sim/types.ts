@@ -472,6 +472,10 @@ export interface MinionState {
   poisonTicks: number;
   suyNhuocTicks: number;
   suyNhuocHpCut: number;
+  /** 74 Ninja Chảy Máu DoT on minions (0/omitted when inactive). */
+  bleedTicks?: number;
+  bleedDps?: number;
+  bleedSrc?: number;
   /** 16ah Tam Lộ deterministic vision bitmask: bit 0 = Team 0, bit 1 = Team 1. Default 3. */
   visibleMask?: number;
   /** 16ah Tam Lộ remaining reveal ticks to [team 0, team 1]. */
@@ -579,6 +583,10 @@ export interface MonsterState {
   poisonTicks: number;
   suyNhuocTicks: number;
   suyNhuocHpCut: number;
+  /** 74 Ninja Chảy Máu DoT on jungle monsters (0/omitted when inactive). */
+  bleedTicks?: number;
+  bleedDps?: number;
+  bleedSrc?: number;
   /**
    * 27 fog: bit t set = team t sees this monster (bit 0 Blue, bit 1 Red). Recomputed with hero/minion vision every
    * TAM_LO_VISION_INTERVAL_TICKS (and on spawn); a monster swinging at a team's hero is always seen by that team.

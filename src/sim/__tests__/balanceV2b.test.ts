@@ -399,7 +399,7 @@ describe('16s balance v2 additions', () => {
       const ev = run(w, 200, cast('giaiDoc'));
       expect([a.camDuocTicks, a.phaKhiTicks, a.phaTheTicks, a.bleedTicks]).toEqual([0, 0, 0, 0]);
       const heals = new Map(procEvents(ev, 'giaiDoc').map((e) => [e.targetId, e.heal]));
-      expect(heals.get(1)).toBe(150);
+      expect(heals.get(1)).toBe(500);
       expect(heals.get(2)).toBeLessThanOrEqual(100); // at most the missing 100
       expect(heals.get(0)).toBe(20);
       expect(heals.has(3)).toBe(false);
@@ -694,11 +694,11 @@ describe('16s balance v2 additions', () => {
       expect(procEvents(ev, 'chayMau')).toHaveLength(1);
       // poison first cuts max HP (and HP) to 4750, then the burst lands
       expect(v.hp).toBe(4750 - 180);
-      expect(v.bleedDps).toBe(55);
+      expect(v.bleedDps).toBe(70);
       expect(v.bleedTicks).toBeGreaterThan(290);
       run(w, 320);
       expect(v.bleedTicks).toBe(0);
-      expect(v.hp).toBe(4750 - 180 - 5 * 55);
+      expect(v.hp).toBe(4750 - 180 - 5 * 70);
     });
     it('0 marks: no burst and no bleed', () => {
       const w = mk('ninja', 'bachPhong', 'v2', 1.2);
@@ -939,8 +939,8 @@ describe('16s balance v2 additions', () => {
       expect(tBalance('charinfo.daoKhach.pass', 'v2')).toContain('Long Nộ');
       expect(tBalance('charinfo.daiPhu.f3', 'v2')).toContain('150');
       expect(tBalance('charinfo.daiPhu.pass', 'v2')).toContain('25 máu/giây');
-      expect(tBalance('skilldesc.giaiDoc', 'v2')).toContain('150');
-      expect(tBalance('skilldesc.giaiDoc', 'v1')).not.toContain('150');
+      expect(tBalance('skilldesc.giaiDoc', 'v2')).toContain('500');
+      expect(tBalance('skilldesc.giaiDoc', 'v1')).not.toContain('500');
     });
   });
 });

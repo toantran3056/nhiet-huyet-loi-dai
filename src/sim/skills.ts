@@ -202,7 +202,8 @@ export const SUY_NHUOC_RADIUS = 4;
 export const SUY_NHUOC_DMG_MULT = 0.9;
 export const SUY_NHUOC_VULN_MULT = 1.1;
 export const SUY_NHUOC_MAX_HP_RATIO = 0.1;
-export const SUY_NHUOC_DURATION = T(8);
+// 73: Suy Nhược duration increased from 8s to 10s.
+export const SUY_NHUOC_DURATION = T(10);
 export const SUY_NHUOC_COOLDOWN = T(15);
 export const GIAI_DOC_RADIUS = 4;
 export const GIAI_DOC_COOLDOWN = T(12);
@@ -218,12 +219,14 @@ export const HOI_XUAN_LINGER_TICKS = T(4);
 /** 23a Tam Lộ: Suy Nhược / Giải Độc / Hồi Xuân Trận radius 6m; Hồi Xuân lingers 8s real (384 ticks) after leaving. */
 export const TAM_LO_DAI_PHU_RADIUS = 6;
 export const TAM_LO_HOI_XUAN_LINGER_TICKS = 384;
-/** 23a Tam Lộ: Thần Chưởng total cast 2.2s real (106 ticks); the hit stays at tick 36. */
-export const TAM_LO_THAN_CHUONG_DURATION = 106;
+/** 23a/73 Tam Lộ: Thần Chưởng total cast reduced from 2.2s to 1.9s real (91 ticks); hit stays at tick 36. */
+export const TAM_LO_THAN_CHUONG_DURATION = Math.round(1.9 * TAM_LO_TICKS_PER_REAL_SEC);
 /** 26a Tam Lộ: Suy Nhược radius 7m (Giải Độc / Hồi Xuân stay 6m). */
 export const TAM_LO_SUY_NHUOC_RADIUS = TAM_LO_DAI_PHU_RADIUS + 1;
 /** 26a/64 Tam Lộ: Suy Nhược debuff lands 0.5s real earlier (0.8s -> 0.3s real = 14 ticks). */
 export const TAM_LO_SUY_NHUOC_EFFECT_TICK = Math.floor(0.3 * TAM_LO_TICKS_PER_REAL_SEC);
+/** 73 Tam Lộ: Giải Độc lands at 0.3s real (14 ticks). */
+export const TAM_LO_GIAI_DOC_EFFECT_TICK = Math.floor(0.3 * TAM_LO_TICKS_PER_REAL_SEC);
 export function suyNhuocRadiusOf(mode: SimMatchMode | undefined): number {
   return mode === 'tamLo' ? TAM_LO_SUY_NHUOC_RADIUS : SUY_NHUOC_RADIUS;
 }
@@ -278,8 +281,8 @@ export const SUY_NHUOC_SKILL: SkillDef = {
 export const GIAI_DOC_SKILL: SkillDef = {
   id: 'giaiDoc',
   duration: 90,
-  // 64: effect lands 0.5s real (24 ticks) earlier: 90 -> 66.
-  commitTick: 66,
+  // 73: effect lands at 0.3s (18 ticks at 60Hz; 14 ticks in Tam Lộ).
+  commitTick: 18,
   range: GIAI_DOC_RADIUS,
   fixedRange: true,
   selfAoE: true,
@@ -389,7 +392,12 @@ export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
       maxHpRatio: SUY_NHUOC_MAX_HP_RATIO,
     },
   },
-  giaiDoc: { ...GIAI_DOC_SKILL, range: TAM_LO_DAI_PHU_RADIUS, effect: { type: 'giaiDoc', radius: TAM_LO_DAI_PHU_RADIUS } },
+  giaiDoc: {
+    ...GIAI_DOC_SKILL,
+    commitTick: TAM_LO_GIAI_DOC_EFFECT_TICK,
+    range: TAM_LO_DAI_PHU_RADIUS,
+    effect: { type: 'giaiDoc', radius: TAM_LO_DAI_PHU_RADIUS },
+  },
 };
 
 /** Effective commit tick / hits for a cast (applies the random variant if the skill has any). */

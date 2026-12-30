@@ -8,6 +8,7 @@ import {
 } from '../combat';
 import { distanceBetween, facingToward, findFighter, isFighterActive } from '../entity';
 import { nextRandom } from '../rng';
+import { CHAY_MAU_INTERVAL } from '../characters';
 import { SUY_NHUOC_DMG_MULT } from '../skills';
 import type { FighterState, MinionState, MonsterState, SimEvent, World } from '../types';
 import { awardTamLoGold } from './economy';
@@ -309,6 +310,31 @@ export function stepTamLoJungle(world: World, events: SimEvent[]): void {
       if (m.suyNhuocTicks === 0 && m.suyNhuocHpCut > 0) {
         m.maxHp += m.suyNhuocHpCut;
         m.suyNhuocHpCut = 0;
+      }
+    }
+    if ((m.bleedTicks ?? 0) > 0) {
+      m.bleedTicks = (m.bleedTicks ?? 1) - 1;
+      const dps = m.bleedDps ?? 0;
+      const src = m.bleedSrc ?? 0;
+      if (m.bleedTicks === 0) {
+        m.bleedDps = 0;
+        m.bleedSrc = 0;
+      }
+      if (m.bleedTicks % CHAY_MAU_INTERVAL === 0 && dps > 0) {
+        applyDamageToMonster(world, m, src, dps, events);
+        events.push({
+          type: 'hit',
+          tick: world.tick,
+          actor: src,
+          targetId: m.id,
+          skillId: 'baoDoc',
+          dmg: dps,
+          evaded: false,
+          hitIndex: 0,
+          multiplier: 1,
+          proc: 'chayMau',
+        });
+        if (!isMonsterActive(m)) continue;
       }
     }
     if (m.attackCooldown > 0) m.attackCooldown -= 1;

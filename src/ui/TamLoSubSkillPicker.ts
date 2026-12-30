@@ -165,10 +165,10 @@ export function createTamLoSubSkillPicker(opts: TamLoSubSkillPickerOptions): Tam
     iconWrap.appendChild(createSubSkillIcon(id));
 
     const label = document.createElement('span');
-    label.textContent = t(`subSkill.${id}.short`);
-    label.style.overflow = 'hidden';
-    label.style.textOverflow = 'ellipsis';
-    label.style.whiteSpace = 'nowrap';
+    label.textContent = t(`subSkill.${id}`);
+    label.style.lineHeight = '1.15';
+    label.style.whiteSpace = 'normal';
+    label.style.wordBreak = 'break-word';
 
     btn.append(iconWrap, label);
     btn.addEventListener('click', () => {
