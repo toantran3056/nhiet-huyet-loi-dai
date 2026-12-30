@@ -82,14 +82,14 @@ export function attachGlobalContextMenuGuard(
     }
   };
 
-  target.addEventListener('contextmenu', onContextMenu);
+  target.addEventListener('contextmenu', onContextMenu, true);
   target.addEventListener('selectstart', onSelectStart, true);
   target.addEventListener('dragstart', onDragStart, true);
   target.addEventListener('keydown', onKeyDown, true);
 
   return {
     dispose(): void {
-      target.removeEventListener('contextmenu', onContextMenu);
+      target.removeEventListener('contextmenu', onContextMenu, true);
       target.removeEventListener('selectstart', onSelectStart, true);
       target.removeEventListener('dragstart', onDragStart, true);
       target.removeEventListener('keydown', onKeyDown, true);

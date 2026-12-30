@@ -135,6 +135,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
   let viewTeam: TeamId = 0;
 
   const stopOnly = (e: Event): void => {
+    if (e.type === 'contextmenu') e.preventDefault();
     e.stopPropagation();
   };
   const nowMs = opts.nowMs ?? ((): number => (typeof performance !== 'undefined' ? performance.now() : Date.now()));

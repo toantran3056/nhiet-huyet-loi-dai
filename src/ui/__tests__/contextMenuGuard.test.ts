@@ -5,17 +5,22 @@ type Listener = (e: Event) => void;
 
 function makeFakeWindow() {
   const listeners = new Map<string, Set<Listener>>();
+  const captureFlags = new Map<string, boolean>();
   const win = {
-    addEventListener(type: string, fn: Listener) {
+    addEventListener(type: string, fn: Listener, capture?: boolean | AddEventListenerOptions) {
       let set = listeners.get(type);
       if (!set) {
         set = new Set();
         listeners.set(type, set);
       }
       set.add(fn);
+      captureFlags.set(type, capture === true || (typeof capture === 'object' && capture?.capture === true));
     },
     removeEventListener(type: string, fn: Listener) {
       listeners.get(type)?.delete(fn);
+    },
+    isCapture(type: string) {
+      return captureFlags.get(type) === true;
     },
     dispatch(type: string, event: Record<string, unknown>) {
       let prevented = false;
@@ -32,12 +37,13 @@ function makeFakeWindow() {
   return win;
 }
 
-describe('56 global text selection and context menu guard', () => {
-  it('blocks selectstart, dragstart, contextmenu, and Ctrl/Cmd+A on non-editable UI elements', () => {
+describe('56/76 global text selection and context menu guard', () => {
+  it('blocks selectstart, dragstart, contextmenu (capture phase), and Ctrl/Cmd+A on non-editable UI elements', () => {
     const win = makeFakeWindow();
     const guard = attachGlobalContextMenuGuard(win as unknown as Window);
     const div = { tagName: 'DIV' };
 
+    expect(win.isCapture('contextmenu')).toBe(true);
     expect(win.dispatch('selectstart', { target: div })).toBe(true);
     expect(win.dispatch('dragstart', { target: div })).toBe(true);
     expect(win.dispatch('contextmenu', { target: div })).toBe(true);

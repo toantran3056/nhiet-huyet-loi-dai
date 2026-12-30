@@ -1145,7 +1145,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       setData(skillBar, 'testid', 'hud-skill-bar');
       // Mouse presses on the hotbar are for arranging only: never let them reach the 3D canvas handlers.
       for (const ev of ['pointerdown', 'pointerup', 'mousedown', 'contextmenu']) {
-        skillBarWrap.addEventListener(ev, (e) => e.stopPropagation());
+        skillBarWrap.addEventListener(ev, (e) => {
+          if (ev === 'contextmenu') e.preventDefault();
+          e.stopPropagation();
+        });
       }
 
       hotSlots.length = 0;
