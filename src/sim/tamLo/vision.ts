@@ -68,13 +68,14 @@ export function getTamLoBushIndex(x: number, z: number): number {
   return -1;
 }
 
-/** Returns true if `actor` is visible to `teamId` under current sim state (non-tamLo / structures always visible). */
+/** Returns true if `actor` is visible to `teamId` under current sim state (non-tamLo / structures / matchEnd always visible). */
 export function isActorVisibleToTeam(
-  world: { readonly config?: { readonly mode?: World['config']['mode'] } },
+  world: { readonly config?: { readonly mode?: World['config']['mode'] }; readonly phase?: World['phase'] },
   actor: { readonly visibleMask?: number } & object,
   teamId: TeamId,
 ): boolean {
   if (world.config?.mode !== 'tamLo') return true;
+  if (world.phase === 'matchEnd') return true; // 81: full-map vision when Tam Lộ match ends
   if ('structureKind' in actor) return true;
   // 27: jungle monsters follow the fog through their own `visibleMask` (see computeTamLoMonsterVisibleMask).
   const mask = (actor as { readonly visibleMask?: number }).visibleMask ?? 3;
@@ -207,7 +208,7 @@ function isPointInTeamOpenVision(world: World, x: number, z: number, viewerTeam:
  * same bush, otherwise it must lie inside the team's open vision (fountain / hero / minion / structure radii). Non-tamLo: always true.
  */
 export function isTamLoPointVisibleToTeam(world: World, x: number, z: number, viewerTeam: TeamId): boolean {
-  if (world.config.mode !== 'tamLo') return true;
+  if (world.config.mode !== 'tamLo' || world.phase === 'matchEnd') return true;
   const bushIdx = getTamLoBushIndex(x, z);
   return bushIdx >= 0 ? teamHasUnitInBush(world, viewerTeam, bushIdx) : isPointInTeamOpenVision(world, x, z, viewerTeam);
 }
@@ -218,7 +219,7 @@ export function isTamLoPointVisibleToTeam(world: World, x: number, z: number, vi
  * shown while its position is inside the viewer team's vision (open vision, or a bush one of its units stands in).
  */
 export function isTamLoFighterBodyVisibleToTeam(world: World, f: FighterState, viewerTeam: TeamId): boolean {
-  if (world.config.mode !== 'tamLo' || f.teamId === viewerTeam) return true;
+  if (world.config.mode !== 'tamLo' || world.phase === 'matchEnd' || f.teamId === viewerTeam) return true;
   if (isUnitActive(f)) return ((f.visibleMask ?? 3) & (1 << viewerTeam)) !== 0;
   const bushIdx = getTamLoBushIndex(f.x, f.z);
   return bushIdx >= 0 ? teamHasUnitInBush(world, viewerTeam, bushIdx) : isPointInTeamOpenVision(world, f.x, f.z, viewerTeam);

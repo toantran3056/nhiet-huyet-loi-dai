@@ -198,7 +198,7 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
     expect(THIEN_MA_QUANG_HUYET_SKILL.hits[0]!.tick).toBe(58);
     expect(THIEN_MA_QUANG_HUYET_SKILL.range).toBe(9);
     expect(THIEN_MA_QUANG_HUYET_SKILL.fixedRange).toBe(true);
-    expect(THIEN_MA_QUANG_HUYET_SKILL.cooldown).toBe(360);
+    expect(THIEN_MA_QUANG_HUYET_SKILL.cooldown).toBe(600);
     expect(THIEN_MA_QUANG_HUYET_SKILL.canKep).toBe(false);
 
     // N = 4 at range 6.8m: new base = 550 * (1 + 0.10 * 4) = 770, spent to 0 at commit (tick 36)
@@ -206,7 +206,7 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
     w.fighters[0].nhietDan = 4;
     const ev = run(w, 100, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'thienMaQuangHuyet' }] : []));
     expect(w.fighters[0].nhietDan).toBe(0);
-    expect(w.fighters[0].cooldowns.thienMaQuangHuyet).toBe(360 - 99);
+    expect(w.fighters[0].cooldowns.thienMaQuangHuyet).toBe(600 - 99);
     const h = hits(ev);
     expect(h).toHaveLength(1);
     expect(h[0]!.tick).toBe(58);
@@ -774,7 +774,7 @@ describe('14i Đao khách F1 (daoPhap) đánh lan 2m', () => {
     expect(verifiedNormalCastDodge).toBe(true);
     expect(verifiedReleaseCastDodge).toBe(true);
 
-    // 3. Main target dies on hit 0 -> hit 0 splashes, hits 1 & 2 do NOT happen or splash
+    // 3. 86: Main target dies on hit 0 -> hits 0, 1, and 2 ALL still splash nearby enemies (42 + 48 + 60 = 150)
     const wMainDie = mkMulti(31, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daoKhach', maxHp: 5000 },
       { id: 1, teamId: 1, x: 1.1, z: 0, characterId: 'thietThuong', maxHp: 50 }, // dies on hit 0 (70 dmg)
@@ -782,8 +782,8 @@ describe('14i Đao khách F1 (daoPhap) đánh lan 2m', () => {
     ]);
     const evDie = run(wMainDie, 120, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'daoPhap' }] : []));
     expect(wMainDie.fighters[1]!.hp).toBe(0);
-    expect(hits(evDie).filter((e) => e.targetId === 2)).toHaveLength(1);
-    expect(5000 - wMainDie.fighters[2]!.hp).toBe(42);
+    expect(hits(evDie).filter((e) => e.targetId === 2)).toHaveLength(3);
+    expect(5000 - wMainDie.fighters[2]!.hp).toBe(150);
 
     // 4. Main target killed BEFORE hit 0 explodes -> ZERO splash
     const wDeadBefore = mkMulti(32, [

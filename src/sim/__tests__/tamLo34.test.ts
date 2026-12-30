@@ -153,8 +153,8 @@ describe('Task 34 — Tam Lộ updates', () => {
   });
 
   describe('3. Đao khách Nhiệt đan decay (Tam Lộ only) + 6 overhead dots', () => {
-    it('loses 1 Nhiệt đan every 240 ticks without F1, resets timer on F1 cast, and survives clone/hash/wire', () => {
-      expect(TAM_LO_NHIET_DAN_DECAY_TICKS).toBe(240);
+    it('loses 1 Nhiệt đan every 288 ticks (6s real, +1s in 85) without F1, resets timer on F1 cast, and survives clone/hash/wire', () => {
+      expect(TAM_LO_NHIET_DAN_DECAY_TICKS).toBe(288);
       const world = mkTamLo(['daoKhach', 'thietThuong', 'daoKhach', 'thietThuong']);
       const blueDao = world.fighters.find((f) => f.name === 'B1')!;
       const redDao = world.fighters.find((f) => f.name === 'R1')!;
@@ -172,7 +172,7 @@ describe('Task 34 — Tam Lộ updates', () => {
       const h0 = hashWorld(world);
       const restored = restoreWorld(snapshotWorld(world));
       const rBlue = restored.fighters.find((f) => f.id === blueDao.id)!;
-      expect(rBlue.nhietDanDecayTicks).toBe(240);
+      expect(rBlue.nhietDanDecayTicks).toBe(288);
       expect(hashWorld(restored)).toBe(h0);
       const wire = compressSnapshot(snapshotWorld(world));
       const roster = world.fighters.map((f) => ({
@@ -184,28 +184,28 @@ describe('Task 34 — Tam Lộ updates', () => {
         tier: f.tier,
       }));
       const decomp = decompressSnapshot(wire, world.config, roster);
-      expect(decomp.fighters.find((f) => f.id === blueDao.id)!.nhietDanDecayTicks).toBe(240);
+      expect(decomp.fighters.find((f) => f.id === blueDao.id)!.nhietDanDecayTicks).toBe(288);
       expect(decomp.fighters.find((f) => f.id === redDao.id)!.nhietDanDecayTicks).toBe(200);
 
-      // Step 239 ticks: still 3 orbs, timer = 1
-      for (let t = 0; t < 239; t += 1) step(world);
+      // Step 287 ticks: still 3 orbs, timer = 1
+      for (let t = 0; t < 287; t += 1) step(world);
       expect(blueDao.nhietDan).toBe(3);
       expect(blueDao.nhietDanDecayTicks).toBe(1);
 
-      // Step 1 tick: loses 1 orb (down to 2), reloads timer to 240
+      // Step 1 tick: loses 1 orb (down to 2), reloads timer to 288
       step(world);
       expect(blueDao.nhietDan).toBe(2);
-      expect(blueDao.nhietDanDecayTicks).toBe(240);
+      expect(blueDao.nhietDanDecayTicks).toBe(288);
 
-      // Step 200 ticks then cast F1 (daoPhap) -> timer resets to 240
+      // Step 200 ticks then cast F1 (daoPhap) -> timer resets to 288
       for (let t = 0; t < 200; t += 1) step(world);
-      expect(blueDao.nhietDanDecayTicks).toBe(40);
+      expect(blueDao.nhietDanDecayTicks).toBe(88);
       blueDao.targetId = redDao.id;
       step(world, [{ actor: blueDao.id, type: 'skill', skillId: 'daoPhap' }]);
       expect(blueDao.nhietDanDecayTicks).toBe(TAM_LO_NHIET_DAN_DECAY_TICKS);
 
-      // Wait another 240 ticks without F1 -> loses 1 orb
-      for (let t = 0; t < 240; t += 1) step(world);
+      // Wait another 288 ticks without F1 -> loses 1 orb
+      for (let t = 0; t < 288; t += 1) step(world);
       expect(blueDao.nhietDan).toBeLessThanOrEqual(2);
     });
 

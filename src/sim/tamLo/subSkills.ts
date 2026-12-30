@@ -1,10 +1,12 @@
 import { applyDamageAndCheckDeath, cancelRecall } from '../combat';
 import { clampToArena, distanceBetween, findFighter, isFighterActive } from '../entity';
+import { getSkillFor } from '../skills';
 import type { FighterState, SimEvent, TamLoSubSkillId, TamLoSubSkillState, World } from '../types';
 import { healTamLoFighter, tamLoCcTicks } from './items';
 import { isTamLoBodyClearAt, nearestTamLoWalkablePoint } from './nav';
 import { TAM_LO_ARENA_HALF_SIZE, TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
 import { isActorVisibleToTeam } from './vision';
+import { recordTamLoHeroAggro } from './tamLo';
 import { isTamLoWardTargetId, tamLoWardTargetId } from './wards';
 
 const T = TAM_LO_TICKS_PER_REAL_SEC; // 48 ticks per real second
@@ -359,8 +361,8 @@ function pickEnemyHeroTarget(
   return best;
 }
 
-/** Resolve an allied structure, minion, or vision ward destination for Bay Xuyên Bản Đồ. */
-function pickTeleportDestination(
+/** Resolve an allied structure, minion, or vision ward destination for Dịch Chuyển. */
+export function pickTeleportDestination(
   world: World,
   caster: FighterState,
   cmdX?: number,
@@ -383,11 +385,11 @@ function pickTeleportDestination(
     }
   }
 
-  // 2. Nearest allied structure / minion / ward to (cmdX, cmdZ) within 24m (generous for 3D / minimap clicks)
+  // 2. Nearest allied structure / minion / ward to (cmdX, cmdZ) within 8m on the 3D map
   const refX = cmdX ?? caster.x;
   const refZ = cmdZ ?? caster.z;
   let best: { x: number; z: number } | null = null;
-  let bestD = cmdX !== undefined && cmdZ !== undefined ? 24.0 : Infinity;
+  let bestD = cmdX !== undefined && cmdZ !== undefined ? 8.0 : Infinity;
 
   const consider = (x: number, z: number): void => {
     if (Math.hypot(x - caster.x, z - caster.z) < minSelfDist) return;
@@ -434,8 +436,12 @@ export function handleSubSkillCommand(
 
   switch (id) {
     case 'flash': {
-      // Cannot flash while rooted.
+      // Cannot flash while rooted or during an uninterruptible cast.
       if (f.rootTicks > 0) return;
+      if (f.cast !== null) {
+        const activeSkill = getSkillFor(f, f.cast.skillId, f.cast.targetId, f.cast.tocKich, world.config.mode);
+        if (activeSkill?.uninterruptible) return;
+      }
       const dest = resolveFlashDestination(world, f, x ?? f.x + Math.sin(f.facing) * SUB_FLASH_RANGE, z ?? f.z + Math.cos(f.facing) * SUB_FLASH_RANGE);
       cancelRecall(world, f, events);
       if (f.cast !== null && !f.cast.committed) {
@@ -515,6 +521,7 @@ export function handleSubSkillCommand(
       target.subSkills.igniteSrc = f.id;
       target.inv.healCutTicks = Math.max(target.inv.healCutTicks, SUB_IGNITE_TICKS);
       target.revealTicks[f.teamId] = Math.max(target.revealTicks[f.teamId], SUB_IGNITE_TICKS);
+      recordTamLoHeroAggro(world, f, target);
       s.cooldowns[slot] = def.cooldownTicks;
       events.push({ type: 'proc', tick: world.tick, actor: f.id, procId: 'sub_ignite', targetId: target.id });
       return;
@@ -525,6 +532,7 @@ export function handleSubSkillCommand(
       if (!target || !target.subSkills) return;
       const dur = tamLoCcTicks(target, SUB_EXHAUST_TICKS);
       target.subSkills.exhaustTicks = Math.max(target.subSkills.exhaustTicks, dur);
+      recordTamLoHeroAggro(world, f, target);
       s.cooldowns[slot] = def.cooldownTicks;
       events.push({ type: 'proc', tick: world.tick, actor: f.id, procId: 'sub_exhaust', targetId: target.id });
       return;
@@ -567,6 +575,10 @@ export function handleSubSkillCommand(
     }
 
     case 'teleport': {
+      if (f.cast !== null) {
+        const activeSkill = getSkillFor(f, f.cast.skillId, f.cast.targetId, f.cast.tocKich, world.config.mode);
+        if (activeSkill?.uninterruptible) return;
+      }
       const dest = pickTeleportDestination(world, f, x, z, targetId);
       if (!dest) return;
       cancelRecall(world, f, events);
@@ -644,21 +656,13 @@ export function tickTamLoSubSkills(world: World, f: FighterState, events: SimEve
     }
   }
 
-  // Teleport channel (3s) -> unstoppable flight -> arrival (+50% speed for 4s if upgraded after 10:00).
+  // 79: Teleport channel (3s) -> instant blink to destination (+50% speed for 4s if upgraded after 10:00).
   if (s.tpChannelTicks > 0) {
     s.tpChannelTicks -= 1;
     f.moveTarget = null;
     f.rememberedMove = null;
     f.chaseSkillId = null;
     if (s.tpChannelTicks === 0) {
-      s.tpFlying = true;
-    }
-  } else if (s.tpFlying) {
-    const dx = s.tpTargetX - f.x;
-    const dz = s.tpTargetZ - f.z;
-    const dist = Math.hypot(dx, dz);
-    const speed = (s.tpUpgraded ? SUB_TP_SPEED_UPGRADED : SUB_TP_SPEED_BASE) / world.config.tickRate;
-    if (dist <= speed + 0.15) {
       f.x = s.tpTargetX;
       f.z = s.tpTargetZ;
       s.tpFlying = false;
@@ -666,10 +670,14 @@ export function tickTamLoSubSkills(world: World, f: FighterState, events: SimEve
         s.tpLandSpeedTicks = SUB_TP_LAND_SPEED_TICKS;
       }
       events.push({ type: 'proc', tick: world.tick, actor: f.id, procId: 'sub_teleport_land', targetId: f.id });
-    } else {
-      f.facing = Math.atan2(dx, dz);
-      f.x += (dx / dist) * speed;
-      f.z += (dz / dist) * speed;
     }
+  } else if (s.tpFlying) {
+    f.x = s.tpTargetX;
+    f.z = s.tpTargetZ;
+    s.tpFlying = false;
+    if (s.tpUpgraded) {
+      s.tpLandSpeedTicks = SUB_TP_LAND_SPEED_TICKS;
+    }
+    events.push({ type: 'proc', tick: world.tick, actor: f.id, procId: 'sub_teleport_land', targetId: f.id });
   }
 }

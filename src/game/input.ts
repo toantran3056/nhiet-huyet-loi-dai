@@ -22,6 +22,7 @@ import type { FighterPickBounds } from './presenter';
 import { createTouchStick } from './touchStick';
 import { getHotbarStore, resolveHotbarKey } from './hotbar';
 import { isTamLoWardSpotValid, isTamLoWardVisibleToTeam, quantizeWardCoord, tamLoWardTargetId } from '../sim/tamLo/wards';
+import { pickTeleportDestination } from '../sim/tamLo/subSkills';
 
 export interface MatchInputOptions {
   readonly domElement: HTMLElement;
@@ -428,6 +429,28 @@ export function isPointInScreenRect(x: number, y: number, rect: ScreenRect): boo
 }
 
 /**
+ * 88: When the local player is moving/chasing/fighting with an active enemy hero targeted,
+ * tighten non-hero (minion / tower / jungle monster) pick hitboxes so ground clicks near
+ * waves or towers don't accidentally steal target away from the enemy hero.
+ */
+export function shouldTightenNonHeroPick(
+  world: Pick<World, 'fighters'>,
+  localPlayer: Pick<World['fighters'][number], 'id' | 'teamId' | 'targetId' | 'state' | 'moveTarget' | 'rememberedMove' | 'cast' | 'autoAttack'>,
+): boolean {
+  if (localPlayer.targetId === null) return false;
+  const busy =
+    localPlayer.state === 'move' ||
+    localPlayer.state === 'chase' ||
+    localPlayer.moveTarget !== null ||
+    localPlayer.rememberedMove !== null ||
+    localPlayer.cast !== null ||
+    localPlayer.autoAttack;
+  if (!busy) return false;
+  const locked = world.fighters.find((f) => f.id === localPlayer.targetId);
+  return locked !== undefined && locked.teamId !== localPlayer.teamId && isFighterActive(locked);
+}
+
+/**
  * 16ao click priority in a crowd (lower = preferred): any hero/boss (0), big minion "brute" (1),
  * normal minions incl. siege (2), structures (3).
  */
@@ -704,6 +727,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     }
     if (world.phase === 'tlcWait') return { target: null, forbidden: false, wardId: null };
     const localTeamId = localPlayer.teamId;
+    const tightenNonHero = shouldTightenNonHeroPick(world, localPlayer);
     const nametagRects = getOpponentNametagRects ? getOpponentNametagRects() : [];
     const candidates: PickCandidateMetrics[] = [];
     const useCoarseReject = world.fighters.length > 10 || world.config.mode === 'tamLo';
@@ -712,6 +736,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     const evaluateCandidate = (f: AnyCombatTarget): void => {
       const isStruct = isStructureActor(f);
       const isMinion = isMinionActor(f);
+      const isMonster = isMonsterActor(f);
+      const isNonHero = isStruct || isMinion || isMonster;
+      const strictThis = tightenNonHero && isNonHero;
       const capScale = isBossActor(f)
         ? f.kind === 'large'
           ? 2.0
@@ -722,10 +749,12 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
             ? 1.15
             : 1.0;
       let nametagHit = false;
-      for (const nr of nametagRects) {
-        if (nr.fighterId === f.id && isPointInScreenRect(clientX, clientY, nr)) {
-          nametagHit = true;
-          break;
+      if (!strictThis) {
+        for (const nr of nametagRects) {
+          if (nr.fighterId === f.id && isPointInScreenRect(clientX, clientY, nr)) {
+            nametagHit = true;
+            break;
+          }
         }
       }
 
@@ -766,11 +795,12 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         : resolvePickBounds(f.id);
       const yMin = isBossActor(f) || isStruct || monster ? bounds.minY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MIN_Y;
       const yMax = isBossActor(f) || isStruct || monster ? bounds.maxY : bounds.yOffset + PICK_CAPSULE_SEGMENT_MAX_Y;
-      const capRadius = isStruct
+      const baseCapRadius = isStruct
         ? f.radius
         : monster
           ? Math.max(monster.radius, (bounds.maxX - bounds.minX) * 0.5) + 0.15
           : PICK_CAPSULE_RADIUS * capScale;
+      const capRadius = strictThis ? baseCapRadius * (isStruct ? 0.55 : 0.5) : baseCapRadius;
 
       const capsuleHit = rayHitsVerticalCapsule(
         ray,
@@ -782,7 +812,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       );
 
       let screenHit = false;
-      if (!capsuleHit && !(isStruct && isStructureInvulnerable(world, f))) {
+      if (!capsuleHit && !strictThis && !(isStruct && isStructureInvulnerable(world, f))) {
         const screenRect = projectBoundsToScreenRect(bounds, viewport, camera, PICK_SCREEN_MARGIN_PX);
         if (screenRect && isPointInScreenRect(clientX, clientY, screenRect)) {
           screenHit = true;
@@ -945,7 +975,12 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       return;
     }
     if (id === 'teleport') {
-      if (fromTouch || tpAimSlot === slot) {
+      // 79: Pressing the teleport hotkey again cancels teleport aim and snaps camera back to hero.
+      if (tpAimSlot === slot) {
+        tpAimSlot = null;
+        return;
+      }
+      if (fromTouch) {
         tpAimSlot = null;
         pendingCommands.push({ actor: playerId, type: 'subSkill', slot });
       } else {
@@ -1046,7 +1081,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       if (e.button === 0) {
         const rayInfo = updateRayFromClient(e.clientX, e.clientY);
         const hit = rayInfo ? raycastGround(rayInfo.ray) : null;
-        if (hit) {
+        const w = getWorld();
+        const me = w.fighters.find((f) => f.id === playerId);
+        // 79: Only start channeling when clicking a valid allied target on the 3D map.
+        if (hit && me && pickTeleportDestination(w, me, hit.x, hit.z) !== null) {
           pendingCommands.push({
             actor: playerId,
             type: 'subSkill',
@@ -1055,9 +1093,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
             z: quantizeWardCoord(hit.z),
           });
           tpAimSlot = null;
-          e.preventDefault();
-          return;
         }
+        isLeftDragging = false;
+        e.preventDefault();
+        return;
       }
     }
 

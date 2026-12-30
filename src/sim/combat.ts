@@ -799,6 +799,8 @@ function resolveBaoDoc(
 
   for (const victim of victims) {
     const victimIsFighter = !isBossActor(victim) && !isMinionActor(victim) && !isMonsterActor(victim) && !isStructureActor(victim);
+    // 82: Applying a hostile debuff (Bạo Độc) to an enemy hero immediately triggers tower aggro.
+    if (victimIsFighter) recordTamLoHeroAggro(world, caster, victim);
     if (victimIsFighter && rollReflect(world, victim)) {
       applyPoisonEffect(caster, effect);
       events.push({ type: 'status', tick: world.tick, actor: victim.id, targetId: caster.id, status: 'poison' });
@@ -954,9 +956,12 @@ export function findTamLoSkillAutoTarget(world: World, fighter: FighterState, sk
       bestD = d;
     }
   };
-  for (const m of world.minions) {
-    if (m.teamId === fighter.teamId || !isMinionActive(m) || !isActorVisibleToTeam(world, m, fighter.teamId)) continue;
-    consider(m);
+  // 87: Đao khách F2 Thiên Mã Quang Huyết never auto-targets minions in its range.
+  if (skill.id !== 'thienMaQuangHuyet') {
+    for (const m of world.minions) {
+      if (m.teamId === fighter.teamId || !isMinionActive(m) || !isActorVisibleToTeam(world, m, fighter.teamId)) continue;
+      consider(m);
+    }
   }
   for (const m of world.tamLo?.monsters ?? []) {
     if (!isMonsterActive(m) || isMonsterInvulnerable(m) || !isActorVisibleToTeam(world, m, fighter.teamId)) continue;
@@ -1131,6 +1136,8 @@ function resolveSuyNhuoc(
   for (const victim of world.fighters) {
     if (victim.teamId === caster.teamId || !isFighterActive(victim) || victim.inv.invulnTicks > 0) continue;
     if (distanceBetween(caster, victim) > effect.radius + RANGE_EPSILON) continue;
+    // 82: Applying Suy Nhược debuff to an enemy hero immediately triggers tower aggro.
+    recordTamLoHeroAggro(world, caster, victim);
     applyVictim(victim);
   }
   for (const boss of world.bosses) {
@@ -1878,6 +1885,20 @@ export function startCast(
     skillId: skill.id,
   });
 
+  // 82: Starting any targeted skill/attack against an enemy hero immediately counts as hostile for tower aggro
+  // (covers cancelled casts, kẹp skills, dashes, and skills that later miss/evade).
+  if (
+    !skill.selfAoE &&
+    target.id !== fighter.id &&
+    target.teamId !== fighter.teamId &&
+    !isBossActor(target) &&
+    !isStructureActor(target) &&
+    !isMinionActor(target) &&
+    !isMonsterActor(target)
+  ) {
+    recordTamLoHeroAggro(world, fighter, target, false);
+  }
+
   revealBushAttackerOnAction(world, fighter, target);
 
   if (skill.effect?.type === 'poison') {
@@ -2028,6 +2049,18 @@ export function handleMoveCommand(
       return;
     }
     if (!skill || !skill.canKep) {
+      const cancelTarget = findAnyCombatTarget(world, fighter.cast.targetId);
+      if (
+        cancelTarget &&
+        cancelTarget.id !== fighter.id &&
+        cancelTarget.teamId !== fighter.teamId &&
+        !isBossActor(cancelTarget) &&
+        !isStructureActor(cancelTarget) &&
+        !isMinionActor(cancelTarget) &&
+        !isMonsterActor(cancelTarget)
+      ) {
+        recordTamLoHeroAggro(world, fighter, cancelTarget, false);
+      }
       events.push({
         type: 'cancel',
         tick: world.tick,
@@ -2047,6 +2080,19 @@ export function handleMoveCommand(
     }
 
     const windowStart = Math.max(0, skill.commitTick - kepWindowOf(skill, world.config));
+    const kepCastTarget = findAnyCombatTarget(world, fighter.cast.targetId);
+    if (
+      kepCastTarget &&
+      kepCastTarget.id !== fighter.id &&
+      kepCastTarget.teamId !== fighter.teamId &&
+      !isBossActor(kepCastTarget) &&
+      !isStructureActor(kepCastTarget) &&
+      !isMinionActor(kepCastTarget) &&
+      !isMonsterActor(kepCastTarget)
+    ) {
+      // 82: Cancelling, whiffing, or kẹp-ing a skill aimed at an enemy hero triggers tower aggro immediately.
+      recordTamLoHeroAggro(world, fighter, kepCastTarget, false);
+    }
     if (fighter.cast.tick < windowStart) {
       events.push({
         type: 'whiff',
@@ -3358,7 +3404,11 @@ export function dealHitOutcome(
     });
     if (!isReflected) {
       const dodgedAttacker = findFighter(world, hit.attackerId);
-      if (dodgedAttacker) onAttackDodged(world, dodgedAttacker, target, events);
+      if (dodgedAttacker) {
+        // 82: Even an evaded (0-damage) attack against an enemy hero triggers tower aggro immediately.
+        recordTamLoHeroAggro(world, dodgedAttacker, target, false);
+        onAttackDodged(world, dodgedAttacker, target, events);
+      }
     }
     if (!isReflected && !hit.noDodge && (hit.skillId === 'normal' || hit.skillId === 'nhatKich')) {
       recordNinjaTocKichStrike(world, findFighter(world, hit.attackerId), target, events);
@@ -3479,7 +3529,10 @@ export function dealHitOutcome(
       ? applyDefensePassives(world, target, attacker, incomingDmg, events)
       : incomingDmg;
   if (rawDmg === 0 && incomingDmg > 0) {
-    // Thiết Cốt: the hit is ignored completely (no hit event, no damage, no reaction).
+    // Thiết Cốt: the hit is ignored completely (no hit event, no damage, no reaction), but still counts as hostile for tower aggro.
+    if (targetIsFighter && !isReflected && attacker) {
+      recordTamLoHeroAggro(world, attacker, target, false);
+    }
     return { landed: false, evaded: false, targetActive: true };
   }
   // 16ak Tam Lộ level armour: -1.5% damage taken per level, after every other reduction (never vs tower shots).
@@ -3541,9 +3594,9 @@ export function dealHitOutcome(
       }
     } else {
       applyDamageAndCheckDeath(world, target, hit.attackerId, dmg, events, false, fromNonFighter);
-      if (!isReflected && attacker && dmg > 0) {
-        recordTamLoHeroAggro(world, attacker, target);
-        if (isFighterActive(attacker)) {
+      if (!isReflected && attacker) {
+        recordTamLoHeroAggro(world, attacker, target, dmg > 0);
+        if (dmg > 0 && isFighterActive(attacker)) {
           revealActorToTeam(world, attacker, target.teamId);
         }
       }
@@ -3878,12 +3931,12 @@ export function resolvePendingHits(world: World, events: SimEvent[]): void {
       const attacker = findFighter(world, hit.attackerId);
       const attackerWasActive = attacker !== undefined && isFighterActive(attacker);
       const outcome = dealHitOutcome(world, hit, events, hit.proc);
+      // 86: Đao Pháp F1 remaining hits (e.g. hit 3) still deal splash damage to nearby enemies even if hit 1/2 killed the primary target.
       if (
         !isMatchEnded(world) &&
         hit.skillId === 'daoPhap' &&
         attackerWasActive &&
         !hit.noDodge &&
-        outcome.targetActive &&
         !outcome.evaded
       ) {
         resolveDaoPhapSplash(world, hit, events);
@@ -3902,6 +3955,12 @@ export function resolvePendingHits(world: World, events: SimEvent[]): void {
   world.pendingHits = futureHits.filter((hit) => {
     if (hit.nguTinhOnly) return true;
     const target = findAnyCombatTarget(world, hit.targetId);
-    return target !== undefined && isActorActive(target);
+    if (target !== undefined && isActorActive(target)) return true;
+    // 86: Keep remaining Đao Pháp F1 hits alive so hit 2/3 still splash if hit 1/2 killed the primary target.
+    if (hit.skillId === 'daoPhap' && !hit.noDodge) {
+      const atk = findFighter(world, hit.attackerId);
+      return atk !== undefined && isFighterActive(atk);
+    }
+    return false;
   });
 }

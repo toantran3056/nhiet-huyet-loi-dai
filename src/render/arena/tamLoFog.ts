@@ -86,12 +86,18 @@ function stampCircleMask(
  * - Unoccupied stealth bushes remain darkened inside (0), while bushes occupied by an active ally hero/minion light up (255).
  */
 export function fillTamLoFogField(
-  world: Pick<World, 'fighters' | 'minions' | 'structures' | 'config'> & { readonly tamLo?: World['tamLo'] },
+  world: Pick<World, 'fighters' | 'minions' | 'structures' | 'config'> & { readonly tamLo?: World['tamLo']; readonly phase?: World['phase'] },
   viewerTeam: TeamId,
   outBytes: Uint8Array,
   size: number = TAM_LO_FOG_GRID_SIZE,
   outerBytes?: Uint8Array,
 ): void {
+  // 81: Lift all fog across the entire Tam Lộ map on matchEnd so the free camera can view everything.
+  if (world.phase === 'matchEnd') {
+    outBytes.fill(255);
+    if (outerBytes) outerBytes.fill(255);
+    return;
+  }
   outBytes.fill(0);
   const halfSize = world.config.arenaHalfSize || TAM_LO_ARENA_HALF_SIZE;
   const span = halfSize * 2;
@@ -216,6 +222,7 @@ export function createTamLoFogController(size: number = TAM_LO_FOG_GRID_SIZE): T
   let lastBucket = -1;
   let lastTeam: TeamId | -1 = -1;
   let lastFighterCount = -1;
+  let lastPhase: World['phase'] | '' = '';
   let mixProgress = 1;
 
   return {
@@ -229,14 +236,17 @@ export function createTamLoFogController(size: number = TAM_LO_FOG_GRID_SIZE): T
 
       const bucket = Math.floor(world.tick / TAM_LO_VISION_INTERVAL_TICKS);
       const firstInit = lastTeam === -1;
+      const enteredMatchEnd = world.phase === 'matchEnd' && lastPhase !== 'matchEnd';
       const needsRefresh =
         firstInit ||
+        enteredMatchEnd ||
         bucket !== lastBucket ||
         viewerTeam !== lastTeam ||
-        world.fighters.length !== lastFighterCount;
+        world.fighters.length !== lastFighterCount ||
+        world.phase !== lastPhase;
 
       if (needsRefresh) {
-        if (firstInit) {
+        if (firstInit || enteredMatchEnd) {
           fillTamLoFogField(world, viewerTeam, currMask, size, currOuter);
           prevMask.set(currMask);
           prevOuter.set(currOuter);
@@ -261,6 +271,7 @@ export function createTamLoFogController(size: number = TAM_LO_FOG_GRID_SIZE): T
         lastBucket = bucket;
         lastTeam = viewerTeam;
         lastFighterCount = world.fighters.length;
+        lastPhase = world.phase;
       }
 
       if (mixProgress < 1) {

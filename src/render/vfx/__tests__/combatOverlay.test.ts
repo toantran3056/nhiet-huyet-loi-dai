@@ -543,7 +543,8 @@ describe('13k CombatOverlay overhead nametags, target glow frame & lethal damage
       const hpFill = slot.querySelector('[data-testid="nametag-hp-fill"]')!;
       const shieldEl = slot.querySelector('[data-testid="nametag-shield-fill"]')!;
       expect(hpBar.style.display).toBe('block');
-      expect(hpBar.style.width).toBe('68px');
+      // 83: Hero overhead HP bar width scales proportionally to maxHp (70% baseline at 750 HP).
+      expect(parseInt(hpBar.style.width ?? '0', 10)).toBeGreaterThanOrEqual(48);
       expect(hpBar.style.height).toBe('5px');
       expect(hpBar.dataset.role).toBe(expectedRole);
       expect(hpFill.style.background).toContain(expectedColorSub);

@@ -761,7 +761,11 @@ export function createMatchPresenter(
     v.inKepWindow = active;
     if (active && !v.wasInKepWindow) {
       v.wasInKepWindow = true;
-      triggerKepWindowCue(v, fighter);
+      // 84: Never spawn kẹp window rings for enemies hidden in Tam Lộ fog of war.
+      const viewerTeam = world.fighters.find((item) => item.id === localPlayerId)?.teamId ?? 0;
+      if (world.config.mode !== 'tamLo' || shouldShowTamLoCasterFx(world, fighter.id, viewerTeam)) {
+        triggerKepWindowCue(v, fighter);
+      }
     } else if (!active) {
       v.wasInKepWindow = false;
     }
@@ -1919,19 +1923,29 @@ export function createMatchPresenter(
           }
         }
 
-        // Cung thủ F1: each arrow leaves the hands at its release tick of the choreography (still fires from fog!).
+        // Cung thủ F1: each arrow leaves the hands at its release tick of the choreography.
+        // 84: Only spawn arrows from fog when the target is visible to the local team (never leak arrows in dark jungle).
         if (f.cast !== null && f.cast.skillId === 'lienTien' && activeSkillTick >= 0 && !v.isCut && f.state !== 'dead') {
           while (v.arrowsFired < LIEN_TIEN_RELEASE_TICKS.length && activeSkillTick >= LIEN_TIEN_RELEASE_TICKS[v.arrowsFired]!) {
-            if (fogHidden) {
-              _fxFrom.set(v.renderX, v.renderY + 1.25, v.renderZ);
-            } else {
-              const bm = v.model.rig.boneMap;
-              bm.hand_L.getWorldPosition(_fxFrom);
-              bm.hand_R.getWorldPosition(_fxChest);
-              _fxFrom.lerp(_fxChest, 0.5);
+            let showArrow = !fogHidden;
+            if (!showArrow) {
+              const tPos = resolveLiveActorPos(world, f.cast.targetId);
+              if (tPos && shouldShowTamLoTargetAtPoint(world, f.cast.targetId, tPos.x, tPos.z, localTeamId)) {
+                showArrow = true;
+              }
             }
-            skillFx.spawnArrow(_fxFrom, f.cast.targetId, 0, 0.1, fireProc[v.idx] === true ? 2.0 : 1.35);
-            if (!fogHidden) audio.playSfx('whoosh_light');
+            if (showArrow) {
+              if (fogHidden) {
+                _fxFrom.set(v.renderX, v.renderY + 1.25, v.renderZ);
+              } else {
+                const bm = v.model.rig.boneMap;
+                bm.hand_L.getWorldPosition(_fxFrom);
+                bm.hand_R.getWorldPosition(_fxChest);
+                _fxFrom.lerp(_fxChest, 0.5);
+              }
+              skillFx.spawnArrow(_fxFrom, f.cast.targetId, 0, 0.1, fireProc[v.idx] === true ? 2.0 : 1.35);
+              if (!fogHidden) audio.playSfx('whoosh_light');
+            }
             v.arrowsFired += 1;
           }
         }

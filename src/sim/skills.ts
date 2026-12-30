@@ -56,6 +56,7 @@ export const LIEN_TIEN_SKILL: SkillDef = {
  */
 export const NHAT_KICH_SKILL: SkillDef = {
   id: 'nhatKich', duration: 38, commitTick: 12, range: 2.5, mpCost: 0, cooldown: 0, canKep: false,
+  uninterruptible: true, // 77: non-kẹp skill cannot be cancelled once started
   hits: [{ tick: 12, damage: 160 }],
   variants: [
     { animId: 'nhatKichA', commitTick: 12, hits: [{ tick: 12, damage: 160 }] },
@@ -87,12 +88,14 @@ export const NHAT_KICH_TOC_KICH_SKILL: SkillDef = {
 /** Ninja F2 Bạo Độc: no damage, all alive enemies within 2.8m at cast start take maxHp -250 for 10s. */
 export const BAO_DOC_SKILL: SkillDef = {
   id: 'baoDoc', duration: T(1.0), commitTick: T(0.5), range: 3, mpCost: 0, cooldown: T(10), canKep: false,
+  uninterruptible: true, // 77: non-kẹp skill cannot be cancelled once started
   hits: [], effect: { type: 'poison', maxHpCut: 250, durationTicks: T(10), radius: 2.8 },
 };
 
 /** Quyền sư F1 Lướt: instant dash to a target within 8m. */
 export const LUOT_SKILL: SkillDef = {
   id: 'luot', duration: 6, commitTick: 0, range: 8, fixedRange: true, mpCost: 0, cooldown: T(1), canKep: false,
+  uninterruptible: true, // 77: non-kẹp skill cannot be cancelled once started
   hits: [], effect: { type: 'dash', stopDistance: 0.7 }, // 16g: 0.5m closer (was 1.2)
 };
 
@@ -145,8 +148,8 @@ export const NINJA_STORED_TICKS = 300;
 
 /** Đao khách constants (F1 Đao Pháp + F2 Thiên Mã Quang Huyết + Nhiệt đan + Phản đòn). */
 export const NHIET_DAN_MAX = 6;
-/** Tam Lộ Đao khách: lose 1 Nhiệt đan every 5s real (240 base ticks at 48 ticks/s) without casting F1. */
-export const TAM_LO_NHIET_DAN_DECAY_TICKS = 5 * 48;
+/** Tam Lộ Đao khách: lose 1 Nhiệt đan every 6s real (288 base ticks at 48 ticks/s; +1s in 85) without casting F1. */
+export const TAM_LO_NHIET_DAN_DECAY_TICKS = 6 * 48;
 /** Tam Lộ: chance that a landed non-kẹp F1 grants a Nhiệt đan, rolled once per target per cast (other modes always grant). */
 export const TAM_LO_NHIET_DAN_MAIN_CHANCE = 0.7;
 export const TAM_LO_NHIET_DAN_SPLASH_CHANCE = 0.15;
@@ -184,15 +187,16 @@ export const DAO_PHAP_SKILL: SkillDef = {
   ],
 };
 
-/** Đao khách F2 Thiên Mã Quang Huyết: single leap slam up to 9m, 96 ticks (1.6s), cooldown 360 (6s), consumes all Nhiệt đan. */
+/** Đao khách F2 Thiên Mã Quang Huyết: single leap slam up to 9m, 96 ticks (1.6s), cooldown 600 (10s), uninterruptible, consumes all Nhiệt đan. */
 export const THIEN_MA_QUANG_HUYET_SKILL: SkillDef = {
   id: 'thienMaQuangHuyet',
   duration: 96,
   commitTick: 36,
   range: 9,
   fixedRange: true,
+  uninterruptible: true, // 77: non-kẹp skill cannot be cancelled once started
   mpCost: 0,
-  cooldown: 360,
+  cooldown: T(10), // 78: 6s -> 10s
   canKep: false,
   hits: [{ tick: 58, damage: THIEN_MA_BASE_DAMAGE }],
 };

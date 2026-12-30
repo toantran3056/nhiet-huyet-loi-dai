@@ -205,7 +205,9 @@ describe('29 hard AI: base defense is decisive (no dithering), commitment + hyst
       let defenders = 0;
       bots.forEach((b, i) => {
         const tr = traces[i]!;
-        expect(tr.flips, `b${b.id} direction flips`).toBeLessThanOrEqual(3);
+        // 77: non-kẹp skills (e.g. Ninja nhatKich) are uninterruptible, so an off-site skirmisher chasing a moving hero may take 1 extra turn after a cast finishes; base defenders stay <= 3.
+        const maxFlips = tr.onSiteTicks > 0 || tr.defenseChanges > 0 ? 3 : 4;
+        expect(tr.flips, `b${b.id} direction flips`).toBeLessThanOrEqual(maxFlips);
         // a defender never toggles its defense more than enter -> (switch structure once) -> done
         expect(tr.defenseChanges, `b${b.id} defense changes`).toBeLessThanOrEqual(4);
         if (tr.onSiteTicks >= TPS && b.hp > 0) {

@@ -147,16 +147,15 @@ describe('70: Tam Lo 8 sub-skills (2-of-8 loadout)', () => {
     expect(f5.subSkills!.exhaustTicks).toBeLessThanOrEqual(65);
   });
 
-  it('teleport channels 3s, flies unstoppable to allied structure, and grants +50% speed after 10:00', () => {
+  it('teleport channels 3s, blinks instantly to allied structure (79), and grants +50% speed after 10:00', () => {
     const { w, f0 } = makeWorld(['teleport', 'flash']);
     w.tamLo!.elapsedTicks = SUB_TP_UPGRADE_ELAPSED_TICKS + 100;
     const ownTower = w.structures.find((s) => s.teamId === 0 && s.hp > 0 && Math.hypot(s.x - f0.x, s.z - f0.z) > 20)!;
     step(w, [{ actor: 0, type: 'subSkill', slot: 0, targetId: ownTower.id }]);
     expect(f0.subSkills!.tpChannelTicks).toBe(SUB_TP_CHANNEL_TICKS);
     expect(f0.subSkills!.tpUpgraded).toBe(true);
-    for (let t = 0; t < SUB_TP_CHANNEL_TICKS + 10; t += 1) step(w, []);
-    expect(f0.subSkills!.tpFlying).toBe(true);
-    for (let t = 0; t < 45; t += 1) step(w, []);
+    for (let t = 0; t < SUB_TP_CHANNEL_TICKS; t += 1) step(w, []);
+    expect(f0.subSkills!.tpChannelTicks).toBe(0);
     expect(f0.subSkills!.tpFlying).toBe(false);
     expect(Math.hypot(f0.x - ownTower.x, f0.z - ownTower.z)).toBeLessThan(3.5);
     expect(f0.subSkills!.tpLandSpeedTicks).toBeGreaterThan(100);

@@ -550,7 +550,8 @@ export function syncMatchCamera(
   localPlayerId: number,
   getPos: (id: number) => { readonly x: number; readonly z: number },
   roundResetPose?: MatchCameraResetPose,
-  lookAt?: { readonly x: number; readonly z: number } | null
+  lookAt?: { readonly x: number; readonly z: number } | null,
+  forceFreeCam?: boolean
 ): boolean {
   const localPlayer = world.fighters.find((f) => f.id === localPlayerId) ?? world.fighters[0];
   const isFactionEndFreeCam =
@@ -558,7 +559,7 @@ export function syncMatchCamera(
   // 14b: in TLC respawnHidden returns camera to spawn X (player can move there); dead keeps free cam everywhere.
   const localDead =
     localPlayer.state === 'dead' || (localPlayer.hp <= 0 && localPlayer.state !== 'respawnHidden');
-  if (localDead || isFactionEndFreeCam) {
+  if (localDead || isFactionEndFreeCam || forceFreeCam) {
     if (!orbitCamera.isFreeMode()) {
       orbitCamera.setFreeMode(true);
     }
@@ -1449,14 +1450,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         teamSize: config.teamSize,
         showControlsHint: opts.showControlsHint,
         onMinimapMove: (x, z) => {
-          if (input.confirmTeleportAt(x, z)) return;
           input.issueMoveCommand(x, z);
           // 28: "+" on the minimap and the ground until arrival / another order (<= 6s)
           minimapDest = { x, z, sinceMs: performance.now() };
         },
         onMinimapCamera: (p) => {
-          if (p && input.confirmTeleportAt(p.x, p.z)) return;
-          // 68: In free camera mode, jump once on minimap click/drag without pinning every frame so WASD never fights lookAt.
+          // 68/79: In free camera mode (dead, matchEnd, or Dịch Chuyển aim), left-click minimap pans the free camera.
           if (orbitCamera.isFreeMode()) {
             minimapLook = null;
             if (p) orbitCamera.setTarget(p.x, CAMERA_LIMITS.lowTargetY, p.z, true);
@@ -2366,7 +2365,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           return f ? { x: f.x, z: f.z } : { x: 0, z: 0 };
         },
         roundChangedForCam ? getRoundResetPose(world) : undefined,
-        isTamLoMode ? minimapLook : null
+        isTamLoMode ? minimapLook : null,
+        isTamLoMode && !paused && input.isTeleportAiming()
       );
       lastCamRound = world.round;
       // 28: minimap move destination "+" (ground): until arrival / another order / death, at most 6s

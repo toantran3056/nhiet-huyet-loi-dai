@@ -309,12 +309,12 @@ describe('12a balance: Quyền sư F3, Ninja F1, Kiếm khách Hút máu', () =>
       wBonus.fighters[1].poisonTicks = 300;
       expect(hits(run(wBonus, 50, skill('nhatKich'))).reduce((a, e) => a + e.dmg, 0)).toBe(1080);
 
-      // Cancelled before commit -> no proc
+      // 77: nhatKich is a non-kẹp skill -> uninterruptible once started, so a move command cannot cancel it.
       const wCancel = mk(seed1Hit, 'ninja');
       const evCancel = run(wCancel, 30, (tick) =>
         tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'nhatKich' }] : tick === 4 ? [{ actor: 0, type: 'move', x: -2, z: 0 }] : [],
       );
-      expect(procs(evCancel)).toHaveLength(0);
+      expect(procs(evCancel)).toHaveLength(1);
       setForcedProcs([]);
     });
   });

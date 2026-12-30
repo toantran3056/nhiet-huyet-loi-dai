@@ -34,6 +34,7 @@ import { getCharacterEnvMap } from '../character/textures';
 import { isMinionInIceAura } from '../../sim/tamLo/jungleStep';
 import { createBuildQueue } from '../buildQueue';
 import { tamLoRecallProgress } from '../tamLoRecallChannel';
+import { SUB_TP_CHANNEL_TICKS } from '../../sim/tamLo/subSkills';
 import { createTamLoJungle, preloadTamLoJungleModels } from './tamLoJungle';
 import { createTamLoWardsRender, type TamLoWardAim } from './tamLoWards';
 import { pickTeamBarColor } from '../teamColors';
@@ -1085,6 +1086,9 @@ export function createTamLoEntities(
     readonly seeds: Float32Array;
   }
   const recallFx = new Map<number, RecallFx>();
+  const tpSrcFx = new Map<number, RecallFx>();
+  const tpDstFx = new Map<number, RecallFx>();
+  const TP_RING_HEX = 0xf97316;
 
   interface RecallFlash {
     readonly group: THREE.Group;
@@ -1113,8 +1117,8 @@ export function createTamLoEntities(
       side: THREE.DoubleSide, forceSinglePass: true,
     });
 
-  const createRecallFx = (teamId: TeamId, seedId: number): RecallFx => {
-    const hex = RECALL_COLORS[teamId];
+  const createRecallFx = (teamId: TeamId, seedId: number, colorOverride?: number): RecallFx => {
+    const hex = colorOverride ?? RECALL_COLORS[teamId];
     const groupFx = new THREE.Group();
     groupFx.name = 'tam-lo-recall-fx';
     const discMat = makeRecallMat(recallDiscTex, hex);
@@ -1227,6 +1231,71 @@ export function createTamLoEntities(
       if (!w.fighters.some((f) => f.id === id)) {
         disposeRecallFx(fx);
         recallFx.delete(id);
+      }
+    }
+    // 79: Dịch Chuyển orange channel rings at BOTH caster and destination.
+    const updateTpRing = (
+      map: Map<number, RecallFx>,
+      id: number,
+      teamId: TeamId,
+      seedOffset: number,
+      visible: boolean,
+      x: number,
+      z: number,
+      prog: number,
+    ): void => {
+      let fx = map.get(id);
+      if (!visible) {
+        if (fx) {
+          disposeRecallFx(fx);
+          map.delete(id);
+        }
+        return;
+      }
+      if (!fx) {
+        fx = createRecallFx(teamId, id + seedOffset, TP_RING_HEX);
+        map.set(id, fx);
+      }
+      const fade = 0.35 + 0.65 * prog;
+      fx.group.position.set(x, tamLoGroundHeight(x, z), z);
+      const pulse = 0.88 + 0.12 * Math.sin(elapsedSeconds * 7 + id + seedOffset);
+      fx.disc.scale.set(1.35 * pulse, 1, 1.35 * pulse);
+      fx.disc.rotation.y = elapsedSeconds * 0.9;
+      fx.discMat.opacity = 0.92 * fade;
+      const colR = 1.05 - prog * 0.25;
+      fx.column.scale.set(colR, 1.4 + prog * 3.4, colR);
+      fx.colMat.opacity = (0.78 * prog + 0.14) * fade;
+      fx.dotMat.opacity = Math.min(1, (0.32 + 0.68 * prog) * 1.1);
+      const pos = fx.pointGeo.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < RECALL_PARTICLES; i += 1) {
+        const ang = fx.seeds[i * 3]! + elapsedSeconds * 1.6;
+        const phase = (fx.seeds[i * 3 + 1]! + elapsedSeconds * 0.55) % 1;
+        const rad = fx.seeds[i * 3 + 2]! * (1 - phase * 0.45);
+        pos.setXYZ(i, Math.cos(ang) * rad, 0.1 + phase * 3.6, Math.sin(ang) * rad);
+      }
+      pos.needsUpdate = true;
+    };
+    for (const f of w.fighters) {
+      const sub = f.subSkills;
+      const tpActive = Boolean(sub && sub.tpChannelTicks > 0 && isFighterActive(f));
+      const prog = tpActive && sub ? Math.min(1, Math.max(0, 1 - sub.tpChannelTicks / Math.max(1, SUB_TP_CHANNEL_TICKS))) : 0;
+      const srcVis = tpActive && (f.teamId === localTeamId || isActorVisibleToTeam(w, f, localTeamId));
+      const dstX = sub?.tpTargetX ?? f.x;
+      const dstZ = sub?.tpTargetZ ?? f.z;
+      const dstVis = tpActive && (f.teamId === localTeamId || isTamLoPointVisibleToTeam(w, dstX, dstZ, localTeamId));
+      updateTpRing(tpSrcFx, f.id, f.teamId, 100, srcVis, f.x, f.z, prog);
+      updateTpRing(tpDstFx, f.id, f.teamId, 200, dstVis, dstX, dstZ, prog);
+    }
+    for (const [id, fx] of tpSrcFx) {
+      if (!w.fighters.some((f) => f.id === id)) {
+        disposeRecallFx(fx);
+        tpSrcFx.delete(id);
+      }
+    }
+    for (const [id, fx] of tpDstFx) {
+      if (!w.fighters.some((f) => f.id === id)) {
+        disposeRecallFx(fx);
+        tpDstFx.delete(id);
       }
     }
     for (let i = recallFlashes.length - 1; i >= 0; i -= 1) {
@@ -1735,6 +1804,10 @@ export function createTamLoEntities(
       dustPuffs.length = 0;
       for (const fx of recallFx.values()) disposeRecallFx(fx);
       recallFx.clear();
+      for (const fx of tpSrcFx.values()) disposeRecallFx(fx);
+      tpSrcFx.clear();
+      for (const fx of tpDstFx.values()) disposeRecallFx(fx);
+      tpDstFx.clear();
       for (const fl of recallFlashes) {
         group.remove(fl.group);
         fl.discMat.dispose();

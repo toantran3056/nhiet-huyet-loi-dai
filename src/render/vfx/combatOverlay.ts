@@ -11,6 +11,20 @@ import { TEAM_BAR_GRADIENT, pickTeamBarColor } from '../teamColors';
 
 export const COMBAT_POPUP_POOL_SIZE = 40;
 export const NAMETAG_POOL_SIZE = 10;
+export const NAMETAG_BASE_HP_BAR_PX = 68;
+export const TAM_LO_LOWEST_HERO_MAX_HP = 1150; // Cung thủ lv1 in Tam Lộ (750 base + 400 bonus)
+export const NAMETAG_MIN_HERO_HP_BAR_PX = NAMETAG_BASE_HP_BAR_PX * 0.7; // 47.6px baseline at 1150 maxHp
+
+/**
+ * 83: Overhead hero HP bar width proportional to maxHp.
+ * 70% of the previous 68px bar (47.6px) is the standard width for the lowest-HP hero in Tam Lộ (Cung thủ 1150 HP),
+ * so a 2000 maxHp hero's bar is twice as wide as a 1000 maxHp hero's bar.
+ */
+export function computeHeroHpBarWidthPx(maxHp: number): number {
+  const safeMaxHp = Math.max(1, maxHp);
+  const raw = (safeMaxHp / TAM_LO_LOWEST_HERO_MAX_HP) * NAMETAG_MIN_HERO_HP_BAR_PX;
+  return Math.round(Math.max(32, Math.min(220, raw)));
+}
 export const DEFAULT_FIGHTER_HEAD_TOP_Y = 1.80;
 export const NAMETAG_HEAD_OFFSET_M = 0.35;
 export const NAMETAG_WORLD_Y = DEFAULT_FIGHTER_HEAD_TOP_Y + NAMETAG_HEAD_OFFSET_M;
@@ -161,6 +175,8 @@ export interface NametagSlotState {
   isSelected: boolean;
   isHovered: boolean;
   hpRatio: number;
+  /** 83: Fighter maxHp used to scale overhead HP bar width proportionally. */
+  maxHp: number;
   /** 16r v2: Khiên Khí fill 0..1 (0 = no shield). */
   shieldRatio?: number;
   /** Quyền sư combo stack (0 = none) and seconds until it expires. */
@@ -278,6 +294,7 @@ function createEmptyNametagSlot(): NametagSlotState {
     isSelected: false,
     isHovered: false,
     hpRatio: 1,
+    maxHp: TAM_LO_LOWEST_HERO_MAX_HP,
     combo: 0,
     comboSeconds: 0,
     suyNhuoc: false,
@@ -680,6 +697,7 @@ export function syncNametagPoolState(
       slot.isSelected = isSelected;
       slot.isHovered = isHovered;
       slot.hpRatio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
+      slot.maxHp = Math.max(1, f.maxHp);
       const maxShield = maxShieldOf(world.config ?? {}, f.characterId, f.tier, f.rageTicks > 0);
       slot.shieldRatio = maxShield > 0 ? Math.max(0, Math.min(1, f.shield / maxShield)) : 0;
       slot.combo = f.combo;
@@ -734,6 +752,7 @@ export function syncNametagPoolState(
     slot.isSelected = !isAlly && selectedTargetId === b.id;
     slot.isHovered = !isAlly && hoveredFighterId === b.id;
     slot.hpRatio = Math.max(0, Math.min(1, b.hp / Math.max(1, b.maxHp)));
+    slot.maxHp = Math.max(1, b.maxHp);
     slot.shieldRatio = 0;
     slot.combo = 0;
     slot.comboSeconds = 0;
@@ -1868,6 +1887,11 @@ export function createCombatOverlay(
         if (showHp) {
           if (dom.hpBarEl.style.display !== 'block') {
             dom.hpBarEl.style.display = 'block';
+          }
+          // 83: Hero overhead HP bar width scales proportionally to maxHp (boss bars stay default 68px).
+          const barWidth = `${tag.isBoss ? NAMETAG_BASE_HP_BAR_PX : computeHeroHpBarWidthPx(tag.maxHp)}px`;
+          if (dom.hpBarEl.style.width !== barWidth) {
+            dom.hpBarEl.style.width = barWidth;
           }
           const hpWidth = `${(Math.max(0, Math.min(1, tag.hpRatio)) * 100).toFixed(1)}%`;
           if (dom.hpFillEl.style.width !== hpWidth) {

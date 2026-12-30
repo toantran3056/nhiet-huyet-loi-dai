@@ -382,15 +382,16 @@ export function nearestPointOnLane(x: number, z: number, lane: TamLoLaneId): { d
   return { dist: bestDist, x: bestX, z: bestZ };
 }
 
-/** Record direct non-reflected hero-vs-hero damage for tower & minion aggro rules. */
+/** Record hostile hero-vs-hero action (damage, debuff, evaded/0-dmg hit, cast start, kẹp/cancel) for tower & minion aggro rules. */
 export function recordTamLoHeroAggro(
   world: World,
   attacker: Pick<FighterState, 'id' | 'teamId'>,
   victim: Pick<FighterState, 'id' | 'teamId'>,
+  creditAssist = true,
 ): void {
   if (world.config.mode !== 'tamLo' || !world.tamLo) return;
   if (attacker.teamId === victim.teamId) return;
-  recordTamLoAssist(world, attacker, victim);
+  if (creditAssist) recordTamLoAssist(world, attacker, victim);
   const list = world.tamLo.heroAggro;
   for (let i = 0; i < list.length; i += 1) {
     const rec = list[i]!;

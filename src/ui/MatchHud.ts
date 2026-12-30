@@ -5,7 +5,7 @@ import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../g
 import type { CharacterVariant } from '../render/character';
 import { RAGE_DURATION_TICKS, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed, rageHitThresholdOf } from '../sim/config';
 import { getCharacter, maxShieldOf } from '../sim/characters';
-import { getSkill, NHIET_DAN_MAX } from '../sim/skills';
+import { getSkill, NHIET_DAN_MAX, TAM_LO_NHIET_DAN_DECAY_TICKS } from '../sim/skills';
 import { isTouchFirstDevice } from './TouchControls';
 import {
   FKEY_SLOTS,
@@ -21,7 +21,7 @@ import {
 } from '../game/hotbar';
 import { createTamLoItemIcon } from './tamLoItemIcons';
 import { createSubSkillIcon } from './TamLoSubSkillPicker';
-import { TAM_LO_SUB_SKILLS } from '../sim/tamLo/subSkills';
+import { SUB_TP_CHANNEL_TICKS, TAM_LO_SUB_SKILLS } from '../sim/tamLo/subSkills';
 import { TAM_LO_POTION_ID, TAM_LO_WARD_ID } from '../sim/tamLo/items';
 import type { Command, FighterState, SimEvent, World } from '../sim/types';
 import { TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
@@ -1555,12 +1555,22 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           }
         }
         if (tamLoRecallEl && tamLoRecallTextEl && tamLoRecallFillEl) {
+          const tpChTicks = p0.subSkills?.tpChannelTicks ?? 0;
           if (p0.recallTicks > 0 && p0.state !== 'dead' && world.phase === 'fighting') {
             const sec = (p0.recallTicks / TAM_LO_TICKS_PER_REAL_SEC).toFixed(1);
             // 23d: Hàn Băng halves the channel; the bar follows the channel's own length.
             const pct = tamLoRecallProgress(p0) * 100;
             setStyle(tamLoRecallEl, 'display', 'block');
             setText(tamLoRecallTextEl, t('tamLo.recallBar', { sec }));
+            setStyle(tamLoRecallFillEl, 'background', '');
+            setStyle(tamLoRecallFillEl, 'width', `${pct.toFixed(1)}%`);
+          } else if (tpChTicks > 0 && p0.state !== 'dead' && world.phase === 'fighting') {
+            // 79: Dịch Chuyển channel bar (orange, 3s) matching Recall B bar style.
+            const sec = (tpChTicks / TAM_LO_TICKS_PER_REAL_SEC).toFixed(1);
+            const pct = Math.min(100, Math.max(0, (1 - tpChTicks / Math.max(1, SUB_TP_CHANNEL_TICKS)) * 100));
+            setStyle(tamLoRecallEl, 'display', 'block');
+            setText(tamLoRecallTextEl, t('subSkill.tpChannelBar', { sec }));
+            setStyle(tamLoRecallFillEl, 'background', 'linear-gradient(90deg, #ea580c, #fb923c, #fde047)');
             setStyle(tamLoRecallFillEl, 'width', `${pct.toFixed(1)}%`);
           } else {
             setStyle(tamLoRecallEl, 'display', 'none');
@@ -1980,8 +1990,20 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       if (nhietDanEl && nhietDanTextEl && nhietDanFillEl) {
         if (p0.nhietDan > 0 || p0.characterId === 'daoKhach') {
           setStyle(nhietDanEl, 'display', 'block');
-          setText(nhietDanTextEl, t('combat.nhietDanHud', { count: p0.nhietDan }));
-          setStyle(nhietDanFillEl, 'width', `${Math.min(100, (p0.nhietDan / NHIET_DAN_MAX) * 100).toFixed(1)}%`);
+          if (isTamLo) {
+            if (p0.nhietDan > 0) {
+              const decayPct = Math.max(0, Math.min(100, (p0.nhietDanDecayTicks / TAM_LO_NHIET_DAN_DECAY_TICKS) * 100));
+              const sec = Math.max(1, Math.ceil(p0.nhietDanDecayTicks / TAM_LO_TICKS_PER_REAL_SEC));
+              setText(nhietDanTextEl, `${t('combat.nhietDanHud', { count: p0.nhietDan })} (${sec}s)`);
+              setStyle(nhietDanFillEl, 'width', `${decayPct.toFixed(1)}%`);
+            } else {
+              setText(nhietDanTextEl, t('combat.nhietDanHud', { count: 0 }));
+              setStyle(nhietDanFillEl, 'width', '0.0%');
+            }
+          } else {
+            setText(nhietDanTextEl, t('combat.nhietDanHud', { count: p0.nhietDan }));
+            setStyle(nhietDanFillEl, 'width', `${Math.min(100, (p0.nhietDan / NHIET_DAN_MAX) * 100).toFixed(1)}%`);
+          }
         } else {
           setStyle(nhietDanEl, 'display', 'none');
         }
