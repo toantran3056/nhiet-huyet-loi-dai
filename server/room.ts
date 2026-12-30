@@ -3,6 +3,7 @@ import { runAiBatch } from '../src/game/aiBatch';
 import { DEFAULT_CHARACTER_ID } from '../src/sim/characters';
 import { NET_PERF, perfNow, perfStats } from './perf';
 import type { AiDifficulty } from '../src/game/flow';
+import type { TamLoSubSkillId } from '../src/sim/types';
 import { formatTeamBotDisplayName } from '../src/i18n';
 import {
   BATCH_INTERVAL_TICKS,
@@ -71,6 +72,8 @@ export interface GameRosterEntry {
   readonly bot: AiDifficulty | null;
   /** Character id (defaults to Thương Khách). */
   readonly characterId?: string;
+  /** 70 Tam Lộ: 2 chosen sub-skills. */
+  readonly subSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId];
   /** Fighter tier for Thế Lực Chiến scoring & buffs (defaults to 'human'). */
   readonly tier?: FighterTier;
   readonly x?: number;
@@ -139,6 +142,7 @@ interface SlotMeta {
   botDifficulty: AiDifficulty | null;
   name: string;
   characterId: string;
+  subSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId];
   tier: FighterTier;
   x?: number;
   z?: number;
@@ -216,6 +220,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         botDifficulty: entry.bot,
         name: entry.name,
         characterId: entry.characterId ?? DEFAULT_CHARACTER_ID,
+        ...(entry.subSkills ? { subSkills: entry.subSkills } : {}),
         tier,
         x: entry.x,
         z: entry.z,
@@ -426,6 +431,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         name: s.name,
         isBot: s.client === null,
         characterId: s.characterId,
+        ...(s.subSkills ? { subSkills: s.subSkills } : {}),
         ...(s.tier !== 'human' ? { tier: s.tier } : {}),
         ...(s.x !== undefined ? { x: s.x } : {}),
         ...(s.z !== undefined ? { z: s.z } : {}),
@@ -436,6 +442,7 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
         teamId: s.teamId,
         name: s.name,
         characterId: s.characterId,
+        ...(s.subSkills ? { subSkills: s.subSkills } : {}),
         tier: s.tier,
         ...(s.x !== undefined ? { x: s.x } : {}),
         ...(s.z !== undefined ? { z: s.z } : {}),

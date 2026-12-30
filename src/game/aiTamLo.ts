@@ -14671,14 +14671,135 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, false);
   };
 
+  /** 70: Deterministic Tam Lộ AI usage of the 2 equipped sub-skills in basic combat / escape / defense situations. */
+  const maybeSubSkillCommand = (world: World, me: FighterState): Command | null => {
+    if (world.phase !== 'fighting' || !isFighterActive(me) || !me.subSkills) return null;
+    if (me.inv.invulnTicks > 0 || me.subSkills.tpChannelTicks > 0 || me.subSkills.tpFlying) return null;
+    const s = me.subSkills;
+    const hpFrac = me.hp / Math.max(1, me.maxHp);
+    let nearEnemy: FighterState | null = null;
+    let nearEnemyDist = Infinity;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (!isFighterActive(e)) continue;
+      const d = hypot2(e.x - me.x, e.z - me.z);
+      if (d < nearEnemyDist) {
+        nearEnemyDist = d;
+        nearEnemy = e;
+      }
+    }
+    for (const slot of [0, 1] as const) {
+      if (s.cooldowns[slot] > 0) continue;
+      const id = s.slots[slot];
+      if (id === 'cleanse') {
+        const hasCcOrDebuff =
+          me.rootTicks > 0 ||
+          me.suyNhuocTicks > 0 ||
+          s.exhaustTicks > 0 ||
+          (s.igniteTicks > 0 && hpFrac < 0.55);
+        if (hasCcOrDebuff) return { actor: me.id, type: 'subSkill', slot };
+      } else if (id === 'barrier') {
+        if (nearEnemy !== null && nearEnemyDist <= 12.0 && hpFrac <= 0.42) {
+          return { actor: me.id, type: 'subSkill', slot };
+        }
+      } else if (id === 'heal') {
+        const needSelf = nearEnemy !== null && nearEnemyDist <= 14.0 && hpFrac <= 0.38;
+        const needAlly = world.fighters.some(
+          (a) =>
+            a.id !== me.id &&
+            a.teamId === me.teamId &&
+            isFighterActive(a) &&
+            hypot2(a.x - me.x, a.z - me.z) <= 12.0 &&
+            a.hp / Math.max(1, a.maxHp) <= 0.32,
+        );
+        if (needSelf || needAlly) return { actor: me.id, type: 'subSkill', slot };
+      } else if (id === 'flash') {
+        if (
+          me.rootTicks === 0 &&
+          nearEnemy !== null &&
+          nearEnemyDist <= 7.0 &&
+          hpFrac <= 0.28 &&
+          (hardRegime === 'survive' || macroMode === 'disengage')
+        ) {
+          const fnt = TAM_LO_FOUNTAINS[me.teamId];
+          const ax = me.x - nearEnemy.x;
+          const az = me.z - nearEnemy.z;
+          const al = hypot2(ax, az) || 1;
+          const hx = fnt.x - me.x;
+          const hz = fnt.z - me.z;
+          const hl = hypot2(hx, hz) || 1;
+          const dx = (ax / al) * 0.6 + (hx / hl) * 0.4;
+          const dz = (az / al) * 0.6 + (hz / hl) * 0.4;
+          const dl = hypot2(dx, dz) || 1;
+          return {
+            actor: me.id,
+            type: 'subSkill',
+            slot,
+            x: Math.round((me.x + (dx / dl) * 7.0) * 10) / 10,
+            z: Math.round((me.z + (dz / dl) * 7.0) * 10) / 10,
+          };
+        }
+      } else if (id === 'ghost') {
+        const fleeBoost =
+          nearEnemy !== null &&
+          nearEnemyDist <= 12.0 &&
+          hpFrac <= 0.45 &&
+          (hardRegime === 'survive' || macroMode === 'disengage');
+        const chaseBoost =
+          nearEnemy !== null &&
+          hardRegime === 'engage' &&
+          nearEnemyDist >= 5.0 &&
+          nearEnemyDist <= 14.0 &&
+          nearEnemy.hp / Math.max(1, nearEnemy.maxHp) <= 0.45;
+        if (fleeBoost || chaseBoost) return { actor: me.id, type: 'subSkill', slot };
+      } else if (id === 'ignite') {
+        if (
+          nearEnemy !== null &&
+          nearEnemyDist <= 8.2 &&
+          nearEnemy.hp / Math.max(1, nearEnemy.maxHp) <= 0.55 &&
+          (!nearEnemy.subSkills || nearEnemy.subSkills.igniteTicks === 0)
+        ) {
+          return { actor: me.id, type: 'subSkill', slot, targetId: nearEnemy.id };
+        }
+      } else if (id === 'exhaust') {
+        if (
+          nearEnemy !== null &&
+          nearEnemyDist <= 8.2 &&
+          (hpFrac <= 0.65 || nearEnemy.cast !== null) &&
+          (!nearEnemy.subSkills || nearEnemy.subSkills.exhaustTicks === 0)
+        ) {
+          return { actor: me.id, type: 'subSkill', slot, targetId: nearEnemy.id };
+        }
+      } else if (id === 'teleport') {
+        const fnt = TAM_LO_FOUNTAINS[me.teamId];
+        if (hpFrac >= 0.85 && nearEnemyDist > 18.0 && hypot2(me.x - fnt.x, me.z - fnt.z) <= 18.0) {
+          const threatenedTower = world.structures.find(
+            (st) =>
+              st.teamId === me.teamId &&
+              isStructureActive(st) &&
+              st.structureKind === 'tower' &&
+              hypot2(st.x - me.x, st.z - me.z) >= 45.0 &&
+              visibleEnemiesScratch.some((e) => isFighterActive(e) && hypot2(e.x - st.x, e.z - st.z) <= 12.0),
+          );
+          if (threatenedTower) {
+            return { actor: me.id, type: 'subSkill', slot, targetId: threatenedTower.id };
+          }
+        }
+      }
+    }
+    return null;
+  };
+
   const nextCommands = (world: World): Command[] => {
     const core = nextCommandsCore(world);
     if (world.config.mode !== 'tamLo') return core;
     const me = findFighterFast(world.fighters, actorId);
     if (!me) return core;
     const shop = shopper.commands(world, me);
+    const subCmd = maybeSubSkillCommand(world, me);
+    const withSub = subCmd === null ? core : [...core, subCmd];
     // 31: a committed boss fight is not interrupted by the steal / ward-break overlays.
-    if (bossCommitTick === world.tick) return [...shop, ...core];
+    if (bossCommitTick === world.tick) return [...shop, ...withSub];
     // 27: last-hit steal of an enemy-contested buff / boss (overrides the plan while lurking / striking / fleeing).
     const stealCmds = maybeStealMonster(world, me, resolveTamLoTier(me, difficulty));
     if (stealCmds !== null) return [...shop, ...stealCmds];
@@ -14686,8 +14807,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const breakCmds = maybeBreakEnemyWard(world, me, resolveTamLoTier(me, difficulty));
     if (breakCmds !== null) return [...shop, ...breakCmds];
     const ward = maybeWardCommand(world, me);
-    if (shop.length === 0 && ward === null) return core;
-    return ward === null ? [...shop, ...core] : [...shop, ...core, ward];
+    if (shop.length === 0 && ward === null && subCmd === null) return core;
+    return ward === null ? [...shop, ...withSub] : [...shop, ...withSub, ward];
   };
 
   return {

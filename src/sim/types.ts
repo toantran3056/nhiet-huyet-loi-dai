@@ -80,6 +80,8 @@ export interface FighterInit {
   readonly evadeChance?: number;
   /** Character id (defaults to Thương Khách). */
   readonly characterId?: string;
+  /** 70 Tam Lộ: 2 chosen sub-skills (optional; defaults per hero in Tam Lộ). */
+  readonly subSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId];
   /** Fighter tier for Thế Lực Chiến scoring & superHard buffs (defaults to 'human'). */
   readonly tier?: FighterTier;
 }
@@ -158,7 +160,16 @@ export type Command =
   /** 16am Tam Lộ: use the active item (T) or the Bình Kim Sang potion (H). */
   | { readonly actor: number; readonly type: 'useItem'; readonly kind: 'active' | 'potion' }
   /** 24a Tam Lộ: plant a Mắt canh (vision ward) at ground point (x, z) (0.1m grid). */
-  | { readonly actor: number; readonly type: 'placeWard'; readonly x: number; readonly z: number };
+  | { readonly actor: number; readonly type: 'placeWard'; readonly x: number; readonly z: number }
+  /** 70 Tam Lộ: activate sub-skill in slot 0 or 1 (optional ground point x/z or targetId). */
+  | {
+      readonly actor: number;
+      readonly type: 'subSkill';
+      readonly slot: 0 | 1;
+      readonly x?: number;
+      readonly z?: number;
+      readonly targetId?: number;
+    };
 
 export type KepLostReason = 'switch' | 'wrongTarget' | 'expire' | 'death' | 'whiff';
 
@@ -723,6 +734,39 @@ export interface FighterState {
   xp: number;
   /** 16am Tam Lộ gold / inventory / item timers (inert outside tamLo). */
   inv: FighterItemState;
+  /** 70 Tam Lộ 2-slot sub-skills state (present only in tamLo). */
+  subSkills?: TamLoSubSkillState;
+}
+
+export type TamLoSubSkillId =
+  | 'flash'
+  | 'ghost'
+  | 'heal'
+  | 'barrier'
+  | 'ignite'
+  | 'exhaust'
+  | 'cleanse'
+  | 'teleport';
+
+export interface TamLoSubSkillState {
+  slots: [TamLoSubSkillId, TamLoSubSkillId];
+  cooldowns: [number, number];
+  ghostTicks: number;
+  healSpeedTicks: number;
+  healDebuffTicks: number;
+  barrierTicks: number;
+  barrierAmount: number;
+  igniteTicks: number;
+  igniteTotal: number;
+  igniteSrc: number;
+  exhaustTicks: number;
+  cleanseTenacityTicks: number;
+  tpChannelTicks: number;
+  tpFlying: boolean;
+  tpUpgraded: boolean;
+  tpTargetX: number;
+  tpTargetZ: number;
+  tpLandSpeedTicks: number;
 }
 
 /** 16am per-fighter economy + item state (see src/sim/tamLo/items.ts). Timers are sim ticks. */
@@ -841,6 +885,7 @@ export interface TlcRosterPlayerInput {
   readonly teamId: TeamId;
   readonly characterId?: string;
   readonly name?: string;
+  readonly subSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId];
 }
 
 export interface TlcRosterSlot {
@@ -851,6 +896,7 @@ export interface TlcRosterSlot {
   readonly tier: FighterTier;
   readonly isHuman: boolean;
   readonly spawn: { readonly x: number; readonly z: number; readonly facing: number };
+  readonly subSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId];
 }
 
 export interface World {

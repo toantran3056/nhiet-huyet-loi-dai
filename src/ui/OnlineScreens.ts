@@ -1,7 +1,9 @@
 import { t } from '../i18n';
 import type { CharacterVariant } from '../render/character';
 import { CHARACTERS, DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
-import type { BalanceId } from '../sim/types';
+import type { BalanceId, TamLoSubSkillId } from '../sim/types';
+import { createTamLoSubSkillPicker, type TamLoSubSkillPickerHandle } from './TamLoSubSkillPicker';
+import { normalizeTamLoSubSkills } from '../sim/tamLo/subSkills';
 import { createCharacterInfoPanel, type CharacterInfoPanelHandle } from './characterInfoPanel';
 import { createBotCharSelect, createCharacterPicker, type CharacterPickerHandle } from './CharacterPicker';
 import {
@@ -465,7 +467,7 @@ export interface OnlineRoomScreenOptions {
   readonly onAddBot: (slot: number, diff: LobbyBotDifficulty) => void;
   readonly onRemoveBot: (slot: number) => void;
   readonly onKick: (slot: number) => void;
-  readonly onCharacter: (slot: number, characterId: string) => void;
+  readonly onCharacter: (slot: number, characterId: string, subSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId]) => void;
   readonly onSetMode?: (mode: LobbyGameMode, tlcTeamSize?: number, botDiff?: LobbyBotDifficulty) => void;
   /** 16r: kept optional for caller compatibility; room balance UI is retired and rooms always use v2. */
   readonly onSetBalance?: (balance: 'v1' | 'v2') => void;
@@ -508,6 +510,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
   let leftPanel: HTMLDivElement | null = null;
   let rightPanel: HTMLDivElement | null = null;
   let leftPicker: CharacterPickerHandle | null = null;
+  let subSkillPicker: TamLoSubSkillPickerHandle | null = null;
   let charInfo: CharacterInfoPanelHandle | null = null;
   let portraitWrap: HTMLDivElement | null = null;
   let portraitImg: HTMLImageElement | null = null;
@@ -753,6 +756,12 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
     if (myChar !== lastSideChar) {
       leftPicker?.setSelected(myChar);
     }
+    if (subSkillPicker) {
+      subSkillPicker.element.style.display = isTamLo ? 'flex' : 'none';
+      if (isTamLo) {
+        subSkillPicker.setSelected(normalizeTamLoSubSkills(me?.subSkills, myChar));
+      }
+    }
     if (myChar !== lastSideChar || roomBalance !== lastSideBalance) {
       charInfo?.paint(myChar, roomBalance);
       lastSideChar = myChar;
@@ -844,7 +853,18 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
         },
       });
       leftPicker.element.dataset.testid = 'online-room-char-picker';
-      leftPanel.append(rosterTitle, leftPicker.element);
+      subSkillPicker = createTamLoSubSkillPicker({
+        initial: normalizeTamLoSubSkills(undefined, DEFAULT_CHARACTER_ID),
+        onChange: (next) => {
+          if (!current || current.mode !== 'tamLo') return;
+          opts.uiAudio.playClick();
+          const myChar = current.slots[current.mySlot]?.char ?? DEFAULT_CHARACTER_ID;
+          opts.onCharacter(current.mySlot, myChar, next);
+        },
+        compact: true,
+      });
+      subSkillPicker.element.style.display = 'none';
+      leftPanel.append(rosterTitle, leftPicker.element, subSkillPicker.element);
 
       rightPanel = el(
         'div',
@@ -976,6 +996,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
       charInfo?.dispose();
       charInfo = null;
       leftPicker = null;
+      subSkillPicker = null;
       leftPanel?.remove();
       leftPanel = null;
       rightPanel?.remove();

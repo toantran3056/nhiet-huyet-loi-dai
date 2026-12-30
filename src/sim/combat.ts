@@ -71,6 +71,12 @@ import {
   tamLoItemEvade,
   tamLoItemSpeedMult,
 } from './tamLo/items';
+import {
+  clearTamLoSubSkillTimersOnDeath,
+  isSubSkillTeleportBusy,
+  isSubSkillTeleportFlying,
+  tamLoSubSkillDamageMult,
+} from './tamLo/subSkills';
 import { getTamLoBushIndex, isActorVisibleToTeam, revealActorToTeam } from './tamLo/vision';
 import {
   TAM_LO_WARD_RADIUS,
@@ -2343,7 +2349,7 @@ export function updateFighterAction(
   fighter: FighterState,
   events: SimEvent[],
 ): void {
-  if (!isFighterActive(fighter) || fighter.cast !== null || fighter.recallTicks > 0 || fighter.inv.invulnTicks > 0) {
+  if (!isFighterActive(fighter) || fighter.cast !== null || fighter.recallTicks > 0 || fighter.inv.invulnTicks > 0 || isSubSkillTeleportBusy(fighter)) {
     return;
   }
 
@@ -2538,7 +2544,10 @@ export function finalizeFighterDeath(
   victim.kinhCongTicks = 0;
   victim.recallTicks = 0;
   clearV2Effects(victim);
-  if (world.config.mode === 'tamLo') clearTamLoItemTimers(victim);
+  if (world.config.mode === 'tamLo') {
+    clearTamLoItemTimers(victim);
+    clearTamLoSubSkillTimersOnDeath(victim);
+  }
   if (world.config.mode === 'tamLo') recordTamLoAssistEvents(world, events);
   const assists = world.config.mode === 'tamLo' ? collectTamLoAssists(world, victim, attackerId) : [];
   for (const id of assists) {
@@ -2611,7 +2620,7 @@ export function dealNonFighterDamageToFighter(
   events: SimEvent[],
 ): void {
   if (!isFighterActive(victim) || dmg <= 0) return;
-  if (victim.inv.invulnTicks > 0) return; // 16am Kim Chung Tráo
+  if (victim.inv.invulnTicks > 0 || isSubSkillTeleportFlying(victim)) return; // 16am Kim Chung Tráo / 70 TP flight
   if (skillId === 'fountain') {
     cancelRecall(world, victim, events);
     victim.hp = Math.max(0, victim.hp - dmg);
@@ -2657,12 +2666,19 @@ export function applyDamageAndCheckDeath(
   fromNonFighter = false,
 ): void {
   if (dmg > 0) {
-    if (victim.inv.invulnTicks > 0) return; // 16am Kim Chung Tráo
+    if (victim.inv.invulnTicks > 0 || isSubSkillTeleportFlying(victim)) return; // 16am Kim Chung Tráo / 70 TP flight
     cancelRecall(world, victim, events);
     if (world.config.mode === 'tamLo') {
       victim.inv.idleTicks = 0;
       if (findFighter(world, attackerId) !== undefined || findStructure(world, attackerId) !== undefined) victim.inv.calmTicks = 0;
-      // 16am Hộ Mệnh Phù temporary shield soaks first.
+      // 70 Giáp Ảo Cá Nhân temporary shield soaks first.
+      if (victim.subSkills && victim.subSkills.barrierAmount > 0) {
+        const bSoak = Math.min(victim.subSkills.barrierAmount, dmg);
+        victim.subSkills.barrierAmount -= bSoak;
+        dmg -= bSoak;
+        if (dmg <= 0) return;
+      }
+      // 16am Hộ Mệnh Phù temporary shield soaks next.
       if (victim.inv.phuShield > 0) {
         const soak = Math.min(victim.inv.phuShield, dmg);
         victim.inv.phuShield -= soak;
@@ -3139,6 +3155,9 @@ function computeIncomingDamage(
     if (attacker && attacker.suyNhuocTicks > 0) {
       baseDamage *= SUY_NHUOC_DMG_MULT;
     }
+    if (attacker) {
+      baseDamage *= tamLoSubSkillDamageMult(attacker);
+    }
     if (attacker && attacker.bossBuffTicks > 0) {
       baseDamage *= BOSS_BUFF_DMG_MULT;
     }
@@ -3225,8 +3244,8 @@ export function dealHitOutcome(
   if (targetIsStructure && isStructureInvulnerable(world, target)) {
     return { landed: false, evaded: false, targetActive: false };
   }
-  // 16am Kim Chung Tráo: nothing lands on an invulnerable hero.
-  if (targetIsFighter && target.inv.invulnTicks > 0) {
+  // 16am Kim Chung Tráo / 70 TP flight: nothing lands on an invulnerable/flying hero.
+  if (targetIsFighter && (target.inv.invulnTicks > 0 || isSubSkillTeleportFlying(target))) {
     return { landed: false, evaded: false, targetActive: true };
   }
 

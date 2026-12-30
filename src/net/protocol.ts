@@ -13,6 +13,12 @@ import { TAM_LO_ARENA_HALF_SIZE, TAM_LO_BRUTE_SCALE, TAM_LO_OBSTACLES } from '..
 import { createInitialTamLoState, createTamLoStructures, minionStatsForKind } from '../sim/tamLo/tamLo';
 import { quantizeWardCoord } from '../sim/tamLo/wards';
 import {
+  decodeSubSkillState,
+  encodeSubSkillState,
+  normalizeTamLoSubSkills,
+  type TamLoSubSkillWire,
+} from '../sim/tamLo/subSkills';
+import {
   JUNGLE_KIND_ORDER,
   JUNGLE_MONSTERS,
   JUNGLE_TEAM,
@@ -44,6 +50,7 @@ import type {
   SimMatchMode,
   StructureState,
   TamLoLaneId,
+  TamLoSubSkillId,
   TamLoWorldState,
   TeamId,
   TlcWinReason,
@@ -164,6 +171,8 @@ export interface LobbySlotView {
   readonly diff: LobbyBotDifficulty | null;
   /** Selected character id. */
   readonly char?: string;
+  /** 70 Tam Lộ: 2 chosen sub-skills. */
+  readonly subSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId];
 }
 
 export interface LobbyRoomView {
@@ -207,7 +216,9 @@ export type WireCmd =
   | readonly [6, number, number]
   | readonly [7, number, 0 | 1]
   /** 24a placeWard: [8, actor, x, z] on the 0.1m grid. */
-  | readonly [8, number, number, number];
+  | readonly [8, number, number, number]
+  /** 70 subSkill: [9, actor, slot, x|null, z|null, targetId|null]. */
+  | readonly [9, number, 0 | 1, number | null, number | null, number | null];
 
 export interface WireFighterInit {
   readonly id: number;
@@ -216,6 +227,8 @@ export interface WireFighterInit {
   readonly isBot: boolean;
   /** Omitted = default character (Thương Khách). */
   readonly characterId?: string;
+  /** 70 Tam Lộ: 2 chosen sub-skills. */
+  readonly subSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId];
   /** Omitted = 'human'. */
   readonly tier?: FighterTier;
   /** Optional explicit spawn pose (used by TLC shuffled spawns). */
@@ -326,6 +339,8 @@ export interface WireFighterSparse {
   readonly xp?: number;
   /** 16am Tam Lộ gold / inventory / item timers (always present in tamLo snapshots). */
   readonly it?: TamLoInvWire;
+  /** 70 Tam Lộ 2-slot sub-skills state (present in tamLo snapshots). */
+  readonly ss?: TamLoSubSkillWire;
 }
 
 export type WireFighterEntry =
@@ -709,6 +724,15 @@ export function encodeCommand(cmd: Command): WireCmd {
       return [7, cmd.actor, cmd.kind === 'active' ? 0 : 1];
     case 'placeWard':
       return [8, cmd.actor, quantizeWardCoord(cmd.x), quantizeWardCoord(cmd.z)];
+    case 'subSkill':
+      return [
+        9,
+        cmd.actor,
+        cmd.slot,
+        cmd.x !== undefined ? quantizeWardCoord(cmd.x) : null,
+        cmd.z !== undefined ? quantizeWardCoord(cmd.z) : null,
+        cmd.targetId !== undefined ? cmd.targetId : null,
+      ];
   }
 }
 
@@ -744,6 +768,23 @@ export function decodeCommand(raw: unknown): Command | null {
     const z = raw[3];
     if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(x) || !Number.isFinite(z)) return null;
     return { actor, type: 'placeWard', x: quantizeWardCoord(x), z: quantizeWardCoord(z) };
+  }
+  if (kind === 9) {
+    const slot = raw[2];
+    if (slot !== 0 && slot !== 1) return null;
+    const xRaw = raw[3];
+    const zRaw = raw[4];
+    const tRaw = raw[5];
+    const x = typeof xRaw === 'number' && Number.isFinite(xRaw) ? quantizeWardCoord(xRaw) : undefined;
+    const z = typeof zRaw === 'number' && Number.isFinite(zRaw) ? quantizeWardCoord(zRaw) : undefined;
+    const targetId = typeof tRaw === 'number' && Number.isInteger(tRaw) && tRaw >= 0 ? tRaw : undefined;
+    return {
+      actor,
+      type: 'subSkill',
+      slot,
+      ...(x !== undefined && z !== undefined ? { x, z } : {}),
+      ...(targetId !== undefined ? { targetId } : {}),
+    };
   }
 
   if (kind === 0 && raw.length >= 4) {
@@ -807,6 +848,9 @@ export function sameCommand(a: Command, b: Command): boolean {
   }
   if (a.type === 'placeWard' && b.type === 'placeWard') {
     return a.x === b.x && a.z === b.z;
+  }
+  if (a.type === 'subSkill' && b.type === 'subSkill') {
+    return a.slot === b.slot && a.x === b.x && a.z === b.z && a.targetId === b.targetId;
   }
   return false;
 }
@@ -1005,6 +1049,7 @@ export function compressSnapshot(
     if (f.level !== 1) sp.lv = f.level;
     if (f.xp !== 0) sp.xp = f.xp;
     if (cfg.mode === 'tamLo') sp.it = encodeFighterItems(f.inv);
+    if (cfg.mode === 'tamLo' && f.subSkills) sp.ss = encodeSubSkillState(f.subSkills);
 
     const hasSparse = Object.keys(sp).length > 0;
     return hasSparse
@@ -1310,6 +1355,34 @@ export function decompressSnapshot(
       level: sp.lv ?? 1,
       xp: sp.xp ?? 0,
       inv: decodeFighterItems(sp.it, config.mode === 'tamLo'),
+      ...(config.mode === 'tamLo'
+        ? {
+            subSkills: sp.ss
+              ? decodeSubSkillState(sp.ss)
+              : decodeSubSkillState(
+                  encodeSubSkillState({
+                    slots: normalizeTamLoSubSkills(meta?.subSkills, characterId),
+                    cooldowns: [0, 0],
+                    ghostTicks: 0,
+                    healSpeedTicks: 0,
+                    healDebuffTicks: 0,
+                    barrierTicks: 0,
+                    barrierAmount: 0,
+                    igniteTicks: 0,
+                    igniteTotal: 0,
+                    igniteSrc: 0,
+                    exhaustTicks: 0,
+                    cleanseTenacityTicks: 0,
+                    tpChannelTicks: 0,
+                    tpFlying: false,
+                    tpUpgraded: false,
+                    tpTargetX: 0,
+                    tpTargetZ: 0,
+                    tpLandSpeedTicks: 0,
+                  }),
+                ),
+          }
+        : {}),
     };
   });
 

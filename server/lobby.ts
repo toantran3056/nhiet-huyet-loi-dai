@@ -43,7 +43,8 @@ import {
   type LobbySlotView,
 } from '../src/net/protocol';
 import { SYSTEM_CLOCK, type NetClock, type NetConnection } from '../src/net/transport';
-import type { BalanceId, FighterTier, TeamId, TlcRosterPlayerInput } from '../src/sim/types';
+import type { BalanceId, FighterTier, TamLoSubSkillId, TeamId, TlcRosterPlayerInput } from '../src/sim/types';
+import { normalizeTamLoSubSkills } from '../src/sim/tamLo/subSkills';
 import { createGameRoom, type GameRoom, type GameRosterEntry } from './room';
 
 const DIFFS: readonly AiDifficulty[] = ['easy', 'normal', 'hard'];
@@ -102,6 +103,7 @@ interface LobbySlot {
   diff: AiDifficulty | null;
   ready: boolean;
   char: string;
+  subSkills?: [TamLoSubSkillId, TamLoSubSkillId];
 }
 
 interface LobbyRoom {
@@ -262,6 +264,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       isHost: s.kind === 'human' && s.player !== null && s.player.pid === room.hostPid,
       diff: s.kind === 'bot' ? s.diff : null,
       char: s.char,
+      ...(room.mode === 'tamLo' ? { subSkills: normalizeTamLoSubSkills(s.subSkills, s.char) } : {}),
     }));
     return {
       id: room.id,
@@ -382,6 +385,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
         teamId: idx < team0Humans.length ? 0 : 1,
         characterId: h.char,
         name: h.player.nick,
+        ...(isTamLo ? { subSkills: normalizeTamLoSubSkills(h.subSkills, h.char) } : {}),
       }));
       const tlcRoster = isTamLo
         ? buildTamLoMatchRoster(tlcInputs, seed, room.botDiff)
@@ -405,6 +409,7 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
           name: slot.name,
           bot: slot.isHuman ? null : tierToAiDiff(slot.tier),
           characterId: slot.characterId,
+          ...(slot.subSkills ? { subSkills: slot.subSkills } : {}),
           tier: slot.tier,
           x: slot.spawn.x,
           z: slot.spawn.z,
@@ -695,6 +700,11 @@ export function createLobbyManager(opts: LobbyOptions = {}): LobbyManager {
       if (room.hostPid !== p.pid || room.stage !== 'waiting') return;
     } else return;
     slot.char = id;
+    if (Array.isArray(msg[3]) && msg[3].length >= 2) {
+      slot.subSkills = normalizeTamLoSubSkills(msg[3] as string[], id);
+    } else if (!slot.subSkills) {
+      slot.subSkills = normalizeTamLoSubSkills(undefined, id);
+    }
     broadcastRoom(room);
   };
 

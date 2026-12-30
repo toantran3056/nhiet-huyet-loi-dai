@@ -423,7 +423,15 @@ export function buildMatchParticipants(
     pick(team === 0 ? config.blueBotCharacters[slot] : config.redBotCharacters[slot]);
   if (config.mode === 'tamLo') {
     const roster = buildTamLoMatchRoster(
-      [{ id: 0, teamId: config.playerTeam, characterId: player, name: playerDisplayName }],
+      [
+        {
+          id: 0,
+          teamId: config.playerTeam,
+          characterId: player,
+          name: playerDisplayName,
+          ...(config.playerSubSkills ? { subSkills: config.playerSubSkills } : {}),
+        },
+      ],
       config.seed,
       config.aiDifficulty
     );
@@ -437,6 +445,7 @@ export function buildMatchParticipants(
         x: slot.spawn.x,
         z: slot.spawn.z,
         facing: slot.spawn.facing,
+        ...(slot.subSkills ? { subSkills: slot.subSkills } : {}),
       },
       variant: slot.teamId === 0 ? 'azure' : 'crimson',
       aiDifficulty: slot.isHuman ? null : config.aiDifficulty,
@@ -1437,6 +1446,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         teamSize: config.teamSize,
         showControlsHint: opts.showControlsHint,
         onMinimapMove: (x, z) => {
+          if (input.confirmTeleportAt(x, z)) return;
           input.issueMoveCommand(x, z);
           // 28: "+" on the minimap and the ground until arrival / another order (<= 6s)
           minimapDest = { x, z, sinceMs: performance.now() };
@@ -1456,6 +1466,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         },
         onWardAim: () => {
           input.toggleWardAim();
+        },
+        onSubSkill: (slot) => {
+          input.runAction({ subSkillSlot: slot });
         },
       });
       matchHud.mount(container);
@@ -2411,8 +2424,17 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       // 24a: Mắt canh targeting preview (key J / ward slot) follows the cursor.
       if (isTamLoMode && tamLoEntities) tamLoEntities.setWardAim(paused ? null : input.getWardAim());
       if (wardAimHintEl) {
-        const want = !paused && input.isWardAiming() ? 'block' : 'none';
+        const tpAim = !paused && input.isTeleportAiming();
+        const wAim = !paused && input.isWardAiming();
+        const want = tpAim || wAim ? 'block' : 'none';
         if (wardAimHintEl.style.display !== want) wardAimHintEl.style.display = want;
+        if (tpAim) {
+          const msg = t('subSkill.tpAimHint');
+          if (wardAimHintEl.textContent !== msg) wardAimHintEl.textContent = msg;
+        } else if (wAim) {
+          const msg = t('tamLo.ward.aimHint');
+          if (wardAimHintEl.textContent !== msg) wardAimHintEl.textContent = msg;
+        }
       }
 
       const _p2 = pNow();

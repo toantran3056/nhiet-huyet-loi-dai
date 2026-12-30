@@ -298,7 +298,7 @@ export function createOnlineController(opts: OnlineControllerOptions): OnlineCon
         onSwitchTeam: (team) => lc?.switchTeam(team),
         onReady: (r) => lc?.setReady(r),
         onAddBot: (slot, diff) => lc?.addBot(slot, diff),
-        onCharacter: (slot, id) => lc?.setCharacter(slot, id),
+        onCharacter: (slot, id, subSkills) => lc?.setCharacter(slot, id, subSkills),
         onRemoveBot: (slot) => lc?.removeBot(slot),
         onKick: (slot) => lc?.kick(slot),
         onSetMode: (mode, tlcTeamSize, botDiff) => lc?.setRoomMode(mode, tlcTeamSize, botDiff),

@@ -1,6 +1,6 @@
 import { hypot2 } from '../hypot';
 import { getCharacter } from '../characters';
-import type { FighterItemState, FighterState, World } from '../types';
+import type { FighterItemState, FighterState, TamLoSubSkillState, World } from '../types';
 import { TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
 import { BUFF_ICE_DMG, BUFF_VIKING_DMG, BUFF_EYE_RADIUS, BUFF_EYE_SPEED, BUFF_RED_SLOW, JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from './jungle';
 
@@ -338,10 +338,21 @@ export function tamLoItemCooldown(world: World, f: FighterState, cooldown: numbe
 export function tamLoItemSpeedMult(world: World, f: FighterState): number {
   if (world.config.mode !== 'tamLo') return 1;
   const jungle = tamLoJungleSpeedMult(f);
-  if (f.inv.slots.length === 0) return jungle;
+  let sub = 1;
+  if (f.subSkills) {
+    const s = f.subSkills;
+    if (s.ghostTicks > 0) {
+      const lv = Math.max(1, Math.min(18, f.level));
+      sub *= 1 + 0.24 + (0.24 * (lv - 1)) / 17;
+    }
+    if (s.healSpeedTicks > 0) sub *= 1.3;
+    if (s.tpLandSpeedTicks > 0) sub *= 1.5;
+    if (s.exhaustTicks > 0) sub *= 0.6;
+  }
+  if (f.inv.slots.length === 0) return jungle * sub;
   let m = 1 + tamLoItemAgg(f).speed;
   if (hasTamLoItem(f, 'phongHanhHai') && f.inv.idleTicks >= ITEM_WIND_IDLE_TICKS) m += ITEM_WIND_BONUS;
-  return m * jungle;
+  return m * jungle * sub;
 }
 
 /** 23b: Buff Đỏ slow (x0.8) and Mắt soi sáng (+15% inside 18m of a lit Dã miêu camp). 1 when neither applies. */
@@ -367,9 +378,16 @@ export function tamLoJungleSpeedMult(f: Pick<FighterState, 'inv' | 'x' | 'z'>): 
 }
 
 /** Crowd-control duration after Bất Động Ngoa (-30%). `victim` may be any combat target. */
-export function tamLoCcTicks(victim: { readonly inv?: FighterItemState }, ticks: number): number {
-  if (!victim.inv || ticks <= 0 || victim.inv.slots.length === 0) return ticks;
-  return victim.inv.slots.indexOf('batDongNgoa') >= 0 ? Math.max(1, Math.round(ticks * (1 - ITEM_CC_REDUCE))) : ticks;
+export function tamLoCcTicks(victim: { readonly inv?: FighterItemState; readonly subSkills?: TamLoSubSkillState }, ticks: number): number {
+  if (ticks <= 0) return ticks;
+  let out = ticks;
+  if (victim.inv && victim.inv.slots.length > 0 && victim.inv.slots.indexOf('batDongNgoa') >= 0) {
+    out = Math.max(1, Math.round(out * (1 - ITEM_CC_REDUCE)));
+  }
+  if (victim.subSkills && victim.subSkills.cleanseTenacityTicks > 0) {
+    out = Math.max(1, Math.round(out * 0.25));
+  }
+  return out;
 }
 
 /** Incoming one-off heal after Tán Huyết Phấn (-40% while the debuff lasts). */

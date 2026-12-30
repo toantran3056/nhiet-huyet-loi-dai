@@ -29,6 +29,7 @@ import {
   type NetFaultConfig,
 } from './protocol';
 import { createBrowserWsConnection, type NetConnection } from './transport';
+import type { TamLoSubSkillId } from '../sim/types';
 
 /** Silence thresholds while in a match (server heartbeats/pongs arrive at least every ~250ms). */
 const WATCHDOG_STALL_MS = 2000;
@@ -85,7 +86,7 @@ export interface LobbyClient {
   switchTeam(team: 0 | 1): void;
   setReady(ready: boolean): void;
   /** Pick a character for a slot (own slot, or a bot slot as host). Locked characters are rejected by the server. */
-  setCharacter(slot: number, characterId: string): void;
+  setCharacter(slot: number, characterId: string, subSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId]): void;
   addBot(slot: number, diff: LobbyBotDifficulty): void;
   removeBot(slot: number): void;
   kick(slot: number): void;
@@ -260,7 +261,8 @@ export function createLobbyClient(opts: LobbyClientOptions): LobbyClient {
     moveToSlot: (slot) => send([MSG_C_SLOT, slot]),
     switchTeam: (team) => send([MSG_C_TEAM, team]),
     setReady: (ready) => send([MSG_C_READY, ready ? 1 : 0]),
-    setCharacter: (slot, characterId) => send([MSG_C_CHAR, slot, characterId]),
+    setCharacter: (slot, characterId, subSkills) =>
+      send(subSkills ? [MSG_C_CHAR, slot, characterId, [subSkills[0], subSkills[1]]] : [MSG_C_CHAR, slot, characterId]),
     addBot: (slot, diff) => send([MSG_C_ADD_BOT, slot, diff]),
     removeBot: (slot) => send([MSG_C_REMOVE_BOT, slot]),
     kick: (slot) => send([MSG_C_KICK, slot]),

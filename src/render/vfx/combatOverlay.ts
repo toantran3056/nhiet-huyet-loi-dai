@@ -845,7 +845,7 @@ export function feedCombatOverlayEvents(
               ? '#4ade80'
               : ev.proc === 'chayMau'
                 ? '#fb7185'
-                : ev.proc === 'buffRed'
+                : ev.proc === 'buffRed' || ev.proc === 'sub_ignite'
                   ? '#fb923c'
                   : null;
           slot.kind = 'damage';

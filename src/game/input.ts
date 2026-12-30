@@ -38,7 +38,12 @@ export interface MatchInputOptions {
 }
 
 /** On-screen buttons (touch): the same orders as the keyboard. */
-export type TouchAction = 'switchTarget' | 'recall' | 'potion' | { readonly skillId: string };
+export type TouchAction =
+  | 'switchTarget'
+  | 'recall'
+  | 'potion'
+  | { readonly skillId: string }
+  | { readonly subSkillSlot: 0 | 1 };
 
 export interface MatchInputHandle {
   runAction(action: TouchAction): void;
@@ -62,6 +67,10 @@ export interface MatchInputHandle {
   getWardAim(): { readonly x: number; readonly z: number; readonly valid: boolean } | null;
   refreshHover(): void;
   getHoveredTargetId(): number | null;
+  /** 70 Tam Lộ: true while waiting for a Bay Xuyên Bản Đồ target click. */
+  isTeleportAiming(): boolean;
+  /** 70 Tam Lộ: fire Bay Xuyên Bản Đồ at a minimap/world point if teleport-aiming; returns true if consumed. */
+  confirmTeleportAt(x: number, z: number): boolean;
   /** 27 debug: what a click at (clientX, clientY) would pick (unit id / enemy ward target id + the pick metrics). */
   debugPickAt(clientX: number, clientY: number): unknown;
   setDisabled(disabled: boolean): void;
@@ -605,6 +614,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   let wardAim = false;
   /** Ward button drag (touch): the aimed spot, used instead of the cursor. */
   let wardTouchAim: { x: number; z: number } | null = null;
+  let tpAimSlot: 0 | 1 | null = null;
   const stick = createTouchStick();
   let hoveredForbidden = false;
   let lastPickDebug: unknown = null;
@@ -909,7 +919,51 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     return { x, z, valid: me.inv.wards > 0 && isTamLoWardSpotValid(me, x, z) };
   };
 
+  const triggerSubSkill = (slot: 0 | 1, fromTouch = false): void => {
+    const world = getWorld();
+    if (world.config.mode !== 'tamLo' || world.phase !== 'fighting') return;
+    const me = world.fighters.find((f) => f.id === playerId);
+    if (!me || !me.subSkills || me.subSkills.cooldowns[slot] > 0) return;
+    const id = me.subSkills.slots[slot];
+    if (id === 'flash') {
+      let x: number | undefined;
+      let z: number | undefined;
+      if (!fromTouch && hasPointerPos) {
+        const rayInfo = updateRayFromClient(lastClientX, lastClientY);
+        const hit = rayInfo ? raycastGround(rayInfo.ray) : null;
+        if (hit) {
+          x = quantizeWardCoord(hit.x);
+          z = quantizeWardCoord(hit.z);
+        }
+      }
+      pendingCommands.push({
+        actor: playerId,
+        type: 'subSkill',
+        slot,
+        ...(x !== undefined && z !== undefined ? { x, z } : {}),
+      });
+      return;
+    }
+    if (id === 'teleport') {
+      if (fromTouch || tpAimSlot === slot) {
+        tpAimSlot = null;
+        pendingCommands.push({ actor: playerId, type: 'subSkill', slot });
+      } else {
+        wardAim = false;
+        tpAimSlot = slot;
+      }
+      return;
+    }
+    pendingCommands.push({ actor: playerId, type: 'subSkill', slot });
+  };
+
   const onAimEscape = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && tpAimSlot !== null) {
+      tpAimSlot = null;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (!wardAim || e.key !== 'Escape') return;
     wardAim = false;
     e.preventDefault();
@@ -966,6 +1020,30 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     hasPointerPos = true;
     lastClientX = e.clientX;
     lastClientY = e.clientY;
+
+    if (tpAimSlot !== null) {
+      if (e.button === 2) {
+        tpAimSlot = null;
+        e.preventDefault();
+        return;
+      }
+      if (e.button === 0) {
+        const rayInfo = updateRayFromClient(e.clientX, e.clientY);
+        const hit = rayInfo ? raycastGround(rayInfo.ray) : null;
+        if (hit) {
+          pendingCommands.push({
+            actor: playerId,
+            type: 'subSkill',
+            slot: tpAimSlot,
+            x: quantizeWardCoord(hit.x),
+            z: quantizeWardCoord(hit.z),
+          });
+          tpAimSlot = null;
+          e.preventDefault();
+          return;
+        }
+      }
+    }
 
     if (wardAim) {
       if (!canAimWard()) {
@@ -1170,8 +1248,11 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       const hk = resolveHotbarKey(e, getHotbarStore().get(me.characterId, hotMode), hotMode);
       if (!hk) return;
       if (hk.kind === 'ward') {
+        tpAimSlot = null;
         if (wardAim) wardAim = false;
         else if (canAimWard(world)) wardAim = true;
+      } else if (hk.kind === 'subSkill') {
+        triggerSubSkill(hk.slot, false);
       } else if (hk.kind === 'potion') {
         usePotion(hotMode === 'tamLo');
       } else {
@@ -1207,6 +1288,8 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         pendingCommands.push({ actor: playerId, type: 'recall' });
       } else if (action === 'potion') {
         usePotion(tamLo);
+      } else if ('subSkillSlot' in action) {
+        triggerSubSkill(action.subSkillSlot, true);
       } else {
         castSkill(action.skillId, world.fighters.find((f) => f.id === playerId)?.characterId);
       }
@@ -1340,6 +1423,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       pendingCommands.push(cmd);
     },
     toggleWardAim(): boolean {
+      tpAimSlot = null;
       if (wardAim) {
         wardAim = false;
         return false;
@@ -1354,6 +1438,21 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     isWardAiming(): boolean {
       if (wardAim && !canAimWard()) wardAim = false;
       return wardAim;
+    },
+    isTeleportAiming(): boolean {
+      return tpAimSlot !== null;
+    },
+    confirmTeleportAt(x: number, z: number): boolean {
+      if (tpAimSlot === null) return false;
+      pendingCommands.push({
+        actor: playerId,
+        type: 'subSkill',
+        slot: tpAimSlot,
+        x: quantizeWardCoord(x),
+        z: quantizeWardCoord(z),
+      });
+      tpAimSlot = null;
+      return true;
     },
     getWardAim() {
       if (wardAim && !canAimWard()) wardAim = false;

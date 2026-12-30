@@ -11,6 +11,8 @@ import {
   FKEY_SLOTS,
   HP_POTION_ACTION,
   NUM_SLOTS,
+  SUB_SKILL_0_ACTION,
+  SUB_SKILL_1_ACTION,
   WARD_ACTION,
   getHotbarStore,
   slotLabel,
@@ -18,6 +20,8 @@ import {
   type HotbarMode,
 } from '../game/hotbar';
 import { createTamLoItemIcon } from './tamLoItemIcons';
+import { createSubSkillIcon } from './TamLoSubSkillPicker';
+import { TAM_LO_SUB_SKILLS } from '../sim/tamLo/subSkills';
 import { TAM_LO_POTION_ID, TAM_LO_WARD_ID } from '../sim/tamLo/items';
 import type { Command, FighterState, SimEvent, World } from '../sim/types';
 import { TAM_LO_TICKS_PER_REAL_SEC } from '../sim/tamLo/mapConfig';
@@ -103,6 +107,8 @@ export interface MatchHudOptions {
   readonly onCommand?: (cmd: Command) => void;
   /** 24a Tam Lộ: the Mắt canh slot of the item bar was clicked (enter ward targeting). */
   readonly onWardAim?: () => void;
+  /** 70 Tam Lộ: sub-skill hotbar slot 0 or 1 clicked. */
+  readonly onSubSkill?: (slot: 0 | 1) => void;
 }
 
 export interface MatchHudHandle {
@@ -429,20 +435,35 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
   /** 26b: Tam Lộ keeps its own hotbar layout (Bình Kim Sang + Mắt canh). */
   const hotMode = (): HotbarMode => (opts.mode === 'tamLo' || hudMode === 'tamLo' ? 'tamLo' : undefined);
-  const actionName = (a: string): string =>
-    a === WARD_ACTION
+  const subSkillIdForAction = (a: string): 'flash' | 'ghost' | 'heal' | 'barrier' | 'ignite' | 'exhaust' | 'cleanse' | 'teleport' | null => {
+    const idx = a === SUB_SKILL_0_ACTION ? 0 : a === SUB_SKILL_1_ACTION ? 1 : -1;
+    if (idx < 0) return null;
+    const me = lastWorldRef?.fighters.find((f) => f.id === (opts.localPlayerId ?? 0));
+    return me?.subSkills?.slots[idx as 0 | 1] ?? null;
+  };
+  const actionName = (a: string): string => {
+    const subId = subSkillIdForAction(a);
+    if (subId) return t(`subSkill.${subId}`);
+    return a === WARD_ACTION
       ? t('item.matCanh')
       : a === HP_POTION_ACTION
         ? hotMode() === 'tamLo'
           ? t('item.binhKimSang')
           : t('hud.potionHpTitle')
         : t(`skill.${a}`);
-  const actionDesc = (a: string): string =>
-    a === WARD_ACTION
+  };
+  const actionDesc = (a: string): string => {
+    const subId = subSkillIdForAction(a);
+    if (subId) {
+      const fixKey = a === SUB_SKILL_0_ACTION ? 'F' : 'G';
+      return `${t(`subSkill.${subId}.desc`)} (${fixKey})`;
+    }
+    return a === WARD_ACTION
       ? `${t('item.matCanh.desc')} (${t('tamLo.item.wardKey')})`
       : a === HP_POTION_ACTION && hotMode() === 'tamLo'
         ? t('item.binhKimSang.desc')
         : tMode(`skilldesc.${a}`, hudBalance, hudMode);
+  };
   const refreshTip = (): void => {
     if (!tipEl || !tipNameEl || !tipDescEl) return;
     const a = hoverSlot ? hotbarStore.get(hotCharId, hotMode())[hoverSlot] : null;
@@ -470,10 +491,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const layout = hotbarStore.get(hotCharId, mode);
     if (pickedSlot === null) {
       const a = layout[id];
-      // 26b Tam Lộ: clicking the potion / ward uses it (rearrange them by drag-and-drop, or pick another slot first).
-      if (mode === 'tamLo' && (a === HP_POTION_ACTION || a === WARD_ACTION)) {
+      // 26b/70 Tam Lộ: clicking potion / ward / sub-skill uses it (rearrange them by drag-and-drop, or pick another slot first).
+      if (mode === 'tamLo' && (a === HP_POTION_ACTION || a === WARD_ACTION || a === SUB_SKILL_0_ACTION || a === SUB_SKILL_1_ACTION)) {
         const me = lastWorldRef?.fighters.find((f) => f.id === (opts.localPlayerId ?? 0));
         if (a === WARD_ACTION) opts.onWardAim?.();
+        else if (a === SUB_SKILL_0_ACTION) opts.onSubSkill?.(0);
+        else if (a === SUB_SKILL_1_ACTION) opts.onSubSkill?.(1);
         else if (me) opts.onCommand?.({ actor: me.id, type: 'useItem', kind: 'potion' });
       } else if (a) pickedSlot = id;
     } else if (pickedSlot === id) {
@@ -1879,12 +1902,22 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         const action = layout[hs.id] ?? null;
         const isPotion = action === HP_POTION_ACTION;
         const isWard = action === WARD_ACTION && isTamLoBar;
-        const def = action && !isPotion && !isWard ? getSkill(action) : undefined;
-        const shownKey = action && isTamLoBar ? `tamLo:${action}` : action;
+        const subSlot: 0 | 1 | null =
+          isTamLoBar && action === SUB_SKILL_0_ACTION
+            ? 0
+            : isTamLoBar && action === SUB_SKILL_1_ACTION
+              ? 1
+              : null;
+        const subId = subSlot !== null ? (p0.subSkills?.slots[subSlot] ?? null) : null;
+        const def = action && !isPotion && !isWard && subSlot === null ? getSkill(action) : undefined;
+        const shownKey = subId ? `tamLo:sub:${subId}` : action && isTamLoBar ? `tamLo:${action}` : action;
         if (hs.shown !== shownKey) {
           hs.shown = shownKey;
           hs.el.replaceChildren();
-          if (isWard) {
+          if (subId) {
+            setData(hs.sweep, 'testid', `hotbar-sub${subSlot}-cooldown`);
+            hs.el.append(createSubSkillIcon(subId), hs.key, hs.sweep);
+          } else if (isWard) {
             // 26b: Mắt canh in the Tam Lộ hotbar (same as J / the item-bar slot).
             setData(hs.sweep, 'testid', 'hotbar-ward-cooldown');
             setData(hs.count, 'testid', 'hotbar-ward-count');
@@ -1903,7 +1936,13 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           if (hoverSlot === hs.id) refreshTip();
         }
         const picked = pickedSlot === hs.id ? (styles.skillSlotPicked ?? '') : '';
-        if (isWard || (isPotion && isTamLoBar)) {
+        if (subSlot !== null && subId && p0.subSkills) {
+          const cd = p0.subSkills.cooldowns[subSlot];
+          const totalCd = TAM_LO_SUB_SKILLS[subId].cooldownTicks;
+          setClass(hs.el, `${styles.skillSlot ?? ''} ${picked}`);
+          setData(hs.el, 'cooldownTicks', String(cd));
+          updateCooldownOverlay(hs.sweep, hs.cd, cd, totalCd);
+        } else if (isWard || (isPotion && isTamLoBar)) {
           const n = isWard ? p0.inv.wards : p0.inv.potions;
           setText(hs.count, String(n));
           const empty = n <= 0 ? (styles.skillSlotEmpty ?? '') : '';

@@ -49,6 +49,13 @@ import { cloneFighterItems, encodeFighterItems } from './tamLo/items';
 import { handleUseItemCommand, tickTamLoItems } from './tamLo/itemsStep';
 import { pruneDeadTamLoMonsters, stepTamLoJungle } from './tamLo/jungleStep';
 import { handlePlaceWardCommand, stepTamLoWards } from './tamLo/wards';
+import {
+  cloneSubSkillState,
+  encodeSubSkillState,
+  handleSubSkillCommand,
+  normalizeTamLoSubSkills,
+  tickTamLoSubSkills,
+} from './tamLo/subSkills';
 import { recordTamLoAssistEvents } from './tamLo/levels';
 import {
   clearInvisibleTamLoTargets,
@@ -373,6 +380,7 @@ export function createTheLucChienWorld(opts: CreateTheLucChienWorldOptions): Wor
     x: slot.spawn.x,
     z: slot.spawn.z,
     facing: slot.spawn.facing,
+    ...(slot.subSkills ? { subSkills: slot.subSkills } : {}),
   })) as [FighterInit, FighterInit, ...FighterInit[]];
   return createWorld({
     seed: opts.seed,
@@ -396,11 +404,19 @@ export function buildTamLoRoster(
   }
   const base = buildTheLucChienRoster(players, seed, n);
   const perTeamCount: [number, number] = [0, 0];
+  let humanIdx = 0;
   return base.map((slot) => {
     const slotInTeam = perTeamCount[slot.teamId];
     perTeamCount[slot.teamId] = slotInTeam + 1;
+    let chosenSub = slot.subSkills;
+    if (slot.isHuman && !chosenSub) {
+      const p = players.find((pl) => pl.id === slot.id) ?? players[humanIdx];
+      humanIdx += 1;
+      chosenSub = p?.subSkills;
+    }
     return {
       ...slot,
+      subSkills: normalizeTamLoSubSkills(chosenSub, slot.characterId),
       spawn: computeTamLoSpawn(slotInTeam, slot.teamId),
     };
   });
@@ -421,6 +437,7 @@ export function createTamLoWorld(opts: CreateTamLoWorldOptions): World {
     x: slot.spawn.x,
     z: slot.spawn.z,
     facing: slot.spawn.facing,
+    ...(slot.subSkills ? { subSkills: slot.subSkills } : {}),
   })) as [FighterInit, FighterInit, ...FighterInit[]];
   return createWorld({
     seed: opts.seed,
@@ -570,7 +587,10 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
     tickFighterTimers(fighter, world.tick, events, world.config);
     if (world.config.mode === 'tamLo') {
       tickTamLoRecall(world, fighter, events);
-      if (world.phase === 'fighting') tickTamLoItems(world, fighter, events);
+      if (world.phase === 'fighting') {
+        tickTamLoItems(world, fighter, events);
+        tickTamLoSubSkills(world, fighter, events);
+      }
     }
     trackBachPhongHp(world, fighter);
   }
@@ -619,6 +639,9 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
         break;
       case 'placeWard':
         handlePlaceWardCommand(world, actor, cmd.x, cmd.z);
+        break;
+      case 'subSkill':
+        handleSubSkillCommand(world, actor, cmd.slot, events, cmd.x, cmd.z, cmd.targetId);
         break;
     }
   }
@@ -908,6 +931,7 @@ function cloneFighter(f: FighterState): FighterState {
     level: f.level,
     xp: f.xp,
     inv: cloneFighterItems(f.inv),
+    ...(f.subSkills ? { subSkills: cloneSubSkillState(f.subSkills) } : {}),
   };
 }
 
@@ -1311,6 +1335,12 @@ export function hashWorld(world: World): number {
         else {
           h = fnvMixU32(h, v.length);
           for (const id of v) h = fnvMixStr(h, id);
+        }
+      }
+      if (f.subSkills) {
+        for (const v of encodeSubSkillState(f.subSkills)) {
+          if (typeof v === 'string') h = fnvMixStr(h, v);
+          else h = fnvMixF64(h, v);
         }
       }
     }

@@ -9,6 +9,7 @@ import {
   WARMUP_ZONES,
 } from './config';
 import { createFighterItems } from './tamLo/items';
+import { createInitialSubSkillState, normalizeTamLoSubSkills } from './tamLo/subSkills';
 import { TAM_LO_AUTO_TARGET_RANGE, TAM_LO_STRUCTURES } from './tamLo/mapConfig';
 import {
   computeTamLoSpawn,
@@ -785,6 +786,9 @@ export function createFighter(
     level: 1,
     xp: 0,
     inv: createFighterItems(config.mode === 'tamLo'),
+    ...(config.mode === 'tamLo'
+      ? { subSkills: createInitialSubSkillState(normalizeTamLoSubSkills(init.subSkills, character.id)) }
+      : {}),
   };
 }
 

@@ -13,6 +13,8 @@ import { DEFAULT_CHARACTER_ID, isCharacterSelectable } from '../sim/characters';
 import { TLC_TEAM_SIZE } from '../sim/config';
 import { createCharacterInfoPanel } from './characterInfoPanel';
 import { createBotCharSelect, createCharacterPicker } from './CharacterPicker';
+import { createTamLoSubSkillPicker } from './TamLoSubSkillPicker';
+import { defaultTamLoSubSkills, normalizeTamLoSubSkills } from '../sim/tamLo/subSkills';
 import type { CharacterVariant } from '../render/character';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
@@ -504,8 +506,16 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
           tlcRedBtn.removeEventListener('click', onTlcRed);
         }
       );
+      const subSkillPicker = createTamLoSubSkillPicker({
+        initial: normalizeTamLoSubSkills(currentConfig.playerSubSkills, currentConfig.playerCharacter),
+        onChange: (next) => {
+          opts.uiAudio.playClick();
+          updateCfg({ playerSubSkills: next });
+        },
+        compact: true,
+      });
       tlcTeamRow.append(tlcBlueBtn, tlcRedBtn);
-      tlcGroup.append(tlcTeamHdr, tlcTeamRow, tlcSizeHdr, tlcSizeSelect, tlcInfo);
+      tlcGroup.append(tlcTeamHdr, tlcTeamRow, tlcSizeHdr, tlcSizeSelect, subSkillPicker.element, tlcInfo);
 
       const syncModeUi = (mode: MatchMode) => {
         soloBtn.className = `${styles.modeBtn ?? ''} ${mode === 'solo' ? (styles.modeBtnActive ?? '') : ''}`;
@@ -527,11 +537,17 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         tlcGroup.style.display = isTlc || isTamLo ? 'flex' : 'none';
         tlcSizeHdr.style.display = isTlc ? 'flex' : 'none';
         tlcSizeSelect.style.display = isTlc ? 'block' : 'none';
+        subSkillPicker.element.style.display = isTamLo ? 'flex' : 'none';
         if (isTlc) {
           syncTlcTeamUi(currentConfig.playerTeam);
           syncTlcSizeUi(currentConfig.tlcTeamSize ?? TLC_TEAM_SIZE);
         } else if (isTamLo) {
           syncTlcTeamUi(currentConfig.playerTeam);
+          if (!currentConfig.playerSubSkills) {
+            const defSub = defaultTamLoSubSkills(currentConfig.playerCharacter);
+            updateCfg({ playerSubSkills: defSub });
+            subSkillPicker.setSelected(defSub);
+          }
           tlcInfo.textContent = t('select.tamLoDesc');
         }
         syncOpponentUi(currentConfig.opponentKind);

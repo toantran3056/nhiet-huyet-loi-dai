@@ -1,7 +1,7 @@
 import type { CharacterVariant } from '../render/character';
 import { DEFAULT_CHARACTER_ID, isCharacterSelectable } from '../sim/characters';
 import { TLC_TEAM_SIZE } from '../sim/config';
-import type { FighterTier } from '../sim/types';
+import type { FighterTier, TamLoSubSkillId } from '../sim/types';
 
 export type ScreenState = 'title' | 'select' | 'loading' | 'match' | 'paused' | 'result';
 
@@ -16,6 +16,8 @@ export interface MatchConfig {
   readonly characterId: CharacterId;
   /** Sim character of the local player (default Thương Khách). */
   readonly playerCharacter?: string;
+  /** 70 Tam Lộ: 2 chosen sub-skills for the local player. */
+  readonly playerSubSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId];
   /** Sim character of the 1v1 opponent / bots (default: bots cycle through selectable characters). */
   readonly opponentCharacter?: string;
   readonly playerVariant: CharacterVariant;
@@ -227,6 +229,7 @@ function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): Ma
   return {
     characterId: partial.characterId ?? base.characterId,
     playerCharacter: pickCharacter(partial.playerCharacter ?? base.playerCharacter),
+    playerSubSkills: partial.playerSubSkills ?? base.playerSubSkills,
     opponentCharacter: pickCharacter(partial.opponentCharacter ?? base.opponentCharacter),
     playerVariant: partial.playerVariant ?? base.playerVariant,
     rounds,

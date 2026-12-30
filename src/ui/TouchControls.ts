@@ -8,6 +8,8 @@ import type { World } from '../sim/types';
 import type { TouchAction } from '../game/input';
 import { createHpPotionSvg, createSkillIcon } from './svgIcons';
 import { createTamLoItemIcon } from './tamLoItemIcons';
+import { createSubSkillIcon } from './TamLoSubSkillPicker';
+import { TAM_LO_SUB_SKILLS } from '../sim/tamLo/subSkills';
 
 /**
  * On-screen controls for phones and tablets: joystick (left), skills / potion / ward buttons (right), drag on the empty
@@ -316,6 +318,8 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
   let wardBtn: CdButton | null = null;
   let itemBtn: CdButton | null = null;
   let shopBtn: CdButton | null = null;
+  let subBtn0: CdButton | null = null;
+  let subBtn1: CdButton | null = null;
   const cancelEl = document.createElement('div');
   cancelEl.className = 'tc-cancel';
   cancelEl.textContent = t('touch.wardCancel');
@@ -362,6 +366,10 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
 
     itemBtn = button('item', 12.5, t('touch.item'), '', () => pressKey('t', 'KeyT'));
     itemBtn.icon.replaceChildren(createTamLoItemIcon(TAM_LO_ACTIVE_ITEM_ID, 34));
+    subBtn0 = button('sub0', 12.5, t('subSkill.slot1'), '', () => opts.onAction({ subSkillSlot: 0 }));
+    subBtn1 = button('sub1', 12.5, t('subSkill.slot2'), '', () => opts.onAction({ subSkillSlot: 1 }));
+    place(subBtn0, 52, 10);
+    place(subBtn1, 67, 25);
     place(button('recall', 12.5, t('touch.recall'), ICONS.recall, () => opts.onAction('recall')), 67, 10);
     shopBtn = button('shop', 12.5, t('touch.shop'), ICONS.shop, () => undefined);
     place(shopBtn, 82, 10);
@@ -598,6 +606,18 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
         if (has) setCooldown(itemBtn, me.inv.activeCd, Math.max(me.inv.activeCd, 1));
       }
       if (shopBtn) setText(shopBtn.n, String(me.inv.gold));
+      if (subBtn0 && subBtn1 && me.subSkills) {
+        for (const idx of [0, 1] as const) {
+          const b = idx === 0 ? subBtn0 : subBtn1;
+          const sid = me.subSkills.slots[idx];
+          if (b.shown !== sid) {
+            b.shown = sid;
+            b.icon.replaceChildren(createSubSkillIcon(sid));
+            b.el.setAttribute('aria-label', t(`subSkill.${sid}`));
+          }
+          setCooldown(b, me.subSkills.cooldowns[idx], TAM_LO_SUB_SKILLS[sid].cooldownTicks);
+        }
+      }
     },
     setPaused(p: boolean): void {
       paused = p;
