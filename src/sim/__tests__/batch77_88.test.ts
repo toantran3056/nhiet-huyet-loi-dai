@@ -16,7 +16,7 @@ import {
   isTamLoPointVisibleToTeam,
 } from '../tamLo/vision';
 import { fillTamLoFogField } from '../../render/arena/tamLoFog';
-import { computeHeroHpBarWidthPx, NAMETAG_BASE_HP_BAR_PX } from '../../render/vfx/combatOverlay';
+import { computeHeroHpBarWidthPx, NAMETAG_HP_REF_PX } from '../../render/vfx/combatOverlay';
 import { shouldTightenNonHeroPick } from '../../game/input';
 import { syncMatchCamera } from '../../game/match';
 import type { OrbitCameraHandle } from '../../game/camera';
@@ -198,11 +198,18 @@ describe('Batch 77-88 rules & fixes', () => {
     }
   });
 
-  it('83: overhead hero HP bar width scales proportionally to maxHp (70% baseline at 1150 HP)', () => {
-    expect(computeHeroHpBarWidthPx(1150)).toBe(Math.round(NAMETAG_BASE_HP_BAR_PX * 0.7));
-    const w1000 = computeHeroHpBarWidthPx(1000);
-    const w2000 = computeHeroHpBarWidthPx(2000);
-    expect(Math.abs(w2000 / w1000 - 2)).toBeLessThan(0.05);
+  it('83/89: overhead hero HP bar width is 1:1 up to 1800 HP, 0.5x above 1800 HP, and 108px at 4000 HP', () => {
+    expect(computeHeroHpBarWidthPx(4000)).toBe(NAMETAG_HP_REF_PX);
+    // 1:1 below 1800
+    const w900 = computeHeroHpBarWidthPx(900);
+    const w1800 = computeHeroHpBarWidthPx(1800);
+    expect(Math.abs(w1800 / w900 - 2)).toBeLessThan(0.06);
+    // 0.5x slope above 1800: +1800 HP above 1800 (1800 -> 3600) adds half the width of 0 -> 1800
+    const w3600 = computeHeroHpBarWidthPx(3600);
+    expect(Math.abs((w3600 - w1800) / w1800 - 0.5)).toBeLessThan(0.06);
+    // Level 1 Tam Lo heroes are compact and readable
+    expect(computeHeroHpBarWidthPx(1150)).toBe(43);
+    expect(computeHeroHpBarWidthPx(1700)).toBe(63);
   });
 
   it('85: Tam Lo Nhiet Dan decay countdown increased by +1s (6s = 288 ticks)', () => {

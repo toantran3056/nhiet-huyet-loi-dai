@@ -12,18 +12,22 @@ import { TEAM_BAR_GRADIENT, pickTeamBarColor } from '../teamColors';
 export const COMBAT_POPUP_POOL_SIZE = 40;
 export const NAMETAG_POOL_SIZE = 10;
 export const NAMETAG_BASE_HP_BAR_PX = 68;
-export const TAM_LO_LOWEST_HERO_MAX_HP = 1150; // Cung thủ lv1 in Tam Lộ (750 base + 400 bonus)
-export const NAMETAG_MIN_HERO_HP_BAR_PX = NAMETAG_BASE_HP_BAR_PX * 0.7; // 47.6px baseline at 1150 maxHp
+export const NAMETAG_HP_KNEE = 1800; // 1:1 slope up to 1800 HP, 0.5x slope above 1800 HP
+export const NAMETAG_HP_REF_MAX = 4000; // 4000 HP maps to 108px
+export const NAMETAG_HP_REF_PX = 108;
 
 /**
- * 83: Overhead hero HP bar width proportional to maxHp.
- * 70% of the previous 68px bar (47.6px) is the standard width for the lowest-HP hero in Tam Lộ (Cung thủ 1150 HP),
- * so a 2000 maxHp hero's bar is twice as wide as a 1000 maxHp hero's bar.
+ * 83/89: Overhead hero HP bar width with piecewise linear scaling:
+ * - 1:1 linear rate up to 1800 HP;
+ * - 50% rate per HP above 1800 HP;
+ * - calibrated so 4000 HP = 108px (giving ~43px at 1150 HP, ~63px at 1700 HP, ~67px at 1800 HP).
  */
 export function computeHeroHpBarWidthPx(maxHp: number): number {
   const safeMaxHp = Math.max(1, maxHp);
-  const raw = (safeMaxHp / TAM_LO_LOWEST_HERO_MAX_HP) * NAMETAG_MIN_HERO_HP_BAR_PX;
-  return Math.round(Math.max(32, Math.min(220, raw)));
+  const effHp = Math.min(safeMaxHp, NAMETAG_HP_KNEE) + 0.5 * Math.max(0, safeMaxHp - NAMETAG_HP_KNEE);
+  const refEffHp = NAMETAG_HP_KNEE + 0.5 * (NAMETAG_HP_REF_MAX - NAMETAG_HP_KNEE); // 2900
+  const raw = (effHp / refEffHp) * NAMETAG_HP_REF_PX;
+  return Math.round(Math.max(32, Math.min(180, raw)));
 }
 export const DEFAULT_FIGHTER_HEAD_TOP_Y = 1.80;
 export const NAMETAG_HEAD_OFFSET_M = 0.35;
@@ -294,7 +298,7 @@ function createEmptyNametagSlot(): NametagSlotState {
     isSelected: false,
     isHovered: false,
     hpRatio: 1,
-    maxHp: TAM_LO_LOWEST_HERO_MAX_HP,
+    maxHp: NAMETAG_HP_KNEE,
     combo: 0,
     comboSeconds: 0,
     suyNhuoc: false,
