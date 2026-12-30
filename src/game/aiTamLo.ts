@@ -10461,13 +10461,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       readonly score: number;
       readonly awayOk: boolean;
       readonly escapeOk: boolean;
+      readonly cleanRoute: boolean;
       readonly borderOk: boolean;
       readonly reachable: boolean;
     }
     const cands: RetreatCand[] = [];
     // The walk to a candidate follows the sim's own nav route: its first leg must point >= 100 deg away from the
-    // chaser, and the route must really get there (no waypoint ping-pong in a gap the body cannot pass).
-    const routeCheck = (tx: number, tz: number): { readonly awayOk: boolean; readonly reachable: boolean } => {
+    // chaser, the route must really get there, and (69) avoid U-shaped pocket detours that hook in and loop back out.
+    const routeCheck = (
+      tx: number,
+      tz: number,
+    ): { readonly awayOk: boolean; readonly reachable: boolean; readonly detourPenalty: number; readonly cleanRoute: boolean } => {
       const pts = tamLoNavPolyline(self.x, self.z, tx, tz, world.structures);
       let reachable = pts.length > 0 || hypot2(tx - self.x, tz - self.z) < 0.5;
       for (let i = 2; i < pts.length && reachable; i += 1) {
@@ -10483,7 +10487,38 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         const snapped = nearestTamLoWalkablePoint(tx, tz, TAM_LO_BODY_RADIUS);
         if (hypot2(last.x - snapped.x, last.z - snapped.z) > 1.5) reachable = false;
       }
-      if (!chaserClose) return { awayOk: true, reachable };
+      const straightDist = hypot2(tx - self.x, tz - self.z);
+      let routeLen = 0;
+      let hasUTurn = false;
+      let prevX = self.x;
+      let prevZ = self.z;
+      let prevUx = 0;
+      let prevUz = 0;
+      let hasPrevDir = false;
+      for (let i = 0; i < pts.length; i += 1) {
+        const pt = pts[i]!;
+        const sx = pt.x - prevX;
+        const sz = pt.z - prevZ;
+        const segLen = hypot2(sx, sz);
+        routeLen += segLen;
+        if (segLen > 0.75) {
+          const ux = sx / segLen;
+          const uz = sz / segLen;
+          if (hasPrevDir && ux * prevUx + uz * prevUz < -0.35) {
+            hasUTurn = true;
+          }
+          prevUx = ux;
+          prevUz = uz;
+          hasPrevDir = true;
+        }
+        prevX = pt.x;
+        prevZ = pt.z;
+      }
+      const detourRatio = straightDist > 2.0 ? routeLen / straightDist : 1.0;
+      const isUPocket = hasUTurn || detourRatio > 2.0;
+      const detourPenalty = isUPocket ? 40 : 0;
+      const cleanRoute = reachable && !isUPocket;
+      if (!chaserClose) return { awayOk: true, reachable, detourPenalty, cleanRoute };
       let dx = (pts[0]?.x ?? tx) - self.x;
       let dz = (pts[0]?.z ?? tz) - self.z;
       if (hypot2(dx, dz) < 0.5) {
@@ -10491,8 +10526,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         dz = tz - self.z;
       }
       const l = hypot2(dx, dz);
-      if (l < 0.5) return { awayOk: true, reachable };
-      return { awayOk: (dx / l) * -ax + (dz / l) * -az <= ESCAPE_AWAY_COS, reachable };
+      if (l < 0.5) return { awayOk: true, reachable, detourPenalty, cleanRoute };
+      return { awayOk: (dx / l) * -ax + (dz / l) * -az <= ESCAPE_AWAY_COS, reachable, detourPenalty, cleanRoute };
     };
     // The outer lanes run ~6 m from the outer forest ring: a home-route point is nudged (<= 5 m) off the border
     // band; if it cannot be, the border is the way home and the point stays allowed.
@@ -10520,9 +10555,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       cands.push({
         x,
         z,
-        score: route.reachable ? score : score + 200,
+        score: (route.reachable ? score : score + 200) + route.detourPenalty,
         awayOk: route.awayOk && route.reachable,
         escapeOk: route.reachable && (esc.ok || (nearFountain && esc.reason !== 'blocked')),
+        cleanRoute: route.cleanRoute,
         borderOk: esc.reason !== 'border',
         reachable: route.reachable,
       });
@@ -10613,7 +10649,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
       return best;
     };
-    chosen = pickBest((c) => c.awayOk && c.escapeOk);
+    chosen = pickBest((c) => c.awayOk && c.escapeOk && c.cleanRoute) ?? pickBest((c) => c.awayOk && c.escapeOk);
     if (chosen === null && chaserClose) {
       // The way home runs at the chaser: step aside (>= 100 deg off the chaser) onto open ground with a way on.
       const hx = ownHome.x - self.x;
@@ -10641,10 +10677,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           );
         }
       }
-      chosen = pickBest((c) => c.awayOk && c.escapeOk);
+      chosen = pickBest((c) => c.awayOk && c.escapeOk && c.cleanRoute) ?? pickBest((c) => c.awayOk && c.escapeOk);
       if (chosen === null) {
         // only routes running near the chaser are left: take the open, non-pocket one among the home-ward routes
-        chosen = pickBest((c) => c.escapeOk && cands.indexOf(c) < homeBase);
+        chosen = pickBest((c) => c.escapeOk && c.cleanRoute && cands.indexOf(c) < homeBase) ?? pickBest((c) => c.escapeOk && cands.indexOf(c) < homeBase);
       }
     }
     if (chosen === null) chosen = pickBest((c) => c.escapeOk);
@@ -10967,6 +11003,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         return smoothReturn(pickSmoothKiteDest(world, self, target, selfRange * 0.965, opts, activeLane));
       }
       if (mode === 'approach') {
+        if (!isTamLoNavSegmentClear(self.x, self.z, target.x, target.z)) {
+          const navStep = pointAlongNavRoute(world, self, target.x, target.z, 12);
+          if (navStep !== null) {
+            return smoothReturn(clampSafeTamLoPoint(navStep.x, navStep.z, world, self.teamId, opts));
+          }
+        }
         const rx = d > 0.2 ? (self.x - target.x) / d : 0;
         const rz = d > 0.2 ? (self.z - target.z) / d : 1;
         const standR = selfRange * 0.935;
@@ -11471,33 +11513,82 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       !(selfHpFrac <= TAM_LO_OUTNUMBER_SURVIVE_HP && !allyWithin6) &&
       !isEmergencyTower &&
       !attackerBehindUnsafeTower;
-    // 33b: an ally (incl. human player) actively fighting an enemy hero within 12m when our group is not clearly losing.
+    // 33b/69: an ally (incl. human player) actively fighting an enemy hero within 12m (or 26m/28m with hysteresis
+    // across the river when our own nexus/barracks is not under a minion wave siege).
+    const urgentBaseWaveHere = world.structures.some(
+      (st) =>
+        st.teamId === self.teamId &&
+        isStructureActive(st) &&
+        (st.structureKind === 'nexus' || st.structureKind === 'barracks') &&
+        world.minions.some(
+          (m) => m.teamId !== self.teamId && isMinionActive(m) && hypot2(m.x - st.x, m.z - st.z) <= 22.0,
+        ),
+    );
+    const allyFightRadius =
+      urgentBaseWaveHere || defendInfo !== null || macroMode === 'defend' || now - lastSurviveExitTick < TAM_LO_REENGAGE_COOLDOWN_TICKS
+        ? 12.0
+        : hardRegime === 'engage'
+          ? 27.0
+          : 24.0;
     let allyFightingNear = false;
+    let allyFightEnemy: FighterState | null = null;
+    let allyFightEnemyDist = Infinity;
     for (let i = 0; i < world.fighters.length; i += 1) {
       const a = world.fighters[i]!;
       if (a.id === self.id || a.teamId !== self.teamId || !isFighterActive(a)) continue;
-      if (hypot2(a.x - self.x, a.z - self.z) > 12.0) continue;
+      const dAlly = hypot2(a.x - self.x, a.z - self.z);
+      if (dAlly > allyFightRadius) continue;
       const tgtId = a.cast?.targetId ?? a.targetId;
       if (tgtId !== null) {
         const tf = findFighterFast(world.fighters, tgtId);
-        if (tf && tf.teamId !== self.teamId && isFighterActive(tf) && isActorVisibleToTeam(world, tf, self.teamId)) {
-          allyFightingNear = true;
-          break;
+        if (
+          tf &&
+          tf.teamId !== self.teamId &&
+          isFighterActive(tf) &&
+          isActorVisibleToTeam(world, tf, self.teamId) &&
+          (dAlly <= 12.0 || hypot2(tf.x - a.x, tf.z - a.z) <= 10.0)
+        ) {
+          const dTf = hypot2(tf.x - self.x, tf.z - self.z);
+          if (dTf <= allyFightRadius + 2.0) {
+            allyFightingNear = true;
+            if (dTf < allyFightEnemyDist) {
+              allyFightEnemyDist = dTf;
+              allyFightEnemy = tf;
+            }
+          }
         }
       }
       for (let j = 0; j < visibleEnemiesScratch.length; j += 1) {
         const e = visibleEnemiesScratch[j]!;
-        if ((e.targetId === a.id || e.cast?.targetId === a.id) && hypot2(e.x - a.x, e.z - a.z) <= Math.max(4.5, enemyNavThreatRange(world, e) + 1.5)) {
-          allyFightingNear = true;
-          break;
+        if (
+          (e.targetId === a.id || e.cast?.targetId === a.id) &&
+          hypot2(e.x - a.x, e.z - a.z) <= Math.max(4.5, enemyNavThreatRange(world, e) + 1.5)
+        ) {
+          const dE = hypot2(e.x - self.x, e.z - self.z);
+          if (dE <= allyFightRadius + 2.0) {
+            allyFightingNear = true;
+            if (dE < allyFightEnemyDist) {
+              allyFightEnemyDist = dE;
+              allyFightEnemy = e;
+            }
+          }
         }
       }
-      if (allyFightingNear) break;
     }
+    const allyFightAdvInfo =
+      allyFightEnemy !== null && groupRef === null
+        ? computeTamLoHardAdvantage({
+            self,
+            world,
+            visibleEnemies: advEnemies,
+            target: allyFightEnemy,
+            allowDiveStructureId: towers.diveStructId,
+          })
+        : groupAdvInfo;
     const allyEngagedCommit =
       allyFightingNear &&
-      groupRef !== null &&
-      (groupAdvInfo.group.ratio >= 0.72 || outnumberHold) &&
+      (groupRef !== null || allyFightEnemy !== null) &&
+      (allyFightAdvInfo.group.ratio >= 0.72 || outnumberHold || allyFightAdvInfo.group.outnumber) &&
       selfHpFrac >= 0.35 &&
       !isEmergencyTower &&
       !attackerBehindUnsafeTower;
@@ -11643,6 +11734,19 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     let defendBias = false;
     if (attacker !== null && towers.unsafeTargetTower === null && engageCandidate === null) {
       engageCandidate = attacker;
+    }
+    // 69: If a nearby ally (within 28m, e.g. across the river) is actively fighting a visible enemy and we have no
+    // closer target, assist them instead of continuing to farm minions — unless we are urgently defending our own base
+    // against a minion wave right on top of our nexus/barracks.
+    if (
+      engageCandidate === null &&
+      allyEngagedCommit &&
+      allyFightEnemy !== null &&
+      defendInfo === null &&
+      !urgentBaseWaveHere &&
+      !pointBlockedByUnsafeEnemyTower(world, self, allyFightEnemy.x, allyFightEnemy.z, towers)
+    ) {
+      engageCandidate = allyFightEnemy;
     }
     if (
       engageCandidate !== null &&
@@ -12825,6 +12929,20 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
 
     const distToOwnFountain = hypot2(self.x - ownFountain.x, self.z - ownFountain.z);
 
+    // 69: Do not cancel an in-progress non-kẹp or long-CD skill (>45% windup) by issuing a move command on a
+    // non-emergency regime switch (e.g. survive_disadvantage or objective). Only tower aggro or critical HP interrupts it.
+    if (self.cast !== null && !self.cast.committed && towers.mustEscapeTower === null && selfHpFrac > 0.25) {
+      const activeCastSk = getSkillFor(self, self.cast.skillId);
+      if (
+        activeCastSk &&
+        (!activeCastSk.canKep || activeCastSk.cooldown >= 180) &&
+        self.cast.tick >= Math.floor(activeCastSk.commitTick * 0.45) &&
+        hardRegime !== 'engage'
+      ) {
+        return [];
+      }
+    }
+
     // Execute 1: SỐNG CÒN ('survive')
     if (hardRegime === 'survive') {
       walkingHomeToShop = false;
@@ -13130,11 +13248,47 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           },
         };
 
+        // 69: When target is on the other side of a wall and outside direct attack reach, path around the wall
+        // via A* instead of jittering straight into the wall inside execCombat.
+        const wallBetween = !isTamLoNavSegmentClear(self.x, self.z, target.x, target.z);
+        const rawTargetDist = hypot2(target.x - self.x, target.z - self.z);
+        if (wallBetween && rawTargetDist > selfNormalRange + 0.1) {
+          const navPts = tamLoNavPolyline(self.x, self.z, target.x, target.z, world.structures);
+          let navLen = 0;
+          let px = self.x;
+          let pz = self.z;
+          for (let ni = 0; ni < navPts.length; ni += 1) {
+            const np = navPts[ni]!;
+            navLen += hypot2(np.x - px, np.z - pz);
+            px = np.x;
+            pz = np.z;
+          }
+          const navStep = pointAlongNavRoute(world, self, target.x, target.z, 12);
+          if (navStep !== null && navLen > rawTargetDist + 1.5 && navLen <= 38.0) {
+            const cmds: Command[] = [];
+            if (self.targetId !== target.id) {
+              cmds.push({ actor: self.id, type: 'target', targetId: target.id, autoAttack: false });
+            }
+            issueSafeMove(self, world, navStep.x, navStep.z, cmds, clampOpts, true, { cfg, bypassHopDeadband: true });
+            maybeAddKinhCong(self, world, cmds, true, navLen);
+            return cmds;
+          }
+        }
+
         const cmds = execCombat(obs, clampPointFn, managedPolicy);
         for (let i = 0; i < cmds.length; i += 1) {
           const c = cmds[i]!;
           if (c.type === 'move') {
-            const clamped = clampPointFn(c.x, c.z);
+            let moveX = c.x;
+            let moveZ = c.z;
+            if (hypot2(moveX - self.x, moveZ - self.z) >= 2.5 && !isTamLoNavSegmentClear(self.x, self.z, moveX, moveZ)) {
+              const navStep = pointAlongNavRoute(world, self, moveX, moveZ, 10);
+              if (navStep !== null) {
+                moveX = navStep.x;
+                moveZ = navStep.z;
+              }
+            }
+            const clamped = clampPointFn(moveX, moveZ);
             cmds[i] = { actor: self.id, type: 'move', x: clamped.x, z: clamped.z };
             recordHeading(self, clamped.x, clamped.z);
           } else if (c.type === 'skill' && GAP_CLOSER_SKILLS.has(c.skillId) && !managedPolicy.canCastGapCloser(c.skillId, obs)) {

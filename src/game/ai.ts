@@ -1463,13 +1463,19 @@ export function createAiController(
         let abortMode = managed.shouldAbortCastForSafety(obs);
         // A cast started on purpose as the kẹp release is carried through unless the abort is urgent.
         if (abortMode === 'kite' && !intendedKepNextCast && self.kepBank !== null) abortMode = 'none';
+        // 69: Never cancel a non-kẹp skill or a long-cooldown skill (>3s) just to kite/reposition;
+        // once a non-kẹp / long-CD skill is past 50% of its wind-up, only let genuine urgent safety abort it.
+        const isLongCdSkill = castSkill.cooldown >= 180;
+        if (abortMode === 'kite' && (!castSkill.canKep || isLongCdSkill)) {
+          abortMode = 'none';
+        }
         if (abortMode !== 'none') {
           const winStart = castSkill.canKep
             ? Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, { kepWindowTicks: obs.kepWindowTicks }))
             : 0;
           // 'kite' leaves a kẹp-able cast only inside the kẹp window (banks a stack instead of a whiff);
           // 'urgent' (tower aggro / heavy wind-up about to land) leaves at once.
-          const canAbortNow = abortMode === 'urgent' || !castSkill.canKep || self.cast.tick >= winStart;
+          const canAbortNow = abortMode === 'urgent' || (castSkill.canKep && self.cast.tick >= winStart);
           if (canAbortNow) {
             if (castSkill.canKep && self.cast.tick >= winStart && !castKepAttemptRecorded) {
               kepAttempts += 1;
