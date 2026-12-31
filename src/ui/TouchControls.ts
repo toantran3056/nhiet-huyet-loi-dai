@@ -368,11 +368,11 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     itemBtn.icon.replaceChildren(createTamLoItemIcon(TAM_LO_ACTIVE_ITEM_ID, 34));
     subBtn0 = button('sub0', 12.5, t('subSkill.slot1'), '', () => opts.onAction({ subSkillSlot: 0 }));
     subBtn1 = button('sub1', 12.5, t('subSkill.slot2'), '', () => opts.onAction({ subSkillSlot: 1 }));
-    place(subBtn0, 52, 10);
+    place(subBtn0, 67, 10);
     place(subBtn1, 67, 25);
-    place(button('recall', 12.5, t('touch.recall'), ICONS.recall, () => opts.onAction('recall')), 67, 10);
+    place(button('recall', 12.5, t('touch.recall'), ICONS.recall, () => opts.onAction('recall')), 82, 10);
     shopBtn = button('shop', 12.5, t('touch.shop'), ICONS.shop, () => undefined);
-    place(shopBtn, 82, 10);
+    place(shopBtn, 97, 10);
     // Opens on release, so the same touch cannot also press something inside the panel.
     shopBtn.el.addEventListener('click', () => !paused && pressKey('p', 'KeyP'), on);
     root.appendChild(cancelEl);
@@ -576,11 +576,20 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
       const icon = id ? createSkillIcon(id) : null;
       if (icon) b.icon.replaceChildren(icon);
       else b.icon.textContent = id ? t(`skill.${id}`) : '';
+      if (id !== 'baoDoc') {
+        setText(b.n, '');
+        b.el.classList.remove('dim');
+      }
     }
     if (!id) return;
     const def = getSkill(id);
     setCooldown(b, me.cooldowns[id] ?? 0, def?.cooldown ?? 0);
-    b.el.classList.toggle('nomp', !!def && me.mp < def.mpCost);
+    const noDocTan = id === 'baoDoc' && me.characterId === 'ninja' && (me.docTan ?? 0) <= 0;
+    if (id === 'baoDoc') {
+      setText(b.n, String(Math.max(0, me.docTan ?? 0)));
+      b.el.classList.toggle('dim', noDocTan);
+    }
+    b.el.classList.toggle('nomp', (!!def && me.mp < def.mpCost) || noDocTan);
   };
 
   return {

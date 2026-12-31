@@ -151,7 +151,12 @@ function inReach(m: MonsterState, f: { readonly x: number; readonly z: number })
 }
 
 function isValidCampTarget(camp: JungleCampDef, f: FighterState | undefined): f is FighterState {
-  return f !== undefined && isFighterActive(f) && hypot2(f.x - camp.x, f.z - camp.z) <= camp.leash + EPS;
+  return (
+    f !== undefined &&
+    isFighterActive(f) &&
+    f.tangHinhTicks <= 0 &&
+    hypot2(f.x - camp.x, f.z - camp.z) <= camp.leash + EPS
+  );
 }
 
 function recordDamager(m: MonsterState, id: number, tick: number): void {

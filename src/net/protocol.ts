@@ -209,6 +209,7 @@ export function sanitizeNickname(raw: unknown, max: number = LOBBY_NICK_MAX): st
 export type WireCmd =
   | readonly [0, number, number, number]
   | readonly [1, number, number, 0 | 1]
+  | readonly [1, number, number, 0 | 1, 1]
   | readonly [2, number, number | string]
   | readonly [3, number, 0 | 1]
   | readonly [4, number]
@@ -298,6 +299,14 @@ export interface WireFighterSparse {
     | readonly [number, number, number, number, number];
   /** 16f Kinh Công remaining ticks (omitted when 0). */
   readonly kc?: number;
+  /** 90a Ninja Độc tán [docTan, docTanTicks, docTanGapTicks?, docTanLastTargetId?] (omitted when all default). */
+  readonly dt?:
+    | readonly [number, number]
+    | readonly [number, number, number, number | null];
+  /** 90a Ninja F4 Tàng Hình remaining ticks (omitted when 0). */
+  readonly th?: number;
+  /** 90a Per-fighter click-lock on a stealthed enemy ninja (omitted when null). */
+  readonly cl?: number;
   /** 16o Bách Phong lowest HP in the open F1/F2 window. */
   readonly bl?: number;
   /** 16p Bách Phong HP history min-queue [tick, hp, ...]. */
@@ -715,7 +724,9 @@ export function encodeCommand(cmd: Command): WireCmd {
     case 'move':
       return [0, cmd.actor, quantizeCoord(cmd.x), quantizeCoord(cmd.z)];
     case 'target':
-      return [1, cmd.actor, cmd.targetId, cmd.autoAttack === false ? 0 : 1];
+      return cmd.clicked === true
+        ? [1, cmd.actor, cmd.targetId, cmd.autoAttack === false ? 0 : 1, 1]
+        : [1, cmd.actor, cmd.targetId, cmd.autoAttack === false ? 0 : 1];
     case 'skill':
       return [2, cmd.actor, encodeSkillRef(cmd.skillId)];
     case 'potion':
@@ -807,7 +818,14 @@ export function decodeCommand(raw: unknown): Command | null {
     if (typeof targetId !== 'number' || !Number.isInteger(targetId) || targetId < 0) {
       return null;
     }
-    return { actor, type: 'target', targetId, autoAttack: aa !== 0 };
+    let clicked = false;
+    if (raw.length >= 5) {
+      if (raw[4] !== 0 && raw[4] !== 1) return null;
+      clicked = raw[4] === 1;
+    }
+    return clicked
+      ? { actor, type: 'target', targetId, autoAttack: aa !== 0, clicked: true }
+      : { actor, type: 'target', targetId, autoAttack: aa !== 0 };
   }
   if (kind === 2) {
     const skillId = decodeSkillRef(raw[2] as number | string);
@@ -835,7 +853,11 @@ export function sameCommand(a: Command, b: Command): boolean {
     return a.x === b.x && a.z === b.z;
   }
   if (a.type === 'target' && b.type === 'target') {
-    return a.targetId === b.targetId && (a.autoAttack ?? true) === (b.autoAttack ?? true);
+    return (
+      a.targetId === b.targetId &&
+      (a.autoAttack ?? true) === (b.autoAttack ?? true) &&
+      (a.clicked === true) === (b.clicked === true)
+    );
   }
   if (a.type === 'skill' && b.type === 'skill') {
     return a.skillId === b.skillId;
@@ -1032,6 +1054,14 @@ export function compressSnapshot(
           : [f.suyNhuocTicks, f.suyNhuocHpCut, f.hoiXuanTicks];
     }
     if (f.kinhCongTicks !== 0) sp.kc = f.kinhCongTicks;
+    if (f.docTan !== 0 || f.docTanTicks !== 0 || f.docTanGapTicks !== 0 || f.docTanLastTargetId !== null) {
+      sp.dt =
+        f.docTanGapTicks !== 0 || f.docTanLastTargetId !== null
+          ? [f.docTan, f.docTanTicks, f.docTanGapTicks, f.docTanLastTargetId]
+          : [f.docTan, f.docTanTicks];
+    }
+    if (f.tangHinhTicks !== 0) sp.th = f.tangHinhTicks;
+    if (f.clickLockId !== null) sp.cl = f.clickLockId;
     if (f.shield !== maxShieldOf(cfg, f.characterId, f.tier)) sp.sh = f.shield;
     if (f.uatKhi !== 0) sp.uk = f.uatKhi;
     if (f.tuKiem !== 0 || f.tuKiemAmt !== 0 || f.tuKiemTicks !== 0) sp.tq = [f.tuKiem, f.tuKiemAmt, f.tuKiemTicks];
@@ -1340,6 +1370,12 @@ export function decompressSnapshot(
       bossBuffTicks: sp.df?.[3] ?? 0,
       hoiXuanZoneTicks: sp.df?.[4] ?? 0,
       kinhCongTicks: sp.kc ?? 0,
+      docTan: sp.dt?.[0] ?? 0,
+      docTanTicks: sp.dt?.[1] ?? 0,
+      docTanGapTicks: sp.dt?.[2] ?? 0,
+      docTanLastTargetId: sp.dt?.[3] ?? null,
+      tangHinhTicks: sp.th ?? 0,
+      clickLockId: sp.cl ?? null,
       bpLowHp: sp.bl ?? 0,
       bpHpHist: sp.bh ? sp.bh.slice() : [],
       shield: sp.sh ?? maxShieldOf(config, characterId, tier),

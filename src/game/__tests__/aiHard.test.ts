@@ -259,6 +259,7 @@ describe('12c Hard AI: Character Playbooks, Opponent Reading, Team Coordination,
 
     // Step Ninja Hard AI (with luotNinja on cooldown so it walks cleanly to the cluster center)
     world.fighters[0].cooldowns.luotNinja = 400;
+    world.fighters[0].docTan = 1;
     const ai = createAiController('hard', 123, 0);
     const events: SimEvent[] = [];
     for (let t = 0; t < 120; t += 1) {

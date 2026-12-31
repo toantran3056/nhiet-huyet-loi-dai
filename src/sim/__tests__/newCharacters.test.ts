@@ -299,6 +299,7 @@ describe('9k characters: procs & passives', () => {
 describe('9k characters: status skills', () => {
   it('Bạo Độc: maxHp -250 for 10s, clamps hp, refresh does not stack, restores', () => {
     const w = mk(1, 'ninja', 'cungThu');
+    w.fighters[0].docTan = 2;
     const t = w.fighters[1];
     t.hp = 800;
     run(w, 40, skill('baoDoc'));
@@ -492,6 +493,7 @@ describe('9p: multi-proc, Bạo Độc bonus, ninja normal/dash, combo event', (
     expect(hits(run(k, 120, skill('kiemPhap'))).reduce((a, e) => a + e.dmg, 0)).toBe((200 + 100) * 3);
     // not poisoned: no bonus; real Bạo Độc cast enables it
     const real = mk(1, 'ninja', 'cungThu');
+    real.fighters[0].docTan = 1;
     run(real, 40, skill('baoDoc'));
     expect(real.fighters[1].poisonTicks).toBeGreaterThan(0);
     void w;

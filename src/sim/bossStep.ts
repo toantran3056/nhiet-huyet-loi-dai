@@ -33,6 +33,7 @@ import {
   stepTowardsInBounds,
 } from './entity';
 import { nextRandom } from './rng';
+import { isActorVisibleToTeam } from './tamLo/vision';
 import type { BossState, FighterState, SimEvent, World } from './types';
 
 function defaultBossFacing(boss: Pick<BossState, 'teamId'>): number {
@@ -183,13 +184,12 @@ function hasBossAttacker(attackers: readonly BossState['attackers'][number][], f
 }
 
 function isEligibleTargetForBoss(world: World, boss: BossState, f: FighterState): boolean {
-  if (f.teamId === boss.teamId || !isFighterActive(f) || !isPointInBossZone(boss, f.x, f.z)) {
+  if (f.teamId === boss.teamId || !isFighterActive(f) || !isActorVisibleToTeam(world, f, boss.teamId) || !isPointInBossZone(boss, f.x, f.z)) {
     return false;
   }
   if (boss.kind === 'large') {
     return hasBossAttacker(boss.attackers, f.id);
   }
-  void world;
   return true;
 }
 

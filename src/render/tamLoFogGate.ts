@@ -1,6 +1,7 @@
 import type { TeamId, World } from '../sim/types';
 import {
   isActorVisibleToTeam,
+  isStealthedFrom,
   isTamLoFighterBodyVisibleToTeam,
   isTamLoPointVisibleToTeam,
 } from '../sim/tamLo/vision';
@@ -14,6 +15,7 @@ import { findTamLoWardByTargetId, isTamLoWardVisibleToTeam } from '../sim/tamLo/
 
 type GateWorld = Pick<World, 'fighters'> & {
   readonly config?: Pick<World['config'], 'mode'>;
+  readonly phase?: World['phase'];
 } & Partial<Pick<World, 'minions' | 'structures' | 'bosses'>>;
 
 export interface FogActorRef {
@@ -37,8 +39,9 @@ export function lookupFogActor(world: GateWorld, id: number): (FogActorRef & obj
  * Fighters use the body rule (corpses are positional), minions and bosses use the sim visibility mask.
  */
 export function isTamLoActorShownToTeam(world: GateWorld, actor: FogActorRef & object, viewerTeam: TeamId): boolean {
-  if (world.config?.mode !== 'tamLo') return true;
   if (actor.teamId === viewerTeam) return true;
+  if (isStealthedFrom(world, actor, viewerTeam)) return false;
+  if (world.config?.mode !== 'tamLo') return true;
   if ('structureKind' in actor) return true;
   if ('characterId' in actor && 'state' in actor && 'cast' in actor && world.minions && world.structures) {
     return isTamLoFighterBodyVisibleToTeam(world as World, actor as World['fighters'][number], viewerTeam);
@@ -48,9 +51,10 @@ export function isTamLoActorShownToTeam(world: GateWorld, actor: FogActorRef & o
 
 /** Same as {@link isTamLoActorShownToTeam} by id. An unknown id (already removed) counts as shown so legacy cues are unchanged. */
 export function isTamLoActorIdShownToTeam(world: GateWorld, id: number, viewerTeam: TeamId): boolean {
-  if (world.config?.mode !== 'tamLo') return true;
   const a = lookupFogActor(world, id);
-  return a ? isTamLoActorShownToTeam(world, a, viewerTeam) : true;
+  if (!a) return true;
+  if (world.config?.mode !== 'tamLo') return !isStealthedFrom(world, a, viewerTeam);
+  return isTamLoActorShownToTeam(world, a, viewerTeam);
 }
 
 /** Travelling projectile / beam point / ground-effect centre: shown while its position is visible to the viewer team. */
@@ -78,7 +82,7 @@ export function shouldShowTamLoTargetAtPoint(
   z: number,
   viewerTeam: TeamId,
 ): boolean {
-  if (world.config?.mode !== 'tamLo') return true;
+  if (world.config?.mode !== 'tamLo') return isTamLoActorIdShownToTeam(world, targetId, viewerTeam);
   const ward = findTamLoWardByTargetId(world as World, targetId);
   if (ward) return isTamLoWardVisibleToTeam(world as World, ward, viewerTeam);
   const a = lookupFogActor(world, targetId);
@@ -101,7 +105,7 @@ export function shouldShowTamLoCasterAtPoint(
   z: number,
   viewerTeam: TeamId,
 ): boolean {
-  if (world.config?.mode !== 'tamLo') return true;
+  if (world.config?.mode !== 'tamLo') return isTamLoActorIdShownToTeam(world, actorId, viewerTeam);
   const a = lookupFogActor(world, actorId);
   if (a) return isTamLoActorShownToTeam(world, a, viewerTeam);
   return isTamLoPointShownToTeam(world, x, z, viewerTeam);
@@ -115,7 +119,9 @@ export function shouldShowTamLoGroundFx(
   z: number,
   viewerTeam: TeamId,
 ): boolean {
-  if (world.config?.mode !== 'tamLo') return true;
+  if (world.config?.mode !== 'tamLo') {
+    return casterId === null || isTamLoActorIdShownToTeam(world, casterId, viewerTeam);
+  }
   if (casterId !== null && isTamLoActorIdShownToTeam(world, casterId, viewerTeam) && lookupFogActor(world, casterId)) {
     return true;
   }

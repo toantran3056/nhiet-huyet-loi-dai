@@ -46,6 +46,8 @@ import {
   NHIET_DAN_MAX,
   NINJA_STORED_TICKS,
   TAM_LO_THIEN_MA_NHIET_DAN_BONUS_PCT,
+  TANG_HINH_DURATION_TICKS,
+  TANG_HINH_SPEED_MULT,
   getSkill,
   hoiXuanLingerTicksOf,
   rootTicksOf,
@@ -327,6 +329,9 @@ export function buildTamLoStatusEffects(f: FighterState, ctx: TamLoStatusContext
     const eff = getSkill('kinhCong', 'tamLo')?.effect;
     const kc = eff?.type === 'kinhCong' ? eff : null;
     buff('kinhCong', f.kinhCongTicks, kc?.durationTicks ?? 0, { skill: 'kinhCong', glyph: 'wing', color: '#0ea5e9' }, { mult: viNum(kc?.speedMult ?? 1) });
+  }
+  if (f.tangHinhTicks > 0) {
+    buff('tangHinh', f.tangHinhTicks, TANG_HINH_DURATION_TICKS, { skill: 'tangHinh', glyph: 'wing', color: '#475569' }, { pct: multPct(TANG_HINH_SPEED_MULT) });
   }
   if (f.tuLucTicks > 0) {
     // Tụ Lực only exists in the v2 Thương Khách proc table.

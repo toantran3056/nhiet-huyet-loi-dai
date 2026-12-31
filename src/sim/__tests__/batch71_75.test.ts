@@ -100,7 +100,7 @@ describe('71-75: sub-skill names, Dai Phu F1/F2/F3, Ninja poison on minions/mons
     expect(allyMinion.hp).toBeGreaterThanOrEqual(100 + expectedHeal);
   });
 
-  it('74: Ninja baoDoc poisons & bleeds minions and jungle monsters for 50 + 10/lv per tick', () => {
+  it('74/90a: Ninja baoDoc poisons & bleeds minions and jungle monsters for 50 + 5/lv per tick', () => {
     const roster = buildTamLoRoster([{ id: 0, teamId: 0, characterId: 'ninja', name: 'N', subSkills: ['flash', 'ignite'] }], 7401);
     const w = createTamLoWorld({ seed: 7401, roster, config: { balance: 'v2' } });
     w.phase = 'fighting';
@@ -111,13 +111,14 @@ describe('71-75: sub-skill names, Dai Phu F1/F2/F3, Ninja poison on minions/mons
     step(w, []); // let camp 0 spawn
     const ninja = w.fighters.find((f) => f.id === 0)!;
     ninja.level = 4;
+    ninja.docTan = 1;
     const mon = w.tamLo!.monsters.find((m) => m.hp > 0)!;
     ninja.x = mon.x + 1.2;
     ninja.z = mon.z;
     recomputeTamLoVision(w);
 
     const expectedBleed = CHAY_MAU_BASE + CHAY_MAU_PER_MARK * 1 + CHAY_MAU_PER_LV * (ninja.level - 1);
-    expect(expectedBleed).toBe(80); // 50 + 10*(4-1)
+    expect(expectedBleed).toBe(65); // 50 + 5*(4-1)
     step(w, [{ actor: 0, type: 'skill', skillId: 'baoDoc' }]);
     expect(mon.poisonTicks).toBeGreaterThan(0);
     expect(mon.bleedDps).toBe(expectedBleed);

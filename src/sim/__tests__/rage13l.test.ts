@@ -227,6 +227,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'ninja', maxHp: 5000, hp: 5000 },
       { id: 1, teamId: 1, x: 1.5, z: 0, characterId: 'thietThuong', maxHp: 5000, hp: 4000 },
     ]);
+    wHealPoison.fighters[0]!.docTan = 1;
     const evPot = run(wHealPoison, 2, (t) =>
       t === 0
         ? [

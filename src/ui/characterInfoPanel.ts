@@ -108,7 +108,7 @@ export function createCharacterInfoPanel(): CharacterInfoPanelHandle {
       const icon = firstSkill ? createSkillIcon(firstSkill) : null;
       if (icon) skIcon.appendChild(icon);
       skDesc.replaceChildren();
-      for (const key of ['f1', 'f2', 'f3', 'pass']) {
+      for (const key of ['f1', 'f2', 'f3', 'f4', 'pass']) {
         const text = tBalance(`charinfo.${resolvedId}.${key}`, balance);
         if (text === `charinfo.${resolvedId}.${key}`) continue; // line not defined for this character
         const line = document.createElement('div');

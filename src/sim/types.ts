@@ -112,7 +112,8 @@ export type SkillEffect =
       readonly maxHpRatio: number;
     }
   | { readonly type: 'giaiDoc'; readonly radius: number }
-  | { readonly type: 'kinhCong'; readonly durationTicks: number; readonly speedMult: number };
+  | { readonly type: 'kinhCong'; readonly durationTicks: number; readonly speedMult: number }
+  | { readonly type: 'tangHinh'; readonly durationTicks: number; readonly speedMult: number };
 
 export interface SkillDef {
   readonly id: string;
@@ -149,6 +150,8 @@ export type Command =
       readonly type: 'target';
       readonly targetId: number;
       readonly autoAttack?: boolean;
+      /** 90a: true only when the player manually clicked/tapped the unit (allows locking a stealthed ninja in vision). */
+      readonly clicked?: boolean;
     }
   | { readonly actor: number; readonly type: 'skill'; readonly skillId: string }
   | { readonly actor: number; readonly type: 'potion'; readonly kind: 'hp' | 'mp' }
@@ -247,6 +250,28 @@ export type SimEvent =
       readonly tick: number;
       readonly actor: number;
       readonly count: number;
+    }
+  | {
+      /** 90a Ninja Độc tán pellet count changed (0..5). */
+      readonly type: 'docTan';
+      readonly tick: number;
+      readonly actor: number;
+      readonly count: number;
+      readonly reason: 'attack' | 'kill' | 'spend';
+    }
+  | {
+      /** 90a Ninja entered F4 Tàng Hình stealth. */
+      readonly type: 'tangHinhStart';
+      readonly tick: number;
+      readonly actor: number;
+      readonly durationTicks: number;
+    }
+  | {
+      /** 90a Ninja left F4 Tàng Hình stealth. */
+      readonly type: 'tangHinhEnd';
+      readonly tick: number;
+      readonly actor: number;
+      readonly reason: 'expire' | 'damage' | 'action' | 'death';
     }
   | {
       /** Đao khách passive Phản đòn: reflects damage or debuff onto attacker without harming Đao khách. */
@@ -697,6 +722,18 @@ export interface FighterState {
   bossBuffTicks: number;
   /** 16f F5 Kinh Công: remaining ticks of the x1.4 move-speed buff (0 = inactive). */
   kinhCongTicks: number;
+  /** 90a Ninja Độc tán pellets (0..5; persisted across death/respawn/rounds, reset on new match). */
+  docTan: number;
+  /** 90a Ninja Độc tán charge progress toward the next pellet (0..DOC_TAN_CHARGE_TICKS-1). */
+  docTanTicks: number;
+  /** 90a Ninja Độc tán pending gap ticks between consecutive basic attacks on `docTanLastTargetId` (0..30). */
+  docTanGapTicks: number;
+  /** 90a Ninja Độc tán target id tracked across short gaps between consecutive basic attacks. */
+  docTanLastTargetId: number | null;
+  /** 90a Ninja F4 Tàng Hình remaining stealth ticks (0 = visible). */
+  tangHinhTicks: number;
+  /** 90a Per-fighter click-lock on a stealthed enemy ninja (null = none; never shared with teammates). */
+  clickLockId: number | null;
   /** 16o Bách Phong: lowest HP seen since the current F1/F2 cast began (0 = not tracking): the lowest HP from 30 ticks (0.5s) before the cast start to cast tick 30; HP lost is read from it at commit. */
   bpLowHp: number;
   /** 16p Bách Phong: HP over the last 30 ticks as a rising min-queue, flat [tick, hp, tick, hp, ...]; front hp = lowest. */

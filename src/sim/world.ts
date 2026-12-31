@@ -10,7 +10,9 @@ import {
   handleTargetCommand,
   resolvePendingHits,
   syncTocKichTargets,
+  tickDocTan,
   tickFighterTimers,
+  tickStealthTimer,
   tickV2Effects,
   trackBachPhongHp,
   tickKepBanks,
@@ -494,6 +496,7 @@ function stepTlcWait(world: World, cmds: readonly Command[], events: SimEvent[])
   }
   for (const fighter of world.fighters) {
     updateFighterAction(world, fighter, events);
+    tickDocTan(world, fighter, events);
   }
   world.phaseTicksLeft -= 1;
   if (world.phaseTicksLeft <= 0) {
@@ -585,6 +588,7 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
   syncTocKichTargets(world, events);
   for (const fighter of world.fighters) {
     tickFighterTimers(fighter, world.tick, events, world.config);
+    tickStealthTimer(world, fighter, events);
     if (world.config.mode === 'tamLo') {
       tickTamLoRecall(world, fighter, events);
       if (world.phase === 'fighting') {
@@ -620,7 +624,7 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
         handleMoveCommand(world, actor, cmd.x, cmd.z, events);
         break;
       case 'target':
-        handleTargetCommand(world, actor, cmd.targetId, cmd.autoAttack ?? true, events);
+        handleTargetCommand(world, actor, cmd.targetId, cmd.autoAttack ?? true, events, cmd.clicked === true);
         break;
       case 'skill':
         handleSkillCommand(world, actor, cmd.skillId, events);
@@ -648,6 +652,7 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
 
   for (const fighter of world.fighters) {
     updateFighterAction(world, fighter, events);
+    tickDocTan(world, fighter, events);
   }
 
   updateHoiXuanAura(world);
@@ -907,6 +912,12 @@ function cloneFighter(f: FighterState): FighterState {
     hoiXuanZoneTicks: f.hoiXuanZoneTicks,
     bossBuffTicks: f.bossBuffTicks,
     kinhCongTicks: f.kinhCongTicks,
+    docTan: f.docTan,
+    docTanTicks: f.docTanTicks,
+    docTanGapTicks: f.docTanGapTicks,
+    docTanLastTargetId: f.docTanLastTargetId,
+    tangHinhTicks: f.tangHinhTicks,
+    clickLockId: f.clickLockId,
     bpLowHp: f.bpLowHp,
     bpHpHist: f.bpHpHist.slice(),
     shield: f.shield,
@@ -1299,6 +1310,24 @@ export function hashWorld(world: World): number {
     h = fnvMixU32(h, f.hoiXuanZoneTicks);
     h = fnvMixU32(h, f.bossBuffTicks);
     h = fnvMixU32(h, f.kinhCongTicks);
+    if (
+      f.characterId === 'ninja' ||
+      f.docTan !== 0 ||
+      f.docTanTicks !== 0 ||
+      f.docTanGapTicks !== 0 ||
+      f.docTanLastTargetId !== null
+    ) {
+      h = fnvMixU32(h, f.docTan);
+      h = fnvMixU32(h, f.docTanTicks);
+      h = fnvMixU32(h, f.docTanGapTicks);
+      h = fnvMixNullableF64(h, f.docTanLastTargetId);
+    }
+    if (f.tangHinhTicks !== 0) {
+      h = fnvMixU32(h, f.tangHinhTicks);
+    }
+    if (f.clickLockId !== null) {
+      h = fnvMixF64(h, f.clickLockId);
+    }
     h = fnvMixU32(h, f.bpLowHp);
     h = fnvMixU32(h, f.bpHpHist.length);
     for (const v of f.bpHpHist) h = fnvMixU32(h, v);

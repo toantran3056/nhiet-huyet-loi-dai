@@ -5,7 +5,7 @@ import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../g
 import type { CharacterVariant } from '../render/character';
 import { RAGE_DURATION_TICKS, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed, rageHitThresholdOf } from '../sim/config';
 import { getCharacter, maxShieldOf } from '../sim/characters';
-import { getSkill, NHIET_DAN_MAX, TAM_LO_NHIET_DAN_DECAY_TICKS } from '../sim/skills';
+import { getSkill, NHIET_DAN_MAX, TAM_LO_NHIET_DAN_DECAY_TICKS, DOC_TAN_CHARGE_TICKS, DOC_TAN_MAX, TANG_HINH_DURATION_TICKS } from '../sim/skills';
 import { isTouchFirstDevice } from './TouchControls';
 import {
   FKEY_SLOTS,
@@ -119,6 +119,7 @@ export interface MatchHudHandle {
   /** 18c: minion / structure portraits (rendered from their own models); keys from `objectPortraitKeys`. */
   setObjectPortraits(map: ObjectPortraitMap): void;
   setPaused?(paused: boolean): void;
+  showNotice?(text: string, durationSec?: number): void;
   onTickEvents(events: readonly SimEvent[], world: World): void;
   update(
     world: World,
@@ -155,6 +156,10 @@ interface FighterHudEls {
   readonly xpRow: HTMLDivElement | null;
   readonly levelBadge: HTMLSpanElement | null;
   readonly xpFill: HTMLDivElement | null;
+  /** 90b Thích Khách (player card only): 5 Độc tán orbs directly under the rage bar; hidden for all other heroes. */
+  readonly docTanRow: HTMLDivElement | null;
+  readonly docTanOrbs: readonly HTMLDivElement[];
+  readonly docTanFills: readonly HTMLDivElement[];
   lastHp: number;
   trailHp: number;
   trailHoldTimer: number;
@@ -226,6 +231,9 @@ function createFighterHudCard(
   let xpRow: HTMLDivElement | null = null;
   let levelBadge: HTMLSpanElement | null = null;
   let xpFill: HTMLDivElement | null = null;
+  let docTanRow: HTMLDivElement | null = null;
+  const docTanOrbs: HTMLDivElement[] = [];
+  const docTanFills: HTMLDivElement[] = [];
   if (isOpponent) {
     subEl = document.createElement('div');
     setData(subEl, 'testid', 'hud-target-sub');
@@ -264,7 +272,28 @@ function createFighterHudCard(
     setData(xpFill, 'testid', 'hud-tamlo-xp-fill');
     xpTrack.appendChild(xpFill);
     xpRow.append(levelBadge, xpTrack);
-    barsCol.append(nameEl, hpWrap, mpWrap, rageWrap, xpRow);
+    docTanRow = document.createElement('div');
+    setData(docTanRow, 'testid', 'hud-doc-tan');
+    docTanRow.style.cssText = 'display:none;align-items:center;gap:5px;height:0.78rem;margin-top:1px;';
+    for (let i = 0; i < DOC_TAN_MAX; i += 1) {
+      const orb = document.createElement('div');
+      setData(orb, 'testid', `hud-doc-tan-orb-${i}`);
+      setData(orb, 'state', 'empty');
+      setData(orb, 'flash', '0');
+      orb.style.cssText =
+        'position:relative;width:11px;height:11px;border-radius:50%;box-sizing:border-box;' +
+        'border:1.5px solid rgba(132,204,22,0.42);background:rgba(12,18,10,0.88);overflow:hidden;' +
+        'transition:transform 0.12s ease-out;';
+      const fill = document.createElement('div');
+      fill.style.cssText =
+        'position:absolute;left:0;right:0;bottom:0;height:0%;' +
+        'background:linear-gradient(180deg,#bef264 0%,#84cc16 55%,#4d7c0f 100%);pointer-events:none;';
+      orb.appendChild(fill);
+      docTanRow.appendChild(orb);
+      docTanOrbs.push(orb);
+      docTanFills.push(fill);
+    }
+    barsCol.append(nameEl, hpWrap, mpWrap, rageWrap, docTanRow, xpRow);
   }
   root.append(portraitBox, barsCol);
 
@@ -316,6 +345,9 @@ function createFighterHudCard(
     xpRow,
     levelBadge,
     xpFill,
+    docTanRow,
+    docTanOrbs,
+    docTanFills,
     lastHp: 1000,
     trailHp: 1000,
     trailHoldTimer: 0,
@@ -366,6 +398,18 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let tamLoDeathSecEl: HTMLDivElement | null = null;
   let tamLoAlertEl: HTMLDivElement | null = null;
   let tamLoAlertTimer = 0;
+  let noticeEl: HTMLDivElement | null = null;
+  let noticeTimer = 0;
+  let tangHinhBuffEl: HTMLDivElement | null = null;
+  let tangHinhSweepEl: HTMLDivElement | null = null;
+  let tangHinhSecEl: HTMLSpanElement | null = null;
+  let lastDocTanCount = -1;
+  let lastDocTanCharge = -1;
+  let lastDocTanChar = '';
+  let docTanFlashTimer = 0;
+  let docTanFlashFrom = -1;
+  let docTanFlashTo = -1;
+  let lastDocTanFlashOn = false;
   const nexusAlertLastSec: [number, number] = [-99, -99];
   let tamLoRecallEl: HTMLDivElement | null = null;
   let tamLoRecallTextEl: HTMLDivElement | null = null;
@@ -492,8 +536,11 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     if (pickedSlot === null) {
       const a = layout[id];
       // 26b/71 Tam Lộ: clicking potion / ward uses it; sub-skills follow normal skill slot pick-and-swap on left click.
+      const me = lastWorldRef?.fighters.find((f) => f.id === (opts.localPlayerId ?? 0));
+      if (a === 'baoDoc' && me?.characterId === 'ninja' && (me.docTan ?? 0) <= 0) {
+        triggerNotice(t('ninja.needDocTan'));
+      }
       if (mode === 'tamLo' && (a === HP_POTION_ACTION || a === WARD_ACTION)) {
-        const me = lastWorldRef?.fighters.find((f) => f.id === (opts.localPlayerId ?? 0));
         if (a === WARD_ACTION) opts.onWardAim?.();
         else if (me) opts.onCommand?.({ actor: me.id, type: 'useItem', kind: 'potion' });
       } else if (a) pickedSlot = id;
@@ -504,6 +551,25 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       pickedSlot = null;
     }
     refreshTip();
+  };
+
+  const triggerNotice = (text: string, durationSec = 2.0): void => {
+    if (tamLoAlertEl) {
+      setText(tamLoAlertEl, text);
+      setStyle(tamLoAlertEl, 'display', 'block');
+      tamLoAlertTimer = durationSec;
+      return;
+    }
+    if (!root) return;
+    if (!noticeEl) {
+      noticeEl = document.createElement('div');
+      setClass(noticeEl, styles.tamLoAlertBanner ?? '');
+      setData(noticeEl, 'testid', 'hud-notice');
+      root.appendChild(noticeEl);
+    }
+    setText(noticeEl, text);
+    setStyle(noticeEl, 'display', 'block');
+    noticeTimer = durationSec;
   };
 
   let comboEl: HTMLDivElement | null = null;
@@ -1389,6 +1455,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         setTlcTabOpen(false);
       }
     },
+    showNotice(text: string, durationSec = 2.0): void {
+      triggerNotice(text, durationSec);
+    },
     onTickEvents(events: readonly SimEvent[], world: World): void {
       if (world.config.mode === 'tamLo') {
         const pushFeed = (text: string, killerTeamId: 0 | 1): void => {
@@ -1577,6 +1646,50 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           }
         }
       }
+      if (noticeEl && noticeTimer > 0) {
+        noticeTimer = Math.max(0, noticeTimer - dt);
+        if (noticeTimer === 0) {
+          setStyle(noticeEl, 'display', 'none');
+        }
+      }
+      if (!isTamLo) {
+        const thAlive = p0.tangHinhTicks > 0 && p0.state !== 'dead' && p0.state !== 'respawnHidden';
+        if (thAlive) {
+          if (!tangHinhBuffEl && p1Hud) {
+            tangHinhBuffEl = document.createElement('div');
+            setData(tangHinhBuffEl, 'testid', 'hud-tang-hinh-buff');
+            tangHinhBuffEl.style.cssText =
+              'position:absolute;left:0.4rem;top:calc(100% + 0.35rem);width:30px;height:30px;' +
+              'border-radius:6px;border:1.5px solid #4ade80;overflow:hidden;pointer-events:none;z-index:2;' +
+              'background:radial-gradient(circle at 35% 30%,#475569ee 0%,#475569aa 55%,#120c08 120%);' +
+              'display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.55);';
+            const icon = createSkillIcon('tangHinh');
+            if (icon) {
+              icon.setAttribute('width', '26');
+              icon.setAttribute('height', '26');
+              tangHinhBuffEl.appendChild(icon);
+            }
+            tangHinhSweepEl = document.createElement('div');
+            tangHinhSweepEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
+            tangHinhSecEl = document.createElement('span');
+            tangHinhSecEl.style.cssText =
+              'position:absolute;right:1px;bottom:0;font:800 10px/1.1 "Segoe UI",sans-serif;' +
+              'color:#fff;text-shadow:0 1px 2px #000,0 0 3px #000;pointer-events:none;';
+            tangHinhBuffEl.append(tangHinhSweepEl, tangHinhSecEl);
+            p1Hud.root.appendChild(tangHinhBuffEl);
+          }
+          if (tangHinhBuffEl && tangHinhSweepEl && tangHinhSecEl) {
+            const secVal = p0.tangHinhTicks / SIM_TICK_RATE;
+            const secLabel = secVal < 3 ? (Math.ceil(secVal * 10) / 10).toFixed(1) : String(Math.ceil(secVal));
+            const elapsedDeg = Math.round((1 - Math.max(0, Math.min(1, p0.tangHinhTicks / TANG_HINH_DURATION_TICKS))) * 360);
+            setStyle(tangHinhBuffEl, 'display', 'flex');
+            setStyle(tangHinhSweepEl, 'background', `conic-gradient(rgba(10,6,4,0.68) ${elapsedDeg}deg,transparent ${elapsedDeg}deg)`);
+            setText(tangHinhSecEl, secLabel);
+          }
+        } else if (tangHinhBuffEl && tangHinhBuffEl.style.display !== 'none') {
+          setStyle(tangHinhBuffEl, 'display', 'none');
+        }
+      }
       if (isFactionHud) {
         ensureTlcTabRows(world);
         if (controlsHintEl && isTamLo) {
@@ -1625,7 +1738,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         selectedTarget.teamId !== p0.teamId &&
         selectedTarget.state !== 'dead' &&
         selectedTarget.state !== 'respawnHidden' &&
-        selectedTarget.hp > 0
+        selectedTarget.hp > 0 &&
+        isActorVisibleToTeam(world, selectedTarget, p0.teamId)
           ? selectedTarget
           : undefined;
       const targetCardBoss =
@@ -1681,6 +1795,85 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
               : undefined;
 
       updateFighterCard(p1Hud, p0, world, dt);
+      if (p1Hud.docTanRow) {
+        if (p0.characterId === 'ninja') {
+          const dtCount = Math.max(0, Math.min(DOC_TAN_MAX, p0.docTan ?? 0));
+          const dtCharge =
+            dtCount >= DOC_TAN_MAX
+              ? 0
+              : Math.floor(Math.max(0, Math.min(1, (p0.docTanTicks ?? 0) / DOC_TAN_CHARGE_TICKS)) * 20);
+          if (lastDocTanChar === 'ninja' && lastDocTanCount >= 0 && dtCount > lastDocTanCount) {
+            docTanFlashTimer = 0.3;
+            docTanFlashFrom = lastDocTanCount;
+            docTanFlashTo = dtCount - 1;
+          } else if (lastDocTanChar !== 'ninja') {
+            docTanFlashTimer = 0;
+            docTanFlashFrom = -1;
+            docTanFlashTo = -1;
+          }
+          if (docTanFlashTimer > 0) {
+            docTanFlashTimer = Math.max(0, docTanFlashTimer - dt);
+            if (docTanFlashTimer === 0) {
+              docTanFlashFrom = -1;
+              docTanFlashTo = -1;
+            }
+          }
+          const flashOn = docTanFlashTimer > 0;
+          if (
+            lastDocTanChar !== 'ninja' ||
+            dtCount !== lastDocTanCount ||
+            dtCharge !== lastDocTanCharge ||
+            flashOn !== lastDocTanFlashOn
+          ) {
+            lastDocTanChar = 'ninja';
+            lastDocTanCount = dtCount;
+            lastDocTanCharge = dtCharge;
+            lastDocTanFlashOn = flashOn;
+            setStyle(p1Hud.docTanRow, 'display', 'flex');
+            setData(p1Hud.docTanRow, 'count', String(dtCount));
+            setData(p1Hud.docTanRow, 'charge', String(dtCharge));
+            for (let i = 0; i < p1Hud.docTanOrbs.length; i += 1) {
+              const orb = p1Hud.docTanOrbs[i]!;
+              const fill = p1Hud.docTanFills[i]!;
+              const lit = i < dtCount;
+              const charging = i === dtCount && dtCount < DOC_TAN_MAX && dtCharge > 0;
+              const isFlashing = flashOn && i >= docTanFlashFrom && i <= docTanFlashTo;
+              const pct = lit ? 100 : charging ? dtCharge * 5 : 0;
+              setData(orb, 'state', lit ? 'full' : charging ? 'charging' : 'empty');
+              setData(orb, 'flash', isFlashing ? '1' : '0');
+              setStyle(fill, 'height', `${pct}%`);
+              setStyle(
+                orb,
+                'borderColor',
+                isFlashing
+                  ? '#ecfccb'
+                  : lit
+                    ? '#bef264'
+                    : charging
+                      ? 'rgba(163,230,53,0.85)'
+                      : 'rgba(132,204,22,0.42)'
+              );
+              setStyle(
+                orb,
+                'boxShadow',
+                isFlashing
+                  ? '0 0 10px #d9f99d, 0 0 4px #84cc16'
+                  : lit
+                    ? '0 0 6px rgba(132,204,22,0.8)'
+                    : 'none'
+              );
+              setStyle(orb, 'transform', isFlashing ? 'scale(1.28)' : 'scale(1)');
+            }
+          }
+        } else if (lastDocTanChar !== p0.characterId) {
+          lastDocTanChar = p0.characterId;
+          lastDocTanCount = -1;
+          lastDocTanCharge = -1;
+          docTanFlashTimer = 0;
+          lastDocTanFlashOn = false;
+          setStyle(p1Hud.docTanRow, 'display', 'none');
+        }
+      }
       if (p1Hud.xpRow && p1Hud.levelBadge && p1Hud.xpFill) {
         if (isTamLo) {
           const lvl = Math.max(1, Math.min(TAM_LO_MAX_LEVEL, p0.level));
@@ -1940,7 +2133,12 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
             hs.el.append(isTamLoBar ? createTamLoItemIcon(TAM_LO_POTION_ID, 34) : createHpPotionSvg(), hs.key, hs.count, hs.sweep);
           } else if (def && action) {
             setData(hs.sweep, 'testid', `skill-${hs.id}-cooldown`);
-            hs.el.append(createSkillIcon(action) ?? createSkillGlyph(t(`skill.${action}`)), hs.key, hs.sweep);
+            if (action === 'baoDoc') {
+              setData(hs.count, 'testid', `skill-${hs.id}-count`);
+              hs.el.append(createSkillIcon(action) ?? createSkillGlyph(t(`skill.${action}`)), hs.key, hs.count, hs.sweep);
+            } else {
+              hs.el.append(createSkillIcon(action) ?? createSkillGlyph(t(`skill.${action}`)), hs.key, hs.sweep);
+            }
           } else {
             hs.el.append(hs.key);
           }
@@ -1968,8 +2166,13 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         } else if (def) {
           const cd = p0.cooldowns[def.id] ?? 0;
           const noMp = p0.mp < def.mpCost;
-          setClass(hs.el, `${styles.skillSlot ?? ''} ${noMp ? (styles.skillSlotNoMp ?? '') : ''} ${picked}`);
+          const noDocTan = def.id === 'baoDoc' && p0.characterId === 'ninja' && (p0.docTan ?? 0) <= 0;
+          if (def.id === 'baoDoc') {
+            setText(hs.count, String(Math.max(0, p0.docTan ?? 0)));
+          }
+          setClass(hs.el, `${styles.skillSlot ?? ''} ${noMp || noDocTan ? (styles.skillSlotNoMp ?? '') : ''} ${picked}`);
           setData(hs.el, 'noMp', noMp ? 'true' : 'false');
+          setData(hs.el, 'empty', noDocTan ? 'true' : 'false');
           setData(hs.el, 'cooldownTicks', String(cd));
           updateCooldownOverlay(hs.sweep, hs.cd, cd, def.cooldown);
         } else {
@@ -2041,6 +2244,18 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tamLoDeathSecEl = null;
       tamLoAlertEl = null;
       tamLoAlertTimer = 0;
+      noticeEl = null;
+      noticeTimer = 0;
+      tangHinhBuffEl = null;
+      tangHinhSweepEl = null;
+      tangHinhSecEl = null;
+      lastDocTanCount = -1;
+      lastDocTanCharge = -1;
+      lastDocTanChar = '';
+      docTanFlashTimer = 0;
+      docTanFlashFrom = -1;
+      docTanFlashTo = -1;
+      lastDocTanFlashOn = false;
       tamLoAnnounceEl = null;
       announceQueue.length = 0;
       announceTimer = 0;

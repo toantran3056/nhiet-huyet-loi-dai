@@ -68,23 +68,40 @@ export function getTamLoBushIndex(x: number, z: number): number {
   return -1;
 }
 
-/** Returns true if `actor` is visible to `teamId` under current sim state (non-tamLo / structures / matchEnd always visible). */
+/**
+ * 90a: True when `actor` is an active fighter currently in F4 Tàng Hình stealth hidden from `viewerTeam`.
+ * Works in all 3 modes (loiDai, theLucChien, tamLo). Allies and `phase === 'matchEnd'` always see the fighter.
+ */
+export function isStealthedFrom(
+  world: { readonly phase?: World['phase'] },
+  actor: object,
+  viewerTeam: TeamId,
+): boolean {
+  if (world.phase === 'matchEnd') return false;
+  if (!('tangHinhTicks' in actor)) return false;
+  const f = actor as Pick<FighterState, 'teamId' | 'tangHinhTicks' | 'hp' | 'state'>;
+  if (f.teamId === viewerTeam) return false;
+  return f.tangHinhTicks > 0 && f.hp > 0 && f.state !== 'dead' && f.state !== 'respawnHidden';
+}
+
+/** Returns true if `actor` is visible to `teamId` under current sim state (structures / matchEnd always visible; stealth works in all modes). */
 export function isActorVisibleToTeam(
   world: { readonly config?: { readonly mode?: World['config']['mode'] }; readonly phase?: World['phase'] },
   actor: { readonly visibleMask?: number } & object,
   teamId: TeamId,
 ): boolean {
+  if (world.phase === 'matchEnd') return true; // 81: full-map vision when match ends
+  if (isStealthedFrom(world, actor, teamId)) return false;
   if (world.config?.mode !== 'tamLo') return true;
-  if (world.phase === 'matchEnd') return true; // 81: full-map vision when Tam Lộ match ends
   if ('structureKind' in actor) return true;
   // 27: jungle monsters follow the fog through their own `visibleMask` (see computeTamLoMonsterVisibleMask).
   const mask = (actor as { readonly visibleMask?: number }).visibleMask ?? 3;
   return (mask & (1 << teamId)) !== 0;
 }
 
-/** Reveal `actor` to `viewerTeam` for `ticks` (default 1.5s real = 72 ticks) and immediately update its visibility bit. */
+/** Reveal `actor` to `viewerTeam` for `ticks` (default 1.5s real = 72 ticks) and immediately update its visibility bit unless stealthed. */
 export function revealActorToTeam(
-  world: Pick<World, 'config'>,
+  world: Pick<World, 'config' | 'phase'>,
   actor: TamLoVisionUnit,
   viewerTeam: TeamId,
   ticks: number = TAM_LO_REVEAL_TICKS,
@@ -94,7 +111,7 @@ export function revealActorToTeam(
   if (ticks > rt[viewerTeam]) {
     rt[viewerTeam] = ticks;
   }
-  if (isUnitActive(actor)) {
+  if (isUnitActive(actor) && !isStealthedFrom(world, actor, viewerTeam)) {
     actor.visibleMask = (actor.visibleMask ?? (1 << actor.teamId)) | (1 << viewerTeam);
   }
 }
@@ -214,12 +231,51 @@ export function isTamLoPointVisibleToTeam(world: World, x: number, z: number, vi
 }
 
 /**
+ * 90a: True when fighter `f` would be visible to `viewerTeam` ignoring stealth (used to ensure click-locking a
+ * stealthed ninja cannot pierce Tam Lộ fog-of-war or bushes).
+ */
+export function isActorVisibleWithoutStealth(world: World, f: FighterState, viewerTeam: TeamId): boolean {
+  if (world.phase === 'matchEnd' || f.teamId === viewerTeam) return true;
+  if (!isUnitActive(f)) return false;
+  if (world.config.mode !== 'tamLo') return true;
+  if ((f.revealTicks?.[viewerTeam] ?? 0) > 0 || hasTeamTowerTargetingActor(world, viewerTeam, f.id)) return true;
+  const bushIdx = getTamLoBushIndex(f.x, f.z);
+  return bushIdx >= 0
+    ? teamHasUnitInBush(world, viewerTeam, bushIdx)
+    : isPointInTeamOpenVision(world, f.x, f.z, viewerTeam);
+}
+
+/**
+ * 90a: True when `fighter` can currently see/keep-locked `target` (team vision OR this fighter's own click-lock on a
+ * stealthed ninja that is still inside normal vision).
+ */
+export function isTargetVisibleToFighter(
+  world: World,
+  fighter: Pick<FighterState, 'teamId' | 'clickLockId'>,
+  target: { readonly id: number; readonly teamId: number; readonly visibleMask?: number } & object,
+): boolean {
+  if (isActorVisibleToTeam(world, target, fighter.teamId)) return true;
+  if (
+    fighter.clickLockId !== null &&
+    target.id === fighter.clickLockId &&
+    'tangHinhTicks' in target &&
+    isStealthedFrom(world, target, fighter.teamId) &&
+    isActorVisibleWithoutStealth(world, target as FighterState, fighter.teamId)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * 16ak display visibility of a FIGHTER body for `viewerTeam` (render-only, never feeds the sim).
- * Alive fighters use the deterministic `visibleMask`. A dead (lying) enemy keeps no mask (the sim clears it), so its corpse is
- * shown while its position is inside the viewer team's vision (open vision, or a bush one of its units stands in).
+ * Alive fighters use the deterministic `visibleMask` (90a: stealth overrides in all modes). A dead (lying) enemy keeps no mask
+ * (the sim clears it), so its corpse is shown while its position is inside the viewer team's vision.
  */
 export function isTamLoFighterBodyVisibleToTeam(world: World, f: FighterState, viewerTeam: TeamId): boolean {
-  if (world.config.mode !== 'tamLo' || world.phase === 'matchEnd' || f.teamId === viewerTeam) return true;
+  if (world.phase === 'matchEnd' || f.teamId === viewerTeam) return true;
+  if (isStealthedFrom(world, f, viewerTeam)) return false;
+  if (world.config.mode !== 'tamLo') return true;
   if (isUnitActive(f)) return ((f.visibleMask ?? 3) & (1 << viewerTeam)) !== 0;
   const bushIdx = getTamLoBushIndex(f.x, f.z);
   return bushIdx >= 0 ? teamHasUnitInBush(world, viewerTeam, bushIdx) : isPointInTeamOpenVision(world, f.x, f.z, viewerTeam);
@@ -227,7 +283,7 @@ export function isTamLoFighterBodyVisibleToTeam(world: World, f: FighterState, v
 
 /**
  * Refresh visibility of a single unit (`fighter` or `minion`) to `viewerTeam` immediately
- * (used on spawn/respawn, reveal expiry, or tower target release without waiting up to 14 ticks).
+ * (used on spawn/respawn, reveal expiry, stealth change, or tower target release without waiting up to 14 ticks).
  */
 export function refreshTamLoActorVisibilityForTeam(
   world: World,
@@ -241,7 +297,7 @@ export function refreshTamLoActorVisibilityForTeam(
     actor.visibleMask = curMask | bit;
     return;
   }
-  if (!isUnitActive(actor)) {
+  if (!isUnitActive(actor) || isStealthedFrom(world, actor, viewerTeam)) {
     actor.visibleMask = curMask & ~bit;
     return;
   }
@@ -338,7 +394,7 @@ export function recomputeTamLoVision(world: World): void {
     const ownBit = 1 << u.teamId;
     const enemyTeam: TeamId = u.teamId === 0 ? 1 : 0;
     const enemyBit = 1 << enemyTeam;
-    if (!isUnitActive(u)) {
+    if (!isUnitActive(u) || isStealthedFrom(world, u, enemyTeam)) {
       u.visibleMask = ownBit;
       return;
     }
@@ -374,7 +430,7 @@ export function recomputeTamLoVision(world: World): void {
 export function clearInvisibleTamLoTargets(world: World): void {
   if (world.config.mode !== 'tamLo') return;
 
-  const findUnitOrStruct = (id: number): { readonly teamId: number; readonly visibleMask?: number } | undefined => {
+  const findUnitOrStruct = (id: number): { readonly id: number; readonly teamId: number; readonly visibleMask?: number } | undefined => {
     for (let i = 0; i < world.fighters.length; i += 1) {
       if (world.fighters[i]!.id === id) return world.fighters[i]!;
     }
@@ -411,8 +467,12 @@ export function clearInvisibleTamLoTargets(world: World): void {
       continue;
     }
     const t = findUnitOrStruct(f.targetId);
-    if (!t || (t.teamId !== f.teamId && !isActorVisibleToTeam(world, t, f.teamId))) {
+    if (f.clickLockId !== null && (f.targetId !== f.clickLockId || !t || !('tangHinhTicks' in t) || !isStealthedFrom(world, t, f.teamId))) {
+      f.clickLockId = null;
+    }
+    if (!t || (t.teamId !== f.teamId && !isTargetVisibleToFighter(world, f, t))) {
       f.targetId = null;
+      f.clickLockId = null;
       f.autoAttack = false;
       f.queuedSkillId = null;
       if (f.state === 'chase') {

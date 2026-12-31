@@ -687,6 +687,7 @@ describe('16s balance v2 additions', () => {
       v.hp = v.maxHp = 5000;
       w.fighters[0]!.anSat = 3;
       w.fighters[0]!.anSatTicks = 200;
+      w.fighters[0]!.docTan = 1;
       rolls(NEVER);
       const ev = run(w, 3, castAt('baoDoc', 1));
       expect(w.fighters[0]!.anSat).toBe(0);
@@ -702,6 +703,7 @@ describe('16s balance v2 additions', () => {
     });
     it('0 marks: no burst and no bleed', () => {
       const w = mk('ninja', 'bachPhong', 'v2', 1.2);
+      w.fighters[0]!.docTan = 1;
       w.fighters[1]!.hp = w.fighters[1]!.maxHp = 5000;
       rolls(NEVER);
       run(w, 5, castAt('baoDoc', 1));
@@ -733,6 +735,7 @@ describe('16s balance v2 additions', () => {
     });
     it('Phá Khí on the Ninja keeps the marks and skips the burst', () => {
       const w = mk('ninja', 'bachPhong', 'v2', 1.2);
+      w.fighters[0]!.docTan = 1;
       w.fighters[1]!.hp = w.fighters[1]!.maxHp = 5000;
       w.fighters[0]!.anSat = 4;
       w.fighters[0]!.anSatTicks = 300;

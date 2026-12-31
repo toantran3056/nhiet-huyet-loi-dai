@@ -448,6 +448,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         { id: 4, teamId: 0, x: -1.0, z: 0, characterId: 'kiemKhach' }, // ally inside 1.0m
         { id: 5, teamId: 1, x: 0, z: -0.8, characterId: 'cungThu', hp: 0 }, // dead enemy inside 0.8m
       ]);
+      w.fighters[0]!.docTan = 1;
 
       const ev = run(w, 40, castSkill('baoDoc'));
       const statuses = ev.filter((e): e is Extract<SimEvent, { type: 'status' }> => e.type === 'status' && e.status === 'poison');
@@ -483,6 +484,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         { id: 1, teamId: 1, x: 1.2, z: 0, characterId: 'thietThuong' },
         { id: 2, teamId: 1, x: 0, z: 3.8, characterId: 'cungThu' },
       ]);
+      w.fighters[0]!.docTan = 1;
       const ev = run(w, 40, (t) => {
         if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'baoDoc' }];
         // Target 1 moves out past 3.5m, enemy 2 moves inside 2.0m after cast start
@@ -508,6 +510,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
           { id: 2, teamId: 1, x: 0, z: 1.5, characterId: 'daoKhach' },
           { id: 3, teamId: 1, x: 0, z: -1.5, characterId: 'daoKhach' },
         ]);
+        w.fighters[0]!.docTan = 1;
         const ev = run(w, 40, castSkill('baoDoc'));
         // Non-reflect enemy in 2m always poisoned
         expect(w.fighters[1]!.poisonTicks).toBeGreaterThan(500);

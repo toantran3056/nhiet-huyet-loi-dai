@@ -101,7 +101,7 @@ import {
   type OrbitCameraHandle,
   type OrbitCameraPose,
 } from './camera';
-import { isActorVisibleToTeam } from '../sim/tamLo/vision';
+import { isActorVisibleToTeam, isTargetVisibleToFighter } from '../sim/tamLo/vision';
 import { findTamLoWardByTargetId } from '../sim/tamLo/wards';
 import { createMatchDebugHud, type MatchDebugHudHandle } from './debugHud';
 import { isQualitySetting } from '../render/adaptiveQuality';
@@ -1292,6 +1292,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       const p = getFighterPos(localF.id);
       orbitCamera.setTarget(p.x, CAMERA_LIMITS.lowTargetY, p.z, true);
     },
+    onNotice: (msg) => {
+      matchHud?.showNotice?.(msg);
+    },
     disabled: scriptRunner !== null || (initWorld.phase !== 'fighting' && initWorld.phase !== 'tlcWait'),
   });
 
@@ -2350,6 +2353,11 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         }
       }
 
+      // 90: behind the result screen the match stands still but the free camera still moves: work out again who is in the picture.
+      if (modelsReady && paused && !document.hidden && world.phase === 'matchEnd' && isLargeFactionMode) {
+        presenter?.update(world, prevPoses, currPoses, 1, 0, sceneHandle.camera, bossPrevPoses, bossCurrPoses);
+      }
+
       // Camera target: follow local fighter when alive; enter free camera at death pose when dead.
       const localPlayer = world.fighters.find((f) => f.id === localPlayerId) ?? world.fighters[0];
       const roundChangedForCam =
@@ -2391,7 +2399,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         !isFreeCam && localPlayer.targetId !== null ? localPlayer.targetId : null;
       const targetActor =
         activeTargetId !== null ? findAnyCombatTarget(world, activeTargetId) : undefined;
-      if (targetActor && isActorActive(targetActor) && isActorVisibleToTeam(world, targetActor, localTeamId)) {
+      if (targetActor && isActorActive(targetActor) && isTargetVisibleToFighter(world, localPlayer, targetActor)) {
         const tPos = presenter
           ? presenter.getRenderPos(targetActor.id)
           : { x: targetActor.x, z: targetActor.z };

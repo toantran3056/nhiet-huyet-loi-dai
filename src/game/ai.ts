@@ -21,6 +21,7 @@ import {
   SUY_NHUOC_RADIUS,
   suyNhuocRadiusOf,
   SUY_NHUOC_SKILL,
+  TANG_HINH_SKILL,
   THAN_CHUONG_BASE_DAMAGE,
   THAN_CHUONG_SKILL,
   THIEN_MA_QUANG_HUYET_SKILL,
@@ -134,6 +135,10 @@ export interface AiSelfView {
   readonly tocKichElapsedTicks?: number;
   readonly tocKichGapTicks?: number;
   readonly tocKichActive?: boolean;
+  /** 90a Ninja Độc tán pellet count (0..5). */
+  readonly docTan?: number;
+  /** 90a Ninja F4 Tàng Hình remaining ticks. */
+  readonly tangHinhTicks?: number;
 }
 
 export interface AiAllyView {
@@ -251,6 +256,7 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
       });
     } else {
       if (isTlc && f.state === 'respawnHidden') continue;
+      if (!isActorVisibleToTeam(world, f, self.teamId)) continue;
       enemies.push({
         id: f.id,
         teamId: f.teamId,
@@ -366,6 +372,8 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
       tocKichElapsedTicks: self.tocKichElapsedTicks,
       tocKichGapTicks: self.tocKichGapTicks,
       tocKichActive: self.tocKichActive,
+      docTan: self.docTan,
+      tangHinhTicks: self.tangHinhTicks,
     },
     opponent,
     allies,
@@ -709,6 +717,7 @@ export function createAiController(
   let duoFocusTick = -TEAM_RECALC_TICKS;
   let lastTlcCombatSepTick = -100;
   let tlcRepositionedSinceAttack = false;
+  let ninjaStealthPurpose: 'retreat' | 'engage' | null = null;
 
   let kepAttempts = 0;
   let releaseCasts = 0;
@@ -724,6 +733,7 @@ export function createAiController(
       readonly cooldowns?: Readonly<Record<string, number>>;
       readonly combo?: number;
       readonly nhietDan?: number;
+      readonly docTan?: number;
       readonly hp: number;
     },
     dist: number,
@@ -741,7 +751,7 @@ export function createAiController(
         else pick = 'quyenLien';
         break;
       case 'ninja':
-        pick = ready('baoDoc') && !targetPoisoned && dist <= 3 ? 'baoDoc' : 'nhatKich';
+        pick = ready('baoDoc') && (me.docTan ?? 0) >= 1 && !targetPoisoned && dist <= 3 ? 'baoDoc' : 'nhatKich';
         break;
       case 'kiemKhach':
         pick = 'kiemPhap';
@@ -781,9 +791,49 @@ export function createAiController(
   const simpleCharacterCommands = (world: World, me: FighterState): Command[] => {
     if (world.phase !== 'fighting' || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0) return [];
     const enemies = world.fighters.filter(
-      (f) => f.teamId !== me.teamId && f.state !== 'dead' && f.state !== 'respawnHidden' && f.hp > 0
+      (f) =>
+        f.teamId !== me.teamId &&
+        f.state !== 'dead' &&
+        f.state !== 'respawnHidden' &&
+        f.hp > 0 &&
+        isActorVisibleToTeam(world, f, me.teamId)
     );
     if (enemies.length === 0) return [];
+    if (difficulty === 'normal' && me.characterId === 'ninja') {
+      const stealthAct = evalNinjaStealthCommands(
+        {
+          id: me.id,
+          teamId: me.teamId,
+          characterId: me.characterId,
+          x: me.x,
+          z: me.z,
+          facing: me.facing,
+          hp: me.hp,
+          maxHp: me.maxHp,
+          mp: me.mp,
+          maxMp: me.maxMp,
+          state: me.state,
+          targetId: me.targetId,
+          cast: me.cast ? { skillId: me.cast.skillId, targetId: me.cast.targetId, tick: me.cast.tick, committed: me.cast.committed } : null,
+          kepBank: me.kepBank,
+          phongLoiCd: 0,
+          cooldowns: me.cooldowns,
+          hpPotions: me.hpPotions,
+          mpPotions: me.mpPotions,
+          hpPotionCd: me.hpPotionCd,
+          mpPotionCd: me.mpPotionCd,
+          rootTicks: me.rootTicks,
+          docTan: me.docTan,
+          tangHinhTicks: me.tangHinhTicks,
+        },
+        enemies.map((e) => ({ id: e.id, x: e.x, z: e.z, hp: e.hp, state: e.state })),
+        enemies.reduce((a, b) => (hypot2(b.x - me.x, b.z - me.z) < hypot2(a.x - me.x, a.z - me.z) ? b : a)),
+        world.config.arenaHalfSize,
+        world.config.obstacles,
+        undefined
+      );
+      if (stealthAct !== null) return stealthAct;
+    }
     if (me.cast !== null) {
       const sk = getSkillFor(me, me.cast.skillId);
       if (sk && sk.canKep && !me.cast.committed) {
@@ -868,6 +918,7 @@ export function createAiController(
     cachedTeamPlan = null;
     duoFocusTargetId = null;
     duoFocusTick = -TEAM_RECALC_TICKS;
+    ninjaStealthPurpose = null;
   };
 
   const shouldReleaseBankNow = (obs: AiObservation): boolean => {
@@ -1300,6 +1351,72 @@ export function createAiController(
     return pickDirectionalPoint(obs, r, a, clampPoint);
   };
 
+  // 90a: Simple deterministic Ninja F4 Tàng Hình policy (hard/normal only; easy never uses it).
+  // (a) Retreat when HP < 35% and a visible enemy is within 10m (stay stealthed & don't attack until > 14m or stealth ends).
+  // (b) Engage when nearest visible enemy hero is 8..16m away (walk up without revealing skills; attack once in range).
+  const evalNinjaStealthCommands = (
+    self: AiSelfView,
+    enemies: readonly { readonly id: number; readonly x: number; readonly z: number; readonly hp: number; readonly state: FighterPhaseState }[],
+    target: { readonly id: number; readonly x: number; readonly z: number },
+    arenaHalfSize: number,
+    obstacles: readonly ArenaObstacle[],
+    clampPoint?: PointClampFn
+  ): Command[] | null => {
+    if (difficulty === 'easy' || (self.characterId ?? DEFAULT_CHARACTER_ID) !== 'ninja') return null;
+    const clampFn = clampPoint ?? ((x: number, z: number) => clampSafeArenaPoint(x, z, arenaHalfSize, obstacles));
+    let nearestEnemy: { readonly x: number; readonly z: number } | null = null;
+    let nearestDist = Infinity;
+    for (let i = 0; i < enemies.length; i += 1) {
+      const e = enemies[i]!;
+      if (e.state === 'dead' || e.state === 'respawnHidden' || e.hp <= 0) continue;
+      const d = hypot2(e.x - self.x, e.z - self.z);
+      if (d < nearestDist) {
+        nearestDist = d;
+        nearestEnemy = e;
+      }
+    }
+    const hpFrac = self.hp / Math.max(1, self.maxHp);
+    const thTicks = self.tangHinhTicks ?? 0;
+
+    if (thTicks <= 0) {
+      ninjaStealthPurpose = null;
+      const thCd = self.cooldowns?.tangHinh ?? 0;
+      if (thCd > 0 || (self.rootTicks ?? 0) > 0 || !Number.isFinite(nearestDist)) return null;
+      if (self.cast !== null) {
+        const activeSk = getSkillFor({ characterId: 'ninja' }, self.cast.skillId);
+        if (activeSk?.uninterruptible) return null;
+      }
+      if (hpFrac < 0.35 && nearestDist <= 10) {
+        ninjaStealthPurpose = 'retreat';
+        return [{ actor: self.id, type: 'skill', skillId: TANG_HINH_SKILL.id }];
+      }
+      if (nearestDist >= 8 && nearestDist <= 16) {
+        ninjaStealthPurpose = 'engage';
+        return [{ actor: self.id, type: 'skill', skillId: TANG_HINH_SKILL.id }];
+      }
+      return null;
+    }
+
+    const retreating =
+      ninjaStealthPurpose === 'retreat' ||
+      (ninjaStealthPurpose === null && hpFrac < 0.35 && nearestDist <= 14);
+    if (retreating && nearestEnemy !== null && nearestDist <= 14) {
+      const dx = self.x - nearestEnemy.x;
+      const dz = self.z - nearestEnemy.z;
+      const d = hypot2(dx, dz) || 1;
+      const dest = clampFn(self.x + (dx / d) * 8, self.z + (dz / d) * 8);
+      return [{ actor: self.id, type: 'move', x: dest.x, z: dest.z }];
+    }
+    if (!retreating) {
+      const distToTarget = hypot2(target.x - self.x, target.z - self.z);
+      if (distToTarget > 1.3) {
+        const dest = clampFn(target.x, target.z);
+        return [{ actor: self.id, type: 'move', x: dest.x, z: dest.z }];
+      }
+    }
+    return null;
+  };
+
   // 13a: Bạo Độc picks its victims at cast start, so fleeing/holding before commit is pointless.
   const findNearbyBaoDocThreat = (_obs: AiObservation, _radius = 0): AiOpponentView | null => null;
 
@@ -1335,6 +1452,7 @@ export function createAiController(
     const baoDocReady =
       !managed &&
       selfCharId === 'ninja' &&
+      (rawObs.self.docTan ?? 0) >= 1 &&
       rawObs.self.cast === null &&
       getSelfCooldown(rawObs, BAO_DOC_SKILL.id) === 0 &&
       countAliveEnemies(rawObs.enemies) >= 2;
@@ -1396,6 +1514,22 @@ export function createAiController(
     }
     prevSelfHp = self.hp;
     prevHpPotionCd = self.hpPotionCd;
+
+    // 90a: Ninja F4 Tàng Hình retreat / engage logic (never runs for easy difficulty).
+    if (selfCharId === 'ninja') {
+      const stealthCmds = evalNinjaStealthCommands(
+        self,
+        obs.enemies,
+        opponent,
+        obs.arenaHalfSize,
+        obs.obstacles,
+        clampPoint
+      );
+      if (stealthCmds !== null) {
+        cmds.push(...stealthCmds);
+        return cmds;
+      }
+    }
 
     if (targetKepCount === null && playbook.kepSkillId !== null) {
       targetKepCount = rng.nextInt(playbook.defaultKepStacks[0], playbook.defaultKepStacks[1]);
@@ -1665,6 +1799,7 @@ export function createAiController(
       }
       if (
         selfCharId === 'ninja' &&
+        (self.tangHinhTicks ?? 0) <= 0 &&
         dist > 2.5 &&
         dist <= LUOT_NINJA_SKILL.range &&
         getSelfCooldown(obs, LUOT_NINJA_SKILL.id) === 0
@@ -1923,9 +2058,10 @@ export function createAiController(
         return cmds;
       }
 
-      // 2) Single-target Bạo Độc if off CD, target unpoisoned, in range, and safe vs Đao reflect
+      // 2) Single-target Bạo Độc if off CD, has >= 1 Độc tán, target unpoisoned, in range, and safe vs Đao reflect
       if (
         baoDocCd === 0 &&
+        (self.docTan ?? 0) >= 1 &&
         !opponent.isPoisoned &&
         dist <= (ambushBurst ? 2.4 : 1.3) &&
         !(oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction)
@@ -1933,8 +2069,9 @@ export function createAiController(
         return emitManagedSkill(BAO_DOC_SKILL.id);
       }
 
-      // 3) Stored-bonus punish or chase with F3 Lướt (7m)
+      // 3) Stored-bonus punish or chase with F3 Lướt (7m) (never reveal stealth early)
       if (
+        (self.tangHinhTicks ?? 0) <= 0 &&
         luotCd === 0 &&
         dist > (ambushBurst ? 1.8 : 2.6) &&
         dist <= LUOT_NINJA_SKILL.range &&
@@ -2696,6 +2833,21 @@ export function createAiController(
     prevSelfHp = self.hp;
     prevHpPotionCd = self.hpPotionCd;
 
+    if (difficulty === 'normal' && self.characterId === 'ninja') {
+      const stealthCmds = evalNinjaStealthCommands(
+        self,
+        obs.enemies,
+        opponent,
+        obs.arenaHalfSize,
+        obs.obstacles,
+        clampFn
+      );
+      if (stealthCmds !== null) {
+        cmds.push(...stealthCmds);
+        return cmds;
+      }
+    }
+
     if (self.targetId !== opponent.id) {
       cmds.push({ actor: self.id, type: 'target', targetId: opponent.id, autoAttack: false });
     }
@@ -2882,6 +3034,7 @@ export function createAiController(
       tlcRepositionedSinceAttack = false;
       cachedTeamPlan = null;
       duoFocusTargetId = null;
+      ninjaStealthPurpose = null;
   }
 
   const tamLoBrain = createTamLoAiBrain({
@@ -2929,14 +3082,14 @@ export function createAiController(
     if (world.phase !== 'fighting') return null;
     const me = world.fighters[actorId]?.id === actorId ? world.fighters[actorId] : world.fighters.find((f) => f.id === actorId);
     if (!me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0) return null;
-    if (me.kinhCongTicks > 0 || (me.cooldowns.kinhCong ?? 0) > 0) return null;
+    if (me.tangHinhTicks > 0 || me.kinhCongTicks > 0 || (me.cooldowns.kinhCong ?? 0) > 0) return null;
     if (!getCharacter(me.characterId).skills.includes('kinhCong')) return null;
     if (world.config.mode === 'theLucChien' && (me.tier === 'normal' || me.tier === 'easy')) return null;
     if (me.state !== 'move' && me.state !== 'chase') return null;
     let nearest = Infinity;
     for (const f of world.fighters) {
       if (f.teamId === me.teamId || f.state === 'dead' || f.state === 'respawnHidden' || f.hp <= 0) continue;
-      if (world.config.mode === 'tamLo' && !isActorVisibleToTeam(world, f, me.teamId)) continue;
+      if (!isActorVisibleToTeam(world, f, me.teamId)) continue;
       const d = hypot2(f.x - me.x, f.z - me.z);
       if (d < nearest) nearest = d;
     }
@@ -2967,6 +3120,38 @@ export function createAiController(
     },
     nextCommands(world: World): Command[] {
       const cmds = baseNextCommands(world);
+      const me = world.fighters[actorId]?.id === actorId ? world.fighters[actorId] : world.fighters.find((f) => f.id === actorId);
+      if (me && me.characterId === 'ninja' && me.state !== 'dead' && me.state !== 'respawnHidden' && me.hp > 0) {
+        if (me.tangHinhTicks > 0) {
+          for (let i = cmds.length - 1; i >= 0; i -= 1) {
+            const c = cmds[i]!;
+            if (c.type === 'skill' && c.skillId === 'kinhCong') cmds.splice(i, 1);
+          }
+          return cmds;
+        }
+        if (
+          difficulty !== 'easy' &&
+          world.phase === 'fighting' &&
+          (me.cooldowns.tangHinh ?? 0) === 0 &&
+          me.rootTicks === 0 &&
+          me.hp < me.maxHp * 0.35 &&
+          (me.cast === null || !getSkillFor(me, me.cast.skillId, me.cast.targetId, me.cast.tocKich, world.config.mode)?.uninterruptible)
+        ) {
+          let nearVis = Infinity;
+          for (const f of world.fighters) {
+            if (f.teamId === me.teamId || f.state === 'dead' || f.state === 'respawnHidden' || f.hp <= 0) continue;
+            if (!isActorVisibleToTeam(world, f, me.teamId)) continue;
+            const d = hypot2(f.x - me.x, f.z - me.z);
+            if (d < nearVis) nearVis = d;
+          }
+          if (nearVis <= 10) {
+            ninjaStealthPurpose = 'retreat';
+            const out: Command[] = cmds.filter((c) => c.type !== 'skill');
+            out.push({ actor: me.id, type: 'skill', skillId: TANG_HINH_SKILL.id });
+            return out;
+          }
+        }
+      }
       const kc = kinhCongCommand(world);
       if (kc && !cmds.some((c) => c.type === 'skill' && c.skillId === 'kinhCong')) cmds.push(kc);
       return cmds;

@@ -10,7 +10,14 @@ import { getBodyLodThresholds, pickLodLevel } from '../render/character/lod';
 import { isBossActive, isBossActor } from '../sim/boss';
 import { findAnyCombatTarget, isActorActive } from '../sim/entity';
 import { isFighterActor, isMinionActor, isStructureActor } from '../sim/tamLo/tamLo';
-import { getTamLoBushIndex, isActorVisibleToTeam, isTamLoFighterBodyVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
+import {
+  getTamLoBushIndex,
+  isActorVisibleToTeam,
+  isActorVisibleWithoutStealth,
+  isStealthedFrom,
+  isTamLoFighterBodyVisibleToTeam,
+  isTamLoPointVisibleToTeam,
+} from '../sim/tamLo/vision';
 import { findTamLoWardByTargetId, isTamLoWardTargetId, tamLoWardTargetId } from '../sim/tamLo/wards';
 import {
   shouldShowTamLoCasterAtPoint,
@@ -761,9 +768,9 @@ export function createMatchPresenter(
     v.inKepWindow = active;
     if (active && !v.wasInKepWindow) {
       v.wasInKepWindow = true;
-      // 84: Never spawn kẹp window rings for enemies hidden in Tam Lộ fog of war.
+      // 84/90b: Never spawn kẹp window rings for enemies hidden in Tam Lộ fog or Tàng Hình stealth.
       const viewerTeam = world.fighters.find((item) => item.id === localPlayerId)?.teamId ?? 0;
-      if (world.config.mode !== 'tamLo' || shouldShowTamLoCasterFx(world, fighter.id, viewerTeam)) {
+      if (shouldShowTamLoCasterFx(world, fighter.id, viewerTeam)) {
         triggerKepWindowCue(v, fighter);
       }
     } else if (!active) {
@@ -939,8 +946,7 @@ export function createMatchPresenter(
               }
             }
             if (caster && cv && (ev.skillId === 'chuong' || ev.skillId === 'thanChuong')) {
-              const casterVisible =
-                !world.config.mode || world.config.mode !== 'tamLo' || isActorVisibleToTeam(world, caster, localTeam);
+              const casterVisible = isActorVisibleToTeam(world, caster, localTeam);
               if (casterVisible) {
                 _fxFrom.set(cv.renderX, cv.renderY + 1.3, cv.renderZ);
                 const tv = findVisual(ev.targetId);
@@ -1006,7 +1012,7 @@ export function createMatchPresenter(
                     Math.hypot(target.x - caster.x, target.z - caster.z)
                   );
                 }
-                const casterVis = world.config.mode !== 'tamLo' || isActorVisibleToTeam(world, caster, localTeam);
+                const casterVis = isActorVisibleToTeam(world, caster, localTeam);
                 v.controller.play(skillToAnim(caster, ev.skillId, caster?.cast?.variant ?? 0), 0);
                 if (ev.skillId === 'baoDoc' && casterVis) {
                   const skill = getSkillFor(caster, ev.skillId);
@@ -1403,6 +1409,27 @@ export function createMatchPresenter(
           }
           case 'nhietDan':
             break;
+          case 'tangHinhStart': {
+            const f = world.fighters.find((item) => item.id === ev.actor);
+            if (f) {
+              const tv = findVisual(ev.actor);
+              if (tv && isStealthedFrom(world, f, localTeam)) {
+                vfx.clearActorAttackVfx(tv.idx);
+              }
+              if (isActorVisibleWithoutStealth(world, f, localTeam)) {
+                vfx.triggerStealthSmoke?.(tv ? tv.renderX : f.x, tv ? tv.renderZ : f.z);
+              }
+            }
+            break;
+          }
+          case 'tangHinhEnd': {
+            const f = world.fighters.find((item) => item.id === ev.actor);
+            if (f && isActorVisibleWithoutStealth(world, f, localTeam)) {
+              const tv = findVisual(ev.actor);
+              vfx.triggerStealthSmoke?.(tv ? tv.renderX : f.x, tv ? tv.renderZ : f.z);
+            }
+            break;
+          }
           case 'reflect': {
             const rPos = resolveTrackedActorPos(world, ev.actor);
             const reflectShown =
@@ -1708,11 +1735,12 @@ export function createMatchPresenter(
 
         // Defeated fighters fade out 3s after death (render-only); during TLC respawnHidden,
         // allies see translucent (~0.35) ghost at rally X while opponents see nothing.
-        // 16ah Tam Lộ: hide fogged enemies completely; make visible allies standing in a bush slightly translucent.
+        // 16ah Tam Lộ / 90b stealth (all modes): hide fogged or stealthed enemies completely; make visible allies in a bush or stealth translucent.
         const isRespawnHidden = f.state === 'respawnHidden';
         const isAllyToLocal = f.teamId === localTeamId;
+        const isSelfOrAllyStealthed = isAllyToLocal && f.tangHinhTicks > 0 && world.phase !== 'matchEnd';
         // 16ak: a dead enemy has no vision mask (the sim clears it), so test its corpse position instead of the mask.
-        const fogHidden = isTamLoMode && !isAllyToLocal && !isTamLoFighterBodyVisibleToTeam(world, f, localTeamId);
+        const fogHidden = !isAllyToLocal && !isTamLoFighterBodyVisibleToTeam(world, f, localTeamId);
         {
           let a: number;
           if (fogHidden) {
@@ -1731,8 +1759,13 @@ export function createMatchPresenter(
                   ? TAM_LO_CORPSE_DIM_ALPHA
                   : 1
                 : deadFadeAlpha(v.deadSeconds);
-            if (isTamLoMode && isAllyToLocal && f.hp > 0 && f.state !== 'dead' && getTamLoBushIndex(f.x, f.z) >= 0) {
-              a = Math.min(a, TAM_LO_ALLY_IN_BUSH_ALPHA); // 16an: body 0.45 (was 0.58) so allies see they are hidden
+            if (
+              isAllyToLocal &&
+              f.hp > 0 &&
+              f.state !== 'dead' &&
+              (isSelfOrAllyStealthed || (isTamLoMode && getTamLoBushIndex(f.x, f.z) >= 0))
+            ) {
+              a = Math.min(a, TAM_LO_ALLY_IN_BUSH_ALPHA); // 16an/90b: body + weapon 0.45 so allies see they are hidden
             }
           }
           if (a !== v.deadAlpha) {
@@ -2204,9 +2237,10 @@ export function createMatchPresenter(
         const v = findVisual(f.id);
         if (v) {
           const isRespawnHidden = f.state === 'respawnHidden';
-          const fogHidden = isTamLoMode && f.teamId !== localTeamId && !isTamLoFighterBodyVisibleToTeam(world, f, localTeamId);
+          const fogHidden = f.teamId !== localTeamId && !isTamLoFighterBodyVisibleToTeam(world, f, localTeamId);
           const aliveVis = f.state !== 'dead' && !isRespawnHidden && !fogHidden;
-          const bushVfxAlpha = isTamLoMode ? v.deadAlpha : 1;
+          const isSelfOrAllyStealthed = f.teamId === localTeamId && f.tangHinhTicks > 0 && world.phase !== 'matchEnd';
+          const bushVfxAlpha = isTamLoMode || isSelfOrAllyStealthed ? v.deadAlpha : 1;
           if (f.characterId === 'bachPhong') {
             const bpSkill = f.cast !== null && aliveVis ? getSkillFor(f, f.cast.skillId) : undefined;
             const bpOn = bpSkill !== undefined && (f.cast!.skillId === 'bachPhongF1' || f.cast!.skillId === 'bachPhongF2');
@@ -2246,7 +2280,7 @@ export function createMatchPresenter(
           if (isTlcMode || isTamLoMode) {
             const hiddenToViewer = (isRespawnHidden && f.teamId !== localTeamId) || fogHidden;
             const auraVisible = !hiddenToViewer && f.state !== 'dead' && (f.hp > 0 || isRespawnHidden);
-            const auraOpacity = isRespawnHidden || isTamLoMode ? v.deadAlpha : 1;
+            const auraOpacity = isRespawnHidden || isTamLoMode || isSelfOrAllyStealthed ? v.deadAlpha : 1;
             vfx.setFighterTeamAura(
               f.id,
               v.model.group.position.x,

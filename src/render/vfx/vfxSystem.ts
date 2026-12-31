@@ -269,6 +269,8 @@ export interface VfxSystemHandle {
   triggerHealAura(x: number, z: number): void;
   /** Soft translucent green poison mist AoE spawned at Bạo Độc cast start. */
   triggerBaoDocMist(x: number, z: number, radius: number, durationSeconds: number): void;
+  /** 90b: Short wispy grey smoke puff (<= 0.48s) on entering/leaving F4 Tàng Hình; reuses mist & particle pools. */
+  triggerStealthSmoke?(x: number, z: number): void;
   /** Persistent red fiery-dust aura following a fighter while Nộ (Rage) is active. */
   setFighterRage(fighterId: number, x: number, z: number, active: boolean, opacityScale?: number): void;
   /** Persistent cool cyan speed-streak aura on Ninja while Tốc Kích is active. */
@@ -2583,6 +2585,55 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
           g: 0.86,
           b: 0.30,
           alphaMax: 0.45,
+          kind: 0,
+        });
+      }
+    },
+    triggerStealthSmoke(x: number, z: number): void {
+      const gy = groundY(x, z);
+      const puffCount = secondaryFx ? 5 : 3;
+      for (let i = 0; i < puffCount; i += 1) {
+        const ang = (i / puffCount) * Math.PI * 2 + (rand() - 0.5) * 0.6;
+        const dist = 0.15 + rand() * 0.38;
+        const puff = allocMist();
+        puff.active = true;
+        puff.age = 0;
+        puff.duration = 0.36 + rand() * 0.11; // strictly <= 0.47s (spec: <= 0.5s)
+        puff.x = x + Math.cos(ang) * dist;
+        puff.y = gy + 0.42 + rand() * 0.55;
+        puff.z = z + Math.sin(ang) * dist;
+        puff.vx = Math.cos(ang) * (0.45 + rand() * 0.35);
+        puff.vy = 0.38 + rand() * 0.28;
+        puff.vz = Math.sin(ang) * (0.45 + rand() * 0.35);
+        puff.scaleStart = 0.48 + rand() * 0.2;
+        puff.scaleEnd = 0.98 + rand() * 0.3;
+        puff.kind = 1;
+        puff.opacity = 0.34 + rand() * 0.08;
+        puff.r = 0.64 + rand() * 0.12;
+        puff.g = 0.69 + rand() * 0.12;
+        puff.b = 0.78 + rand() * 0.1;
+        puff.seed = rand() * Math.PI * 2;
+      }
+      if (!secondaryFx) return;
+      for (let i = 0; i < 6; i += 1) {
+        const ang = rand() * Math.PI * 2;
+        const dist = 0.1 + rand() * 0.45;
+        spawnParticle({
+          x: x + Math.cos(ang) * dist,
+          y: gy + 0.25 + rand() * 0.75,
+          z: z + Math.sin(ang) * dist,
+          vx: Math.cos(ang) * (0.5 + rand() * 0.55),
+          vy: 0.3 + rand() * 0.45,
+          vz: Math.sin(ang) * (0.5 + rand() * 0.55),
+          gravity: -0.08,
+          drag: 2.8,
+          duration: 0.28 + rand() * 0.16,
+          sizeStart: 0.26 + rand() * 0.14,
+          sizeEnd: 0.52 + rand() * 0.2,
+          r: 0.72,
+          g: 0.76,
+          b: 0.84,
+          alphaMax: 0.42,
           kind: 0,
         });
       }

@@ -47,7 +47,7 @@ export const CUNG_THU: CharacterDef = {
 
 export const NINJA: CharacterDef = {
   id: 'ninja', nameKey: 'char.ninja', maxHp: 800, attackRange: 1.3,
-  skills: ['nhatKich', 'baoDoc', 'luotNinja', null, 'kinhCong'], passives: ['neChieu'],
+  skills: ['nhatKich', 'baoDoc', 'luotNinja', 'tangHinh', 'kinhCong'], passives: ['neChieu'],
   normal: { duration: 30, commitTick: 12, hits: [{ tick: 12, damage: 50 }] },
   autoRepeatF1: true,
   procs: [
@@ -187,10 +187,10 @@ export const TU_LUC_DMG_MULT = 1.15;
 export const AN_SAT_MAX = 5;
 export const AN_SAT_TICKS = 360;
 export const AN_SAT_BURST_PER_MARK = 60;
-// 74: Ninja Bạo Độc / Chảy Máu per-tick damage raised from 35 (25+10) to 50 (40+10) + 10 per Ninja level.
+// 74/90a: Ninja Bạo Độc / Chảy Máu per-tick damage: 40 + 10*marks + 5 per Ninja level above 1.
 export const CHAY_MAU_BASE = 40;
 export const CHAY_MAU_PER_MARK = 10;
-export const CHAY_MAU_PER_LV = 10;
+export const CHAY_MAU_PER_LV = 5;
 export const CHAY_MAU_TICKS = 300;
 export const CHAY_MAU_INTERVAL = 60;
 /** 16s/73 Đại Phu v2: Hồi Xuân Trận regen (HP per second) and Giải Độc instant heal (500 + 30/lv). */

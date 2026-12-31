@@ -754,6 +754,7 @@ describe('16am item effects', () => {
     for (const w of [world, plain]) {
       for (let i = 0; i < 20; i += 1) step(w); // let the vision pass see the teleported heroes
       findFighter(w, A1)!.targetId = B0;
+      findFighter(w, A1)!.docTan = 1;
       step(w, [{ actor: A1, type: 'skill', skillId: 'baoDoc' }]);
       for (let i = 0; i < 10; i += 1) step(w);
     }

@@ -178,6 +178,7 @@ describe('Task 33a: Skills hitting visible enemy wards', () => {
     recomputeTamLoVision(world);
 
     // Cast baoDoc -> hits visible enemy ward (1 HP), NOT ally ward.
+    ninja.docTan = 2;
     let evs = step(world, [{ actor: ninja.id, type: 'skill', skillId: 'baoDoc' }]);
     expect(evs.some((e) => e.type === 'hit' && e.targetId === visibleWardTid && e.skillId === 'baoDoc')).toBe(true);
     expect(evs.some((e) => e.type === 'hit' && e.targetId === allyWardTid)).toBe(false);

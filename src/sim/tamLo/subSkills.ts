@@ -1,11 +1,11 @@
-import { applyDamageAndCheckDeath, cancelRecall } from '../combat';
+import { applyDamageAndCheckDeath, breakStealth, cancelRecall } from '../combat';
 import { clampToArena, distanceBetween, findFighter, isFighterActive } from '../entity';
 import { getSkillFor } from '../skills';
 import type { FighterState, SimEvent, TamLoSubSkillId, TamLoSubSkillState, World } from '../types';
 import { healTamLoFighter, tamLoCcTicks } from './items';
 import { isTamLoBodyClearAt, nearestTamLoWalkablePoint } from './nav';
 import { TAM_LO_ARENA_HALF_SIZE, TAM_LO_TICKS_PER_REAL_SEC } from './mapConfig';
-import { isActorVisibleToTeam } from './vision';
+import { isActorVisibleToTeam, isTargetVisibleToFighter } from './vision';
 import { recordTamLoHeroAggro } from './tamLo';
 import { isTamLoWardTargetId, tamLoWardTargetId } from './wards';
 
@@ -340,7 +340,7 @@ function pickEnemyHeroTarget(
     if (id === null || id === undefined) return null;
     const f = findFighter(world, id);
     if (!f || f.teamId === caster.teamId || !isFighterActive(f)) return null;
-    if (!isActorVisibleToTeam(world, f, caster.teamId)) return null;
+    if (!isTargetVisibleToFighter(world, caster, f)) return null;
     if (isSubSkillTeleportFlying(f)) return null;
     if (distanceBetween(caster, f) > maxRange + 0.15) return null;
     return f;
@@ -457,6 +457,7 @@ export function handleSubSkillCommand(
       f.chaseSkillId = null;
       if (f.state === 'move' || f.state === 'chase') f.state = 'idle';
       s.cooldowns[slot] = def.cooldownTicks;
+      breakStealth(world, f, 'action', events);
       events.push({ type: 'proc', tick: world.tick, actor: f.id, procId: 'sub_flash', targetId: f.id });
       return;
     }
@@ -464,11 +465,13 @@ export function handleSubSkillCommand(
     case 'ghost': {
       s.ghostTicks = SUB_GHOST_TICKS;
       s.cooldowns[slot] = def.cooldownTicks;
+      breakStealth(world, f, 'action', events);
       events.push({ type: 'proc', tick: world.tick, actor: f.id, procId: 'sub_ghost', targetId: f.id });
       return;
     }
 
     case 'heal': {
+      breakStealth(world, f, 'action', events);
       const baseHeal = SUB_HEAL_BASE + SUB_HEAL_PER_LV * (lv - 1);
       const applyTo = (recipient: FighterState): void => {
         const rs = recipient.subSkills;
@@ -508,6 +511,7 @@ export function handleSubSkillCommand(
       s.barrierAmount = amt;
       s.barrierTicks = SUB_BARRIER_TICKS;
       s.cooldowns[slot] = def.cooldownTicks;
+      breakStealth(world, f, 'action', events);
       events.push({ type: 'proc', tick: world.tick, actor: f.id, procId: 'sub_barrier', targetId: f.id, dmg: amt });
       return;
     }
@@ -515,6 +519,7 @@ export function handleSubSkillCommand(
     case 'ignite': {
       const target = pickEnemyHeroTarget(world, f, SUB_IGNITE_RANGE, targetId);
       if (!target || !target.subSkills) return;
+      breakStealth(world, f, 'action', events);
       const total = SUB_IGNITE_BASE + SUB_IGNITE_PER_LV * (lv - 1);
       target.subSkills.igniteTicks = SUB_IGNITE_TICKS;
       target.subSkills.igniteTotal = total;
@@ -530,6 +535,7 @@ export function handleSubSkillCommand(
     case 'exhaust': {
       const target = pickEnemyHeroTarget(world, f, SUB_EXHAUST_RANGE, targetId);
       if (!target || !target.subSkills) return;
+      breakStealth(world, f, 'action', events);
       const dur = tamLoCcTicks(target, SUB_EXHAUST_TICKS);
       target.subSkills.exhaustTicks = Math.max(target.subSkills.exhaustTicks, dur);
       recordTamLoHeroAggro(world, f, target);
@@ -570,6 +576,7 @@ export function handleSubSkillCommand(
       s.exhaustTicks = 0;
       s.cleanseTenacityTicks = SUB_CLEANSE_TENACITY_TICKS;
       s.cooldowns[slot] = def.cooldownTicks;
+      breakStealth(world, f, 'action', events);
       events.push({ type: 'proc', tick: world.tick, actor: f.id, procId: 'sub_cleanse', targetId: f.id });
       return;
     }
@@ -581,6 +588,7 @@ export function handleSubSkillCommand(
       }
       const dest = pickTeleportDestination(world, f, x, z, targetId);
       if (!dest) return;
+      breakStealth(world, f, 'action', events);
       cancelRecall(world, f, events);
       if (f.cast !== null) {
         events.push({ type: 'cancel', tick: world.tick, actor: f.id, skillId: f.cast.skillId });

@@ -453,6 +453,7 @@ export function createTamLoMinion(
 
 export function clearTamLoReferencesToTarget(world: World, targetId: number): void {
   for (const f of world.fighters) {
+    if (f.clickLockId === targetId) f.clickLockId = null;
     if (f.targetId === targetId) {
       f.targetId = null;
       f.autoAttack = false;

@@ -85,11 +85,38 @@ export const NHAT_KICH_TOC_KICH_SKILL: SkillDef = {
   })),
 };
 
-/** Ninja F2 Bạo Độc: no damage, all alive enemies within 2.8m at cast start take maxHp -250 for 10s. */
+/** 90a Ninja Độc tán (poison pellets gating F2 Bạo Độc). */
+export const DOC_TAN_MAX = 5;
+export const DOC_TAN_START = 0;
+export const DOC_TAN_CHARGE_TICKS = T(5);
+export const DOC_TAN_PER_KILL = 1;
+/** 90a Max short pause (ticks) between consecutive basic attacks still credited to Độc tán charge. */
+export const DOC_TAN_MAX_GAP_TICKS = 30;
+/** 90a Max targets hit by one Bạo Độc cast (heroes first, then boss, then minions & monsters; wards excluded). */
+export const BAO_DOC_MAX_TARGETS = 6;
+
+/** Ninja F2 Bạo Độc: no damage, up to 6 alive enemies within 2.8m at cast start take maxHp -250 for 10s (15s cooldown, costs 1 Độc tán). */
 export const BAO_DOC_SKILL: SkillDef = {
-  id: 'baoDoc', duration: T(1.0), commitTick: T(0.5), range: 3, mpCost: 0, cooldown: T(10), canKep: false,
+  id: 'baoDoc', duration: T(1.0), commitTick: T(0.5), range: 3, mpCost: 0, cooldown: T(15), canKep: false,
   uninterruptible: true, // 77: non-kẹp skill cannot be cancelled once started
   hits: [], effect: { type: 'poison', maxHpCut: 250, durationTicks: T(10), radius: 2.8 },
+};
+
+/** 90a Ninja F4 Tàng Hình: instant self-stealth for 15s, move speed x0.8, 30s cooldown, no MP. */
+export const TANG_HINH_DURATION_TICKS = T(15);
+export const TANG_HINH_SPEED_MULT = 0.8;
+export const TANG_HINH_COOLDOWN = T(30);
+export const TANG_HINH_SKILL: SkillDef = {
+  id: 'tangHinh',
+  duration: 0,
+  commitTick: 0,
+  range: 0,
+  instantBuff: true,
+  mpCost: 0,
+  cooldown: TANG_HINH_COOLDOWN,
+  canKep: false,
+  hits: [],
+  effect: { type: 'tangHinh', durationTicks: TANG_HINH_DURATION_TICKS, speedMult: TANG_HINH_SPEED_MULT },
 };
 
 /** Quyền sư F1 Lướt: instant dash to a target within 8m. */
@@ -370,6 +397,7 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
   thanChuong: THAN_CHUONG_SKILL,
   suyNhuoc: SUY_NHUOC_SKILL,
   giaiDoc: GIAI_DOC_SKILL,
+  tangHinh: TANG_HINH_SKILL,
   kinhCong: KINH_CONG_SKILL,
   bachPhongF1: BACH_PHONG_F1_SKILL,
   bachPhongF2: BACH_PHONG_F2_SKILL,

@@ -32,6 +32,7 @@ import {
   traceTamLoSegment,
 } from './tamLo/nav';
 import { isActorVisibleToTeam } from './tamLo/vision';
+import { DOC_TAN_START } from './skills';
 import type {
   AnyCombatTarget,
   ArenaBounds,
@@ -762,6 +763,12 @@ export function createFighter(
     hoiXuanZoneTicks: 0,
     bossBuffTicks: 0,
     kinhCongTicks: 0,
+    docTan: DOC_TAN_START,
+    docTanTicks: 0,
+    docTanGapTicks: 0,
+    docTanLastTargetId: null,
+    tangHinhTicks: 0,
+    clickLockId: null,
     bpLowHp: 0,
     bpHpHist: [],
     shield: maxShieldOf(config, character.id, tier),
@@ -850,6 +857,11 @@ export function resetFighterForRound(
   }
   fighter.bossBuffTicks = 0;
   fighter.kinhCongTicks = 0;
+  // 90a: docTan / docTanTicks persist across rounds and death/respawn (reset only on new match).
+  fighter.docTanGapTicks = 0;
+  fighter.docTanLastTargetId = null;
+  fighter.tangHinhTicks = 0;
+  fighter.clickLockId = null;
   fighter.bpLowHp = 0;
   fighter.bpHpHist = [];
   fighter.shield = maxShieldOf(config, fighter.characterId, fighter.tier);

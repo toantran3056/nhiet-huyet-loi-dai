@@ -522,11 +522,16 @@ export function computeTlcBacklineHunt(
 ): TlcBacklineHunt | null {
   const fighters = world.fighters;
 
-  // Cheap early exit: any living enemy with a long attack range?
+  // Cheap early exit: any living visible enemy with a long attack range?
   let anyRanged = false;
   for (let i = 0; i < fighters.length; i += 1) {
     const f = fighters[i]!;
-    if (f.teamId !== self.teamId && isTlcFighterActive(f) && fighterAttackRange(f) >= TLC_HUNTER_MIN_RANGE) {
+    if (
+      f.teamId !== self.teamId &&
+      isTlcFighterActive(f) &&
+      isActorVisibleToTeam(world, f, self.teamId) &&
+      fighterAttackRange(f) >= TLC_HUNTER_MIN_RANGE
+    ) {
       anyRanged = true;
       break;
     }
@@ -566,7 +571,7 @@ export function computeTlcBacklineHunt(
       const b = fighters[j]!;
       if (!isTlcFighterActive(b)) continue;
       const bIsFoe = b.teamId !== self.teamId;
-      if (bIsFoe && fighterAttackRange(b) >= TLC_HUNTER_MIN_RANGE) continue;
+      if (bIsFoe && (!isActorVisibleToTeam(world, b, self.teamId) || fighterAttackRange(b) >= TLC_HUNTER_MIN_RANGE)) continue;
       const dx = b.x - a.x;
       const dz = b.z - a.z;
       if (dx * dx + dz * dz > rSq) continue;
@@ -609,7 +614,7 @@ export function computeTlcBacklineHunt(
   let bestCz = 0;
   for (let i = 0; i < fighters.length; i += 1) {
     const e = fighters[i]!;
-    if (e.teamId === self.teamId || !isTlcFighterActive(e)) continue;
+    if (e.teamId === self.teamId || !isTlcFighterActive(e) || !isActorVisibleToTeam(world, e, self.teamId)) continue;
     const range = fighterAttackRange(e);
     if (range < TLC_HUNTER_MIN_RANGE) continue;
     if (abandonedUntil !== undefined && (abandonedUntil.get(e.id) ?? -1) > world.tick) continue;
@@ -975,11 +980,12 @@ function isEnemyWaitZonePushBlocked(world: World): boolean {
   return world.tick < world.config.tlcWaitTicks + TLC_BOT_PUSH_WAIT_ZONE_TICKS;
 }
 
-function hasEnemyFighterWithin(fighters: readonly FighterState[], self: FighterState, radius: number): boolean {
+function hasEnemyFighterWithin(world: World, self: FighterState, radius: number): boolean {
   const rSq = radius * radius;
+  const fighters = world.fighters;
   for (let i = 0; i < fighters.length; i += 1) {
     const f = fighters[i]!;
-    if (f.teamId === self.teamId || !isTlcFighterActive(f)) continue;
+    if (f.teamId === self.teamId || !isTlcFighterActive(f) || !isActorVisibleToTeam(world, f, self.teamId)) continue;
     const dx = f.x - self.x;
     const dz = f.z - self.z;
     if (dx * dx + dz * dz <= rSq) return true;
@@ -1067,17 +1073,18 @@ function isSplitBot(f: Pick<FighterState, 'tier'>): boolean {
 }
 
 function countEnemiesWithin(
-  fighters: readonly FighterState[],
+  world: World,
   teamId: TeamId,
   x: number,
   z: number,
   radius: number
 ): number {
   const rSq = radius * radius;
+  const fighters = world.fighters;
   let n = 0;
   for (let i = 0; i < fighters.length; i += 1) {
     const f = fighters[i]!;
-    if (f.teamId === teamId || !isTlcFighterActive(f)) continue;
+    if (f.teamId === teamId || !isTlcFighterActive(f) || !isActorVisibleToTeam(world, f, teamId)) continue;
     const dx = f.x - x;
     const dz = f.z - z;
     if (dx * dx + dz * dz <= rSq) n += 1;
@@ -1092,9 +1099,9 @@ function splitMeetsStart(f: FighterState, world: World, boss: BossState, enemyAc
   const hpFrac = f.hp / Math.max(1, f.maxHp);
   if (hpFrac < (f.tier === 'superHard' ? TLC_SPLIT_HP_START_SUPER : TLC_SPLIT_HP_START_HARD)) return false;
   const fs = world.fighters;
-  if (countEnemiesWithin(fs, f.teamId, boss.x, boss.z, TLC_SPLIT_BOSS_QUIET_RADIUS) > 0) return false;
-  if (countEnemiesWithin(fs, f.teamId, f.x, f.z, TLC_SPLIT_SELF_QUIET_RADIUS) > 0) return false;
-  const localEnemies = countEnemiesWithin(fs, f.teamId, f.x, f.z, TLC_SPLIT_TEAM_ENEMY_RADIUS);
+  if (countEnemiesWithin(world, f.teamId, boss.x, boss.z, TLC_SPLIT_BOSS_QUIET_RADIUS) > 0) return false;
+  if (countEnemiesWithin(world, f.teamId, f.x, f.z, TLC_SPLIT_SELF_QUIET_RADIUS) > 0) return false;
+  const localEnemies = countEnemiesWithin(world, f.teamId, f.x, f.z, TLC_SPLIT_TEAM_ENEMY_RADIUS);
   if (localEnemies > 0) {
     let allies = 0;
     const aSq = TLC_SPLIT_TEAM_ALLY_RADIUS * TLC_SPLIT_TEAM_ALLY_RADIUS;
@@ -1119,8 +1126,8 @@ function splitMeetsKeep(f: FighterState, world: World, boss: BossState): boolean
   if (!isSplitBot(f) || !isTlcFighterActive(f)) return false;
   if (f.hp / Math.max(1, f.maxHp) < TLC_SPLIT_HP_KEEP) return false;
   const fs = world.fighters;
-  if (countEnemiesWithin(fs, f.teamId, f.x, f.z, TLC_SPLIT_KEEP_SELF_ENEMY_RADIUS) > 0) return false;
-  if (countEnemiesWithin(fs, f.teamId, boss.x, boss.z, TLC_SPLIT_KEEP_BOSS_ENEMY_RADIUS) > 0) return false;
+  if (countEnemiesWithin(world, f.teamId, f.x, f.z, TLC_SPLIT_KEEP_SELF_ENEMY_RADIUS) > 0) return false;
+  if (countEnemiesWithin(world, f.teamId, boss.x, boss.z, TLC_SPLIT_KEEP_BOSS_ENEMY_RADIUS) > 0) return false;
   return true;
 }
 
@@ -1217,7 +1224,7 @@ function pickSecondaryBossTarget(
     }
   }
   if (!candBoss) return null;
-  return hasEnemyFighterWithin(world.fighters, self, TLC_BOSS_NEARBY_ENEMY_RADIUS) ? null : candBoss;
+  return hasEnemyFighterWithin(world, self, TLC_BOSS_NEARBY_ENEMY_RADIUS) ? null : candBoss;
 }
 
 export interface TlcHardPlanResult {
@@ -1737,7 +1744,8 @@ export function evaluateTlcEasyFlee(
   prevContinuousFleeTicks = 0,
   prevFleeCooldownTicks = 0,
   personality?: TlcBotPersonality,
-  arenaHalfSize?: number
+  arenaHalfSize?: number,
+  isVisible?: (f: FighterState) => boolean
 ): TlcEasyFleeState {
   if (prevFleeCooldownTicks > 0) {
     return {
@@ -1774,6 +1782,7 @@ export function evaluateTlcEasyFlee(
   for (let i = 0; i < fighters.length; i += 1) {
     const f = fighters[i]!;
     if (f.teamId === self.teamId || !isTlcFighterActive(f)) continue;
+    if (isVisible && !isVisible(f)) continue;
     if (f.tier !== 'hard' && f.tier !== 'superHard' && f.tier !== 'human') continue;
     if (isFinishingTarget(self, f, finishingRatio)) continue;
 
@@ -2055,6 +2064,12 @@ function toSelfView(f: FighterState, out: Mutable<AiSelfView>): AiSelfView {
   out.storedBonus = f.storedBonus;
   out.storedBonusTicks = f.storedBonusTicks;
   out.dodgeBuff = f.dodgeBuff;
+  out.tocKichTargetId = f.tocKichTargetId;
+  out.tocKichElapsedTicks = f.tocKichElapsedTicks;
+  out.tocKichGapTicks = f.tocKichGapTicks;
+  out.tocKichActive = f.tocKichActive;
+  out.docTan = f.docTan;
+  out.tangHinhTicks = f.tangHinhTicks;
   return out;
 }
 
@@ -2230,12 +2245,13 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     resetCombatState();
   };
 
-  const sampleObservedMotion = (world: World): void => {
+  const sampleObservedMotion = (world: World, selfTeamId: TeamId): void => {
     if (lastMotionSampleTick < 0 || world.tick < lastMotionSampleTick) {
       observedVelMap.clear();
       for (let i = 0; i < world.fighters.length; i += 1) {
         const f = world.fighters[i]!;
         if (!isTlcFighterActive(f)) continue;
+        if (f.teamId !== selfTeamId && !isActorVisibleToTeam(world, f, selfTeamId)) continue;
         observedVelMap.set(f.id, { vx: 0, vz: 0, lastX: f.x, lastZ: f.z });
       }
       lastMotionSampleTick = world.tick;
@@ -2247,6 +2263,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     for (let i = 0; i < world.fighters.length; i += 1) {
       const f = world.fighters[i]!;
       if (!isTlcFighterActive(f)) continue;
+      if (f.teamId !== selfTeamId && !isActorVisibleToTeam(world, f, selfTeamId)) continue;
       const entry = observedVelMap.get(f.id);
       if (entry) {
         entry.vx = (f.x - entry.lastX) / dtSec;
@@ -2293,7 +2310,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
     let awayZ = 0;
     for (let i = 0; i < world.fighters.length; i += 1) {
       const f = world.fighters[i]!;
-      if (f.teamId === self.teamId || !isTlcFighterActive(f)) continue;
+      if (f.teamId === self.teamId || !isTlcFighterActive(f) || !isActorVisibleToTeam(world, f, self.teamId)) continue;
       const dx = self.x - f.x;
       const dz = self.z - f.z;
       const d2 = dx * dx + dz * dz;
@@ -2362,7 +2379,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       const d2 = dx * dx + dz * dz;
       if (f.teamId === self.teamId) {
         if (d2 <= allyRadSq) nearbyAlliesScratch.push(toAllyView(f));
-      } else {
+      } else if (isActorVisibleToTeam(world, f, self.teamId)) {
         if (d2 <= enemyRadSq) nearbyEnemiesScratch.push(toOpponentView(f));
       }
     }
@@ -2425,7 +2442,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       chaseAnchorZ = self.z;
     }
 
-    sampleObservedMotion(world);
+    sampleObservedMotion(world, self.teamId);
 
     const enemyTeam: TeamId = self.teamId === 0 ? 1 : 0;
     const waitZoneBlocked = isEnemyWaitZonePushBlocked(world);
@@ -2482,7 +2499,8 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
         continuousFleeTicks,
         fleeCooldownTicks,
         personality,
-        world.config.mode === 'tamLo' ? world.config.arenaHalfSize : undefined
+        world.config.mode === 'tamLo' ? world.config.arenaHalfSize : undefined,
+        (f) => isActorVisibleToTeam(world, f, self.teamId)
       );
 
       let nextShouldFlee = flee.shouldFlee;
@@ -2599,7 +2617,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           if (dx * dx + dz * dz > scanRSq) continue;
           if (f.teamId === self.teamId) {
             nearAllies += 1;
-          } else {
+          } else if (isActorVisibleToTeam(world, f, self.teamId)) {
             nearEnemies += 1;
             if (isFinishingTarget(self, f, personality.fightBackTargetHpRatio)) {
               finishingLowEnemy = true;
@@ -2663,7 +2681,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       if (cand && cand.teamId !== self.teamId && isActorActive(cand) && isActorVisibleToTeam(world, cand, self.teamId)) {
         if (isBossActor(cand)) {
           const enemyNear = isStaggeredRecalcTick && !(splitActive && cand.id === splitBossId)
-            ? hasEnemyFighterWithin(world.fighters, self, TLC_BOSS_NEARBY_ENEMY_RADIUS)
+            ? hasEnemyFighterWithin(world, self, TLC_BOSS_NEARBY_ENEMY_RADIUS)
             : false;
           const largeInvalid =
             cand.kind === 'large' &&
@@ -2713,7 +2731,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
               const ad = hypot2(f.x - self.x, f.z - self.z);
               if (ad < nearestAllyDist) nearestAllyDist = ad;
             }
-          } else {
+          } else if (isActorVisibleToTeam(world, f, self.teamId)) {
             activeEnemyCount += 1;
             if (f.id !== resolvedTarget.id && (abandonedUntilMap.get(f.id) ?? -1) <= world.tick) {
               hasOtherCandidate = true;
@@ -2781,7 +2799,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
             velMap: observedVelMap,
             abandonedUntil: abandonedUntilMap,
             personality,
-            isVisible: world.config.mode === 'tamLo' ? (f) => isActorVisibleToTeam(world, f, self.teamId) : undefined,
+            isVisible: (f) => isActorVisibleToTeam(world, f, self.teamId),
           }
         );
         if (chosenId !== cachedTargetId) {
@@ -2799,7 +2817,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
           self,
           world.fighters,
           personality,
-          world.config.mode === 'tamLo' ? (f) => isActorVisibleToTeam(world, f, self.teamId) : undefined
+          (f) => isActorVisibleToTeam(world, f, self.teamId)
         );
         if (chosenId !== cachedTargetId) {
           if (chosenId !== null) targetSwitchedTick = world.tick;
@@ -2896,6 +2914,7 @@ export function createTlcAiBrain(params: TlcBrainParams): TlcAiBrain {
       }
       huntSprint =
         tDist > 8 &&
+        self.tangHinhTicks <= 0 &&
         self.kinhCongTicks <= 0 &&
         (self.cooldowns.kinhCong ?? 0) <= 0 &&
         (self.state === 'move' || self.state === 'chase') &&

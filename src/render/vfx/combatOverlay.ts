@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { t, tProc } from '../../i18n';
 import { maxShieldOf } from '../../sim/characters';
+import { DOC_TAN_CHARGE_TICKS, DOC_TAN_MAX } from '../../sim/skills';
 import { isActorVisibleToTeam } from '../../sim/tamLo/vision';
 import { isTamLoWardTargetId } from '../../sim/tamLo/wards';
 import { isTamLoActorShownToTeam, shouldShowTamLoGroundFx, shouldShowTamLoImpact } from '../tamLoFogGate';
@@ -194,6 +195,10 @@ export interface NametagSlotState {
   level?: number;
   /** Task 34: Tam Lộ Đao khách Nhiệt đan orbs (0..6) drawn directly below HP bar; undefined = hidden. */
   nhietDan?: number;
+  /** 90b: Local Thích Khách Độc tán pellets (0..5) drawn directly below HP bar; undefined = hidden. */
+  docTan?: number;
+  /** 90b: Charge progress toward next Độc tán pellet quantized to 0..20 (1/20 steps); undefined = hidden. */
+  docTanCharge?: number;
   worldX: number;
   worldY: number;
   worldZ: number;
@@ -620,7 +625,7 @@ function setRoundBanner(
  * Synchronizes the pooled nametag state from all fighters (5v5-ready).
  * Dead fighters are hidden; only alive opponents targeted by an alive `playerId` are marked selected.
  */
-/** 16ap: rebuild the set of enemy fighter/minion ids hidden in the Tam Lộ fog (empty in other modes). */
+/** 16ap/90b: rebuild the set of enemy fighter/minion ids hidden by fog or stealth (in all modes). */
 export function refreshFogHiddenIds(
   state: CombatOverlayState,
   world: Pick<World, 'fighters'> & { readonly config?: Pick<World['config'], 'mode'> } & Partial<Pick<World, 'minions' | 'structures' | 'bosses'>>,
@@ -628,12 +633,12 @@ export function refreshFogHiddenIds(
 ): void {
   const hidden = state.fogHiddenIds;
   hidden.clear();
-  if (world.config?.mode !== 'tamLo') return;
   const team = localTeamId === 1 ? 1 : 0;
   for (let i = 0; i < world.fighters.length; i += 1) {
     const f = world.fighters[i]!;
     if (f.teamId !== team && !isTamLoActorShownToTeam(world, f, team)) hidden.add(f.id);
   }
+  if (world.config?.mode !== 'tamLo') return;
   const minions = world.minions;
   if (minions) {
     for (let i = 0; i < minions.length; i += 1) {
@@ -669,11 +674,10 @@ export function syncNametagPoolState(
     const slot = state.nametags[i]!;
     if (i < world.fighters.length) {
       const f = world.fighters[i]!;
-      const hiddenInFog =
-        isTamLo &&
+      const hiddenInVision =
         f.teamId !== localTeamId &&
         !isActorVisibleToTeam(world, f, localTeamId);
-      const hiddenToViewer = (f.state === 'respawnHidden' && f.teamId !== localTeamId) || hiddenInFog;
+      const hiddenToViewer = (f.state === 'respawnHidden' && f.teamId !== localTeamId) || hiddenInVision;
       if (f.state === 'dead' || (f.hp <= 0 && (isTamLo || f.state !== 'respawnHidden')) || hiddenToViewer) {
         slot.active = false;
         slot.isBoss = false;
@@ -682,6 +686,8 @@ export function syncNametagPoolState(
         slot.isHovered = false;
         slot.visibleOnScreen = false;
         slot.nhietDan = undefined;
+        slot.docTan = undefined;
+        slot.docTanCharge = undefined;
         continue;
       }
 
@@ -708,6 +714,14 @@ export function syncNametagPoolState(
       slot.comboSeconds = f.comboTicks / 60;
       slot.level = world.config?.mode === 'tamLo' ? f.level : 0;
       slot.nhietDan = isTamLo && f.characterId === 'daoKhach' ? Math.max(0, Math.min(6, f.nhietDan)) : undefined;
+      const isLocalNinja = f.id === playerId && f.characterId === 'ninja';
+      const clampedDocTan = Math.max(0, Math.min(DOC_TAN_MAX, f.docTan ?? 0));
+      slot.docTan = isLocalNinja ? clampedDocTan : undefined;
+      slot.docTanCharge = isLocalNinja
+        ? clampedDocTan >= DOC_TAN_MAX
+          ? 0
+          : Math.floor(Math.max(0, Math.min(1, (f.docTanTicks ?? 0) / DOC_TAN_CHARGE_TICKS)) * 20)
+        : undefined;
       // Status badges only on self and the selected target, to keep crowded TLC fights readable.
       const showStatus = f.id === playerId || isSelected;
       slot.suyNhuoc = showStatus && f.suyNhuocTicks > 0;
@@ -732,6 +746,8 @@ export function syncNametagPoolState(
       slot.isHovered = false;
       slot.visibleOnScreen = false;
       slot.nhietDan = undefined;
+      slot.docTan = undefined;
+      slot.docTanCharge = undefined;
       continue;
     }
 
@@ -809,8 +825,8 @@ export function feedCombatOverlayEvents(
         if (isTamLo && ev.actor !== localId && ev.targetId !== localId && (!isFighterPosId(ev.actor) || !isFighterPosId(ev.targetId))) {
           break;
         }
-        // 16ap: damage numbers only on shown targets (allies always; hidden enemy heroes/minions never).
-        if (isTamLo && !shouldShowTamLoImpact(world, ev.targetId, localTeamId)) {
+        // 16ap/90b: damage numbers only on shown targets (allies always; hidden enemy heroes/minions never).
+        if (!shouldShowTamLoImpact(world, ev.targetId, localTeamId)) {
           break;
         }
         const pos = getFighterPos(ev.targetId);
@@ -974,10 +990,8 @@ export function feedCombatOverlayEvents(
         if (ev.type === 'proc' && (ev.procId === 'itemBuy' || ev.procId === 'itemSell' || ev.procId === 'wardHit')) break;
         // 24b: a proc id without a locale name shows nothing (never the raw `proc.<id>` key).
         if (ev.type === 'proc' && !tProc(ev.procId)) break;
-        if (isTamLo) {
-          if (!shouldShowTamLoImpact(world, ev.actor, localTeamId)) {
-            break;
-          }
+        if (!shouldShowTamLoImpact(world, ev.actor, localTeamId)) {
+          break;
         }
         // Generic character-proc / stack text floating above the CASTER's head.
         const pos = getFighterPos(ev.actor);
@@ -1073,6 +1087,7 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'reflect': {
+        if (!shouldShowTamLoImpact(world, ev.actor, localTeamId)) break;
         const actorPos = getFighterPos(ev.actor);
         const actorY = Math.max(
           DAMAGE_START_WORLD_Y,
@@ -1126,6 +1141,7 @@ export function feedCombatOverlayEvents(
       }
       case 'status': {
         if (ev.status === 'poison' || ev.status === 'suyNhuoc' || ev.status === 'stagger') {
+          if (!shouldShowTamLoImpact(world, ev.targetId, localTeamId)) break;
           const pos = getFighterPos(ev.targetId);
           const baseY = Math.max(
             DAMAGE_START_WORLD_Y,
@@ -1153,6 +1169,7 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'cleanse': {
+        if (!shouldShowTamLoImpact(world, ev.targetId, localTeamId)) break;
         if (!cleansedTargets) cleansedTargets = new Set<number>();
         if (cleansedTargets.has(ev.targetId)) break;
         cleansedTargets.add(ev.targetId);
@@ -1182,6 +1199,7 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'rageStart': {
+        if (!shouldShowTamLoImpact(world, ev.actor, localTeamId)) break;
         const pos = getFighterPos(ev.actor);
         const baseY = Math.max(
           DAMAGE_START_WORLD_Y,
@@ -1208,6 +1226,7 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'tocKichStart': {
+        if (!shouldShowTamLoImpact(world, ev.actor, localTeamId)) break;
         const pos = getFighterPos(ev.actor);
         const baseY = Math.max(
           DAMAGE_START_WORLD_Y,
@@ -1416,6 +1435,8 @@ interface NametagSlotDom {
   readonly shieldEl: HTMLDivElement;
   readonly nhietDanEl: HTMLDivElement;
   readonly nhietDanDots: readonly HTMLSpanElement[];
+  readonly docTanEl: HTMLDivElement;
+  readonly docTanDots: readonly HTMLSpanElement[];
   readonly comboEl: HTMLDivElement;
   readonly statusEl: HTMLDivElement;
 }
@@ -1585,6 +1606,28 @@ export function createCombatOverlay(
       nhietDanEl.appendChild(dot);
       nhietDanDots.push(dot);
     }
+    const docTanEl = document.createElement('div');
+    docTanEl.dataset.testid = 'nametag-doc-tan';
+    docTanEl.style.display = 'none';
+    docTanEl.style.alignItems = 'center';
+    docTanEl.style.justifyContent = 'center';
+    docTanEl.style.gap = '3px';
+    docTanEl.style.marginTop = '1px';
+    const docTanDots: HTMLSpanElement[] = [];
+    for (let d = 0; d < DOC_TAN_MAX; d += 1) {
+      const dot = document.createElement('span');
+      dot.dataset.testid = `nametag-doc-tan-dot-${d}`;
+      dot.dataset.lit = '0';
+      dot.dataset.progress = '0';
+      dot.style.width = '6px';
+      dot.style.height = '6px';
+      dot.style.borderRadius = '50%';
+      dot.style.border = '1px solid rgba(20, 32, 14, 0.96)';
+      dot.style.background = 'rgba(15, 22, 14, 0.78)';
+      dot.style.boxSizing = 'border-box';
+      docTanEl.appendChild(dot);
+      docTanDots.push(dot);
+    }
     const comboEl = document.createElement('div');
     comboEl.dataset.testid = 'nametag-combo';
     comboEl.style.display = 'none';
@@ -1628,7 +1671,7 @@ export function createCombatOverlay(
     nameRowEl.style.justifyContent = 'center';
     nameRowEl.style.gap = '3px';
     nameRowEl.append(levelEl, nameEl);
-    el.append(statusEl, comboEl, nameRowEl, hpBarEl, nhietDanEl);
+    el.append(statusEl, comboEl, nameRowEl, hpBarEl, nhietDanEl, docTanEl);
     nametagPoolEl.appendChild(el);
     nametagNodes.push({
       lastStaticKey: '',
@@ -1643,6 +1686,8 @@ export function createCombatOverlay(
       shieldEl,
       nhietDanEl,
       nhietDanDots,
+      docTanEl,
+      docTanDots,
       comboEl,
       statusEl,
     });
@@ -1870,8 +1915,9 @@ export function createCombatOverlay(
 
         const showHp = tag.alwaysShowHp === true;
         const showNd = tag.nhietDan !== undefined;
+        const showDt = tag.docTan !== undefined;
         const estW = Math.max(showHp ? 68 : 46, Math.ceil(tag.name.length * fontSize * 0.62 + 14));
-        const estH = Math.ceil(fontSize * 1.15 + (showHp ? 14 : 7) + (showNd ? 8 : 0));
+        const estH = Math.ceil(fontSize * 1.15 + (showHp ? 14 : 7) + (showNd || showDt ? 8 : 0));
         tagLefts[i] = snapX - estW * 0.5 * tagScale;
         tagRights[i] = snapX + estW * 0.5 * tagScale;
         tagTops[i] = snapY - estH * tagScale;
@@ -1935,7 +1981,9 @@ export function createCombatOverlay(
         const isBoss = tag.isBoss === true;
         const teamFlag = tag.teamId ?? 0;
         const nd = tag.nhietDan ?? -1;
-        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}${isBoss ? 1 : 0}${teamFlag}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}|${fxb}|${tag.level ?? 0}|${nd}`;
+        const dtCount = tag.docTan ?? -1;
+        const dtCharge = tag.docTanCharge ?? -1;
+        const staticKey = `${tag.fighterId}|${tag.isAlly ? 1 : 0}${tag.isSelected ? 1 : 0}${tag.isHovered ? 1 : 0}${isBoss ? 1 : 0}${teamFlag}|${fontSize}|${tag.name}|${tag.combo}|${hx}${sn}|${fxb}|${tag.level ?? 0}|${nd}|${dtCount}:${dtCharge}`;
         if (staticKey === dom.lastStaticKey) continue;
         dom.lastStaticKey = staticKey;
 
@@ -1954,6 +2002,31 @@ export function createCombatOverlay(
         } else if (dom.nhietDanEl.style.display !== 'none') {
           dom.nhietDanEl.style.display = 'none';
           dom.nhietDanEl.dataset.count = '0';
+        }
+
+        if (dtCount >= 0) {
+          dom.docTanEl.style.display = 'flex';
+          dom.docTanEl.dataset.count = String(dtCount);
+          dom.docTanEl.dataset.charge = String(Math.max(0, dtCharge));
+          for (let d = 0; d < dom.docTanDots.length; d += 1) {
+            const dot = dom.docTanDots[d]!;
+            const lit = d < dtCount;
+            const charging = d === dtCount && dtCount < DOC_TAN_MAX && dtCharge > 0;
+            const pct = charging ? dtCharge * 5 : lit ? 100 : 0;
+            dot.dataset.lit = lit ? '1' : '0';
+            dot.dataset.progress = String(charging ? dtCharge : lit ? 20 : 0);
+            dot.style.background = lit
+              ? 'radial-gradient(circle at 35% 35%, #ecfccb 0%, #84cc16 60%, #365314 100%)'
+              : charging
+                ? `linear-gradient(to top, #84cc16 ${pct}%, rgba(15, 22, 14, 0.78) ${pct}%)`
+                : 'rgba(15, 22, 14, 0.78)';
+            dot.style.borderColor = lit || charging ? 'rgba(217, 249, 157, 0.95)' : 'rgba(132, 204, 22, 0.45)';
+            dot.style.boxShadow = lit ? '0 0 4px rgba(132, 204, 22, 0.9)' : 'none';
+          }
+        } else if (dom.docTanEl.style.display !== 'none') {
+          dom.docTanEl.style.display = 'none';
+          dom.docTanEl.dataset.count = '0';
+          dom.docTanEl.dataset.charge = '0';
         }
 
         dom.root.dataset.fighterId = String(tag.fighterId);

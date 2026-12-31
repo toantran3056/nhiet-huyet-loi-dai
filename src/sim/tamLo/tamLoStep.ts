@@ -77,6 +77,7 @@ import {
 import {
   clearInvisibleTamLoTargets,
   isActorVisibleToTeam,
+  isStealthedFrom,
   refreshTamLoActorVisibilityForTeam,
   revealActorToTeam,
 } from './vision';
@@ -121,6 +122,11 @@ export function tickTamLoRespawn(world: World, fighter: FighterState, events: Si
   }
   fighter.hoiXuanZoneTicks = 0;
   fighter.kinhCongTicks = 0;
+  // 90a: docTan / docTanTicks persist across respawn.
+  fighter.docTanGapTicks = 0;
+  fighter.docTanLastTargetId = null;
+  fighter.tangHinhTicks = 0;
+  fighter.clickLockId = null;
   if (fighter.bossBuffTicks > 0) {
     fighter.maxHp = Math.max(1, fighter.maxHp - BOSS_BUFF_MAX_HP);
     fighter.bossBuffTicks = 0;
@@ -983,8 +989,8 @@ export function stepTamLoStructures(world: World, events: SimEvent[]): void {
     }
 
     if (!cur) continue;
-    // Prompt 16ah: any unit targeted by a tower is revealed to that tower's team.
-    if (isFighterActor(cur) || isMinionActor(cur)) {
+    // Prompt 16ah: any unit targeted by a tower is revealed to that tower's team (90a: never overrides stealth).
+    if ((isFighterActor(cur) || isMinionActor(cur)) && !isStealthedFrom(world, cur, s.teamId)) {
       cur.visibleMask = (cur.visibleMask ?? (1 << cur.teamId)) | (1 << s.teamId);
     }
     s.facing = facingToward(s.x, s.z, cur.x, cur.z, s.facing);

@@ -120,6 +120,7 @@ describe('13a balance & feedback', () => {
         { id: 4, teamId: 0, x: -2.0, z: 0, characterId: 'kiemKhach' }, // ally inside 2.8m
         { id: 5, teamId: 1, x: 0, z: -2.0, characterId: 'cungThu', hp: 0 }, // dead enemy
       ]);
+      w.fighters[0]!.docTan = 1;
 
       // Run only 1 tick (castStart tick 0, long before commitTick 30)
       const ev = run(w, 1, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'baoDoc' }] : []));
@@ -147,6 +148,7 @@ describe('13a balance & feedback', () => {
         { id: 2, teamId: 1, x: 0, z: 2.6, characterId: 'cungThu' }, // in 2.8m at tick 0 -> runs out past 6m
         { id: 3, teamId: 1, x: 0, z: 3.0, characterId: 'thietThuong' }, // outside 2.8m at tick 0 -> runs into 1.0m
       ]);
+      w.fighters[0]!.docTan = 1;
 
       const ev = run(w, 45, (t) => {
         if (t === 0) return [{ actor: 0, type: 'skill', skillId: 'baoDoc' }];
@@ -183,6 +185,7 @@ describe('13a balance & feedback', () => {
           { id: 2, teamId: 1, x: 0, z: 2.6, characterId: 'daoKhach' },
           { id: 3, teamId: 1, x: 0, z: -2.6, characterId: 'daoKhach' },
         ]);
+        w.fighters[0]!.docTan = 1;
         run(w, 2, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'baoDoc' }] : []));
         if ((w.fighters[2]!.poisonTicks > 0) !== (w.fighters[3]!.poisonTicks > 0)) {
           sawSplit = true;
@@ -196,6 +199,7 @@ describe('13a balance & feedback', () => {
         { id: 0, teamId: 0, x: 0, z: 0, characterId: 'ninja' },
         { id: 1, teamId: 1, x: 1.2, z: 0, characterId: 'thietThuong' },
       ]);
+      wr.fighters[0]!.docTan = 2;
       run(wr, 2, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'baoDoc' }] : []));
       expect(wr.fighters[1]!.maxHp).toBe(750);
       wr.fighters[0]!.cast = null;

@@ -111,6 +111,11 @@ function sanitize(raw: unknown, characterId: string, mode?: HotbarMode): HotbarL
     const isTamLoOnly = v === WARD_ACTION || v === SUB_SKILL_0_ACTION || v === SUB_SKILL_1_ACTION;
     out[s] = typeof v === 'string' && (!isTamLoOnly || mode === 'tamLo') ? v : null;
   }
+  // 90a: layouts saved before F4 Tàng Hình existed get it in F4 if empty, else the first free slot.
+  if (getCharacter(characterId).skills.includes('tangHinh') && !ALL_SLOTS.some((s) => out[s] === 'tangHinh')) {
+    const target = out.f4 === null ? 'f4' : ALL_SLOTS.find((s) => out[s] === null);
+    if (target) out[target] = 'tangHinh';
+  }
   // 16f: layouts saved before F5 Kinh Công existed get it in the empty F5 slot.
   if (getCharacter(characterId).skills.includes('kinhCong') && out.f5 === null && !ALL_SLOTS.some((s) => out[s] === 'kinhCong')) {
     out.f5 = 'kinhCong';

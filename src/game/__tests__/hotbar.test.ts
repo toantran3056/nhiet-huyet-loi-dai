@@ -20,7 +20,8 @@ describe('hotbar layout', () => {
     expect(l.f1).toBe('nhatKich');
     expect(l.f2).toBe('baoDoc');
     expect(l.f3).toBe('luotNinja');
-    expect(l.f4).toBeNull();
+    expect(l.f4).toBe('tangHinh');
+    expect(l.f5).toBe('kinhCong');
     expect(l.d1).toBe(HP_POTION_ACTION);
     expect(l.d2).toBeNull();
   });

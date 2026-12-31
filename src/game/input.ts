@@ -12,7 +12,12 @@ import {
   isStructureActor,
   isStructureInvulnerable,
 } from '../sim/tamLo/tamLo';
-import { isActorVisibleToTeam } from '../sim/tamLo/vision';
+import {
+  isActorVisibleToTeam,
+  isActorVisibleWithoutStealth,
+  isStealthedFrom,
+} from '../sim/tamLo/vision';
+import { t } from '../i18n';
 import { TAM_LO_AUTO_TARGET_RANGE } from '../sim/tamLo/mapConfig';
 import { TAM_LO_WARD_PLACE_RANGE } from '../sim/tamLo/items';
 import { TLC_FIGHTER_RADIUS } from '../sim/config';
@@ -35,6 +40,8 @@ export interface MatchInputOptions {
   readonly onHoverChange?: (fighterId: number | null) => void;
   readonly onGroundMoveMarker?: (x: number, z: number) => void;
   readonly onCenterCamera?: () => void;
+  /** 90b: Transient user notice (e.g. trying to cast Bạo Độc with 0 Độc tán pellets). */
+  readonly onNotice?: (message: string) => void;
   readonly disabled?: boolean;
 }
 
@@ -709,10 +716,11 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
 
   const pickOpponentDetailsAt = (
     clientX: number,
-    clientY: number
-  ): { target: AnyCombatTarget | null; forbidden: boolean; wardId: number | null } => {
+    clientY: number,
+    allowStealthedClick: boolean = false
+  ): { target: AnyCombatTarget | null; forbidden: boolean; wardId: number | null; clickedStealthed: boolean } => {
     const rayInfo = updateRayFromClient(clientX, clientY);
-    if (!rayInfo) return { target: null, forbidden: false, wardId: null };
+    if (!rayInfo) return { target: null, forbidden: false, wardId: null, clickedStealthed: false };
     const { ray, viewport } = rayInfo;
 
     const world = getWorld();
@@ -723,9 +731,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       localPlayer.state === 'respawnHidden' ||
       localPlayer.hp <= 0
     ) {
-      return { target: null, forbidden: false, wardId: null };
+      return { target: null, forbidden: false, wardId: null, clickedStealthed: false };
     }
-    if (world.phase === 'tlcWait') return { target: null, forbidden: false, wardId: null };
+    if (world.phase === 'tlcWait') return { target: null, forbidden: false, wardId: null, clickedStealthed: false };
     const localTeamId = localPlayer.teamId;
     const tightenNonHero = shouldTightenNonHeroPick(world, localPlayer);
     const nametagRects = getOpponentNametagRects ? getOpponentNametagRects() : [];
@@ -896,9 +904,53 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         const wardDepth = wardHit.depth;
         wardWins = wardHit.dist <= TAM_LO_WARD_SOLID_PICK_M && wardDepth < c.depth;
       } else wardWins = wardHit.dist < c.rayPerpDist;
-      if (wardWins) return { target: null, forbidden: false, wardId: wardHit.targetId };
+      if (wardWins) return { target: null, forbidden: false, wardId: wardHit.targetId, clickedStealthed: false };
     }
-    return { target: chosen, forbidden: chosen === null && invulnerableHit, wardId: null };
+    if (chosen) {
+      return { target: chosen, forbidden: false, wardId: null, clickedStealthed: false };
+    }
+
+    // 90b: Only direct click/tap (never hover or hotkey targeting) may click-lock a stealthed enemy ninja
+    // inside normal vision, using a tighter body-only capsule (no screen margin, no nametag hit, no magnet).
+    if (allowStealthedClick && !invulnerableHit) {
+      const stealthCandidates: PickCandidateMetrics[] = [];
+      for (const f of world.fighters) {
+        if (
+          f.id === playerId ||
+          f.teamId === localTeamId ||
+          !isFighterActive(f) ||
+          !isStealthedFrom(world, f, localTeamId) ||
+          !isActorVisibleWithoutStealth(world, f, localTeamId)
+        ) {
+          continue;
+        }
+        const bounds = resolvePickBounds(f.id);
+        const halfX = (bounds.maxX - bounds.minX) * 0.5;
+        const halfZ = (bounds.maxZ - bounds.minZ) * 0.5;
+        const tightRadius = Math.min(DEFAULT_PICK_HALF_EXTENT_XZ, Math.max(0.28, Math.max(halfX, halfZ)));
+        if (!rayHitsVerticalCapsule(ray, bounds.x, bounds.z, bounds.minY, bounds.maxY, tightRadius)) {
+          continue;
+        }
+        const centerY = (bounds.minY + bounds.maxY) * 0.5;
+        const toX = bounds.x - ray.origin.x;
+        const toY = centerY - ray.origin.y;
+        const toZ = bounds.z - ray.origin.z;
+        const tProj = Math.max(0, toX * ray.direction.x + toY * ray.direction.y + toZ * ray.direction.z);
+        const depth = Math.hypot(toX, toY, toZ);
+        const closestX = ray.origin.x + ray.direction.x * tProj;
+        const closestY = ray.origin.y + ray.direction.y * tProj;
+        const closestZ = ray.origin.z + ray.direction.z * tProj;
+        const dySeg = Math.max(bounds.minY - closestY, 0, closestY - bounds.maxY);
+        const rayPerpDist = Math.hypot(closestX - bounds.x, dySeg, closestZ - bounds.z);
+        stealthCandidates.push({ fighter: f, depth, rayPerpDist });
+      }
+      const stealthChosen = selectBestPickCandidate(stealthCandidates);
+      if (stealthChosen) {
+        return { target: stealthChosen, forbidden: false, wardId: null, clickedStealthed: true };
+      }
+    }
+
+    return { target: null, forbidden: invulnerableHit, wardId: null, clickedStealthed: false };
   };
 
   const refreshHoverInternal = (): void => {
@@ -1030,7 +1082,13 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       for (const c of pendingCommands) {
         if (c.type === 'target' && c.actor === playerId) selectedId = c.targetId;
       }
-      pendingCommands.push({ actor: playerId, type: 'target', targetId: hitOpponent.id, autoAttack: selectedId === hitOpponent.id });
+      pendingCommands.push({
+        actor: playerId,
+        type: 'target',
+        targetId: hitOpponent.id,
+        autoAttack: selectedId === hitOpponent.id,
+        ...(pickRes.clickedStealthed ? { clicked: true } : {}),
+      });
       return true;
     }
     if (pickRes.wardId !== null) {
@@ -1042,8 +1100,25 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   };
 
   const castSkill = (skillId: string, characterId: string | null | undefined): void => {
-    pendingCommands.push({ actor: playerId, type: 'skill', skillId });
     const ch = getCharacter(characterId);
+    const me = getWorld().fighters.find((f) => f.id === playerId);
+    if (skillId === 'baoDoc' && me?.characterId === 'ninja' && (me.docTan ?? 0) <= 0) {
+      opts.onNotice?.(t('ninja.needDocTan'));
+      return;
+    }
+    if (skillId === 'tangHinh' && me?.characterId === 'ninja' && (me.cooldowns.tangHinh ?? 0) <= 0) {
+      repeat = null;
+      // Drop any pending attack/skill commands queued before entering stealth (keep shopping commands intact).
+      for (let i = pendingCommands.length - 1; i >= 0; i -= 1) {
+        const c = pendingCommands[i]!;
+        if (c.actor === playerId && (c.type === 'skill' || (c.type === 'target' && c.autoAttack))) {
+          pendingCommands.splice(i, 1);
+        }
+      }
+      pendingCommands.push({ actor: playerId, type: 'skill', skillId });
+      return;
+    }
+    pendingCommands.push({ actor: playerId, type: 'skill', skillId });
     if (skillId === 'kinhCong') return; // instant buff: never cancels F1 auto-repeat / movement
     stick.onAction();
     repeat = ch.autoRepeatF1 && skillId === ch.skills[0] ? { skillId, phase: 'pending', since: latestTickSeen } : null;
@@ -1133,9 +1208,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       return;
     }
 
-    const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY);
+    const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY, true);
     if (pressPicked(pickRes)) {
-      setHoveredTarget(pickRes.target?.id ?? pickRes.wardId, false);
+      setHoveredTarget(pickRes.clickedStealthed ? null : (pickRes.target?.id ?? pickRes.wardId), false);
       isLeftDragging = false;
       return;
     }
@@ -1214,10 +1289,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
           : performance.now();
       const gesture = rightClassifier.end(e.clientX, e.clientY, ts);
       if (!disabled && gesture === 'click') {
-        const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY);
+        const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY, true);
         if (pickRes.target) {
           const hitOpponent = pickRes.target;
-          setHoveredTarget(hitOpponent.id, false);
+          setHoveredTarget(pickRes.clickedStealthed ? null : hitOpponent.id, false);
           // 16l: characters without a normal attack of their own (Bách Phong) attack with F1 on a right click too.
           // 16ag Tam Lộ: click chuột phải lên lính/công trình địch sẽ nhắm & tự đánh ngay.
           const meChar = getWorld().fighters.find((f) => f.id === playerId)?.characterId;
@@ -1230,6 +1305,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
               isMinionActor(hitOpponent) ||
               isMonsterActor(hitOpponent) ||
               isStructureActor(hitOpponent),
+            ...(pickRes.clickedStealthed ? { clicked: true } : {}),
           });
         } else if (pickRes.wardId !== null) {
           // 26a/27: right-click an enemy Mắt canh the team sees -> basic-attack it.
@@ -1355,7 +1431,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     },
     tapAt(clientX: number, clientY: number): void {
       if (disabled || isLocalDead()) return;
-      if (pressPicked(pickOpponentDetailsAt(clientX, clientY))) stick.onAction();
+      if (pressPicked(pickOpponentDetailsAt(clientX, clientY, true))) stick.onAction();
     },
     aimWardBy(v): void {
       if (!canAimWard()) return;
@@ -1424,7 +1500,14 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
           const tgt = me && me.targetId !== null ? findAnyCombatTarget(w, me.targetId) : undefined;
           // Right after the key press the sim may not have auto-selected a target yet (resolved when the cast command runs).
           const waitingForTarget = !tgt && rp.phase === 'pending' && currentTick - rp.since < 20;
-          if (!me || me.state === 'dead' || w.phase !== 'fighting' || (!waitingForTarget && (!tgt || !isActorActive(tgt)))) {
+          if (
+            !me ||
+            me.state === 'dead' ||
+            w.phase !== 'fighting' ||
+            (me.characterId === 'ninja' && me.tangHinhTicks > 0) ||
+            (rp.skillId === 'baoDoc' && (me.docTan ?? 0) <= 0) ||
+            (!waitingForTarget && (!tgt || !isActorActive(tgt)))
+          ) {
             repeat = null;
           } else if (rp.phase === 'pending') {
             if (me.cast?.skillId === rp.skillId) rp.phase = 'casting';

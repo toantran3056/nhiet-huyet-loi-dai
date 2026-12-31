@@ -77,7 +77,15 @@ import {
   isSubSkillTeleportFlying,
   tamLoSubSkillDamageMult,
 } from './tamLo/subSkills';
-import { getTamLoBushIndex, isActorVisibleToTeam, revealActorToTeam } from './tamLo/vision';
+import {
+  getTamLoBushIndex,
+  isActorVisibleToTeam,
+  isActorVisibleWithoutStealth,
+  isStealthedFrom,
+  isTargetVisibleToFighter,
+  refreshTamLoActorVisibilityForTeam,
+  revealActorToTeam,
+} from './tamLo/vision';
 import {
   TAM_LO_WARD_RADIUS,
   canTamLoHeroTargetWard,
@@ -186,6 +194,7 @@ import {
   thienMaDamageOf,
   BACH_PHONG_SELF_CUT_PROC,
   BACH_PHONG_UNDYING_PROC,
+  BAO_DOC_MAX_TARGETS,
   BAO_DOC_SKILL,
   CHUONG_COMBO_BONUS,
   CHUONG_DODGE_REDUCE_COMBO,
@@ -196,6 +205,10 @@ import {
   DAO_PHAP_SPLASH_MULT,
   DAO_PHAP_SPLASH_PROC,
   DAO_PHAP_SPLASH_RADIUS,
+  DOC_TAN_CHARGE_TICKS,
+  DOC_TAN_MAX,
+  DOC_TAN_MAX_GAP_TICKS,
+  DOC_TAN_PER_KILL,
   HOI_XUAN_CHARGE_TICKS,
   HOI_XUAN_DEF_MULT,
   HOI_XUAN_DMG_MULT,
@@ -211,6 +224,7 @@ import {
   SUY_NHUOC_DMG_MULT,
   SUY_NHUOC_VULN_MULT,
   KINH_CONG_SPEED_MULT,
+  TANG_HINH_SPEED_MULT,
   NHAT_KICH_SKILL,
   NHAT_KICH_TOC_KICH_SKILL,
   getSkillFor,
@@ -371,6 +385,11 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
     fighter.hoiXuanZoneTicks = 0;
     fighter.kinhCongTicks = 0;
     delete fighter.cooldowns.kinhCong; // 16f: TLC respawn makes Kinh Công ready again
+    // 90a: docTan / docTanTicks persist across TLC death/respawn.
+    fighter.docTanGapTicks = 0;
+    fighter.docTanLastTargetId = null;
+    fighter.tangHinhTicks = 0;
+    fighter.clickLockId = null;
     if (fighter.bossBuffTicks > 0) {
       fighter.maxHp = Math.max(1, fighter.maxHp - BOSS_BUFF_MAX_HP);
       fighter.bossBuffTicks = 0;
@@ -740,7 +759,182 @@ function hitVisibleEnemyWardsInRadius(
   }
 }
 
-/** Bạo Độc AoE: poisons every alive enemy within `effect.radius` of `caster` at cast start, rolling Phản đòn per victim. */
+/**
+ * 90a: End F4 Tàng Hình stealth immediately (no cooldown refund), clear any click-locks onto this fighter,
+ * refresh Tam Lộ visibility immediately, and emit `tangHinhEnd`.
+ */
+export function breakStealth(
+  world: World,
+  fighter: FighterState,
+  reason: 'expire' | 'damage' | 'action' | 'death',
+  events: SimEvent[],
+): void {
+  if (fighter.tangHinhTicks <= 0) return;
+  fighter.tangHinhTicks = 0;
+  for (const other of world.fighters) {
+    if (other.clickLockId === fighter.id) other.clickLockId = null;
+  }
+  if (world.config.mode === 'tamLo') {
+    refreshTamLoActorVisibilityForTeam(world, fighter, fighter.teamId === 0 ? 1 : 0);
+  }
+  events.push({ type: 'tangHinhEnd', tick: world.tick, actor: fighter.id, reason });
+}
+
+/**
+ * 90a: Drop ninja's own target/auto-attack (keeping movement running), drop every enemy unit's lock onto ninja
+ * (cancelling pre-commit targeted windups while leaving committed hits / flying projectiles untouched),
+ * and immediately hide ninja in `visibleMask`.
+ */
+function onEnterStealth(world: World, fighter: FighterState, events: SimEvent[]): void {
+  fighter.targetId = null;
+  fighter.autoAttack = false;
+  fighter.queuedSkillId = null;
+  if (fighter.state === 'chase') {
+    fighter.chaseSkillId = null;
+    fighter.state = 'idle';
+  }
+  if (fighter.cast !== null) {
+    fighter.cast = null;
+    if (fighter.state === 'startup' || fighter.state === 'recovery') {
+      fighter.state = fighter.moveTarget ? 'move' : 'idle';
+    }
+  }
+  for (const other of world.fighters) {
+    if (other.teamId === fighter.teamId) continue;
+    if (other.clickLockId === fighter.id) other.clickLockId = null;
+    if (other.targetId === fighter.id) {
+      other.targetId = null;
+      other.autoAttack = false;
+      other.queuedSkillId = null;
+      if (other.state === 'chase') {
+        other.chaseSkillId = null;
+        other.state = 'idle';
+      }
+    }
+    if (other.cast !== null && other.cast.targetId === fighter.id && !other.cast.committed) {
+      const otherSk = getSkillFor(other, other.cast.skillId, other.cast.targetId, other.cast.tocKich, world.config.mode);
+      if (!otherSk?.selfAoE && otherSk?.effect?.type !== 'poison') {
+        events.push({ type: 'cancel', tick: world.tick, actor: other.id, skillId: other.cast.skillId });
+        other.cast = null;
+        if (other.state === 'startup' || other.state === 'recovery') {
+          other.state = other.moveTarget ? 'move' : 'idle';
+        }
+      }
+    }
+  }
+  for (const m of world.minions) {
+    if (m.teamId !== fighter.teamId && m.targetId === fighter.id) m.targetId = null;
+  }
+  for (const s of world.structures) {
+    if (s.teamId !== fighter.teamId && s.targetId === fighter.id) {
+      s.targetId = null;
+      s.heatStacks = 0;
+    }
+  }
+  for (const b of world.bosses) {
+    if (b.teamId !== fighter.teamId && b.targetId === fighter.id) b.targetId = null;
+  }
+  const monsters = world.tamLo?.monsters;
+  if (monsters) {
+    for (const mon of monsters) {
+      if (mon.targetId === fighter.id) mon.targetId = null;
+    }
+  }
+  if (world.config.mode === 'tamLo') {
+    fighter.visibleMask = 1 << fighter.teamId;
+  }
+}
+
+function startStealth(world: World, fighter: FighterState, skill: SkillDef, durationTicks: number, events: SimEvent[]): void {
+  fighter.tangHinhTicks = durationTicks;
+  fighter.mp -= skill.mpCost;
+  fighter.cooldowns[skill.id] = tamLoItemCooldown(world, fighter, skill.cooldown);
+  events.push({ type: 'tangHinhStart', tick: world.tick, actor: fighter.id, durationTicks });
+  onEnterStealth(world, fighter, events);
+}
+
+/** 90a: Advance F4 Tàng Hình remaining ticks and emit `tangHinhEnd{reason:'expire'}` on exact expiry. */
+export function tickStealthTimer(world: World, fighter: FighterState, events: SimEvent[]): void {
+  if (fighter.tangHinhTicks <= 0) return;
+  if (fighter.tangHinhTicks === 1) {
+    breakStealth(world, fighter, 'expire', events);
+  } else {
+    fighter.tangHinhTicks -= 1;
+  }
+}
+
+function grantDocTan(
+  world: World,
+  fighter: FighterState,
+  amount: number,
+  reason: 'attack' | 'kill',
+  events: SimEvent[],
+): void {
+  if (fighter.characterId !== 'ninja' || fighter.docTan >= DOC_TAN_MAX || amount <= 0) return;
+  const next = Math.min(DOC_TAN_MAX, fighter.docTan + amount);
+  if (next === fighter.docTan) return;
+  fighter.docTan = next;
+  if (fighter.docTan >= DOC_TAN_MAX) {
+    fighter.docTanTicks = 0;
+    fighter.docTanGapTicks = 0;
+    fighter.docTanLastTargetId = null;
+  }
+  events.push({ type: 'docTan', tick: world.tick, actor: fighter.id, count: fighter.docTan, reason });
+}
+
+function creditDocTanTicks(world: World, fighter: FighterState, delta: number, events: SimEvent[]): void {
+  if (fighter.characterId !== 'ninja' || fighter.docTan >= DOC_TAN_MAX || delta <= 0) return;
+  fighter.docTanTicks += delta;
+  while (fighter.docTanTicks >= DOC_TAN_CHARGE_TICKS && fighter.docTan < DOC_TAN_MAX) {
+    fighter.docTanTicks -= DOC_TAN_CHARGE_TICKS;
+    fighter.docTan += 1;
+    events.push({ type: 'docTan', tick: world.tick, actor: fighter.id, count: fighter.docTan, reason: 'attack' });
+  }
+  if (fighter.docTan >= DOC_TAN_MAX) {
+    fighter.docTanTicks = 0;
+    fighter.docTanGapTicks = 0;
+    fighter.docTanLastTargetId = null;
+  }
+}
+
+/**
+ * 90a: Charge Ninja's Độc tán pellets while casting F1 `nhatKich` or `normal`. Short gaps (<=30 ticks) between
+ * consecutive basic attacks on the same target are held in `docTanGapTicks` and credited when the next basic attack starts.
+ * Stopping leaves `docTanTicks` unchanged (no decay and no free ticks).
+ */
+export function tickDocTan(world: World, fighter: FighterState, events: SimEvent[]): void {
+  if (fighter.characterId !== 'ninja' || !isFighterActive(fighter)) return;
+  if (fighter.docTan >= DOC_TAN_MAX) {
+    fighter.docTanTicks = 0;
+    fighter.docTanGapTicks = 0;
+    fighter.docTanLastTargetId = null;
+    return;
+  }
+  if (fighter.cast !== null && (fighter.cast.skillId === 'nhatKich' || fighter.cast.skillId === 'normal')) {
+    fighter.docTanGapTicks = 0;
+    fighter.docTanLastTargetId = fighter.cast.targetId;
+    creditDocTanTicks(world, fighter, 1, events);
+    return;
+  }
+  if (
+    fighter.cast === null &&
+    fighter.state !== 'move' &&
+    fighter.docTanLastTargetId !== null &&
+    fighter.targetId === fighter.docTanLastTargetId
+  ) {
+    if (fighter.docTanGapTicks < DOC_TAN_MAX_GAP_TICKS) {
+      fighter.docTanGapTicks += 1;
+    } else {
+      fighter.docTanGapTicks = 0;
+      fighter.docTanLastTargetId = null;
+    }
+    return;
+  }
+  fighter.docTanGapTicks = 0;
+  fighter.docTanLastTargetId = null;
+}
+
+/** Bạo Độc AoE: poisons up to 6 alive enemies (heroes -> boss -> minions/monsters, nearest then id) within `effect.radius` at cast start, rolling Phản đòn per victim. Wards do not count toward the 6. */
 function resolveBaoDoc(
   world: World,
   caster: FighterState,
@@ -748,7 +942,12 @@ function resolveBaoDoc(
   events: SimEvent[],
 ): void {
   if (world.phase === 'tlcWait') return;
-  const victims: AnyCombatTarget[] = world.fighters
+  const byDistThenId = (a: AnyCombatTarget, b: AnyCombatTarget): number => {
+    const da = distanceBetween(caster, a);
+    const db = distanceBetween(caster, b);
+    return Math.abs(da - db) > RANGE_EPSILON ? da - db : a.id - b.id;
+  };
+  const heroVictims: AnyCombatTarget[] = world.fighters
     .filter(
       (f) =>
         f.id !== caster.id &&
@@ -756,23 +955,27 @@ function resolveBaoDoc(
         isFighterActive(f) &&
         f.inv.invulnTicks === 0 &&
         distanceBetween(caster, f) <= effect.radius + RANGE_EPSILON,
-    );
+    )
+    .sort(byDistThenId);
+  const bossVictims: AnyCombatTarget[] = [];
   for (const b of world.bosses) {
     if (
       b.teamId !== caster.teamId &&
       isBossActive(b) &&
       distanceBetween(caster, b) <= effect.radius + bossExtraRadius(b) + RANGE_EPSILON
     ) {
-      victims.push(b);
+      bossVictims.push(b);
     }
   }
+  bossVictims.sort(byDistThenId);
+  const otherVictims: AnyCombatTarget[] = [];
   for (const m of world.minions) {
     if (
       m.teamId !== caster.teamId &&
       isMinionActive(m) &&
       distanceBetween(caster, m) <= effect.radius + RANGE_EPSILON
     ) {
-      victims.push(m);
+      otherVictims.push(m);
     }
   }
   // 74: Bạo Độc also affects Tam Lộ jungle monsters in range.
@@ -783,11 +986,14 @@ function resolveBaoDoc(
         !isMonsterInvulnerable(mon) &&
         distanceBetween(caster, mon) <= effect.radius + mon.radius + RANGE_EPSILON
       ) {
-        victims.push(mon);
+        otherVictims.push(mon);
       }
     }
   }
-  victims.sort((a, b) => a.id - b.id);
+  otherVictims.sort(byDistThenId);
+  const victims: AnyCombatTarget[] = [...heroVictims, ...bossVictims, ...otherVictims]
+    .slice(0, BAO_DOC_MAX_TARGETS)
+    .sort((a, b) => a.id - b.id);
 
   // 16s v2 Ấn Sát: casting Bạo Độc spends every mark (not while Phá Khí switched the passive off).
   const marks = world.config.balance === 'v2' && caster.phaKhiTicks === 0 ? caster.anSat : 0;
@@ -813,8 +1019,12 @@ function resolveBaoDoc(
         reflectedStatus: 'poison',
       });
     } else {
+      const preHp = victim.hp;
       applyPoisonEffect(victim, effect);
       events.push({ type: 'status', tick: world.tick, actor: caster.id, targetId: victim.id, status: 'poison' });
+      if (victimIsFighter && victim.hp < preHp) {
+        breakStealth(world, victim, 'damage', events);
+      }
       if (marks > 0 || world.config.mode === 'tamLo') {
         const effMarks = Math.max(1, marks);
         const bleedDps = CHAY_MAU_BASE + CHAY_MAU_PER_MARK * effMarks + CHAY_MAU_PER_LV * Math.max(0, caster.level - 1);
@@ -836,7 +1046,7 @@ function resolveBaoDoc(
             victim.bleedSrc = caster.id;
           }
         } else if (victimIsFighter && isFighterActive(victim)) {
-          if (burst > 0) applyDamageAndCheckDeath(world, victim, caster.id, burst, events, true);
+          if (burst > 0) applyDamageAndCheckDeath(world, victim, caster.id, burst, events, true, false, true);
           if (isFighterActive(victim)) {
             victim.bleedTicks = CHAY_MAU_TICKS;
             victim.bleedDps = bleedDps;
@@ -992,18 +1202,21 @@ export function resolveTarget(world: World, fighter: FighterState, autoPickSkill
       target.teamId !== fighter.teamId &&
       isActorActive(target) &&
       !(isStructureActor(target) && isStructureInvulnerable(world, target)) &&
-      isActorVisibleToTeam(world, target, fighter.teamId)
+      isTargetVisibleToFighter(world, fighter, target)
     ) {
+      if (fighter.clickLockId !== null && (fighter.targetId !== fighter.clickLockId || isActorVisibleToTeam(world, target, fighter.teamId))) {
+        fighter.clickLockId = null;
+      }
       return target;
     }
     const lostDueToVision =
-      world.config.mode === 'tamLo' &&
       target !== undefined &&
       target.id !== fighter.id &&
       target.teamId !== fighter.teamId &&
       isActorActive(target) &&
-      !isActorVisibleToTeam(world, target, fighter.teamId);
+      !isTargetVisibleToFighter(world, fighter, target);
     fighter.targetId = null;
+    fighter.clickLockId = null;
     if (lostDueToVision) {
       fighter.autoAttack = false;
       fighter.queuedSkillId = null;
@@ -1138,7 +1351,9 @@ function resolveSuyNhuoc(
     if (distanceBetween(caster, victim) > effect.radius + RANGE_EPSILON) continue;
     // 82: Applying Suy Nhược debuff to an enemy hero immediately triggers tower aggro.
     recordTamLoHeroAggro(world, caster, victim);
+    const preHp = victim.hp;
     applyVictim(victim);
+    if (victim.hp < preHp) breakStealth(world, victim, 'damage', events);
   }
   for (const boss of world.bosses) {
     if (boss.teamId === caster.teamId || !isBossActive(boss)) continue;
@@ -1836,12 +2051,34 @@ export function startCast(
   events: SimEvent[],
 ): void {
   const skill = getSkillFor(fighter, baseSkill.id, target.id, undefined, world.config.mode) ?? baseSkill;
+  // 90a: starting any basic attack or skill breaks stealth immediately.
+  breakStealth(world, fighter, 'action', events);
+  // 90a: Độc tán gap credit on consecutive basic attacks / reset on non-basic skill.
+  if (skill.id === 'normal' || skill.id === 'nhatKich') {
+    if (
+      fighter.characterId === 'ninja' &&
+      fighter.docTanGapTicks > 0 &&
+      fighter.docTanGapTicks <= DOC_TAN_MAX_GAP_TICKS &&
+      target.id === fighter.docTanLastTargetId
+    ) {
+      creditDocTanTicks(world, fighter, fighter.docTanGapTicks, events);
+    }
+    fighter.docTanGapTicks = 0;
+    fighter.docTanLastTargetId = target.id;
+  } else {
+    fighter.docTanGapTicks = 0;
+    fighter.docTanLastTargetId = null;
+  }
   const castTocKich = skill === NHAT_KICH_TOC_KICH_SKILL && isTocKichBoosted(fighter, skill.id, target.id);
   if (!world.config.unlimitedMp) {
     fighter.mp -= skill.mpCost;
   }
   if (skill.cooldown > 0) {
     fighter.cooldowns[skill.id] = tamLoItemCooldown(world, fighter, skill.cooldown);
+  }
+  if (skill.id === 'baoDoc') {
+    fighter.docTan = Math.max(0, fighter.docTan - 1);
+    events.push({ type: 'docTan', tick: world.tick, actor: fighter.id, count: fighter.docTan, reason: 'spend' });
   }
   if (!skill.selfAoE) {
     fighter.facing = facingToward(fighter.x, fighter.z, target.x, target.z, fighter.facing);
@@ -2036,6 +2273,8 @@ export function handleMoveCommand(
   fighter.queuedSkillId = null;
   fighter.autoAttack = false;
   fighter.chaseSkillId = null;
+  fighter.docTanGapTicks = 0;
+  fighter.docTanLastTargetId = null;
 
   const dest =
     world.config.mode === 'loiDai' && !world.config.arenaBounds
@@ -2180,13 +2419,14 @@ export function handleMoveCommand(
   fighter.state = 'move';
 }
 
-/** Apply target command: selects an alive attackable enemy (rejects invulnerable structures). */
+/** Apply target command: selects an alive attackable enemy (rejects invulnerable structures and unseen targets unless click-locked). */
 export function handleTargetCommand(
   world: World,
   fighter: FighterState,
   targetId: number,
   autoAttack: boolean = true,
   events?: SimEvent[],
+  clicked: boolean = false,
 ): void {
   if (!isFighterActive(fighter) || world.phase === 'tlcWait' || targetId === fighter.id) {
     return;
@@ -2195,6 +2435,7 @@ export function handleTargetCommand(
     // 26a: right-click an enemy Mắt canh the team sees -> basic-attack it.
     if (world.config.mode !== 'tamLo' || !canTamLoHeroTargetWard(world, fighter, findTamLoWardByTargetId(world, targetId))) return;
     fighter.targetId = targetId;
+    fighter.clickLockId = null;
     fighter.autoAttack = autoAttack;
     if (autoAttack) {
       if (events) cancelRecall(world, fighter, events);
@@ -2212,13 +2453,25 @@ export function handleTargetCommand(
     !target ||
     !isActorActive(target) ||
     target.teamId === fighter.teamId ||
-    !isActorVisibleToTeam(world, target, fighter.teamId) ||
     (isStructureActor(target) && isStructureInvulnerable(world, target))
   ) {
     return;
   }
+  const visibleNormally = isActorVisibleToTeam(world, target, fighter.teamId);
+  const isEnemyFighter =
+    !isBossActor(target) && !isStructureActor(target) && !isMinionActor(target) && !isMonsterActor(target);
+  const allowedByClick =
+    !visibleNormally &&
+    clicked &&
+    isEnemyFighter &&
+    isStealthedFrom(world, target, fighter.teamId) &&
+    isActorVisibleWithoutStealth(world, target, fighter.teamId);
+  if (!visibleNormally && !allowedByClick) {
+    return;
+  }
 
   fighter.targetId = targetId;
+  fighter.clickLockId = allowedByClick ? targetId : null;
   fighter.autoAttack = autoAttack;
   if (autoAttack) {
     if (events) cancelRecall(world, fighter, events);
@@ -2256,9 +2509,36 @@ export function handleSkillCommand(
     return;
   }
 
+  // 90a: F2 Bạo Độc requires at least 1 Độc tán pellet; reject cleanly without cancelling action or spending cooldown.
+  if (skillId === 'baoDoc' && fighter.docTan < 1) {
+    return;
+  }
+
   cancelRecall(world, fighter, events);
 
   if (skill.instantBuff) {
+    if (skill.effect?.type === 'tangHinh') {
+      // 90a F4 Tàng Hình: instant stealth, keeps movement running; blocked while rooted, teleporting, or in uninterruptible cast.
+      if (
+        getSkillCooldown(fighter, skillId) > 0 ||
+        fighter.mp < skill.mpCost ||
+        fighter.rootTicks > 0 ||
+        isSubSkillTeleportBusy(fighter)
+      ) {
+        return;
+      }
+      if (fighter.cast !== null) {
+        const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
+        if (activeSkill?.uninterruptible) {
+          // Pressed in the middle of a blow (F1 repeats without a pause): starts as soon as that blow ends.
+          fighter.queuedSkillId = skillId;
+          events.push({ type: 'queued', tick: world.tick, actor: fighter.id, skillId });
+          return;
+        }
+      }
+      startStealth(world, fighter, skill, skill.effect.durationTicks, events);
+      return;
+    }
     // 16f F5 Kinh Công: instant self-buff. Never touches cast/move/target/chase state, never queued.
     if (
       getSkillCooldown(fighter, skillId) > 0 ||
@@ -2268,6 +2548,7 @@ export function handleSkillCommand(
       return;
     }
     if (skill.effect?.type === 'kinhCong') {
+      breakStealth(world, fighter, 'action', events);
       fighter.kinhCongTicks = skill.effect.durationTicks;
     }
     fighter.mp -= skill.mpCost;
@@ -2276,6 +2557,8 @@ export function handleSkillCommand(
     return;
   }
 
+  // A waiting F4 is not pushed out by the repeated basic attack.
+  if (fighter.queuedSkillId === 'tangHinh' && (skillId === 'nhatKich' || skillId === 'normal')) return;
   if (fighter.cast !== null) {
     const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
     if (activeSkill?.uninterruptible && skillId === fighter.cast.skillId) {
@@ -2367,6 +2650,14 @@ function isWardInCastRange(world: World, fighter: FighterState, ward: TamLoWardS
 /** 26a: start a cast aimed at an enemy ward (no procs; the commit lands one ward hit). */
 function startWardCast(world: World, fighter: FighterState, ward: TamLoWardState, skill: SkillDef, events: SimEvent[]): void {
   if (fighter.mp < skill.mpCost) return;
+  breakStealth(world, fighter, 'action', events);
+  if (skill.id === 'normal' || skill.id === 'nhatKich') {
+    fighter.docTanGapTicks = 0;
+    fighter.docTanLastTargetId = fighter.targetId;
+  } else {
+    fighter.docTanGapTicks = 0;
+    fighter.docTanLastTargetId = null;
+  }
   if (!world.config.unlimitedMp) fighter.mp -= skill.mpCost;
   if (skill.cooldown > 0) fighter.cooldowns[skill.id] = tamLoItemCooldown(world, fighter, skill.cooldown);
   fighter.facing = facingToward(fighter.x, fighter.z, ward.x, ward.z, fighter.facing);
@@ -2409,6 +2700,11 @@ function updateWardAttack(world: World, fighter: FighterState, stepDist: number,
     stepFighterToward(world, fighter, ward.x, ward.z, stepDist);
     if (!isWardInCastRange(world, fighter, ward, skill)) return;
   }
+  if (skill.id === 'baoDoc' && fighter.docTan < 1) {
+    fighter.chaseSkillId = null;
+    fighter.state = 'idle';
+    return;
+  }
   if (getSkillCooldown(fighter, skill.id) > 0) {
     fighter.chaseSkillId = null;
     fighter.state = 'idle';
@@ -2441,6 +2737,11 @@ function attemptCastOrStop(
     });
     return;
   }
+  if (skill.id === 'baoDoc' && fighter.docTan < 1) {
+    fighter.chaseSkillId = null;
+    fighter.state = 'idle';
+    return;
+  }
   if (getSkillCooldown(fighter, skill.id) > 0) {
     fighter.queuedSkillId = skill.id;
     fighter.chaseSkillId = null;
@@ -2470,13 +2771,20 @@ export function updateFighterAction(
     fighter.rootTicks > 0
       ? 0
       : ((fighter.kinhCongTicks > 0 ? fighter.moveSpeed * KINH_CONG_SPEED_MULT : fighter.moveSpeed) *
+          (fighter.tangHinhTicks > 0 ? TANG_HINH_SPEED_MULT : 1) *
           tamLoItemSpeedMult(world, fighter)) /
         world.config.tickRate;
 
   if (fighter.queuedSkillId !== null) {
     const qSkill = getSkillFor(fighter, fighter.queuedSkillId, undefined, undefined, world.config.mode);
-    if (!qSkill) {
+    if (!qSkill || (qSkill.id === 'baoDoc' && fighter.docTan < 1)) {
       fighter.queuedSkillId = null;
+    } else if (qSkill.effect?.type === 'tangHinh') {
+      fighter.queuedSkillId = null;
+      if (getSkillCooldown(fighter, qSkill.id) === 0 && fighter.mp >= qSkill.mpCost && fighter.rootTicks === 0 && !isSubSkillTeleportBusy(fighter)) {
+        startStealth(world, fighter, qSkill, qSkill.effect.durationTicks, events);
+        return;
+      }
     } else {
       const cd = getSkillCooldown(fighter, qSkill.id);
       if (cd === 0) {
@@ -2655,6 +2963,16 @@ export function finalizeFighterDeath(
   victim.autoAttack = false;
   victim.hoiXuanZoneTicks = 0;
   victim.kinhCongTicks = 0;
+  // 90a: docTan / docTanTicks persist across death; kill grants +1 pellet (capped at 5) to the killer only.
+  victim.docTanGapTicks = 0;
+  victim.docTanLastTargetId = null;
+  breakStealth(world, victim, 'death', events);
+  for (const other of world.fighters) {
+    if (other.clickLockId === victim.id) other.clickLockId = null;
+  }
+  if (attacker && attacker.id !== victim.id && attacker.teamId !== victim.teamId) {
+    grantDocTan(world, attacker, DOC_TAN_PER_KILL, 'kill', events);
+  }
   victim.recallTicks = 0;
   clearV2Effects(victim);
   if (world.config.mode === 'tamLo') {
@@ -2736,9 +3054,12 @@ export function dealNonFighterDamageToFighter(
   if (victim.inv.invulnTicks > 0 || isSubSkillTeleportFlying(victim)) return; // 16am Kim Chung Tráo / 70 TP flight
   if (skillId === 'fountain') {
     cancelRecall(world, victim, events);
+    const preHp = victim.hp;
     victim.hp = Math.max(0, victim.hp - dmg);
     if (victim.hp <= 0) {
       finalizeFighterDeath(world, victim, attackerId, events);
+    } else if (victim.hp < preHp) {
+      breakStealth(world, victim, 'damage', events);
     }
     return;
   }
@@ -2777,26 +3098,44 @@ export function applyDamageAndCheckDeath(
   dot = false,
   /** 16af: non-fighter sources (minions/towers) skip hit-triggered hero passives (shield refill/healOnHit/uatKhi/rage). */
   fromNonFighter = false,
+  /** 90a: whether this damage breaks Ninja's F4 Tàng Hình stealth (defaults to `!dot`, so old DoT ticks keep stealth). */
+  breakStealthOnHit = !dot,
 ): void {
+  const preHpAll = victim.hp;
+  const preShieldAll = victim.shield;
+  const preBarrierAll = victim.subSkills?.barrierAmount ?? 0;
+  const prePhuAll = victim.inv.phuShield;
+  const attackerRef = findFighter(world, attackerId);
+  const isEnemyDamage = attackerRef ? attackerRef.teamId !== victim.teamId : attackerId !== victim.id;
   if (dmg > 0) {
     if (victim.inv.invulnTicks > 0 || isSubSkillTeleportFlying(victim)) return; // 16am Kim Chung Tráo / 70 TP flight
     cancelRecall(world, victim, events);
     if (world.config.mode === 'tamLo') {
       victim.inv.idleTicks = 0;
-      if (findFighter(world, attackerId) !== undefined || findStructure(world, attackerId) !== undefined) victim.inv.calmTicks = 0;
+      if (attackerRef !== undefined || findStructure(world, attackerId) !== undefined) victim.inv.calmTicks = 0;
       // 70 Giáp Ảo Cá Nhân temporary shield soaks first.
       if (victim.subSkills && victim.subSkills.barrierAmount > 0) {
         const bSoak = Math.min(victim.subSkills.barrierAmount, dmg);
         victim.subSkills.barrierAmount -= bSoak;
         dmg -= bSoak;
-        if (dmg <= 0) return;
+        if (dmg <= 0) {
+          if (breakStealthOnHit && isEnemyDamage && victim.subSkills.barrierAmount < preBarrierAll) {
+            breakStealth(world, victim, 'damage', events);
+          }
+          return;
+        }
       }
       // 16am Hộ Mệnh Phù temporary shield soaks next.
       if (victim.inv.phuShield > 0) {
         const soak = Math.min(victim.inv.phuShield, dmg);
         victim.inv.phuShield -= soak;
         dmg -= soak;
-        if (dmg <= 0) return;
+        if (dmg <= 0) {
+          if (breakStealthOnHit && isEnemyDamage && victim.inv.phuShield < prePhuAll) {
+            breakStealth(world, victim, 'damage', events);
+          }
+          return;
+        }
       }
     }
   }
@@ -2851,6 +3190,17 @@ export function applyDamageAndCheckDeath(
   if (victim.hp <= 0) {
     finalizeFighterDeath(world, victim, attackerId, events);
     return;
+  }
+  if (
+    breakStealthOnHit &&
+    victim.tangHinhTicks > 0 &&
+    isEnemyDamage &&
+    (victim.hp < preHpAll ||
+      victim.shield < preShieldAll ||
+      (victim.subSkills?.barrierAmount ?? 0) < preBarrierAll ||
+      victim.inv.phuShield < prePhuAll)
+  ) {
+    breakStealth(world, victim, 'damage', events);
   }
   // 16am Hộ Mệnh Phù: below 30% max HP -> 25% max HP shield for 4s (60s cooldown).
   if (

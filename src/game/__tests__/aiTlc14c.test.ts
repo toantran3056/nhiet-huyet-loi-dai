@@ -531,6 +531,7 @@ describe('14c Thế Lực Chiến: AI theo chế độ', () => {
         });
         wB.fighters[1]!.kepBank = { targetId: 0, count: 4, lastKepTick: 0 };
         wB.fighters[1]!.queuedSkillId = 'baoDoc';
+        wB.fighters[1]!.docTan = 1;
         wB.fighters[1]!.rememberedMove = { x: 10, z: 10 };
         wB.fighters[1]!.hpPotionCd = 5;
         wB.fighters[1]!.cooldowns.baoDoc = 300;

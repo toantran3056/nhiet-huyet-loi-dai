@@ -719,6 +719,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
           { id: 1, teamId: 1, x: 1.2, z: 0, characterId: 'thietThuong', tier: 'superHard' },
         ],
       });
+      wPoison.fighters[0]!.docTan = 1;
       step(wPoison, [{ actor: 0, type: 'skill', skillId: 'baoDoc' }]);
       expect(wPoison.fighters[1]!.poisonTicks).toBeGreaterThan(0);
       expect(wPoison.fighters[1]!.maxHp).toBe(1200 - 250);

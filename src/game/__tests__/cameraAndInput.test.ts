@@ -698,6 +698,7 @@ describe('9p: Ninja F1 auto-repeat (client-side input generation)', () => {
       input.pollTickCommands(10);
       startCast();
       input.pollTickCommands(11);
+      me.docTan = 1; // 90b: F2 Bạo Độc requires at least 1 Độc tán pellet
       winStub.dispatch('keydown', { key: 'F2', repeat: false });
       expect(input.pollTickCommands(12)).toEqual([{ actor: 0, type: 'skill', skillId: 'baoDoc' }]);
       me.cast = null;

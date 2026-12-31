@@ -3060,6 +3060,8 @@ function toSelfView(f: FighterState, out: Mutable<AiSelfView>): AiSelfView {
   out.tocKichElapsedTicks = f.tocKichElapsedTicks;
   out.tocKichGapTicks = f.tocKichGapTicks;
   out.tocKichActive = f.tocKichActive;
+  out.docTan = f.docTan;
+  out.tangHinhTicks = f.tangHinhTicks;
   return out;
 }
 
@@ -6947,7 +6949,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     isUrgentRetreatOrDefend: boolean,
     chaseDist: number,
   ): void => {
-    if (self.recallTicks > 0 || self.kinhCongTicks > 0 || (self.cooldowns.kinhCong ?? 0) > 0) return;
+    if (self.recallTicks > 0 || self.tangHinhTicks > 0 || self.kinhCongTicks > 0 || (self.cooldowns.kinhCong ?? 0) > 0) return;
     if (!getCharacter(self.characterId, world.config.balance, world.config.mode).skills.includes('kinhCong')) return;
     const willMove = self.state === 'move' || self.state === 'chase' || cmds.some((c) => c.type === 'move');
     if (!willMove) return;
@@ -13932,7 +13934,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
    * left alone.
    */
   const upgradeNonHeroAttacks = (world: World, self: FighterState, cmds: Command[]): void => {
-    if (skillHoldTick === world.tick || self.recallTicks > 0) return;
+    if (skillHoldTick === world.tick || self.recallTicks > 0 || self.tangHinhTicks > 0) return;
     let normalIdx = -1;
     // a single-target damage skill a branch picked may still become an area skill (lane farm has no area pick)
     let damageIdx = -1;

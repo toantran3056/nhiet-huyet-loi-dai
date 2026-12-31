@@ -329,6 +329,7 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
     let poisonReflected = false;
     for (let seed = 1; seed <= 60; seed += 1) {
       const w = mk(seed, 'ninja', 'daoKhach', 1.5);
+      w.fighters[0].docTan = 1;
       const ninjaMaxBefore = w.fighters[0].maxHp;
       const daoMaxBefore = w.fighters[1].maxHp;
       const ev = run(w, 40, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'baoDoc' }] : []));

@@ -326,6 +326,16 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
     );
     return svg;
   },
+  tangHinh: () => {
+    const svg = skillIconBase('#94a3b8', 'rgba(71,85,105,0.26)');
+    svg.append(
+      el('circle', { cx: '20', cy: '13.5', r: '4.2', fill: '#cbd5e1', opacity: '0.52', stroke: '#e2e8f0', 'stroke-width': '1.1', 'stroke-dasharray': '2.5 1.8' }),
+      el('path', { d: 'M12.5 29c0.8-5.5 3.4-9.5 7.5-9.5s6.7 4 7.5 9.5', stroke: '#e2e8f0', 'stroke-width': '1.3', 'stroke-dasharray': '3 2', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', fill: 'rgba(148,163,184,0.34)' }),
+      el('path', { d: 'M9.5 27c2.2-1.8 4.2-1 6 0.4s4.6 1.2 6.8-0.6 4.4-1.4 8.2 0.2', stroke: '#cbd5e1', 'stroke-width': '1.6', opacity: '0.78', ...STROKE }),
+      el('path', { d: 'M11 31.2c3-1.2 5.4-0.4 7.8 0.2s6.2-0.4 10.2-1.4', stroke: '#94a3b8', 'stroke-width': '1.5', opacity: '0.68', ...STROKE })
+    );
+    return svg;
+  },
   luot: () => {
     const svg = skillIconBase('#c9a24b', 'rgba(201,162,75,0.18)');
     svg.append(
