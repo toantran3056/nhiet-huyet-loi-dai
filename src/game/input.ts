@@ -23,7 +23,7 @@ import { TAM_LO_WARD_PLACE_RANGE } from '../sim/tamLo/items';
 import { TLC_FIGHTER_RADIUS } from '../sim/config';
 import { getCharacter } from '../sim/characters';
 import { getBigArrowRay } from '../sim/combat';
-import { THIEN_KIEM_RANGE, XUYEN_VAN_TIEN_MIN_AIM_DIST, getSkillFor } from '../sim/skills';
+import { COT_TRAN_MIN_HP, THIEN_KIEM_RANGE, XUYEN_VAN_TIEN_MIN_AIM_DIST, getSkillFor } from '../sim/skills';
 import { quantizeCoord } from '../net/protocol';
 import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 import type { FighterPickBounds } from './presenter';
@@ -1421,6 +1421,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       opts.onNotice?.(t('ninja.needDocTan'));
       return;
     }
+    if (skillId === 'cotTran' && me && !me.cotTranOn && me.hp < COT_TRAN_MIN_HP) {
+      opts.onNotice?.(t('bachPhong.needHp300'));
+      return;
+    }
     if (skillId === 'tangHinh' && me?.characterId === 'ninja' && (me.cooldowns.tangHinh ?? 0) <= 0) {
       repeat = null;
       // Drop any pending attack/skill commands queued before entering stealth (keep shopping commands intact).
@@ -1434,7 +1438,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       return;
     }
     pendingCommands.push({ actor: playerId, type: 'skill', skillId });
-    if (skillId === 'kinhCong') return; // instant buff: never cancels F1 auto-repeat / movement
+    if (skillId === 'kinhCong' || skillId === 'cuongKhi' || skillId === 'longQuyen' || skillId === 'cotTran') return; // instant buff/toggle: never cancels F1 auto-repeat / movement
     stick.onAction();
     repeat = ch.autoRepeatF1 && skillId === ch.skills[0] ? { skillId, phase: 'pending', since: latestTickSeen } : null;
   };

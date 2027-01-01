@@ -113,12 +113,14 @@ function sanitize(raw: unknown, characterId: string, mode?: HotbarMode): HotbarL
       v === SUB_SKILL_0_ACTION ||
       v === SUB_SKILL_1_ACTION ||
       v === 'xuyenVanTien' ||
-      v === 'thienKiem';
+      v === 'thienKiem' ||
+      v === 'longQuyen' ||
+      v === 'cotTran';
     out[s] = typeof v === 'string' && (!isTamLoOnly || mode === 'tamLo') ? v : null;
   }
-  // 91a/92: Tam Lộ F2 ultimates (Xuyên Vân Tiễn, Thiên Kiếm Giáng) exist only in Tam Lộ.
+  // 91a/92/93a/93c: Tam Lộ F2/F3 ultimates exist only in Tam Lộ.
   if (mode === 'tamLo') {
-    for (const ultId of ['xuyenVanTien', 'thienKiem'] as const) {
+    for (const ultId of ['xuyenVanTien', 'thienKiem', 'longQuyen'] as const) {
       if (
         getCharacter(characterId, undefined, 'tamLo').skills.includes(ultId) &&
         !ALL_SLOTS.some((s) => out[s] === ultId)
@@ -126,6 +128,13 @@ function sanitize(raw: unknown, characterId: string, mode?: HotbarMode): HotbarL
         const target = out.f2 === null ? 'f2' : ALL_SLOTS.find((s) => out[s] === null);
         if (target) out[target] = ultId;
       }
+    }
+    if (
+      getCharacter(characterId, undefined, 'tamLo').skills.includes('cotTran') &&
+      !ALL_SLOTS.some((s) => out[s] === 'cotTran')
+    ) {
+      const target = out.f3 === null ? 'f3' : ALL_SLOTS.find((s) => out[s] === null);
+      if (target) out[target] = 'cotTran';
     }
   }
   // 91a: Quyền Sư F4 Cuồng Khí exists in all 3 modes.

@@ -129,6 +129,11 @@ export function tickTamLoRespawn(world: World, fighter: FighterState, events: Si
   fighter.clickLockId = null;
   fighter.cuongKhiAmount = 0;
   fighter.cuongKhiTicks = 0;
+  if (fighter.longQuyenHpBonus > 0) {
+    fighter.maxHp = Math.max(1, fighter.maxHp - fighter.longQuyenHpBonus);
+  }
+  fighter.longQuyenTicks = 0;
+  fighter.longQuyenHpBonus = 0;
   if (fighter.bossBuffTicks > 0) {
     fighter.maxHp = Math.max(1, fighter.maxHp - BOSS_BUFF_MAX_HP);
     fighter.bossBuffTicks = 0;
@@ -179,7 +184,7 @@ export function handleRecallCommand(world: World, fighter: FighterState, events:
   if (fighter.recallTicks > 0) return;
 
   if (fighter.cast !== null) {
-    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
+    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, Boolean(fighter.cast.tocKich), world.config.mode);
     if (activeSkill?.uninterruptible) {
       return;
     }

@@ -1,7 +1,14 @@
 import { getCharacter } from './characters';
-import { TOC_KICH_BASE_DMG_MULT, TOC_KICH_SPEED_MULT } from './config';
+import {
+  LONG_QUYEN_CHANCE_BONUS,
+  LONG_QUYEN_RANGE_BONUS,
+  TOC_KICH_BASE_DMG_MULT,
+  TOC_KICH_SPEED_MULT,
+} from './config';
 import { TAM_LO_TICKS_PER_REAL_SEC } from './tamLo/mapConfig';
 import type { FighterState, SimConfig, SimMatchMode, SkillDef, SkillHitDef } from './types';
+
+export { LONG_QUYEN_CHANCE_BONUS, LONG_QUYEN_RANGE_BONUS };
 
 export const NORMAL_SKILL: SkillDef = {
   id: 'normal',
@@ -55,6 +62,39 @@ export const ARROW_SPREAD_CHANCE = 0.4;
 export const ARROW_SPREAD_MAX_TARGETS = 2;
 export const ARROW_SPREAD_DMG_MULT = 0.6;
 
+/** 93a Shared geometry/timing constants for Cung Thủ F2 Xuyên Vân Tiễn (used by both sim hitbox & bigArrowFx). */
+export const BIG_ARROW_LENGTH_M = 9.0;
+export const BIG_ARROW_HEIGHT_M = (BIG_ARROW_LENGTH_M * 328) / 1024;
+/** Shift texture plane so the arrowhead tip sits near +1.35m and the tail sits at -7.65m relative to sim (x, z). */
+export const BIG_ARROW_TIP_OFFSET_X = -3.15;
+export const BIG_ARROW_GROW_SEC = 0.28;
+export const BIG_ARROW_GROW_BASE_SCALE = 0.25;
+export const BIG_ARROW_GROW_TICKS = BIG_ARROW_GROW_SEC * TAM_LO_TICKS_PER_REAL_SEC;
+/** Distance (m) from the plane's tail edge to max visible half-width (m), sampled from `bang-tien.webp` alpha (0..1.0m transparent). */
+export const BIG_ARROW_PROFILE: readonly (readonly [number, number])[] = [
+  [1.0, 0.9],
+  [1.5, 0.8],
+  [2.2, 0.6],
+  [2.9, 0.3],
+  [3.7, 0.55],
+  [4.4, 0.2],
+  [5.2, 0.4],
+  [5.9, 0.65],
+  [6.3, 0.9],
+  [6.7, 0.9],
+  [7.0, 0.65],
+  [7.4, 0.7],
+  [8.1, 0.4],
+  [8.5, 0.2],
+  [8.9, 0.0],
+];
+
+/** Scale factor of a flying giant arrow at age `ageTicks` (0.25 -> 1.0 over 0.28s real). */
+export function bigArrowScaleAtAge(ageTicks: number): number {
+  const frac = Math.max(0, Math.min(1, ageTicks / Math.max(1e-6, BIG_ARROW_GROW_TICKS)));
+  return BIG_ARROW_GROW_BASE_SCALE + (1 - BIG_ARROW_GROW_BASE_SCALE) * frac;
+}
+
 /** 91a/92 Cung Thủ F2 Xuyên Vân Tiễn (Tam Lộ only, level 5+): directional piercing arrow shot. */
 export const XUYEN_VAN_TIEN_MIN_LEVEL = 5;
 export const XUYEN_VAN_TIEN_CHARGE_TICKS = T(0.35);
@@ -89,7 +129,7 @@ export const THIEN_KIEM_DROP_TICKS = T(0.35);
 export const THIEN_KIEM_DURATION = THIEN_KIEM_CHARGE_TICKS + THIEN_KIEM_DROP_TICKS;
 export const THIEN_KIEM_COOLDOWN = T(120);
 export const THIEN_KIEM_DMG_MIN = 800;
-export const THIEN_KIEM_DMG_MAX = 1500;
+export const THIEN_KIEM_DMG_MAX = 1300;
 export const THIEN_KIEM_SKILL: SkillDef = {
   id: 'thienKiem',
   duration: THIEN_KIEM_DURATION,
@@ -241,6 +281,9 @@ export const THIEN_MA_NHIET_DAN_BONUS_PCT = 0.175;
 /** 23a Tam Lộ: Thiên Mã Quang Huyết 500 base, +15% per Nhiệt đan. */
 export const TAM_LO_THIEN_MA_BASE_DAMAGE = 500;
 export const TAM_LO_THIEN_MA_NHIET_DAN_BONUS_PCT = 0.15;
+/** 93a Tam Lộ: Thiên Mã Quang Huyết level gate & flat per-level bonus (+30/level, never scaled). */
+export const THIEN_MA_MIN_LEVEL = 5;
+export const THIEN_MA_PER_LEVEL_BONUS = 30;
 /** Thiên Mã Quang Huyết base damage for `nhietDan` spent stacks in a mode. */
 export function thienMaDamageOf(mode: SimMatchMode | undefined, nhietDan: number): number {
   const base = mode === 'tamLo' ? TAM_LO_THIEN_MA_BASE_DAMAGE : THIEN_MA_BASE_DAMAGE;
@@ -420,9 +463,44 @@ export const BACH_PHONG_F2_SKILL: SkillDef = {
   hits: [{ tick: 36, damage: BACH_PHONG_F2_BASE_DAMAGE }],
 };
 
-/** 91a Quyền Sư F4 Cuồng Khí (all 3 modes): instant virtual HP buff = 40% current HP for 10s, 150s cd, 0 MP. */
+/** 93c Bách Phong F3 U Minh Cốt Trận (Tam Lộ only, level 5+): instant toggle aura draining 50 HP/s real. */
+export const COT_TRAN_MIN_LEVEL = 5;
+export const COT_TRAN_MIN_HP = 300;
+export const COT_TRAN_RADIUS = 5;
+export const COT_TRAN_DRAIN_PER_SEC = 50;
+export const COT_TRAN_PULSE_INTERVAL_TICKS = Math.round(0.25 * TAM_LO_TICKS_PER_REAL_SEC); // 12 ticks (0.25s real)
+export const COT_TRAN_TOGGLE_CD_TICKS = Math.round(0.5 * TAM_LO_TICKS_PER_REAL_SEC); // 24 ticks (0.5s real anti-flicker)
+export const COT_TRAN_REMNANT_TICKS = 5 * TAM_LO_TICKS_PER_REAL_SEC; // 240 ticks (5s real)
+export const COT_TRAN_DMG_BASE = 15;
+export const COT_TRAN_DMG_PER_LEVEL = 3;
+export const COT_TRAN_KILL_HEAL_MINION = 60;
+export const COT_TRAN_KILL_HEAL_HERO = 500;
+
+/** 93c Fixed pulse damage of U Minh Cốt Trận at `level` (level 5 = 30, level 18 = 69). */
+export function cotTranDamageAtLevel(level: number): number {
+  const lv = Math.max(1, Math.min(18, Math.floor(level)));
+  return COT_TRAN_DMG_BASE + COT_TRAN_DMG_PER_LEVEL * lv;
+}
+
+export const COT_TRAN_SKILL: SkillDef = {
+  id: 'cotTran',
+  duration: 0,
+  commitTick: 0,
+  range: COT_TRAN_RADIUS,
+  fixedRange: true,
+  selfAoE: true,
+  instantBuff: true,
+  minLevel: COT_TRAN_MIN_LEVEL,
+  mpCost: 0,
+  cooldown: COT_TRAN_TOGGLE_CD_TICKS,
+  canKep: false,
+  hits: [],
+};
+
+/** 91a/93a Quyền Sư F4 Cuồng Khí (all 3 modes): virtual HP = 40% current HP for 20s, speed ×0.9, 150s cd, 0 MP. */
 export const CUONG_KHI_HP_RATIO = 0.4;
-export const CUONG_KHI_DURATION_TICKS = T(10);
+export const CUONG_KHI_DURATION_TICKS = T(20);
+export const CUONG_KHI_SPEED_MULT = 0.9;
 export const CUONG_KHI_COOLDOWN = T(150);
 export const CUONG_KHI_SKILL: SkillDef = {
   id: 'cuongKhi',
@@ -434,12 +512,46 @@ export const CUONG_KHI_SKILL: SkillDef = {
   cooldown: CUONG_KHI_COOLDOWN,
   canKep: false,
   hits: [],
-  effect: { type: 'cuongKhi', durationTicks: CUONG_KHI_DURATION_TICKS, hpRatio: CUONG_KHI_HP_RATIO },
+  effect: {
+    type: 'cuongKhi',
+    durationTicks: CUONG_KHI_DURATION_TICKS,
+    hpRatio: CUONG_KHI_HP_RATIO,
+    speedMult: CUONG_KHI_SPEED_MULT,
+  },
 };
 
-/** 16f F5 Kinh Công (all characters): instant self-buff, move speed x1.6 for 8s, 60s cooldown, no MP, no cast. */
+/** 93a Thương Khách F2 Kim Long Quyển (Tam Lộ only, level 5+): instant self-buff for 20s, 150s cd, 0 MP. */
+export const LONG_QUYEN_MIN_LEVEL = 5;
+export const LONG_QUYEN_DURATION_TICKS = T(20);
+export const LONG_QUYEN_COOLDOWN = T(150);
+export const LONG_QUYEN_DMG_MULT = 1.1;
+export const LONG_QUYEN_HP_RATIO = 0.2;
+export const LONG_QUYEN_SKILL: SkillDef = {
+  id: 'longQuyen',
+  duration: 0,
+  commitTick: 0,
+  range: 0,
+  instantBuff: true,
+  minLevel: LONG_QUYEN_MIN_LEVEL,
+  mpCost: 0,
+  cooldown: LONG_QUYEN_COOLDOWN,
+  canKep: false,
+  hits: [],
+  effect: {
+    type: 'longQuyen',
+    durationTicks: LONG_QUYEN_DURATION_TICKS,
+    rangeBonus: LONG_QUYEN_RANGE_BONUS,
+    dmgMult: LONG_QUYEN_DMG_MULT,
+    hpRatio: LONG_QUYEN_HP_RATIO,
+    chanceBonus: LONG_QUYEN_CHANCE_BONUS,
+  },
+};
+
+/** 16f/93a F5 Kinh Công: instant self-buff, 60s cd, 0 MP. Đao Khách: 12s & ×1.65; others: 8s & ×1.6. */
 export const KINH_CONG_DURATION_TICKS = T(8);
 export const KINH_CONG_SPEED_MULT = 1.6;
+export const DAO_KHACH_KINH_CONG_DURATION_TICKS = T(12);
+export const DAO_KHACH_KINH_CONG_SPEED_MULT = 1.65;
 export const KINH_CONG_COOLDOWN = T(60);
 export const KINH_CONG_SKILL: SkillDef = {
   id: 'kinhCong',
@@ -453,6 +565,30 @@ export const KINH_CONG_SKILL: SkillDef = {
   hits: [],
   effect: { type: 'kinhCong', durationTicks: KINH_CONG_DURATION_TICKS, speedMult: KINH_CONG_SPEED_MULT },
 };
+export const DAO_KHACH_KINH_CONG_SKILL: SkillDef = {
+  ...KINH_CONG_SKILL,
+  effect: {
+    type: 'kinhCong',
+    durationTicks: DAO_KHACH_KINH_CONG_DURATION_TICKS,
+    speedMult: DAO_KHACH_KINH_CONG_SPEED_MULT,
+  },
+};
+
+/** Shared Khinh Công duration (ticks) for a fighter or characterId. */
+export function kinhCongDurationOf(
+  who: string | { readonly characterId?: string | null } | null | undefined,
+): number {
+  const cid = typeof who === 'string' ? who : who?.characterId;
+  return cid === 'daoKhach' ? DAO_KHACH_KINH_CONG_DURATION_TICKS : KINH_CONG_DURATION_TICKS;
+}
+
+/** Shared Khinh Công move-speed multiplier for a fighter or characterId. */
+export function kinhCongSpeedMultOf(
+  who: string | { readonly characterId?: string | null } | null | undefined,
+): number {
+  const cid = typeof who === 'string' ? who : who?.characterId;
+  return cid === 'daoKhach' ? DAO_KHACH_KINH_CONG_SPEED_MULT : KINH_CONG_SPEED_MULT;
+}
 
 export const SKILLS: Readonly<Record<string, SkillDef>> = {
   normal: NORMAL_SKILL,
@@ -480,10 +616,13 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
 /** 23a: Tam Lộ skill overrides (same ids; looked up through `getSkill` / `getSkillFor` with mode 'tamLo'). */
 export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
   ...SKILLS,
+  longQuyen: LONG_QUYEN_SKILL,
+  cotTran: COT_TRAN_SKILL,
   xuyenVanTien: XUYEN_VAN_TIEN_SKILL,
   thienKiem: THIEN_KIEM_SKILL,
   thienMaQuangHuyet: {
     ...THIEN_MA_QUANG_HUYET_SKILL,
+    minLevel: THIEN_MA_MIN_LEVEL,
     hits: [{ tick: THIEN_MA_QUANG_HUYET_SKILL.hits[0]!.tick, damage: TAM_LO_THIEN_MA_BASE_DAMAGE }],
   },
   thanChuong: { ...THAN_CHUONG_SKILL, duration: TAM_LO_THAN_CHUONG_DURATION },
@@ -525,33 +664,39 @@ export function getSkill(skillId: string, mode?: SimMatchMode): SkillDef | undef
   return Object.prototype.hasOwnProperty.call(table, skillId) ? table[skillId] : undefined;
 }
 
-/** True when `fighter` casts F1 Nhất Kích under Tốc Kích against `targetId`. */
+/** True when `fighter` casts F1 Nhất Kích under Tốc Kích (or Nộ) against `targetId`. */
 export function isTocKichBoosted(
-  fighter: { readonly characterId?: string | null } & Partial<Pick<FighterState, 'tocKichActive' | 'tocKichTargetId'>>,
+  fighter: { readonly characterId?: string | null } & Partial<Pick<FighterState, 'tocKichActive' | 'tocKichTargetId' | 'rageTicks'>>,
   skillId: string,
   targetId: number | null | undefined,
 ): boolean {
+  if (skillId !== NHAT_KICH_SKILL.id || fighter.characterId !== 'ninja') return false;
+  if ((fighter.rageTicks ?? 0) > 0) return true;
   return (
-    skillId === NHAT_KICH_SKILL.id &&
     fighter.tocKichActive === true &&
     fighter.tocKichTargetId !== null &&
     fighter.tocKichTargetId !== undefined &&
-    targetId === fighter.tocKichTargetId &&
-    fighter.characterId === 'ninja'
+    targetId === fighter.tocKichTargetId
   );
 }
 
-/** Skill definition as seen by `fighter`: normal attack uses character override, and Ninja F1 scales under Tốc Kích. */
+/** Skill definition as seen by `fighter`: normal attack uses character override, Khinh Công scales for Đao Khách, and Ninja F1 scales under Tốc Kích / Nộ. */
 const normalCache = new Map<string, SkillDef>();
 export function getSkillFor(
-  fighter: { readonly characterId?: string | null } & Partial<Pick<FighterState, 'tocKichActive' | 'tocKichTargetId'>>,
+  fighter: { readonly characterId?: string | null } & Partial<Pick<FighterState, 'tocKichActive' | 'tocKichTargetId' | 'rageTicks'>>,
   skillId: string,
   targetId?: number | null,
   forceTocKichTiming?: boolean,
   mode?: SimMatchMode,
 ): SkillDef | undefined {
   const base = getSkill(skillId, mode);
-  if (skillId === NHAT_KICH_SKILL.id && (forceTocKichTiming === true || isTocKichBoosted(fighter, skillId, targetId))) {
+  if (skillId === 'kinhCong' && fighter.characterId === 'daoKhach') {
+    return DAO_KHACH_KINH_CONG_SKILL;
+  }
+  if (
+    skillId === NHAT_KICH_SKILL.id &&
+    (forceTocKichTiming === true || (forceTocKichTiming === undefined && isTocKichBoosted(fighter, skillId, targetId)))
+  ) {
     return NHAT_KICH_TOC_KICH_SKILL;
   }
   if (skillId !== 'normal' || !base) return base;

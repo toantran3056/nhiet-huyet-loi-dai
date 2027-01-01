@@ -1,18 +1,19 @@
 import * as THREE from 'three';
 import { assetUrl } from '../../assetUrl';
+import {
+  BIG_ARROW_GROW_SEC,
+  BIG_ARROW_HEIGHT_M,
+  BIG_ARROW_LENGTH_M,
+  BIG_ARROW_TIP_OFFSET_X,
+  bigArrowScaleAtAge,
+} from '../../sim/skills';
 import type { World } from '../../sim/types';
 
 /** Max concurrent piercing Xuyên Vân Tiễn arrow meshes kept in the pool. */
 export const BIG_ARROW_POOL_SIZE = 10;
 export const BIG_ARROW_TEXTURE_URL = '/tamlo/bang-tien.webp';
-export const BIG_ARROW_LENGTH_M = 9.0;
-/** Same proportions as the 1024x328 picture (also the 2.8 m wide hit lane). */
-export const BIG_ARROW_HEIGHT_M = (BIG_ARROW_LENGTH_M * 328) / 1024;
-/** Shift texture plane so the arrowhead tip sits near the sim collision point and the tail trails behind. */
-const BIG_ARROW_TIP_OFFSET_X = -3.15;
+export { BIG_ARROW_LENGTH_M, BIG_ARROW_HEIGHT_M, BIG_ARROW_TIP_OFFSET_X, BIG_ARROW_GROW_SEC };
 const BIG_ARROW_FLIGHT_Y = 1.5;
-/** The arrow grows out of the bow over this time instead of popping up around the archer. */
-const BIG_ARROW_GROW_SEC = 0.28;
 const BIG_ARROW_TRAIL_INTERVAL_SEC = 0.035;
 
 export const BIG_ARROW_AIM_LENGTH_M = 9.0;
@@ -419,7 +420,7 @@ export function createBigArrowFx(): BigArrowFxHandle {
 
         tr.ageSec += dt;
         mesh.position.set(ix, iy, iz);
-        mesh.scale.setScalar(Math.min(1, 0.25 + (0.75 * tr.ageSec) / BIG_ARROW_GROW_SEC));
+        mesh.scale.setScalar(bigArrowScaleAtAge(a.ageTicks + clampedAlpha));
         orientBigArrowAxialBillboard(mesh.quaternion, a.dx, a.dz, ix, iy, iz, camX, camY, camZ);
         const onScreen = !frustum || frustum.intersectsSphere(_cullSphere.set(mesh.position, 8.0));
         mesh.visible = onScreen;

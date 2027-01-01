@@ -439,7 +439,7 @@ export function handleSubSkillCommand(
       // Cannot flash while rooted or during an uninterruptible cast.
       if (f.rootTicks > 0) return;
       if (f.cast !== null) {
-        const activeSkill = getSkillFor(f, f.cast.skillId, f.cast.targetId, f.cast.tocKich, world.config.mode);
+        const activeSkill = getSkillFor(f, f.cast.skillId, f.cast.targetId, Boolean(f.cast.tocKich), world.config.mode);
         if (activeSkill?.uninterruptible) return;
       }
       const dest = resolveFlashDestination(world, f, x ?? f.x + Math.sin(f.facing) * SUB_FLASH_RANGE, z ?? f.z + Math.cos(f.facing) * SUB_FLASH_RANGE);
@@ -583,7 +583,7 @@ export function handleSubSkillCommand(
 
     case 'teleport': {
       if (f.cast !== null) {
-        const activeSkill = getSkillFor(f, f.cast.skillId, f.cast.targetId, f.cast.tocKich, world.config.mode);
+        const activeSkill = getSkillFor(f, f.cast.skillId, f.cast.targetId, Boolean(f.cast.tocKich), world.config.mode);
         if (activeSkill?.uninterruptible) return;
       }
       const dest = pickTeleportDestination(world, f, x, z, targetId);

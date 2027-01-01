@@ -772,6 +772,11 @@ export function createFighter(
     clickLockId: null,
     cuongKhiAmount: 0,
     cuongKhiTicks: 0,
+    longQuyenTicks: 0,
+    longQuyenHpBonus: 0,
+    cotTranOn: false,
+    cotTranPulseCd: 0,
+    cotTranDrainPhase: 0,
     bpLowHp: 0,
     bpHpHist: [],
     shield: maxShieldOf(config, character.id, tier),
@@ -867,6 +872,14 @@ export function resetFighterForRound(
   fighter.clickLockId = null;
   fighter.cuongKhiAmount = 0;
   fighter.cuongKhiTicks = 0;
+  if (fighter.longQuyenHpBonus > 0) {
+    fighter.maxHp = Math.max(1, fighter.maxHp - fighter.longQuyenHpBonus);
+  }
+  fighter.longQuyenTicks = 0;
+  fighter.longQuyenHpBonus = 0;
+  fighter.cotTranOn = false;
+  fighter.cotTranPulseCd = 0;
+  fighter.cotTranDrainPhase = 0;
   fighter.bpLowHp = 0;
   fighter.bpHpHist = [];
   fighter.shield = maxShieldOf(config, fighter.characterId, fighter.tier);

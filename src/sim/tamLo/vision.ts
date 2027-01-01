@@ -127,7 +127,7 @@ function hasTeamTowerTargetingActor(world: Pick<World, 'structures'>, viewerTeam
 }
 
 function teamHasUnitInBush(
-  world: Pick<World, 'fighters' | 'minions' | 'tamLo'>,
+  world: Pick<World, 'fighters' | 'minions' | 'tamLo' | 'bigArrows'>,
   viewerTeam: TeamId,
   bushIndex: number,
 ): boolean {
@@ -138,6 +138,11 @@ function teamHasUnitInBush(
       const w = wards[i]!;
       if (w.teamId === viewerTeam && getTamLoBushIndex(w.x, w.z) === bushIndex) return true;
     }
+  }
+  // 93a: a flying giant arrow grants bush vision like a hero standing at its coordinates.
+  for (let i = 0; i < world.bigArrows.length; i += 1) {
+    const a = world.bigArrows[i]!;
+    if (a.teamId === viewerTeam && getTamLoBushIndex(a.x, a.z) === bushIndex) return true;
   }
   for (let i = 0; i < world.fighters.length; i += 1) {
     const f = world.fighters[i]!;
@@ -180,6 +185,15 @@ function isPointInTeamOpenVision(world: World, x: number, z: number, viewerTeam:
     const dx = x - fnt.x;
     const dz = z - fnt.z;
     const r = TAM_LO_FOUNTAIN_VISION_RADIUS;
+    if (dx * dx + dz * dz <= r * r + VISION_EPS) return true;
+  }
+  // 93a: flying giant arrows grant hero vision radius around their coordinates.
+  for (let i = 0; i < world.bigArrows.length; i += 1) {
+    const a = world.bigArrows[i]!;
+    if (a.teamId !== viewerTeam) continue;
+    const dx = x - a.x;
+    const dz = z - a.z;
+    const r = TAM_LO_HERO_VISION_RADIUS;
     if (dx * dx + dz * dz <= r * r + VISION_EPS) return true;
   }
   for (let i = 0; i < world.fighters.length; i += 1) {
@@ -336,6 +350,11 @@ function computeBushOccupancy(world: World): Uint8Array {
       const bi = getTamLoBushIndex(w.x, w.z);
       if (bi >= 0) occupied[bi] = occupied[bi]! | (1 << w.teamId);
     }
+  }
+  for (let i = 0; i < world.bigArrows.length; i += 1) {
+    const a = world.bigArrows[i]!;
+    const bi = getTamLoBushIndex(a.x, a.z);
+    if (bi >= 0) occupied[bi] = occupied[bi]! | (1 << a.teamId);
   }
   return occupied;
 }

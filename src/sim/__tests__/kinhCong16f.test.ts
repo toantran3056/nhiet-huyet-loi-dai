@@ -43,7 +43,9 @@ describe('16f F5 Kinh Công', () => {
       const stepsAfter: number[] = [];
       let prevX = f.x;
       let castTick = -1;
-      for (let t = 0; t < 700; t += 1) {
+      const expectedDur = charId === 'daoKhach' ? 720 : 480;
+      const expectedMult = charId === 'daoKhach' ? 1.65 : 1.6;
+      for (let t = 0; t < expectedDur + 220; t += 1) {
         const cmds: Command[] = [];
         // Keep sprinting back and forth inside the arena so the fighter is always moving.
         if (t % 100 === 0) cmds.push({ actor: 0, type: 'move', x: f.x > 0 ? -25 : 25, z: 0 });
@@ -59,11 +61,11 @@ describe('16f F5 Kinh Công', () => {
           expect(f.cast).toBeNull();
           expect(f.cooldowns.kinhCong).toBe(3600);
         }
-        if (d > 0.05) (t < 480 ? stepsBuffed : stepsAfter).push(d);
+        if (d > 0.05) (t < expectedDur ? stepsBuffed : stepsAfter).push(d);
       }
       expect(castTick).toBeGreaterThanOrEqual(0);
       expect(stepsBuffed.length).toBeGreaterThan(100);
-      for (const d of stepsBuffed) expect(d).toBeCloseTo((BASE_SPEED_STEP * 1.6), 6);
+      for (const d of stepsBuffed) expect(d).toBeCloseTo(BASE_SPEED_STEP * expectedMult, 6);
       for (const d of stepsAfter) expect(d).toBeCloseTo(BASE_SPEED_STEP, 6);
       expect(f.kinhCongTicks).toBe(0);
     }

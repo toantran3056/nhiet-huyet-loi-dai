@@ -35,6 +35,7 @@ import type {
   BossPhaseState,
   BossState,
   Command,
+  CotTranZoneState,
   FighterInit,
   FighterPhaseState,
   FighterState,
@@ -325,6 +326,10 @@ export interface WireFighterSparse {
   readonly cl?: number;
   /** 91a Quyền Sư F4 Cuồng Khí [amount, ticks] (omitted when both 0). */
   readonly ck?: readonly [number, number];
+  /** 93a Thương Khách F2 Kim Long Quyển [ticks, hpBonus] (omitted when both 0). */
+  readonly lq?: readonly [number, number];
+  /** 93c Bách Phong F3 U Minh Cốt Trận [on (0|1), pulseCd, drainPhase] (omitted when all 0). */
+  readonly ct?: readonly [0 | 1, number, number];
   /** 91a Queued directional aim unit vector [dx, dz] (omitted when null). */
   readonly qa?: readonly [number, number];
   /** 16o Bách Phong lowest HP in the open F1/F2 window. */
@@ -642,6 +647,9 @@ export type WireBigArrowEntry = readonly [
   baseDamage: number,
   bonus: number,
   atkMult: number,
+  spawnX: number,
+  spawnZ: number,
+  ageTicks: number,
 ];
 
 export interface CompactWorldSnapshot {
@@ -664,6 +672,8 @@ export interface CompactWorldSnapshot {
   readonly ph?: readonly WirePendingHit[];
   readonly ba?: readonly WireBigArrowEntry[];
   readonly nba?: number;
+  readonly cz?: readonly (readonly [number, number, 0 | 1, number, number, number, number, number])[];
+  readonly ncz?: number;
 }
 
 export interface CompactConfigOverrides {
@@ -1138,6 +1148,10 @@ export function compressSnapshot(
     if (f.tangHinhTicks !== 0) sp.th = f.tangHinhTicks;
     if (f.clickLockId !== null) sp.cl = f.clickLockId;
     if (f.cuongKhiAmount !== 0 || f.cuongKhiTicks !== 0) sp.ck = [f.cuongKhiAmount, f.cuongKhiTicks];
+    if (f.longQuyenTicks !== 0 || f.longQuyenHpBonus !== 0) sp.lq = [f.longQuyenTicks, f.longQuyenHpBonus];
+    if (f.cotTranOn || f.cotTranPulseCd !== 0 || f.cotTranDrainPhase !== 0) {
+      sp.ct = [f.cotTranOn ? 1 : 0, f.cotTranPulseCd, f.cotTranDrainPhase];
+    }
     if (f.shield !== maxShieldOf(cfg, f.characterId, f.tier)) sp.sh = f.shield;
     if (f.uatKhi !== 0) sp.uk = f.uatKhi;
     if (f.tuKiem !== 0 || f.tuKiemAmt !== 0 || f.tuKiemTicks !== 0) sp.tq = [f.tuKiem, f.tuKiemAmt, f.tuKiemTicks];
@@ -1197,7 +1211,23 @@ export function compressSnapshot(
       a.baseDamage,
       a.bonus,
       a.atkMult,
+      normNum(a.spawnX),
+      normNum(a.spawnZ),
+      a.ageTicks,
     ]);
+  }
+  if (snap.nextCotTranZoneId !== 1) out.ncz = snap.nextCotTranZoneId;
+  if (snap.cotTranZones.length > 0) {
+    out.cz = snap.cotTranZones.map((z) => [
+      z.id,
+      z.ownerId,
+      z.teamId,
+      normNum(z.x),
+      normNum(z.z),
+      z.level,
+      z.ticksLeft,
+      z.pulseCd,
+    ] as const);
   }
   if (snap.bosses.length > 0) {
     out.b = snap.bosses.map((b): WireBossEntry => {
@@ -1477,6 +1507,11 @@ export function decompressSnapshot(
       clickLockId: sp.cl ?? null,
       cuongKhiAmount: sp.ck?.[0] ?? 0,
       cuongKhiTicks: sp.ck?.[1] ?? 0,
+      longQuyenTicks: sp.lq?.[0] ?? 0,
+      longQuyenHpBonus: sp.lq?.[1] ?? 0,
+      cotTranOn: sp.ct?.[0] === 1,
+      cotTranPulseCd: sp.ct?.[1] ?? 0,
+      cotTranDrainPhase: sp.ct?.[2] ?? 0,
       bpLowHp: sp.bl ?? 0,
       bpHpHist: sp.bh ? sp.bh.slice() : [],
       shield: sp.sh ?? maxShieldOf(config, characterId, tier),
@@ -1717,8 +1752,22 @@ export function decompressSnapshot(
       baseDamage: arr[8],
       bonus: arr[9],
       atkMult: arr[10],
+      spawnX: normNum(arr[11] ?? arr[3]),
+      spawnZ: normNum(arr[12] ?? arr[4]),
+      ageTicks: arr[13] ?? 0,
     })),
     nextBigArrowId: wire.nba ?? 1,
+    cotTranZones: (wire.cz ?? []).map((arr): CotTranZoneState => ({
+      id: arr[0],
+      ownerId: arr[1],
+      teamId: arr[2] === 1 ? 1 : 0,
+      x: normNum(arr[3]),
+      z: normNum(arr[4]),
+      level: arr[5],
+      ticksLeft: arr[6],
+      pulseCd: arr[7],
+    })),
+    nextCotTranZoneId: wire.ncz ?? 1,
   };
 }
 

@@ -53,7 +53,10 @@ import {
 import { createVfxSystem, type VfxStatsSnapshot, type VfxSystemHandle } from '../render/vfx';
 import { createSkillFx } from '../render/vfx/skillFx';
 import { createBigArrowFx, type BigArrowAimRender } from '../render/vfx/bigArrowFx';
+import { createLongQuyenFx } from '../render/vfx/longQuyenFx';
 import { createSkySwordFx } from '../render/vfx/skySwordFx';
+import { createCotTranFx } from '../render/vfx/cotTranFx';
+import { TAM_LO_HERO_VISION_RADIUS } from '../sim/tamLo/mapConfig';
 import { createLocomotionState, pickLocomotionClip, type LocomotionState } from '../render/character/locomotion';
 
 export interface ActorPos2D {
@@ -100,11 +103,54 @@ export interface FighterPickBounds {
   readonly maxZ: number;
 }
 
+/** 93a Quyền Sư F4 Cuồng Khí smooth visual scale (1.0 -> 1.5 over 0.25s). */
+export const CUONG_KHI_MODEL_SCALE = 1.5;
+export const CUONG_KHI_SCALE_TRANSITION_SEC = 0.25;
+
+/** 93a Resolve Tam Lộ audio listener XZ position (self when fighting/dead; camera look-at when matchEnd; null outside Tam Lộ). */
+export function getTamLoAudioListenerPoint(
+  world: Pick<World, 'config' | 'phase' | 'fighters'>,
+  localPlayerId: number,
+  localVisualPos?: ActorPos2D | null,
+  cameraTarget?: ActorPos2D | null,
+): ActorPos2D | null {
+  if (world.config.mode !== 'tamLo') return null;
+  if (world.phase === 'matchEnd') {
+    if (cameraTarget) return cameraTarget;
+    const f = world.fighters.find((item) => item.id === localPlayerId) ?? world.fighters[0];
+    return f ? { x: f.x, z: f.z } : null;
+  }
+  if (localVisualPos) return localVisualPos;
+  const f = world.fighters.find((item) => item.id === localPlayerId) ?? world.fighters[0];
+  return f ? { x: f.x, z: f.z } : null;
+}
+
+/** 93a True when a positional sound at `(x, z)` is audible in the current mode (Tam Lộ = <= 16m from listener, or involves local player). */
+export function isTamLoSoundAudible(
+  world: Pick<World, 'config' | 'phase' | 'fighters'>,
+  localPlayerId: number,
+  x: number,
+  z: number,
+  opts?: {
+    readonly involvesLocal?: boolean;
+    readonly localVisualPos?: ActorPos2D | null;
+    readonly cameraTarget?: ActorPos2D | null;
+  },
+): boolean {
+  if (world.config.mode !== 'tamLo') return true;
+  if (opts?.involvesLocal) return true;
+  const lp = getTamLoAudioListenerPoint(world, localPlayerId, opts?.localVisualPos, opts?.cameraTarget);
+  if (!lp) return true;
+  return Math.hypot(x - lp.x, z - lp.z) <= TAM_LO_HERO_VISION_RADIUS + 1e-6;
+}
+
 export interface MatchPresenterOptions {
   readonly scene?: THREE.Object3D;
   readonly vfx?: VfxSystemHandle;
   readonly audio?: AudioEngineHandle;
   readonly localPlayerId?: number;
+  /** 93a: camera look-at point for matchEnd audio listener in Tam Lộ. */
+  readonly getCameraTarget?: () => ActorPos2D | null;
   /** When it returns true (Thấp quality), remote fighters animate at half rate to save CPU. */
   readonly animLod?: () => boolean;
   readonly bossModels?: readonly CharacterModelHandle[];
@@ -124,6 +170,8 @@ interface FighterVisualState {
   bodyLod: number;
   readonly idx: number;
   readonly id: number;
+  readonly baseBodyScale: number;
+  cuongKhiScaleMult: number;
   readonly model: CharacterModelHandle;
   readonly controller: CharacterAnimController;
   readonly materials: MaterialEmissiveSnapshot[];
@@ -204,6 +252,7 @@ export interface MatchPresenterHandle {
   getVisualPos(fighterId: number): { readonly x: number; readonly z: number };
   getFighterPickBounds(fighterId: number): FighterPickBounds;
   getHeadTopY(fighterId: number): number;
+  getFighterScale?(fighterId: number): number;
   getCurrentAnim(fighterId: number): CharacterAnimName;
   /** Debug: current clip, its tick and the left-thigh local rotation (a moving leg proves the clip really plays). */
   getAnimDebug(fighterId: number): { readonly anim: CharacterAnimName; readonly tick: number; readonly thighL: readonly number[] } | null;
@@ -214,6 +263,8 @@ export interface MatchPresenterHandle {
   warmupBigArrow?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
   preloadSkySword?(): Promise<void>;
   warmupSkySword?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
+  warmupLongQuyen?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
+  warmupCotTran?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
   applyPositionCorrection(fighterId: number, dx: number, dz: number, durationSec?: number): void;
   getVfxStats(): VfxStatsSnapshot;
   dispose(): void;
@@ -448,7 +499,7 @@ function findDashWindow(tick: number): { readonly id: number; readonly startTick
 
 export function computeKepWindowActive(f: FighterState, world: World): boolean {
   if (f.cast === null || f.state === 'dead') return false;
-  const castSkill = getSkillFor(f, f.cast.skillId, f.cast.targetId, f.cast.tocKich);
+  const castSkill = getSkillFor(f, f.cast.skillId, f.cast.targetId, Boolean(f.cast.tocKich), world.config.mode);
   if (!castSkill || !castSkill.canKep || f.cast.committed) return false;
   const windowStart = Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, world.config));
   return f.cast.tick >= windowStart && f.cast.tick < castSkill.commitTick;
@@ -560,8 +611,11 @@ export function createMatchPresenter(
   const _fxFrom = new THREE.Vector3();
   const localPlayerId = options.localPlayerId ?? 0;
   const bigArrowFx = createBigArrowFx();
+  const longQuyenFx = createLongQuyenFx();
   const skySwordFx = createSkySwordFx();
+  const cotTranFx = createCotTranFx();
   let arrowAimDir: { readonly dx: number; readonly dz: number } | null = null;
+  const getCameraTarget = options.getCameraTarget ?? ((): ActorPos2D | null => null);
 
   const animLodActive = options.animLod ?? ((): boolean => false);
   let frameSerial = 0;
@@ -578,7 +632,9 @@ export function createMatchPresenter(
         targetParent.add(vfx.group);
         targetParent.add(skillFx.group);
         targetParent.add(bigArrowFx.group);
+        targetParent.add(longQuyenFx.group);
         targetParent.add(skySwordFx.group);
+        targetParent.add(cotTranFx.group);
         sceneAttached = true;
       }
     }
@@ -600,6 +656,8 @@ export function createMatchPresenter(
     return {
       idx,
       id: actor.id,
+      baseBodyScale: model.group.scale.y || 1,
+      cuongKhiScaleMult: 1,
       model,
       controller,
       materials: bodyMaterials,
@@ -909,6 +967,19 @@ export function createMatchPresenter(
       const localTeam = localFighter?.teamId ?? 0;
       // 16ap: fog gates. Caster-bound cues need the caster shown; impacts need the target shown (allies are always shown).
       const casterShown = (id: number): boolean => shouldShowTamLoCasterFx(world, id, localTeam);
+      const localVisForAudio = findVisual(localPlayerId);
+      const localAudioPos = localVisForAudio ? { x: localVisForAudio.renderX, z: localVisForAudio.renderZ } : null;
+      const audibleAt = (x: number, z: number, involvesLocal = false): boolean =>
+        isTamLoSoundAudible(world, localPlayerId, x, z, {
+          involvesLocal,
+          localVisualPos: localAudioPos,
+          cameraTarget: getCameraTarget(),
+        });
+      const audibleActor = (actorId: number, involvesLocal = false): boolean => {
+        if (involvesLocal) return true;
+        const p = resolveTrackedActorPos(world, actorId);
+        return p !== null && audibleAt(p.x, p.z, false);
+      };
       let daoSplashKeys: Set<string> | null = null;
       let daoMainHitKeys: Set<string> | null = null;
 
@@ -917,7 +988,9 @@ export function createMatchPresenter(
           case 'roundStart': {
             vfx.resetRound();
             skillFx.clearFx();
+            longQuyenFx.clear();
             skySwordFx.clear();
+            cotTranFx.clear();
             lastKnownActorPos.clear();
             phongLoiTargetByActor.clear();
             lastKoSfxTick = -1;
@@ -1048,7 +1121,7 @@ export function createMatchPresenter(
                   const durationSec = (skill?.duration ?? ANIM_TICK_LENGTHS.baoDoc) / SIM_TICK_RATE;
                   vfx.triggerBaoDocMist(caster.x, caster.z, radius, durationSec);
                 }
-                if (casterVis) {
+                if (casterVis && audibleAt(caster.x, caster.z, ev.actor === localPlayerId)) {
                   audio.playSfx(ev.skillId === 'phongLoi' || ev.skillId === 'thienMaQuangHuyet' ? 'attack_voice' : 'whoosh_light');
                 }
               } else {
@@ -1059,7 +1132,9 @@ export function createMatchPresenter(
                       ? 'bangPhien'
                       : 'normal';
                 v.controller.play(animName, 0);
-                if (casterShown(ev.actor)) audio.playSfx(animName === 'normal' ? 'whoosh_light' : 'attack_voice');
+                if (casterShown(ev.actor) && audibleActor(ev.actor, ev.actor === localPlayerId)) {
+                  audio.playSfx(animName === 'normal' ? 'whoosh_light' : 'attack_voice');
+                }
               }
             }
             break;
@@ -1144,8 +1219,10 @@ export function createMatchPresenter(
             }
             vfx.triggerKepRelease(targetPos.x, targetPos.z);
             vfx.triggerLightning(targetPos.x, targetPos.z, true);
-            audio.playSfx('kep_release');
-            audio.playSfx('fx_lightning');
+            if (audibleAt(targetPos.x, targetPos.z, ev.actor === localPlayerId || ev.targetId === localPlayerId)) {
+              audio.playSfx('kep_release');
+              audio.playSfx('fx_lightning');
+            }
             break;
           }
           case 'hit': {
@@ -1156,8 +1233,8 @@ export function createMatchPresenter(
               }
               break;
             }
-            // 59: Poison / bleed / burn DoT ticks show floating numbers in combatOverlay without physical hit sparks or hit-react.
-            if (ev.proc === 'docXaCham' || ev.proc === 'chayMau' || ev.proc === 'buffRed' || ev.proc === 'sub_ignite') {
+            // 59: Poison / bleed / burn / cotTran DoT ticks show floating numbers in combatOverlay without physical hit sparks or hit-react.
+            if (ev.proc === 'docXaCham' || ev.proc === 'chayMau' || ev.proc === 'buffRed' || ev.proc === 'sub_ignite' || ev.proc === 'cotTran') {
               break;
             }
             const actorIsNonHero =
@@ -1231,10 +1308,12 @@ export function createMatchPresenter(
                   : targetActor && isMinionActor(targetActor)
                     ? 0.95
                     : 1.16);
+            const hitInvolvesLocal = ev.actor === localPlayerId || ev.targetId === localPlayerId;
+            const hitAudible = audibleAt(tx, tz, hitInvolvesLocal);
             vfx.triggerHit(tx, ty, tz, dirX, dirZ, isReleaseLastHit);
             if (ev.skillId === 'phongLoi') {
               vfx.triggerHitFire(tx, tgtGroundY + 1.16, tz, dirX, dirZ);
-              if (ev.tick - lastFireSfxTick >= 6) {
+              if (hitAudible && ev.tick - lastFireSfxTick >= 6) {
                 lastFireSfxTick = ev.tick;
                 audio.playSfx('fx_fire');
               }
@@ -1247,8 +1326,10 @@ export function createMatchPresenter(
               if (ev.multiplier >= 3) {
                 vfx.triggerGroundCracks(tx, tz);
               }
-              audio.playSfx('slam');
-              audio.playSfx('fx_lightning');
+              if (hitAudible) {
+                audio.playSfx('slam');
+                audio.playSfx('fx_lightning');
+              }
             }
             if (isReleaseLastHit) {
               vfx.triggerReleaseLastHitFlash(tx, tz);
@@ -1351,9 +1432,9 @@ export function createMatchPresenter(
               ) {
                 vfx.triggerThienMaQuangHuyet(casterPos.x, casterPos.z, tx, tz, stacks);
               }
-              audio.playSfx('slam');
+              if (hitAudible) audio.playSfx('slam');
             }
-            if (!isDaoSplash || (daoSplashFirst && !daoMainHitKeys?.has(`${ev.tick}:${ev.actor}`))) {
+            if (hitAudible && (!isDaoSplash || (daoSplashFirst && !daoMainHitKeys?.has(`${ev.tick}:${ev.actor}`)))) {
               audio.playSfx(
                 (ev.proc && !isDaoSplash) || isReleaseLastHit
                   ? 'hit_crit'
@@ -1361,6 +1442,7 @@ export function createMatchPresenter(
               );
             }
             if (
+              hitAudible &&
               targetVis &&
               targetActor &&
               isActorActive(targetActor) &&
@@ -1392,12 +1474,16 @@ export function createMatchPresenter(
               const hPos = resolveTrackedActorPos(world, ev.actor);
               if (hPos && shouldShowTamLoCasterAtPoint(world, ev.actor, hPos.x, hPos.z, localTeam)) {
                 vfx.triggerHealAura(hPos.x, hPos.z);
-                audio.playSfx('potion');
+                if (audibleAt(hPos.x, hPos.z, ev.actor === localPlayerId)) audio.playSfx('potion');
               }
               if (ev.dmg && ev.dmg > 0) {
                 applyHitReaction(ev.actor, ev.targetId, world, HIT_FLASH_SECONDS, 0x4ade80, HIT_FLASH_INTENSITY, true);
                 const tPos = resolveTrackedActorPos(world, ev.targetId);
-                if (tPos && shouldShowTamLoTargetAtPoint(world, ev.targetId, tPos.x, tPos.z, localTeam)) {
+                if (
+                  tPos &&
+                  shouldShowTamLoTargetAtPoint(world, ev.targetId, tPos.x, tPos.z, localTeam) &&
+                  audibleAt(tPos.x, tPos.z, ev.actor === localPlayerId || ev.targetId === localPlayerId)
+                ) {
                   audio.playSfx('hit_crit');
                 }
               }
@@ -1483,16 +1569,34 @@ export function createMatchPresenter(
             }
             break;
           }
+          case 'longQuyenStart': {
+            if (casterShown(ev.actor) && audibleActor(ev.actor, ev.actor === localPlayerId)) {
+              audio.playSfx('whoosh_heavy');
+            }
+            break;
+          }
+          case 'cotTranToggle': {
+            if (ev.reason !== 'death' && casterShown(ev.actor) && audibleActor(ev.actor, ev.actor === localPlayerId)) {
+              audio.playSfx(ev.active ? 'fx_fire' : 'ui_hover');
+            }
+            break;
+          }
           case 'bigArrowFire': {
-            if (!isTamLoMode || isTamLoPointVisibleToTeam(world, ev.x, ev.z, localTeam)) {
+            if (
+              (!isTamLoMode || isTamLoPointVisibleToTeam(world, ev.x, ev.z, localTeam)) &&
+              audibleAt(ev.x, ev.z, ev.actor === localPlayerId)
+            ) {
               audio.playSfx('whoosh_heavy');
             }
             break;
           }
           case 'bigArrowHit': {
+            const involvesLocal = ev.actor === localPlayerId || ev.targetId === localPlayerId;
             if (!isTamLoMode || isTamLoPointVisibleToTeam(world, ev.x, ev.z, localTeam)) {
               const hy = (isTamLoMode ? tamLoGroundHeight(ev.x, ev.z) : 0) + 1.05;
               vfx.triggerIceBurst?.(ev.x, hy, ev.z);
+              if (audibleAt(ev.x, ev.z, involvesLocal)) audio.playSfx('hit_crit');
+            } else if (involvesLocal) {
               audio.playSfx('hit_crit');
             }
             break;
@@ -1500,15 +1604,22 @@ export function createMatchPresenter(
           case 'skySwordStart': {
             skySwordFx.onStart(ev, world);
             const tPos = resolveTrackedActorPos(world, ev.targetId);
-            if (!isTamLoMode || (tPos && isTamLoPointVisibleToTeam(world, tPos.x, tPos.z, localTeam))) {
+            const involvesLocal = ev.actor === localPlayerId || ev.targetId === localPlayerId;
+            if (
+              (!isTamLoMode || (tPos && isTamLoPointVisibleToTeam(world, tPos.x, tPos.z, localTeam))) &&
+              (involvesLocal || (tPos !== null && audibleAt(tPos.x, tPos.z, false)))
+            ) {
               audio.playSfx('whoosh_heavy');
             }
             break;
           }
           case 'skySwordLand': {
             skySwordFx.onLand(ev, world);
+            const involvesLocal = ev.actor === localPlayerId || ev.targetId === localPlayerId;
             if (!isTamLoMode || isTamLoPointVisibleToTeam(world, ev.x, ev.z, localTeam)) {
               vfx.triggerSkySwordImpact?.(ev.x, ev.z);
+              if (audibleAt(ev.x, ev.z, involvesLocal)) audio.playSfx('slam');
+            } else if (involvesLocal) {
               audio.playSfx('slam');
             }
             break;
@@ -1521,7 +1632,9 @@ export function createMatchPresenter(
             if (ev.dmg > 0) {
               applyHitReaction(ev.actor, ev.attackerId, world, HIT_FLASH_SECONDS, 0xfbbf24, HIT_FLASH_INTENSITY, true);
             }
-            if (reflectShown) audio.playSfx('hit_crit');
+            if (reflectShown && rPos && audibleAt(rPos.x, rPos.z, ev.actor === localPlayerId || ev.attackerId === localPlayerId)) {
+              audio.playSfx('hit_crit');
+            }
             break;
           }
           case 'potion': {
@@ -1529,7 +1642,7 @@ export function createMatchPresenter(
               const aPos = resolveTrackedActorPos(world, ev.actor);
               if (aPos && shouldShowTamLoCasterAtPoint(world, ev.actor, aPos.x, aPos.z, localTeam)) {
                 vfx.triggerHealAura(aPos.x, aPos.z);
-                audio.playSfx('potion');
+                if (audibleAt(aPos.x, aPos.z, ev.actor === localPlayerId)) audio.playSfx('potion');
               }
             }
             break;
@@ -1573,13 +1686,16 @@ export function createMatchPresenter(
           }
           case 'bossSkill': {
             if (!shouldShowTamLoGroundFx(world, ev.bossId, ev.x, ev.z, localTeam)) break;
+            const bossAudible = audibleAt(ev.x, ev.z, false);
             if (ev.skillId === 'longNham') {
               vfx.triggerLongNham(ev.x, ev.z);
-              audio.playSfx('slam');
-              audio.playSfx('fx_fire');
+              if (bossAudible) {
+                audio.playSfx('slam');
+                audio.playSfx('fx_fire');
+              }
             } else {
               vfx.triggerBangPhien(ev.x, ev.z, 10);
-              audio.playSfx('fx_lightning');
+              if (bossAudible) audio.playSfx('fx_lightning');
             }
             break;
           }
@@ -1593,7 +1709,7 @@ export function createMatchPresenter(
               v.inVictory = false;
               v.controller.play('death', 0);
             }
-            if (bossShown) audio.playSfx('death_voice');
+            if (bossShown && bPos && audibleAt(bPos.x, bPos.z, false)) audio.playSfx('death_voice');
             break;
           }
           case 'bossRespawn': {
@@ -1632,6 +1748,8 @@ export function createMatchPresenter(
                 audio.playSfx('ko');
               }
             } else if (f && (ev.actor === localPlayerId || (ev.killerId === localPlayerId && casterShown(ev.actor)))) {
+              audio.playSfx('death_voice');
+            } else if (f && casterShown(ev.actor) && audibleAt(f.x, f.z, false)) {
               audio.playSfx('death_voice');
             }
             break;
@@ -1735,6 +1853,14 @@ export function createMatchPresenter(
       const isTlcMode = world.config.mode === 'theLucChien';
       const localFighter = world.fighters.find((item) => item.id === localPlayerId);
       const localTeamId = localFighter?.teamId ?? 0;
+      const localVisForAudio = findVisual(localPlayerId);
+      const localAudioPos = localVisForAudio ? { x: localVisForAudio.renderX, z: localVisForAudio.renderZ } : null;
+      const audibleAt = (x: number, z: number, involvesLocal = false): boolean =>
+        isTamLoSoundAudible(world, localPlayerId, x, z, {
+          involvesLocal,
+          localVisualPos: localAudioPos,
+          cameraTarget: getCameraTarget(),
+        });
 
       const dt = Math.max(0, deltaSeconds);
       const turnAlpha = 1 - Math.exp(-FACING_DAMPING * dt);
@@ -1815,6 +1941,21 @@ export function createMatchPresenter(
 
         v.model.group.position.set(smoothedX + kbOffsetX, v.renderY, smoothedZ + kbOffsetZ);
         v.model.group.rotation.y = v.renderFacing;
+        // 93a Quyền Sư F4 Cuồng Khí: smoothly grow to 1.5x over ~0.25s and shrink back on expire/break/death.
+        const wantGiant =
+          f.characterId === 'quyenSu' &&
+          f.cuongKhiTicks > 0 &&
+          f.cuongKhiAmount > 0 &&
+          f.state !== 'dead' &&
+          f.state !== 'respawnHidden' &&
+          f.hp > 0;
+        const targetMult = wantGiant ? CUONG_KHI_MODEL_SCALE : 1;
+        if (Math.abs(v.cuongKhiScaleMult - targetMult) > 1e-4) {
+          const maxDelta = ((CUONG_KHI_MODEL_SCALE - 1) * dt) / CUONG_KHI_SCALE_TRANSITION_SEC;
+          if (v.cuongKhiScaleMult < targetMult) v.cuongKhiScaleMult = Math.min(targetMult, v.cuongKhiScaleMult + maxDelta);
+          else v.cuongKhiScaleMult = Math.max(targetMult, v.cuongKhiScaleMult - maxDelta);
+          v.model.group.scale.setScalar(v.baseBodyScale * v.cuongKhiScaleMult);
+        }
 
         // Defeated fighters fade out 3s after death (render-only); during TLC respawnHidden,
         // allies see translucent (~0.35) ghost at rally X while opponents see nothing.
@@ -1885,7 +2026,7 @@ export function createMatchPresenter(
 
         // Weapon head emissive flash + rising-edge ring during kẹp window [commit - kepWindowTicks, commit - 1]
         syncKepWindowSignal(v, f, world);
-        const castSkill = f.cast !== null ? getSkillFor(f, f.cast.skillId, f.cast.targetId, f.cast.tocKich) : undefined;
+        const castSkill = f.cast !== null ? getSkillFor(f, f.cast.skillId, f.cast.targetId, Boolean(f.cast.tocKich), world.config.mode) : undefined;
         const windowStart =
           castSkill !== undefined
             ? Math.max(0, castSkill.commitTick - kepWindowOf(castSkill, world.config))
@@ -2073,7 +2214,7 @@ export function createMatchPresenter(
                 _fxFrom.lerp(_fxChest, 0.5);
               }
               skillFx.spawnArrow(_fxFrom, f.cast.targetId, 0, 0.1, fireProc[v.idx] === true ? 2.0 : 1.35);
-              if (!fogHidden) audio.playSfx('whoosh_light');
+              if (!fogHidden && audibleAt(v.renderX, v.renderZ, f.id === localPlayerId)) audio.playSfx('whoosh_light');
             }
             v.arrowsFired += 1;
           }
@@ -2154,18 +2295,18 @@ export function createMatchPresenter(
               v.heavyWhooshIdx < PHONG_LOI_HEAVY_WHOOSH_TICKS.length &&
               activeSkillTick >= PHONG_LOI_HEAVY_WHOOSH_TICKS[v.heavyWhooshIdx]!
             ) {
-              audio.playSfx('whoosh_heavy');
+              if (audibleAt(v.renderX, v.renderZ, f.id === localPlayerId)) audio.playSfx('whoosh_heavy');
               v.heavyWhooshIdx += 1;
             }
 
             if (!v.whirlwindTriggered && activeSkillTick >= PHONG_LOI_PLANT_TICK && activeSkillTick <= PHONG_LOI_PLANT_TICK + 6) {
               v.whirlwindTriggered = true;
               vfx.triggerWhirlwind(_hipsWorld.x, _hipsWorld.z, hipsBone);
-              audio.playSfx('fx_whirlwind');
+              if (audibleAt(_hipsWorld.x, _hipsWorld.z, f.id === localPlayerId)) audio.playSfx('fx_whirlwind');
             }
             if (!v.landSlamTriggered && activeSkillTick >= PHONG_LOI_PLANT_TICK) {
               v.landSlamTriggered = true;
-              audio.playSfx('land');
+              if (audibleAt(_hipsWorld.x, _hipsWorld.z, f.id === localPlayerId)) audio.playSfx('land');
             }
 
             const dashWin = findDashWindow(activeSkillTick);
@@ -2175,7 +2316,7 @@ export function createMatchPresenter(
                 v.dashDistSinceGhost = 0;
                 v.dashGhostCount = 0;
                 // Trigger dash sound for dashes 1..5
-                if (dashWin.id >= 1) {
+                if (dashWin.id >= 1 && audibleAt(v.renderX, v.renderZ, f.id === localPlayerId)) {
                   audio.playSfx('dash');
                 }
               }
@@ -2257,7 +2398,7 @@ export function createMatchPresenter(
               if (!v.jumpLandDustTriggered && activeSkillTick >= 100.0) {
                 v.jumpLandDustTriggered = true;
                 vfx.triggerLandingDust(_hipsWorld.x, _hipsWorld.z, 10);
-                audio.playSfx('land');
+                if (audibleAt(_hipsWorld.x, _hipsWorld.z, f.id === localPlayerId)) audio.playSfx('land');
               }
             }
 
@@ -2285,7 +2426,7 @@ export function createMatchPresenter(
               v.footLCd <= 0
             ) {
               vfx.triggerFootstep(_footPos.x, _footPos.z, v.renderFacing);
-              audio.playSfx('footstep');
+              if (audibleAt(_footPos.x, _footPos.z, f.id === localPlayerId)) audio.playSfx('footstep');
               v.footLCd = FOOT_STEP_COOLDOWN_SEC;
             }
             v.prevFootLDy = dyL;
@@ -2303,7 +2444,7 @@ export function createMatchPresenter(
               v.footRCd <= 0
             ) {
               vfx.triggerFootstep(_footPos.x, _footPos.z, v.renderFacing);
-              audio.playSfx('footstep');
+              if (audibleAt(_footPos.x, _footPos.z, f.id === localPlayerId)) audio.playSfx('footstep');
               v.footRCd = FOOT_STEP_COOLDOWN_SEC;
             }
             v.prevFootRDy = dyR;
@@ -2363,7 +2504,16 @@ export function createMatchPresenter(
             f.characterId === 'daiPhu' && f.id === localPlayerId && aliveVis && f.hp > 0,
             bushVfxAlpha,
             hoiXuanRadiusOf(world.config.mode),
-            f.cuongKhiAmount > 0 && f.cuongKhiTicks > 0 && aliveVis && f.hp > 0
+            f.cuongKhiAmount > 0 && f.cuongKhiTicks > 0 && aliveVis && f.hp > 0,
+            v.cuongKhiScaleMult
+          );
+          longQuyenFx.setFighter(
+            f.id,
+            f.characterId === 'thietThuong' && f.longQuyenTicks > 0 && aliveVis && f.hp > 0,
+            v.renderX,
+            v.renderY,
+            v.renderZ,
+            bushVfxAlpha
           );
           vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && aliveVis && f.hp > 0, bushVfxAlpha);
           vfx.setFighterTocKich(
@@ -2371,7 +2521,7 @@ export function createMatchPresenter(
             v.renderX,
             v.renderZ,
             v.renderFacing,
-            f.characterId === 'ninja' && f.tocKichActive && aliveVis && f.hp > 0,
+            f.characterId === 'ninja' && (f.tocKichActive || f.rageTicks > 0) && aliveVis && f.hp > 0,
             bushVfxAlpha
           );
           if (isTlcMode || isTamLoMode) {
@@ -2385,7 +2535,8 @@ export function createMatchPresenter(
               f.teamId,
               f.tier,
               auraOpacity,
-              auraVisible
+              auraVisible,
+              v.cuongKhiScaleMult
             );
           } else {
             vfx.setFighterTeamAura(f.id, 0, 0, f.teamId, f.tier, 0, false);
@@ -2537,6 +2688,19 @@ export function createMatchPresenter(
         (tx, ty, tz, dx, dz) => vfx.triggerIceTrail?.(tx, ty, tz, dx, dz),
         cullOffscreen ? _viewFrustum : null
       );
+      longQuyenFx.update(dt);
+      cotTranFx.update(
+        world,
+        dt,
+        localTeamId,
+        camera,
+        isTamLoMode ? tamLoGroundHeight : null,
+        (id) => {
+          const fv = findVisual(id);
+          return fv ? { x: fv.renderX, z: fv.renderZ } : null;
+        },
+        cullOffscreen ? _viewFrustum : null
+      );
       skySwordFx.update(
         world,
         alpha,
@@ -2662,6 +2826,11 @@ export function createMatchPresenter(
       return Math.max(v.renderY + 1.80, _headPos.y + 0.41 * v.model.group.scale.y);
     },
 
+    getFighterScale(fighterId: number): number {
+      const v = findVisual(fighterId);
+      return v ? v.cuongKhiScaleMult : 1;
+    },
+
     getCurrentAnim(fighterId: number): CharacterAnimName {
       const v = findVisual(fighterId);
       return v ? v.controller.currentAnim : 'idle';
@@ -2708,6 +2877,14 @@ export function createMatchPresenter(
       skySwordFx.warmup(renderer, scene, camera);
     },
 
+    warmupLongQuyen(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void {
+      longQuyenFx.warmup(renderer, scene, camera);
+    },
+
+    warmupCotTran(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void {
+      cotTranFx.warmup(renderer, scene, camera);
+    },
+
     applyPositionCorrection(fighterId: number, dx: number, dz: number, durationSec = 0.1): void {
       const v = findVisual(fighterId);
       if (!v) return;
@@ -2729,7 +2906,9 @@ export function createMatchPresenter(
         tamLoEntities = null;
       }
       bigArrowFx.dispose();
+      longQuyenFx.dispose();
       skySwordFx.dispose();
+      cotTranFx.dispose();
       skillFx.dispose();
       if (ownsVfx) {
         vfx.dispose();

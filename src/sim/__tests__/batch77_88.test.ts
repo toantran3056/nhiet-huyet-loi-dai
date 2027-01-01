@@ -63,6 +63,7 @@ describe('Batch 77-88 rules & fixes', () => {
     const w = makeTamLoWorld('daoKhach', 'kiemKhach');
     const dao = w.fighters.find((f) => f.id === 0)!;
     const enemy = w.fighters.find((f) => f.id === 5)!;
+    dao.level = 5; // 93a: Tam Lộ Đao Khách F2 unlocks at level 5
     dao.x = 0; dao.z = 0;
     enemy.x = 4; enemy.z = 0;
     dao.targetId = enemy.id;
@@ -271,6 +272,7 @@ describe('Batch 77-88 rules & fixes', () => {
     const w = makeTamLoWorld('daoKhach', 'kiemKhach');
     const dao = w.fighters.find((f) => f.id === 0)!;
     const enemy = w.fighters.find((f) => f.id === 5)!;
+    dao.level = 5; // 93a: Tam Lộ Đao Khách F2 unlocks at level 5
     dao.x = 0; dao.z = 0;
     enemy.x = 40; enemy.z = 40; // out of F2 9m range
     const mn = createTamLoMinion(1001, 'melee', 'mid', 1, 3, 0, 0, 0);

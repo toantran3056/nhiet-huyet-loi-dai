@@ -281,6 +281,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
   const campKnown: ('pending' | 'alive' | 'dead')[] = TAM_LO_JUNGLE_CAMPS.map(() => 'pending');
   let lastFogBucket = -1;
   let lastFogTeam: TeamId | -1 = -1;
+  let lastArrowCount = 0;
 
   return {
     element: wrap,
@@ -291,10 +292,11 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       const localFighter = world.fighters.find((f) => f.id === localId) ?? world.fighters[0];
       const localTeamId: TeamId = localFighter?.teamId ?? 0;
       viewTeam = localTeamId;
-      // 28: dead -> click to look; respawn ends that look (the camera follows the hero again)
+      // 28/93a: dead or matchEnd -> single click/tap looks at that point and stays; respawn during fighting ends dead look.
       const deadNow = !!localFighter && (localFighter.state === 'dead' || localFighter.state === 'respawnHidden' || localFighter.hp <= 0);
-      if (localDead && !deadNow) gesture.endDeadLook();
-      localDead = deadNow;
+      const lookNow = deadNow || world.phase === 'matchEnd';
+      if (localDead && !lookNow) gesture.endDeadLook();
+      localDead = lookNow;
       gesture.tick(nowMs());
       canvas.dataset.gesture = gesture.mode();
 
@@ -318,7 +320,8 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       if (!ctx) return;
 
       const fogBucket = Math.floor(world.tick / TAM_LO_VISION_INTERVAL_TICKS);
-      if (fogBucket !== lastFogBucket || localTeamId !== lastFogTeam) {
+      const arrowCount = world.bigArrows.length;
+      if (fogBucket !== lastFogBucket || localTeamId !== lastFogTeam || arrowCount > 0 || lastArrowCount > 0) {
         fillTamLoFogField(world, localTeamId, fogField, FOG_GRID);
         if (fogImgData && fogCtx) {
           const px = fogImgData.data;
@@ -342,6 +345,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
         }
         lastFogBucket = fogBucket;
         lastFogTeam = localTeamId;
+        lastArrowCount = arrowCount;
       }
       canvas.dataset.fogReady = '1';
 

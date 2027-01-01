@@ -41,16 +41,28 @@ import {
 import {
   COMBO_EXPIRE_TICKS,
   COMBO_MAX,
+  COT_TRAN_DRAIN_PER_SEC,
+  COT_TRAN_MIN_HP,
+  COT_TRAN_RADIUS,
   CUONG_KHI_DURATION_TICKS,
+  CUONG_KHI_SPEED_MULT,
   HOI_XUAN_DEF_MULT,
   HOI_XUAN_DMG_MULT,
+  LONG_QUYEN_CHANCE_BONUS,
+  LONG_QUYEN_DMG_MULT,
+  LONG_QUYEN_DURATION_TICKS,
+  LONG_QUYEN_HP_RATIO,
+  LONG_QUYEN_RANGE_BONUS,
   NHIET_DAN_MAX,
   NINJA_STORED_TICKS,
   TAM_LO_THIEN_MA_NHIET_DAN_BONUS_PCT,
   TANG_HINH_DURATION_TICKS,
   TANG_HINH_SPEED_MULT,
+  cotTranDamageAtLevel,
   getSkill,
   hoiXuanLingerTicksOf,
+  kinhCongDurationOf,
+  kinhCongSpeedMultOf,
   rootTicksOf,
 } from '../sim/skills';
 import {
@@ -327,15 +339,29 @@ export function buildTamLoStatusEffects(f: FighterState, ctx: TamLoStatusContext
     });
   }
   if (f.kinhCongTicks > 0) {
-    const eff = getSkill('kinhCong', 'tamLo')?.effect;
-    const kc = eff?.type === 'kinhCong' ? eff : null;
-    buff('kinhCong', f.kinhCongTicks, kc?.durationTicks ?? 0, { skill: 'kinhCong', glyph: 'wing', color: '#0ea5e9' }, { mult: viNum(kc?.speedMult ?? 1) });
+    buff('kinhCong', f.kinhCongTicks, kinhCongDurationOf(f), { skill: 'kinhCong', glyph: 'wing', color: '#0ea5e9' }, { mult: viNum(kinhCongSpeedMultOf(f)) });
   }
   if (f.tangHinhTicks > 0) {
     buff('tangHinh', f.tangHinhTicks, TANG_HINH_DURATION_TICKS, { skill: 'tangHinh', glyph: 'wing', color: '#475569' }, { pct: multPct(TANG_HINH_SPEED_MULT) });
   }
   if (f.cuongKhiTicks > 0 && f.cuongKhiAmount > 0) {
-    buff('cuongKhi', f.cuongKhiTicks, CUONG_KHI_DURATION_TICKS, { skill: 'cuongKhi', glyph: 'shield', color: '#ca8a04' }, { amt: Math.round(f.cuongKhiAmount) });
+    buff('cuongKhi', f.cuongKhiTicks, CUONG_KHI_DURATION_TICKS, { skill: 'cuongKhi', glyph: 'shield', color: '#ca8a04' }, { amt: Math.round(f.cuongKhiAmount), spd: multPct(CUONG_KHI_SPEED_MULT) });
+  }
+  if (f.longQuyenTicks > 0) {
+    buff('longQuyen', f.longQuyenTicks, LONG_QUYEN_DURATION_TICKS, { skill: 'longQuyen', glyph: 'rage', color: '#eab308' }, {
+      range: LONG_QUYEN_RANGE_BONUS,
+      dmg: multPct(LONG_QUYEN_DMG_MULT),
+      hp: pct(LONG_QUYEN_HP_RATIO),
+      chance: pct(LONG_QUYEN_CHANCE_BONUS),
+    });
+  }
+  if (f.cotTranOn) {
+    buff('cotTran', 0, 0, { skill: 'cotTran', glyph: 'rage', color: '#eab308' }, {
+      radius: COT_TRAN_RADIUS,
+      drain: COT_TRAN_DRAIN_PER_SEC,
+      dmg: cotTranDamageAtLevel(f.level),
+      minHp: COT_TRAN_MIN_HP,
+    });
   }
   if (f.tuLucTicks > 0) {
     // Tụ Lực only exists in the v2 Thương Khách proc table.
@@ -364,7 +390,7 @@ export function buildTamLoStatusEffects(f: FighterState, ctx: TamLoStatusContext
   if (f.storedBonusTicks > 0 && f.storedBonus > 0) {
     buff('storedBonus', f.storedBonusTicks, NINJA_STORED_TICKS, { glyph: 'mark', color: '#334155' }, { amt: Math.round(f.storedBonus) });
   }
-  if (f.tocKichActive) {
+  if (f.tocKichActive || (f.characterId === 'ninja' && f.rageTicks > 0)) {
     buff('tocKich', 0, 0, { glyph: 'wing', color: '#16a34a' }, { spd: viNum(TOC_KICH_SPEED_MULT), dmg: multPct(TOC_KICH_BASE_DMG_MULT) });
   }
   if (f.nhietDan > 0 && f.characterId === 'daoKhach') {

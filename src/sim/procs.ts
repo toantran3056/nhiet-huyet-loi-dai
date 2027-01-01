@@ -1,18 +1,25 @@
 import { getCharacter } from './characters';
-import { RAGE_CHANCE_BONUS, TLC_SUPER_HARD_CHANCE_BONUS } from './config';
+import { LONG_QUYEN_CHANCE_BONUS, RAGE_CHANCE_BONUS, TLC_SUPER_HARD_CHANCE_BONUS } from './config';
 import { findAnyCombatTarget } from './entity';
 import { nextRandom } from './rng';
 import { NO_CHUONG_CHANCE_HIGH, NO_CHUONG_HIGH_COMBO } from './skills';
 import type { FighterState, FighterTier, World } from './types';
 
-/** Adjust a character ability probability for Nộ (+0.05) and superHard (+0.05), clamped to [0, 1]. */
+/** Adjust a character ability probability for Nộ (+0.05), superHard (+0.05), and Kim Long Quyển (+0.15), clamped to [0, 1]. */
 export function rageAdjustedChance(
   baseChance: number,
-  fighter: Pick<FighterState, 'rageTicks'> & { readonly tier?: FighterTier },
+  fighter: Pick<FighterState, 'rageTicks'> & {
+    readonly tier?: FighterTier;
+    readonly characterId?: string | null;
+    readonly longQuyenTicks?: number;
+  },
 ): number {
   let raw = baseChance;
   if (fighter.rageTicks > 0) raw += RAGE_CHANCE_BONUS;
   if (fighter.tier === 'superHard') raw += TLC_SUPER_HARD_CHANCE_BONUS;
+  if ((fighter.longQuyenTicks ?? 0) > 0 && fighter.characterId === 'thietThuong') {
+    raw += LONG_QUYEN_CHANCE_BONUS;
+  }
   return Math.max(0, Math.min(1, raw));
 }
 
@@ -29,10 +36,14 @@ export function procChancePenalty(fighter: { readonly tier?: FighterTier }, kind
   return 0;
 }
 
-/** Rage/superHard-adjusted chance minus the tier penalty (percentage points), clamped to [0, 1]. */
+/** Rage/superHard/Kim Long Quyển-adjusted chance minus the tier penalty (percentage points), clamped to [0, 1]. */
 export function scaledProcChance(
   baseChance: number,
-  fighter: Pick<FighterState, 'rageTicks'> & { readonly tier?: FighterTier },
+  fighter: Pick<FighterState, 'rageTicks'> & {
+    readonly tier?: FighterTier;
+    readonly characterId?: string | null;
+    readonly longQuyenTicks?: number;
+  },
   kind: ProcChanceKind,
 ): number {
   return Math.max(0, Math.min(1, rageAdjustedChance(baseChance, fighter) - procChancePenalty(fighter, kind)));
@@ -65,11 +76,16 @@ export function rollProcs(world: World, fighter: FighterState, skillId: string, 
   if (exclusive.length > 0) {
     const roll = nextRandom(world.rngState);
     world.rngState = roll.nextState;
+    const chances = exclusive.map((p) =>
+      p.status ? rageAdjustedChance(p.chance, fighter) : scaledProcChance(p.chance, fighter, 'damage'),
+    );
+    const total = chances.reduce((a, b) => a + b, 0);
+    const scale = total > 1 ? 1 / total : 1;
     let acc = 0;
-    for (const p of exclusive) {
-      acc += p.status ? rageAdjustedChance(p.chance, fighter) : scaledProcChance(p.chance, fighter, 'damage');
+    for (let i = 0; i < exclusive.length; i += 1) {
+      acc += chances[i]! * scale;
       if (roll.value < acc) {
-        out.push(p.id);
+        out.push(exclusive[i]!.id);
         break;
       }
     }

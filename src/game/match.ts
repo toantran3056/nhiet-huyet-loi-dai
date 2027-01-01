@@ -2136,6 +2136,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         vfx,
         audio: getSharedAudioEngine(),
         localPlayerId,
+        getCameraTarget: () => {
+          const ct = orbitCamera.getTarget();
+          return { x: ct.x, z: ct.z };
+        },
         animLod: () => sceneHandle.getQuality() === 'low',
         bossModels,
         bossControllers,
@@ -2161,6 +2165,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       if (isTamLoMode) {
         presenter.warmupBigArrow?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
         presenter.warmupSkySword?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
+        presenter.warmupLongQuyen?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
+        presenter.warmupCotTran?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
       }
       const hiddenBase = new THREE.Vector3(0, -100, 0);
       const hiddenTip = new THREE.Vector3(0, -99, 0);
@@ -2444,7 +2450,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           ? presenter.getRenderPos(targetActor.id)
           : { x: targetActor.x, z: targetActor.z };
         const extra = bossExtraRadius(targetActor);
-        markers.setTargetIndicator(true, tPos.x, tPos.z, extra > 0 ? 1 + extra * 0.9 : 1);
+        const fScale = presenter?.getFighterScale?.(targetActor.id) ?? 1;
+        markers.setTargetIndicator(true, tPos.x, tPos.z, (extra > 0 ? 1 + extra * 0.9 : 1) * fScale);
       } else if (isTamLoMode && activeTargetId !== null && findTamLoWardByTargetId(world, activeTargetId)) {
         // 27: a locked enemy Mắt canh gets the same target ring (smaller).
         const wd = findTamLoWardByTargetId(world, activeTargetId)!;
@@ -2460,7 +2467,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       if (hoveredActor && isActorActive(hoveredActor) && isActorVisibleToTeam(world, hoveredActor, localTeamId)) {
         const hBounds = getFighterPickBounds(hoveredActor.id);
         const extra = bossExtraRadius(hoveredActor);
-        markers.setHoverIndicator(true, hBounds.x, hBounds.z, extra > 0 ? 1 + extra * 0.9 : 1);
+        const hScale = presenter?.getFighterScale?.(hoveredActor.id) ?? 1;
+        markers.setHoverIndicator(true, hBounds.x, hBounds.z, (extra > 0 ? 1 + extra * 0.9 : 1) * hScale);
       } else if (isTamLoMode && hoveredId !== null && findTamLoWardByTargetId(world, hoveredId)) {
         const wd = findTamLoWardByTargetId(world, hoveredId)!;
         markers.setHoverIndicator(true, wd.x, wd.z, 0.6);

@@ -235,7 +235,7 @@ describe('92c UI: level-5 lock overlay, Thiên Kiếm Giáng text/icon, updated 
       expect(s).not.toContain('6×');
       expect(s).not.toContain('1800');
     }
-    expect(tMode('skilldesc.thienKiem', 'v1', 'tamLo')).toContain('800 ở cấp 5, tăng đều tới 1500 ở cấp 18');
+    expect(tMode('skilldesc.thienKiem', 'v1', 'tamLo')).toContain('800 ở cấp 5, tăng đều tới 1300 ở cấp 18');
 
     for (const bal of ['v1', 'v2'] as const) {
       const kkF2 = tBalance(bal === 'v2' ? 'charinfo.v2.kiemKhach.f2' : 'charinfo.kiemKhach.f2', bal);

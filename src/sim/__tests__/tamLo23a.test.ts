@@ -266,11 +266,12 @@ describe('23a Tam Lộ character stats', () => {
     ]);
     const d = by('D');
     const tgt = by('T');
+    d.level = 5; // 93a: Tam Lộ Đao Khách F2 unlocks at level 5 and adds flat +30*level
     d.x = at.x;
     d.z = at.z;
     tgt.x = at.x + 5;
     tgt.z = at.z;
-    expect(thienMa(w, d, tgt)).toBe(650);
+    expect(thienMa(w, d, tgt)).toBe(Math.round(650 * 1.2 + 30 * 5));
     const ld = mkLoiDai('daoKhach', 'thietThuong', 5);
     expect(thienMa(ld, ld.fighters[0]!, ld.fighters[1]!)).toBe(743);
   });

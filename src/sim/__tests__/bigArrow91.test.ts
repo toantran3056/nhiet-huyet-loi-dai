@@ -186,7 +186,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       expect(XUYEN_VAN_TIEN_DMG_MIN).toBe(1000);
       expect(XUYEN_VAN_TIEN_DMG_MAX).toBe(2000);
       expect(XUYEN_VAN_TIEN_SKILL.minLevel).toBe(5);
-      expect(CUONG_KHI_DURATION_TICKS).toBe(600);
+      expect(CUONG_KHI_DURATION_TICKS).toBe(1200);
       expect(CUONG_KHI_COOLDOWN).toBe(9000);
       expect(CUONG_KHI_HP_RATIO).toBe(0.4);
     });
@@ -341,6 +341,9 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
         baseDamage: 1000,
         bonus: 0,
         atkMult: 1,
+        spawnX: 0,
+        spawnZ: 0,
+        ageTicks: 20,
       });
       const sweepEvs = step(wSweep);
       expect(sweepEvs.some((e) => e.type === 'bigArrowHit' && e.targetId === 1)).toBe(true);

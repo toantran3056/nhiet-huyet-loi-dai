@@ -145,6 +145,7 @@ import {
   RAGE_DAMAGE_TAKEN_MULT,
   RAGE_DURATION_TICKS,
   rageHitThresholdOf,
+  TLC_FIGHTER_RADIUS,
   TLC_RESPAWN_DEAD_TICKS,
   TLC_TIER_DMG_MULT,
   TLC_TIER_HP_MULT,
@@ -191,10 +192,22 @@ import {
   BACH_PHONG_F2_BASE_DAMAGE,
   BACH_PHONG_F2_SELF_COST,
   BACH_PHONG_F2_SELF_THRESHOLD,
+  COT_TRAN_MIN_HP,
+  COT_TRAN_PULSE_INTERVAL_TICKS,
+  COT_TRAN_REMNANT_TICKS,
+  COT_TRAN_TOGGLE_CD_TICKS,
+  BIG_ARROW_LENGTH_M,
+  BIG_ARROW_PROFILE,
+  BIG_ARROW_TIP_OFFSET_X,
+  CUONG_KHI_SPEED_MULT,
+  LONG_QUYEN_DMG_MULT,
   TAM_LO_BACH_PHONG_LOST_HP_HERO,
   TAM_LO_BACH_PHONG_LOST_HP_MINION,
+  THIEN_MA_PER_LEVEL_BONUS,
+  bigArrowScaleAtAge,
   hoiXuanLingerTicksOf,
   hoiXuanRadiusOf,
+  kinhCongSpeedMultOf,
   rootTicksOf,
   thienMaDamageOf,
   BACH_PHONG_SELF_CUT_PROC,
@@ -229,7 +242,6 @@ import {
   NINJA_STORED_TICKS,
   SUY_NHUOC_DMG_MULT,
   SUY_NHUOC_VULN_MULT,
-  KINH_CONG_SPEED_MULT,
   TANG_HINH_SPEED_MULT,
   NHAT_KICH_SKILL,
   NHAT_KICH_TOC_KICH_SKILL,
@@ -241,7 +253,6 @@ import {
   THIEN_KIEM_SKILL,
   XUYEN_VAN_TIEN_DMG_MAX,
   XUYEN_VAN_TIEN_DMG_MIN,
-  XUYEN_VAN_TIEN_HIT_RADIUS,
   XUYEN_VAN_TIEN_MIN_AIM_DIST,
   XUYEN_VAN_TIEN_SPEED_MULT,
   getSkillFor,
@@ -411,6 +422,11 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
     fighter.clickLockId = null;
     fighter.cuongKhiAmount = 0;
     fighter.cuongKhiTicks = 0;
+    if (fighter.longQuyenHpBonus > 0) {
+      fighter.maxHp = Math.max(1, fighter.maxHp - fighter.longQuyenHpBonus);
+    }
+    fighter.longQuyenTicks = 0;
+    fighter.longQuyenHpBonus = 0;
     fighter.queuedAim = null;
     if (fighter.bossBuffTicks > 0) {
       fighter.maxHp = Math.max(1, fighter.maxHp - BOSS_BUFF_MAX_HP);
@@ -610,6 +626,17 @@ export function tickFighterTimers(
       events?.push({ type: 'cuongKhiEnd', tick, actor: fighter.id, reason: 'expire' });
     }
   }
+  if (fighter.longQuyenTicks > 0) {
+    fighter.longQuyenTicks -= 1;
+    if (fighter.longQuyenTicks === 0) {
+      if (fighter.longQuyenHpBonus > 0) {
+        fighter.maxHp = Math.max(1, fighter.maxHp - fighter.longQuyenHpBonus);
+        fighter.longQuyenHpBonus = 0;
+        fighter.hp = Math.min(fighter.hp, fighter.maxHp);
+      }
+      events?.push({ type: 'longQuyenEnd', tick, actor: fighter.id, reason: 'expire' });
+    }
+  }
   // 16s v2 timed effects (always 0 in v1).
   if (fighter.camDuocTicks > 0) fighter.camDuocTicks -= 1;
   if (fighter.phaKhiTicks > 0) fighter.phaKhiTicks -= 1;
@@ -748,6 +775,11 @@ function applyPoisonEffect(
     victim.hp = Math.min(victim.hp, victim.maxHp);
   }
   victim.poisonTicks = ccTicksFor(victim, effect.durationTicks);
+  if ('cotTranOn' in victim && victim.cotTranOn && victim.hp > 0 && victim.hp < COT_TRAN_MIN_HP) {
+    victim.cotTranOn = false;
+    victim.cotTranPulseCd = 0;
+    victim.cotTranDrainPhase = 0;
+  }
 }
 
 /** Task 33a: AoE / splash hit on visible enemy wards within `radius` (each hit removes 1 ward HP and emits a `hit` event). */
@@ -841,7 +873,7 @@ function onEnterStealth(world: World, fighter: FighterState, events: SimEvent[])
       }
     }
     if (other.cast !== null && other.cast.targetId === fighter.id && !other.cast.committed) {
-      const otherSk = getSkillFor(other, other.cast.skillId, other.cast.targetId, other.cast.tocKich, world.config.mode);
+      const otherSk = getSkillFor(other, other.cast.skillId, other.cast.targetId, Boolean(other.cast.tocKich), world.config.mode);
       if (!otherSk?.selfAoE && otherSk?.effect?.type !== 'poison') {
         events.push({ type: 'cancel', tick: world.tick, actor: other.id, skillId: other.cast.skillId });
         other.cast = null;
@@ -1381,6 +1413,11 @@ function resolveSuyNhuoc(
       victim.hp = Math.min(victim.hp, victim.maxHp);
     }
     victim.suyNhuocTicks = ccTicksFor(victim, effect.durationTicks);
+    if ('cotTranOn' in victim && victim.cotTranOn && victim.hp > 0 && victim.hp < COT_TRAN_MIN_HP) {
+      victim.cotTranOn = false;
+      victim.cotTranPulseCd = 0;
+      victim.cotTranDrainPhase = 0;
+    }
     events.push({
       type: 'status',
       tick: world.tick,
@@ -1675,11 +1712,15 @@ export function triggerCommit(
 
   // Đao khách F2 spends all Nhiệt đan at commit, scaling base damage by +17.5% per stack (never on structures).
   let thienMaBase: number | undefined;
+  let thienMaLevelFlat = 0;
   if (skill.id === 'thienMaQuangHuyet' && !earlyIsStructure) {
     const spent = fighter.nhietDan;
     fighter.nhietDan = 0;
     fighter.nhietDanDecayTicks = 0;
     thienMaBase = thienMaDamageOf(world.config.mode, spent);
+    if (world.config.mode === 'tamLo') {
+      thienMaLevelFlat = THIEN_MA_PER_LEVEL_BONUS * fighter.level;
+    }
   }
 
   // Bạo Độc AoE is evaluated and applied at cast start (startCast), not at commit.
@@ -1742,6 +1783,12 @@ export function triggerCommit(
           targetId: fighter.id,
           dmg: BACH_PHONG_F2_SELF_COST,
         });
+        if (fighter.cotTranOn && fighter.hp < COT_TRAN_MIN_HP) {
+          fighter.cotTranOn = false;
+          fighter.cotTranPulseCd = 0;
+          fighter.cotTranDrainPhase = 0;
+          events.push({ type: 'cotTranToggle', tick: world.tick, actor: fighter.id, active: false, reason: 'lowHp' });
+        }
       }
       const lostHp = Math.max(0, fighter.maxHp - Math.min(lowSeen, fighter.hp));
       bachBase = BACH_PHONG_F2_BASE_DAMAGE + Math.round(lostHp * lostHpMult);
@@ -2020,7 +2067,8 @@ export function triggerCommit(
       ? 0
       : Math.floor((flatTotal * (hitIndex + 1)) / hitCount) -
         Math.floor((flatTotal * hitIndex) / hitCount) +
-        (hitIndex === 0 ? stored : 0);
+        (hitIndex === 0 ? stored : 0) +
+        thienMaLevelFlat;
 
     world.pendingHits.push({
       id: world.nextHitId,
@@ -2281,7 +2329,7 @@ export function advanceCast(
   if (!fighter.cast || !isFighterActive(fighter)) {
     return;
   }
-  const skill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
+  const skill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, Boolean(fighter.cast.tocKich), world.config.mode);
   if (!skill) {
     fighter.cast = null;
     fighter.state = 'idle';
@@ -2408,7 +2456,7 @@ export function handleMoveCommand(
       : clampToArenaBounds(x, z, getArenaBounds(world.config, isGateOpen(world)));
 
   if (fighter.cast !== null) {
-    const skill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
+    const skill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, Boolean(fighter.cast.tocKich), world.config.mode);
     if (skill?.uninterruptible) {
       fighter.rememberedMove = dest;
       return;
@@ -2644,6 +2692,31 @@ export function handleSkillCommand(
     return;
   }
 
+  // 93c: Bách Phong F3 U Minh Cốt Trận (Tam Lộ only, instant toggle, 0.5s anti-flicker debounce).
+  // Turning OFF works even while rooted / casting / recalling / invulnerable; never cancels current actions.
+  if (skillId === 'cotTran') {
+    if (world.config.mode !== 'tamLo') return;
+    if (getSkillCooldown(fighter, skillId) > 0) return;
+    if (fighter.cotTranOn) {
+      fighter.cotTranOn = false;
+      fighter.cotTranDrainPhase = 0;
+      fighter.cooldowns[skillId] = COT_TRAN_TOGGLE_CD_TICKS;
+      events.push({ type: 'cotTranToggle', tick: world.tick, actor: fighter.id, active: false, reason: 'manual' });
+      return;
+    }
+    if (fighter.hp < COT_TRAN_MIN_HP || fighter.rootTicks > 0 || isSubSkillTeleportBusy(fighter) || fighter.inv.invulnTicks > 0) {
+      return;
+    }
+    fighter.cotTranOn = true;
+    if (fighter.cotTranPulseCd <= 0) {
+      // +1 so end-of-tick decrement leaves exactly COT_TRAN_PULSE_INTERVAL_TICKS (12) ticks until first pulse.
+      fighter.cotTranPulseCd = COT_TRAN_PULSE_INTERVAL_TICKS + 1;
+    }
+    fighter.cooldowns[skillId] = COT_TRAN_TOGGLE_CD_TICKS;
+    events.push({ type: 'cotTranToggle', tick: world.tick, actor: fighter.id, active: true, reason: 'manual' });
+    return;
+  }
+
   if (!skill.heroOnly) {
     cancelRecall(world, fighter, events);
   }
@@ -2660,7 +2733,7 @@ export function handleSkillCommand(
         return;
       }
       if (fighter.cast !== null) {
-        const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
+        const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, Boolean(fighter.cast.tocKich), world.config.mode);
         if (activeSkill?.uninterruptible) {
           // Pressed in the middle of a blow (F1 repeats without a pause): starts as soon as that blow ends.
           fighter.queuedSkillId = skillId;
@@ -2688,6 +2761,19 @@ export function handleSkillCommand(
       fighter.cuongKhiAmount = amount;
       fighter.cuongKhiTicks = amount > 0 ? skill.effect.durationTicks : 0;
       events.push({ type: 'cuongKhiStart', tick: world.tick, actor: fighter.id, amount });
+    } else if (skill.effect?.type === 'longQuyen') {
+      if (world.config.mode !== 'tamLo') return;
+      breakStealth(world, fighter, 'action', events);
+      if (fighter.longQuyenHpBonus > 0) {
+        fighter.maxHp = Math.max(1, fighter.maxHp - fighter.longQuyenHpBonus);
+        fighter.hp = Math.min(fighter.hp, fighter.maxHp);
+      }
+      const hpBonus = Math.round(fighter.maxHp * skill.effect.hpRatio);
+      fighter.longQuyenHpBonus = hpBonus;
+      fighter.maxHp += hpBonus;
+      fighter.hp = Math.min(fighter.maxHp, fighter.hp + hpBonus);
+      fighter.longQuyenTicks = skill.effect.durationTicks;
+      events.push({ type: 'longQuyenStart', tick: world.tick, actor: fighter.id, hpBonus });
     }
     fighter.mp -= skill.mpCost;
     fighter.cooldowns[skillId] = tamLoItemCooldown(world, fighter, skill.cooldown);
@@ -2704,7 +2790,7 @@ export function handleSkillCommand(
     if (!heroTarget) return;
     if (getSkillCooldown(fighter, skillId) > 0) return;
     if (fighter.cast !== null) {
-      const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
+      const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, Boolean(fighter.cast.tocKich), world.config.mode);
       if (activeSkill?.heroOnly) return;
       fighter.queuedSkillId = skillId;
       fighter.rememberedMove = null;
@@ -2729,7 +2815,7 @@ export function handleSkillCommand(
     return;
   }
   if (fighter.cast !== null) {
-    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
+    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, Boolean(fighter.cast.tocKich), world.config.mode);
     if (activeSkill?.uninterruptible && skillId === fighter.cast.skillId) {
       return;
     }
@@ -2939,7 +3025,8 @@ export function updateFighterAction(
   const stepDist =
     fighter.rootTicks > 0
       ? 0
-      : ((fighter.kinhCongTicks > 0 ? fighter.moveSpeed * KINH_CONG_SPEED_MULT : fighter.moveSpeed) *
+      : ((fighter.kinhCongTicks > 0 ? fighter.moveSpeed * kinhCongSpeedMultOf(fighter) : fighter.moveSpeed) *
+          (fighter.cuongKhiTicks > 0 ? CUONG_KHI_SPEED_MULT : 1) *
           (fighter.tangHinhTicks > 0 ? TANG_HINH_SPEED_MULT : 1) *
           tamLoItemSpeedMult(world, fighter)) /
         world.config.tickRate;
@@ -3204,6 +3291,34 @@ export function finalizeFighterDeath(
     victim.cuongKhiTicks = 0;
     events.push({ type: 'cuongKhiEnd', tick: world.tick, actor: victim.id, reason: 'death' });
   }
+  if (victim.longQuyenTicks > 0 || victim.longQuyenHpBonus > 0) {
+    if (victim.longQuyenHpBonus > 0) {
+      victim.maxHp = Math.max(1, victim.maxHp - victim.longQuyenHpBonus);
+    }
+    victim.longQuyenHpBonus = 0;
+    victim.longQuyenTicks = 0;
+    events.push({ type: 'longQuyenEnd', tick: world.tick, actor: victim.id, reason: 'death' });
+  }
+  if (victim.cotTranOn) {
+    if (world.config.mode === 'tamLo' && world.phase === 'fighting') {
+      // Max 1 remnant zone per fighter; replace any previous remnant owned by this fighter.
+      world.cotTranZones = world.cotTranZones.filter((z) => z.ownerId !== victim.id);
+      world.cotTranZones.push({
+        id: world.nextCotTranZoneId++,
+        ownerId: victim.id,
+        teamId: victim.teamId,
+        x: victim.x,
+        z: victim.z,
+        level: victim.level,
+        ticksLeft: COT_TRAN_REMNANT_TICKS,
+        pulseCd: victim.cotTranPulseCd > 0 ? victim.cotTranPulseCd : COT_TRAN_PULSE_INTERVAL_TICKS,
+      });
+    }
+    victim.cotTranOn = false;
+    victim.cotTranPulseCd = 0;
+    victim.cotTranDrainPhase = 0;
+    events.push({ type: 'cotTranToggle', tick: world.tick, actor: victim.id, active: false, reason: 'death' });
+  }
   clearV2Effects(victim);
   if (world.config.mode === 'tamLo') {
     clearTamLoItemTimers(victim);
@@ -3436,6 +3551,12 @@ export function applyDamageAndCheckDeath(
   if (victim.hp <= 0) {
     finalizeFighterDeath(world, victim, attackerId, events);
     return;
+  }
+  if (victim.cotTranOn && victim.hp < COT_TRAN_MIN_HP) {
+    victim.cotTranOn = false;
+    victim.cotTranPulseCd = 0;
+    victim.cotTranDrainPhase = 0;
+    events.push({ type: 'cotTranToggle', tick: world.tick, actor: victim.id, active: false, reason: 'lowHp' });
   }
   if (
     breakStealthOnHit &&
@@ -3710,7 +3831,7 @@ function healTamLoFighterBy(f: FighterState, amount: number): void {
   f.hp += gained;
 }
 
-function applyDamageToBoss(
+export function applyDamageToBoss(
   world: World,
   boss: BossState,
   attackerId: number,
@@ -3932,7 +4053,7 @@ export function handleAimSkillCommand(
   const dz = rz / len;
 
   if (fighter.cast !== null) {
-    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
+    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, Boolean(fighter.cast.tocKich), world.config.mode);
     if (activeSkill?.aimSkill) return;
     fighter.queuedSkillId = skillId;
     fighter.queuedAim = { dx, dz };
@@ -3967,6 +4088,9 @@ function fireBigArrow(world: World, fighter: FighterState, events: SimEvent[]): 
     baseDamage: baseTotal,
     bonus: 0,
     atkMult,
+    spawnX: fighter.x,
+    spawnZ: fighter.z,
+    ageTicks: 0,
   };
   world.bigArrows.push(arrow);
   events.push({
@@ -4026,15 +4150,120 @@ export function cloneBigArrow(a: BigArrowState): BigArrowState {
     baseDamage: a.baseDamage,
     bonus: a.bonus,
     atkMult: a.atkMult,
+    spawnX: a.spawnX === 0 ? 0 : a.spawnX,
+    spawnZ: a.spawnZ === 0 ? 0 : a.spawnZ,
+    ageTicks: a.ageTicks,
   };
 }
 
-/** 91a: Advance all flying Xuyên Vân Tiễn arrows using swept-segment collision (ignores terrain, structures, minions, monsters, wards, bosses, fog, stealth). */
+const BIG_ARROW_TAIL_OFFSET_X = BIG_ARROW_TIP_OFFSET_X - BIG_ARROW_LENGTH_M * 0.5;
+const BIG_ARROW_MAX_HALF_WIDTH = BIG_ARROW_PROFILE.reduce((m, p) => (p[1] > m ? p[1] : m), 0);
+
+/** Horizontal span [minA, maxA] where a disk of `radius` at height `perp >= 0` touches trapezoid `(a0,0)-(a0,w0)-(a1,w1)-(a1,0)`. */
+function bigArrowTrapezoidSpanX(
+  perp: number,
+  radius: number,
+  a0: number,
+  a1: number,
+  w0: number,
+  w1: number,
+): [number, number] | null {
+  const maxW = Math.max(w0, w1);
+  if (perp > maxW + radius + 1e-9) return null;
+  let minA = Infinity;
+  let maxA = -Infinity;
+  const include = (lo: number, hi: number): void => {
+    if (lo < minA) minA = lo;
+    if (hi > maxA) maxA = hi;
+  };
+  if (perp <= radius + 1e-9) include(a0, a1);
+  if (perp <= w0 + radius + 1e-9) {
+    const dy = Math.max(0, perp - w0);
+    const dx = Math.sqrt(Math.max(0, radius * radius - dy * dy));
+    include(a0 - dx, a0 + dx);
+  }
+  if (perp <= w1 + radius + 1e-9) {
+    const dy = Math.max(0, perp - w1);
+    const dx = Math.sqrt(Math.max(0, radius * radius - dy * dy));
+    include(a1 - dx, a1 + dx);
+  }
+  if (perp <= maxW + 1e-9) {
+    if (Math.abs(w1 - w0) <= 1e-12) {
+      include(a0, a1);
+    } else if (w1 > w0) {
+      const aStart = perp <= w0 ? a0 : a0 + ((perp - w0) / (w1 - w0)) * (a1 - a0);
+      include(aStart, a1);
+    } else {
+      const aEnd = perp <= w1 ? a1 : a0 + ((perp - w0) / (w1 - w0)) * (a1 - a0);
+      include(a0, aEnd);
+    }
+  }
+  const sdx = a1 - a0;
+  const sdy = w1 - w0;
+  const sLen = Math.sqrt(sdx * sdx + sdy * sdy);
+  if (sLen > 1e-9 && Math.abs(sdy) > 1e-12) {
+    const nx = -sdy / sLen;
+    const ny = sdx / sLen;
+    const q0x = a0 + radius * nx;
+    const q0y = w0 + radius * ny;
+    const q1x = a1 + radius * nx;
+    const q1y = w1 + radius * ny;
+    const qMinY = Math.min(q0y, q1y);
+    const qMaxY = Math.max(q0y, q1y);
+    if (perp >= qMinY - 1e-9 && perp <= qMaxY + 1e-9) {
+      const frac = Math.max(0, Math.min(1, (perp - q0y) / (q1y - q0y)));
+      const aCross = q0x + frac * (q1x - q0x);
+      include(aCross, aCross);
+    }
+  }
+  return minA <= maxA ? [minA, maxA] : null;
+}
+
+/** 93a: Earliest fraction u in [0, 1] where a hero disk touches the scaled visible arrow silhouette (excluding behind spawn). */
+export function bigArrowHitFraction(
+  arrow: Pick<BigArrowState, 'x' | 'z' | 'dx' | 'dz' | 'spawnX' | 'spawnZ' | 'ageTicks'>,
+  stepDist: number,
+  heroX: number,
+  heroZ: number,
+  heroRadius: number = TLC_FIGHTER_RADIUS,
+): number | null {
+  const heroFromSpawn = (heroX - arrow.spawnX) * arrow.dx + (heroZ - arrow.spawnZ) * arrow.dz;
+  if (heroFromSpawn < 0) return null;
+  const perp = Math.abs((heroX - arrow.x) * -arrow.dz + (heroZ - arrow.z) * arrow.dx);
+  const scale = bigArrowScaleAtAge(arrow.ageTicks);
+  if (perp > BIG_ARROW_MAX_HALF_WIDTH * scale + heroRadius + 1e-9) return null;
+
+  const along0 = (heroX - arrow.x) * arrow.dx + (heroZ - arrow.z) * arrow.dz;
+  const along1 = along0 - stepDist;
+  const arrowTravel0 = (arrow.x - arrow.spawnX) * arrow.dx + (arrow.z - arrow.spawnZ) * arrow.dz;
+  const arrowTravel1 = arrowTravel0 + stepDist;
+
+  let bestU: number | null = null;
+  for (let i = 0; i < BIG_ARROW_PROFILE.length - 1; i += 1) {
+    const p0 = BIG_ARROW_PROFILE[i]!;
+    const p1 = BIG_ARROW_PROFILE[i + 1]!;
+    const a0 = (BIG_ARROW_TAIL_OFFSET_X + p0[0]) * scale;
+    const a1 = (BIG_ARROW_TAIL_OFFSET_X + p1[0]) * scale;
+    if (a1 < -arrowTravel1 - 1e-9) continue;
+    const w0 = p0[1] * scale;
+    const w1 = p1[1] * scale;
+    const span = bigArrowTrapezoidSpanX(perp, heroRadius, a0, a1, w0, w1);
+    if (!span) continue;
+    const [aHitMin, aHitMax] = span;
+    if (along0 < aHitMin - 1e-9 || along1 > aHitMax + 1e-9) continue;
+    const u = along0 <= aHitMax + 1e-9 ? 0 : stepDist > 1e-9 ? (along0 - aHitMax) / stepDist : 0;
+    const clampedU = Math.max(0, Math.min(1, u));
+    if (bestU === null || clampedU < bestU) {
+      bestU = clampedU;
+    }
+  }
+  return bestU;
+}
+
+/** 91a/93a: Advance all flying Xuyên Vân Tiễn arrows using swept visible-silhouette collision (ignores terrain, structures, minions, monsters, wards, bosses, fog, stealth). */
 export function stepBigArrows(world: World, events: SimEvent[]): void {
   if (world.bigArrows.length === 0) return;
   const half = world.config.arenaHalfSize;
-  const hitR = XUYEN_VAN_TIEN_HIT_RADIUS;
-  const hitRSq = hitR * hitR + 1e-9;
   const remaining: BigArrowState[] = [];
 
   for (let i = 0; i < world.bigArrows.length; i += 1) {
@@ -4046,22 +4275,14 @@ export function stepBigArrows(world: World, events: SimEvent[]): void {
     const sz = arrow.dz * stepDist;
     const x1 = x0 + sx;
     const z1 = z0 + sz;
-    const lenSq = sx * sx + sz * sz;
 
     let hitTarget: FighterState | null = null;
     let bestTEnter = Infinity;
     for (let fi = 0; fi < world.fighters.length; fi += 1) {
       const f = world.fighters[fi]!;
       if (f.teamId === arrow.teamId || !isFighterActive(f)) continue;
-      const tClosest = lenSq > 1e-12 ? Math.max(0, Math.min(1, ((f.x - x0) * sx + (f.z - z0) * sz) / lenSq)) : 0;
-      const px = x0 + sx * tClosest;
-      const pz = z0 + sz * tClosest;
-      const distSq = (f.x - px) * (f.x - px) + (f.z - pz) * (f.z - pz);
-      if (distSq > hitRSq) continue;
-      const tEnter =
-        stepDist > 1e-9
-          ? Math.max(0, tClosest - Math.sqrt(Math.max(0, hitR * hitR - distSq)) / stepDist)
-          : 0;
+      const tEnter = bigArrowHitFraction(arrow, stepDist, f.x, f.z, TLC_FIGHTER_RADIUS);
+      if (tEnter === null) continue;
       if (
         tEnter < bestTEnter - RANGE_EPSILON ||
         (Math.abs(tEnter - bestTEnter) <= RANGE_EPSILON && (hitTarget === null || f.id < hitTarget.id))
@@ -4107,6 +4328,7 @@ export function stepBigArrows(world: World, events: SimEvent[]): void {
 
     arrow.x = x1;
     arrow.z = z1;
+    arrow.ageTicks += 1;
     if (Math.abs(arrow.x) > half || Math.abs(arrow.z) > half) {
       events.push({ type: 'bigArrowEnd', tick: world.tick, arrowId: arrow.id });
       continue;
@@ -4159,6 +4381,9 @@ function computeIncomingDamage(
       }
       if (attacker && attacker.hoiXuanTicks > 0) {
         baseDamage *= HOI_XUAN_DMG_MULT;
+      }
+      if (attacker && attacker.characterId === 'thietThuong' && attacker.longQuyenTicks > 0) {
+        baseDamage *= LONG_QUYEN_DMG_MULT;
       }
       if (attacker && attacker.suyNhuocTicks > 0) {
         baseDamage *= SUY_NHUOC_DMG_MULT;

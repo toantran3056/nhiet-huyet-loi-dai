@@ -5,7 +5,7 @@ import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../g
 import type { CharacterVariant } from '../render/character';
 import { RAGE_DURATION_TICKS, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed, rageHitThresholdOf } from '../sim/config';
 import { getCharacter, maxShieldOf } from '../sim/characters';
-import { CUONG_KHI_DURATION_TICKS, getSkill, NHIET_DAN_MAX, TAM_LO_NHIET_DAN_DECAY_TICKS, DOC_TAN_CHARGE_TICKS, DOC_TAN_MAX, TANG_HINH_DURATION_TICKS } from '../sim/skills';
+import { COT_TRAN_MIN_HP, CUONG_KHI_DURATION_TICKS, getSkill, NHIET_DAN_MAX, TAM_LO_NHIET_DAN_DECAY_TICKS, DOC_TAN_CHARGE_TICKS, DOC_TAN_MAX, TANG_HINH_DURATION_TICKS } from '../sim/skills';
 import { isTouchFirstDevice } from './TouchControls';
 import {
   FKEY_SLOTS,
@@ -526,7 +526,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       ? `${t('item.matCanh.desc')} (${t('tamLo.item.wardKey')})`
       : a === HP_POTION_ACTION && hotMode() === 'tamLo'
         ? t('item.binhKimSang.desc')
-        : tMode(`skilldesc.${a}`, hudBalance, hudMode);
+        : a === 'kinhCong' && hotCharId === 'daoKhach'
+          ? t('skilldesc.kinhCong.daoKhach')
+          : tMode(`skilldesc.${a}`, hudBalance, hudMode);
   };
   const refreshTip = (): void => {
     if (!tipEl || !tipNameEl || !tipDescEl) return;
@@ -564,6 +566,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       }
       if (a === 'baoDoc' && me?.characterId === 'ninja' && (me.docTan ?? 0) <= 0) {
         triggerNotice(t('ninja.needDocTan'));
+      }
+      if (a === 'cotTran' && me && !me.cotTranOn && me.hp < COT_TRAN_MIN_HP) {
+        triggerNotice(t('bachPhong.needHp300'));
       }
       if (mode === 'tamLo' && (a === HP_POTION_ACTION || a === WARD_ACTION)) {
         if (a === WARD_ACTION) opts.onWardAim?.();
@@ -2259,16 +2264,19 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           updateCooldownOverlay(hs.sweep, hs.cd, p0.hpPotionCd, world.config.potionCooldownTicks);
         } else if (def) {
           const locked = def.minLevel !== undefined && p0.level < def.minLevel;
+          const isToggleActive = def.id === 'cotTran' && p0.cotTranOn;
           const cd = p0.cooldowns[def.id] ?? 0;
           const noMp = p0.mp < def.mpCost;
           const noDocTan = def.id === 'baoDoc' && p0.characterId === 'ninja' && (p0.docTan ?? 0) <= 0;
+          const lowHpCotTran = def.id === 'cotTran' && !p0.cotTranOn && p0.hp < COT_TRAN_MIN_HP;
           if (def.id === 'baoDoc') {
             setText(hs.count, String(Math.max(0, p0.docTan ?? 0)));
           }
           setClass(
             hs.el,
-            `${styles.skillSlot ?? ''} ${locked ? (styles.skillSlotLocked ?? '') : ''} ${!locked && (noMp || noDocTan) ? (styles.skillSlotNoMp ?? '') : ''} ${picked}`
+            `${styles.skillSlot ?? ''} ${locked ? (styles.skillSlotLocked ?? '') : ''} ${isToggleActive ? (styles.skillSlotActive ?? '') : ''} ${!locked && (noMp || noDocTan || lowHpCotTran) ? (styles.skillSlotNoMp ?? '') : ''} ${picked}`
           );
+          setData(hs.el, 'active', isToggleActive ? 'true' : 'false');
           setData(hs.el, 'locked', locked ? 'true' : 'false');
           setData(hs.el, 'minLevel', def.minLevel !== undefined ? String(def.minLevel) : '');
           setData(hs.el, 'noMp', noMp ? 'true' : 'false');
@@ -2283,6 +2291,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
             updateCooldownOverlay(hs.sweep, hs.cd, cd, def.cooldown);
           }
         } else {
+          setData(hs.el, 'active', 'false');
           setData(hs.el, 'locked', 'false');
           setData(hs.el, 'minLevel', '');
           setStyle(hs.lock, 'display', 'none');

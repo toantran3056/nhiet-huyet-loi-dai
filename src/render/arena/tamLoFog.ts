@@ -86,7 +86,11 @@ function stampCircleMask(
  * - Unoccupied stealth bushes remain darkened inside (0), while bushes occupied by an active ally hero/minion light up (255).
  */
 export function fillTamLoFogField(
-  world: Pick<World, 'fighters' | 'minions' | 'structures' | 'config'> & { readonly tamLo?: World['tamLo']; readonly phase?: World['phase'] },
+  world: Pick<World, 'fighters' | 'minions' | 'structures' | 'config'> & {
+    readonly tamLo?: World['tamLo'];
+    readonly phase?: World['phase'];
+    readonly bigArrows?: World['bigArrows'];
+  },
   viewerTeam: TeamId,
   outBytes: Uint8Array,
   size: number = TAM_LO_FOG_GRID_SIZE,
@@ -114,6 +118,17 @@ export function fillTamLoFogField(
   }
 
   const teamInBush = new Uint8Array(TAM_LO_BUSHES.length);
+  // 93a: flying giant arrows grant hero vision radius and bush sight like a hero.
+  const arrows = world.bigArrows;
+  if (arrows) {
+    for (let i = 0; i < arrows.length; i += 1) {
+      const a = arrows[i]!;
+      if (a.teamId !== viewerTeam) continue;
+      stampCircleMask(outBytes, size, halfSize, a.x, a.z, TAM_LO_HERO_VISION_RADIUS);
+      const bi = getTamLoBushIndex(a.x, a.z);
+      if (bi >= 0) teamInBush[bi] = 1;
+    }
+  }
   for (let i = 0; i < world.fighters.length; i += 1) {
     const f = world.fighters[i]!;
     if (f.teamId !== viewerTeam || !isFighterAliveForVision(f)) continue;
@@ -222,6 +237,7 @@ export function createTamLoFogController(size: number = TAM_LO_FOG_GRID_SIZE): T
   let lastBucket = -1;
   let lastTeam: TeamId | -1 = -1;
   let lastFighterCount = -1;
+  let lastArrowCount = 0;
   let lastPhase: World['phase'] | '' = '';
   let mixProgress = 1;
 
@@ -235,11 +251,14 @@ export function createTamLoFogController(size: number = TAM_LO_FOG_GRID_SIZE): T
       uniforms.uTamLoFogEnabled.value = 1;
 
       const bucket = Math.floor(world.tick / TAM_LO_VISION_INTERVAL_TICKS);
+      const arrowCount = world.bigArrows.length;
       const firstInit = lastTeam === -1;
       const enteredMatchEnd = world.phase === 'matchEnd' && lastPhase !== 'matchEnd';
+      const arrowsChanged = arrowCount > 0 || lastArrowCount > 0;
       const needsRefresh =
         firstInit ||
         enteredMatchEnd ||
+        arrowsChanged ||
         bucket !== lastBucket ||
         viewerTeam !== lastTeam ||
         world.fighters.length !== lastFighterCount ||
@@ -247,6 +266,11 @@ export function createTamLoFogController(size: number = TAM_LO_FOG_GRID_SIZE): T
 
       if (needsRefresh) {
         if (firstInit || enteredMatchEnd) {
+          fillTamLoFogField(world, viewerTeam, currMask, size, currOuter);
+          prevMask.set(currMask);
+          prevOuter.set(currOuter);
+          mixProgress = 1;
+        } else if (arrowsChanged) {
           fillTamLoFogField(world, viewerTeam, currMask, size, currOuter);
           prevMask.set(currMask);
           prevOuter.set(currOuter);
@@ -271,6 +295,7 @@ export function createTamLoFogController(size: number = TAM_LO_FOG_GRID_SIZE): T
         lastBucket = bucket;
         lastTeam = viewerTeam;
         lastFighterCount = world.fighters.length;
+        lastArrowCount = arrowCount;
         lastPhase = world.phase;
       }
 

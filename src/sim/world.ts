@@ -54,6 +54,7 @@ import { cloneFighterItems, encodeFighterItems } from './tamLo/items';
 import { handleUseItemCommand, tickTamLoItems } from './tamLo/itemsStep';
 import { pruneDeadTamLoMonsters, stepTamLoJungle } from './tamLo/jungleStep';
 import { handlePlaceWardCommand, stepTamLoWards } from './tamLo/wards';
+import { cloneCotTranZone, stepCotTranPulses, tickCotTranDrain } from './tamLo/cotTran';
 import {
   cloneSubSkillState,
   encodeSubSkillState,
@@ -85,6 +86,7 @@ import type {
   BigArrowState,
   BossState,
   Command,
+  CotTranZoneState,
   FighterInit,
   FighterState,
   FighterTier,
@@ -176,6 +178,8 @@ export function createWorld(opts: CreateWorldOptions): World {
     pendingHits: [],
     bigArrows: [],
     nextBigArrowId: 1,
+    cotTranZones: [],
+    nextCotTranZoneId: 1,
   };
   if (config.mode === 'tamLo') {
     recomputeTamLoVision(world);
@@ -559,6 +563,8 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
       }
       world.pendingHits = [];
       world.bigArrows = [];
+      world.cotTranZones = [];
+      world.nextCotTranZoneId = 1;
       if (!world.lastRoundDraw) {
         world.round += 1;
       }
@@ -603,6 +609,9 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
         tickTamLoSubSkills(world, fighter, events);
       }
     }
+  }
+  tickCotTranDrain(world, events);
+  for (const fighter of world.fighters) {
     trackBachPhongHp(world, fighter);
   }
   for (const fighter of world.fighters) {
@@ -610,10 +619,14 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
   }
   tickKepBanks(world, events);
 
+  const hadBigArrows = world.bigArrows.length > 0;
   stepBigArrows(world, events);
 
   for (const fighter of world.fighters) {
     advanceCast(world, fighter, events);
+  }
+  if (world.config.mode === 'tamLo' && (hadBigArrows || world.bigArrows.length > 0)) {
+    recomputeTamLoVision(world);
   }
 
   for (const cmd of cmds) {
@@ -621,10 +634,14 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
     if (!actor) {
       continue;
     }
-    // 16am Kim Chung Tráo: no moving / attacking / recalling while invulnerable (shop & item use still work).
+    // 16am Kim Chung Tráo: no moving / attacking / recalling while invulnerable (shop, item use & turning OFF cotTran still work).
     if (
       actor.inv.invulnTicks > 0 &&
-      (cmd.type === 'move' || cmd.type === 'target' || cmd.type === 'skill' || cmd.type === 'aimSkill' || cmd.type === 'recall')
+      (cmd.type === 'move' ||
+        cmd.type === 'target' ||
+        cmd.type === 'aimSkill' ||
+        cmd.type === 'recall' ||
+        (cmd.type === 'skill' && !(cmd.skillId === 'cotTran' && actor.cotTranOn)))
     ) {
       continue;
     }
@@ -687,6 +704,7 @@ export function step(world: World, cmds: readonly Command[] = []): SimEvent[] {
   resolvePendingHits(world, events);
 
   if (world.config.mode === 'tamLo') {
+    stepCotTranPulses(world, events);
     // 26a: debuffs / CC on enemy heroes and heals / cleanses on allies this tick count toward assists.
     recordTamLoAssistEvents(world, events);
     if (world.phase === 'fighting') {
@@ -835,6 +853,8 @@ export interface WorldSnapshot {
   readonly pendingHits: readonly PendingHit[];
   readonly bigArrows: readonly BigArrowState[];
   readonly nextBigArrowId: number;
+  readonly cotTranZones: readonly CotTranZoneState[];
+  readonly nextCotTranZoneId: number;
 }
 
 function clonePoint(pt: { readonly x: number; readonly z: number } | null): { x: number; z: number } | null {
@@ -940,6 +960,11 @@ function cloneFighter(f: FighterState): FighterState {
     clickLockId: f.clickLockId,
     cuongKhiAmount: f.cuongKhiAmount,
     cuongKhiTicks: f.cuongKhiTicks,
+    longQuyenTicks: f.longQuyenTicks,
+    longQuyenHpBonus: f.longQuyenHpBonus,
+    cotTranOn: f.cotTranOn,
+    cotTranPulseCd: f.cotTranPulseCd,
+    cotTranDrainPhase: f.cotTranDrainPhase,
     bpLowHp: f.bpLowHp,
     bpHpHist: f.bpHpHist.slice(),
     shield: f.shield,
@@ -1086,6 +1111,8 @@ export function snapshotWorld(world: World): WorldSnapshot {
     pendingHits: world.pendingHits.map(clonePendingHit),
     bigArrows: world.bigArrows.map(cloneBigArrow),
     nextBigArrowId: world.nextBigArrowId,
+    cotTranZones: world.cotTranZones.map(cloneCotTranZone),
+    nextCotTranZoneId: world.nextCotTranZoneId,
   };
 }
 
@@ -1121,6 +1148,8 @@ export function restoreWorld(snap: WorldSnapshot): World {
     pendingHits: snap.pendingHits.map(clonePendingHit),
     bigArrows: (snap.bigArrows ?? []).map(cloneBigArrow),
     nextBigArrowId: snap.nextBigArrowId ?? 1,
+    cotTranZones: (snap.cotTranZones ?? []).map(cloneCotTranZone),
+    nextCotTranZoneId: snap.nextCotTranZoneId ?? 1,
   };
 }
 
@@ -1367,6 +1396,15 @@ export function hashWorld(world: World): number {
     if (f.cuongKhiAmount !== 0 || f.cuongKhiTicks !== 0) {
       h = fnvMixU32(h, f.cuongKhiAmount);
       h = fnvMixU32(h, f.cuongKhiTicks);
+    }
+    if (f.longQuyenTicks !== 0 || f.longQuyenHpBonus !== 0) {
+      h = fnvMixU32(h, f.longQuyenTicks);
+      h = fnvMixU32(h, f.longQuyenHpBonus);
+    }
+    if (f.cotTranOn || f.cotTranPulseCd !== 0 || f.cotTranDrainPhase !== 0) {
+      h = fnvMixBool(h, f.cotTranOn);
+      h = fnvMixU32(h, f.cotTranPulseCd);
+      h = fnvMixU32(h, f.cotTranDrainPhase);
     }
     h = fnvMixU32(h, f.bpLowHp);
     h = fnvMixU32(h, f.bpHpHist.length);
@@ -1642,6 +1680,24 @@ export function hashWorld(world: World): number {
       h = fnvMixF64(h, a.baseDamage);
       h = fnvMixF64(h, a.bonus);
       h = fnvMixF64(h, a.atkMult);
+      h = fnvMixF64(h, a.spawnX);
+      h = fnvMixF64(h, a.spawnZ);
+      h = fnvMixU32(h, a.ageTicks);
+    }
+  }
+
+  if (world.cotTranZones.length > 0 || world.nextCotTranZoneId !== 1) {
+    h = fnvMixU32(h, world.nextCotTranZoneId);
+    h = fnvMixU32(h, world.cotTranZones.length);
+    for (const z of world.cotTranZones) {
+      h = fnvMixU32(h, z.id);
+      h = fnvMixF64(h, z.ownerId);
+      h = fnvMixU32(h, z.teamId);
+      h = fnvMixF64(h, z.x);
+      h = fnvMixF64(h, z.z);
+      h = fnvMixU32(h, z.level);
+      h = fnvMixU32(h, z.ticksLeft);
+      h = fnvMixU32(h, z.pulseCd);
     }
   }
 

@@ -364,6 +364,9 @@ describe('91b Cung Thủ F2 Xuyên Vân Tiễn input & bigArrowFx', () => {
       baseDamage: 1800,
       bonus: 0,
       atkMult: 1,
+      spawnX: i,
+      spawnZ: 0,
+      ageTicks: 20,
     }));
     const fx = createBigArrowFx();
     const cam = makeCam();

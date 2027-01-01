@@ -333,6 +333,17 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
     );
     return svg;
   },
+  longQuyen: () => {
+    const svg = skillIconBase('#facc15', 'rgba(202,138,4,0.28)');
+    svg.append(
+      el('path', { d: 'M9 12c5-3 17-3 22 0', stroke: '#fef08a', 'stroke-width': '2.4', ...STROKE }),
+      el('path', { d: 'M11 18c4-2.5 14-2.5 18 0', stroke: '#fde047', 'stroke-width': '2.2', ...STROKE }),
+      el('path', { d: 'M13 24c3.5-2 10.5-2 14 0', stroke: '#f59e0b', 'stroke-width': '2.1', ...STROKE }),
+      el('path', { d: 'M15.5 29.5c2.2-1.4 6.8-1.4 9 0', stroke: '#d97706', 'stroke-width': '2.0', ...STROKE }),
+      el('path', { d: 'M20 7v26', stroke: '#fef9c3', 'stroke-width': '1.5', opacity: '0.78', ...STROKE })
+    );
+    return svg;
+  },
   cuongKhi: () => {
     const svg = skillIconBase('#facc15', 'rgba(202,138,4,0.24)');
     svg.append(
@@ -454,6 +465,26 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
     svg.append(
       el('path', { d: 'M10 30c0-6 2-10 6-13 0 4 3 5 3 9 3-3 3-8 1-13 7 3 12 9 12 17', fill: 'rgba(252,165,165,0.35)', stroke: '#fca5a5', 'stroke-width': '1.8', 'stroke-linejoin': 'round' }),
       el('path', { d: 'M21 7c3 4 5 6 5 9a5 5 0 0 1-10 0c0-3 2-5 5-9z', fill: '#f87171', stroke: '#7f1d1d', 'stroke-width': '1.2' })
+    );
+    return svg;
+  },
+  cotTran: () => {
+    const svg = skillIconBase('#facc15', 'rgba(202,138,4,0.28)');
+    svg.append(
+      el('circle', { cx: '20', cy: '20', r: '14.5', fill: 'none', stroke: '#fde047', 'stroke-width': '1.2', 'stroke-dasharray': '3.5 2.5', opacity: '0.7' }),
+      el('path', {
+        d: 'M20 8.5c-6.2 0-9.6 4.1-9.6 9.2 0 3.4 1.6 5.4 3.4 6.4v4.4c0 1.4 1.1 2.2 2.4 2.2h7.6c1.3 0 2.4-.8 2.4-2.2v-4.4c1.8-1 3.4-3 3.4-6.4 0-5.1-3.4-9.2-9.6-9.2z',
+        fill: '#fef08a',
+        stroke: '#78350f',
+        'stroke-width': '1.3',
+        'stroke-linejoin': 'round',
+      }),
+      el('ellipse', { cx: '16.2', cy: '17.6', rx: '2.7', ry: '3.1', fill: '#291708' }),
+      el('ellipse', { cx: '23.8', cy: '17.6', rx: '2.7', ry: '3.1', fill: '#291708' }),
+      el('circle', { cx: '16.2', cy: '17.4', r: '0.9', fill: '#fbbf24' }),
+      el('circle', { cx: '23.8', cy: '17.4', r: '0.9', fill: '#fbbf24' }),
+      el('path', { d: 'M20 20.6l-1.5 2.8h3z', fill: '#291708' }),
+      el('path', { d: 'M17.2 26.2v3.8M20 26.2v3.8M22.8 26.2v3.8', stroke: '#78350f', 'stroke-width': '1.2', ...STROKE })
     );
     return svg;
   },

@@ -230,6 +230,16 @@ export interface CombatBannerState {
   accentColor: string;
 }
 
+export interface CotTranDmgAggEntry {
+  sum: number;
+  elapsedSec: number;
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  actor: number;
+  isTlc: boolean;
+}
+
 export interface CombatOverlayState {
   readonly localPlayerId: number;
   viewerPlayerId: number;
@@ -239,6 +249,8 @@ export interface CombatOverlayState {
   readonly targetStackSeq: Record<number, number>;
   /** 16ap Tam Lộ: ids of enemy fighters/minions currently hidden in the fog; popups targeting them are not drawn (refreshed every frame). */
   readonly fogHiddenIds: Set<number>;
+  /** 93c: per-target aggregated U Minh Cốt Trận damage flushed every ~0.5s real (or on death). */
+  readonly cotTranAgg: Map<number, CotTranDmgAggEntry>;
   isTamLoMode: boolean;
   kepCombo: number;
   lastKepTick: number;
@@ -355,6 +367,7 @@ export function createCombatOverlayState(
     },
     targetStackSeq: {},
     fogHiddenIds: new Set<number>(),
+    cotTranAgg: new Map<number, CotTranDmgAggEntry>(),
     isTamLoMode: false,
     kepCombo: 0,
     lastKepTick: -9999,
@@ -822,6 +835,7 @@ export function feedCombatOverlayEvents(
         state.lastReleaseText = '';
         state.banner.visible = false;
         state.banner.age = 0;
+        state.cotTranAgg.clear();
         for (const k of Object.keys(state.targetStackSeq)) {
           delete state.targetStackSeq[Number(k)];
         }
@@ -841,6 +855,29 @@ export function feedCombatOverlayEvents(
           DAMAGE_START_WORLD_Y,
           (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.50
         );
+        // 93c: Aggregate U Minh Cốt Trận damage per target over ~0.5s real to avoid screen clutter.
+        if (ev.proc === 'cotTran' && !ev.evaded && ev.dmg > 0) {
+          const prev = state.cotTranAgg.get(ev.targetId);
+          if (prev) {
+            prev.sum += ev.dmg;
+            prev.worldX = pos.x;
+            prev.worldY = baseY;
+            prev.worldZ = pos.z;
+            prev.actor = ev.actor;
+            prev.isTlc = isTlc;
+          } else {
+            state.cotTranAgg.set(ev.targetId, {
+              sum: ev.dmg,
+              elapsedSec: 0,
+              worldX: pos.x,
+              worldY: baseY,
+              worldZ: pos.z,
+              actor: ev.actor,
+              isTlc,
+            });
+          }
+          break;
+        }
         const isReleaseHit = !ev.evaded && ev.multiplier > 1;
         const priority = isReleaseHit ? POPUP_PRIORITY_RELEASE : POPUP_PRIORITY_NORMAL;
 
@@ -995,6 +1032,35 @@ export function feedCombatOverlayEvents(
       case 'proc': {
         // 16an: shop buy/sell procs are silent (no floating text). 28: a hit on a Mắt canh too (its HP pips drop instead).
         if (ev.type === 'proc' && (ev.procId === 'itemBuy' || ev.procId === 'itemSell' || ev.procId === 'wardHit')) break;
+        // 93c: U Minh Cốt Trận kill heal floats only the green "+60" / "+500" number (no big skill name banner).
+        if (ev.type === 'proc' && ev.procId === 'cotTranHeal') {
+          if ((ev.heal ?? 0) > 0 && shouldShowTamLoImpact(world, ev.actor, localTeamId)) {
+            const pos = getFighterPos(ev.actor);
+            const baseY = Math.max(
+              DAMAGE_START_WORLD_Y,
+              (pos.topY ?? DEFAULT_FIGHTER_HEAD_TOP_Y) + NAMETAG_HEAD_OFFSET_M + 0.5
+            );
+            const healSlot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
+            healSlot.active = true;
+            healSlot.age = 0;
+            healSlot.duration = DAMAGE_POPUP_DURATION;
+            healSlot.kind = 'heal';
+            healSlot.priority = POPUP_PRIORITY_NORMAL;
+            healSlot.targetId = ev.actor;
+            healSlot.multiplier = 1;
+            healSlot.worldX = pos.x;
+            healSlot.worldY = baseY;
+            healSlot.worldZ = pos.z;
+            healSlot.riseMeters = 0.65;
+            healSlot.color = '#4ade80';
+            healSlot.critPrefix = '';
+            healSlot.badgeText = '';
+            healSlot.text = `+${ev.heal}`;
+            applyPopupTypography(healSlot, BASE_DAMAGE_FONT_PX, true, isTlc, 'heal');
+            stackPopupOnTarget(state, ev.actor, healSlot, isTlc);
+          }
+          break;
+        }
         // 24b: a proc id without a locale name shows nothing (never the raw `proc.<id>` key).
         if (ev.type === 'proc' && !tProc(ev.procId)) break;
         if (!shouldShowTamLoImpact(world, ev.actor, localTeamId)) {
@@ -1354,6 +1420,11 @@ export function feedCombatOverlayEvents(
         break;
       }
       case 'death': {
+        const agg = state.cotTranAgg.get(ev.actor);
+        if (agg) {
+          flushCotTranAggEntry(state, ev.actor, agg);
+          state.cotTranAgg.delete(ev.actor);
+        }
         if (world.config?.mode !== 'theLucChien' && !state.banner.visible) {
           const aliveT0 = world.fighters.some((f) => f.teamId === 0 && f.state !== 'dead' && f.hp > 0);
           const aliveT1 = world.fighters.some((f) => f.teamId === 1 && f.state !== 'dead' && f.hp > 0);
@@ -1383,8 +1454,52 @@ export function feedCombatOverlayEvents(
   }
 }
 
+const COT_TRAN_AGG_FLUSH_SEC = 0.5;
+
+function flushCotTranAggEntry(
+  state: CombatOverlayState,
+  targetId: number,
+  agg: CotTranDmgAggEntry,
+): void {
+  if (agg.sum <= 0) return;
+  const prevLocal = popupLocalId;
+  const prevActor = popupEventActor;
+  popupLocalId = state.localPlayerId;
+  popupEventActor = agg.actor;
+  const slot = allocateSlot(state, POPUP_PRIORITY_NORMAL);
+  slot.active = true;
+  slot.age = 0;
+  slot.duration = DAMAGE_POPUP_DURATION;
+  slot.kind = 'damage';
+  slot.priority = POPUP_PRIORITY_NORMAL;
+  slot.targetId = targetId;
+  slot.multiplier = 1;
+  slot.worldX = agg.worldX;
+  slot.worldY = agg.worldY;
+  slot.worldZ = agg.worldZ;
+  slot.riseMeters = 0.55;
+  slot.color = '#fde047';
+  slot.strokeCss = '3px #140804';
+  slot.critPrefix = '';
+  slot.badgeText = '';
+  slot.text = String(agg.sum);
+  applyPopupTypography(slot, BASE_DAMAGE_FONT_PX, true, agg.isTlc, 'dark');
+  stackPopupOnTarget(state, targetId, slot, agg.isTlc);
+  popupLocalId = prevLocal;
+  popupEventActor = prevActor;
+}
+
 export function advanceCombatOverlayState(state: CombatOverlayState, deltaSeconds: number): void {
   const dt = Math.max(0, deltaSeconds);
+  if (state.cotTranAgg.size > 0) {
+    for (const [tid, agg] of state.cotTranAgg.entries()) {
+      agg.elapsedSec += dt;
+      if (agg.elapsedSec >= COT_TRAN_AGG_FLUSH_SEC) {
+        flushCotTranAggEntry(state, tid, agg);
+        state.cotTranAgg.delete(tid);
+      }
+    }
+  }
   for (let i = 0; i < state.slots.length; i += 1) {
     const slot = state.slots[i]!;
     if (!slot.active) continue;

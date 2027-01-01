@@ -114,7 +114,15 @@ export type SkillEffect =
   | { readonly type: 'giaiDoc'; readonly radius: number }
   | { readonly type: 'kinhCong'; readonly durationTicks: number; readonly speedMult: number }
   | { readonly type: 'tangHinh'; readonly durationTicks: number; readonly speedMult: number }
-  | { readonly type: 'cuongKhi'; readonly durationTicks: number; readonly hpRatio: number };
+  | { readonly type: 'cuongKhi'; readonly durationTicks: number; readonly hpRatio: number; readonly speedMult?: number }
+  | {
+      readonly type: 'longQuyen';
+      readonly durationTicks: number;
+      readonly rangeBonus: number;
+      readonly dmgMult: number;
+      readonly hpRatio: number;
+      readonly chanceBonus: number;
+    };
 
 export interface SkillDef {
   readonly id: string;
@@ -329,6 +337,28 @@ export type SimEvent =
       readonly tick: number;
       readonly actor: number;
       readonly reason: 'expire' | 'broken' | 'death';
+    }
+  | {
+      /** 93a Thương Khách F2 Kim Long Quyển buff started. */
+      readonly type: 'longQuyenStart';
+      readonly tick: number;
+      readonly actor: number;
+      readonly hpBonus: number;
+    }
+  | {
+      /** 93a Thương Khách F2 Kim Long Quyển buff ended. */
+      readonly type: 'longQuyenEnd';
+      readonly tick: number;
+      readonly actor: number;
+      readonly reason: 'expire' | 'death';
+    }
+  | {
+      /** 93c Bách Phong F3 U Minh Cốt Trận toggled on or off. */
+      readonly type: 'cotTranToggle';
+      readonly tick: number;
+      readonly actor: number;
+      readonly active: boolean;
+      readonly reason: 'manual' | 'lowHp' | 'death';
     }
   | {
       /** 92 Kiếm Khách F2 Thiên Kiếm Giáng cast started (sword appears above target). */
@@ -819,6 +849,14 @@ export interface FighterState {
   cuongKhiAmount: number;
   /** 91a Quyền Sư F4 Cuồng Khí remaining duration ticks. */
   cuongKhiTicks: number;
+  /** 93a Thương Khách F2 Kim Long Quyển remaining duration ticks (Tam Lộ only). */
+  longQuyenTicks: number;
+  /** 93a Exact maxHp / hp bonus currently added by Kim Long Quyển. */
+  longQuyenHpBonus: number;
+  /** 93c Bách Phong F3 U Minh Cốt Trận (Tam Lộ only) toggle active flag, pulse countdown, and drain phase. */
+  cotTranOn: boolean;
+  cotTranPulseCd: number;
+  cotTranDrainPhase: number;
   /** 16o Bách Phong: lowest HP seen since the current F1/F2 cast began (0 = not tracking): the lowest HP from 30 ticks (0.5s) before the cast start to cast tick 30; HP lost is read from it at commit. */
   bpLowHp: number;
   /** 16p Bách Phong: HP over the last 30 ticks as a rising min-queue, flat [tick, hp, tick, hp, ...]; front hp = lowest. */
@@ -1044,6 +1082,23 @@ export interface BigArrowState {
   baseDamage: number;
   bonus: number;
   atkMult: number;
+  /** 93a Origin point where the arrow was fired (portion behind spawn never hits). */
+  spawnX: number;
+  spawnZ: number;
+  /** 93a Sim ticks elapsed since fire (controls visual & hitbox growth over 0.28s real). */
+  ageTicks: number;
+}
+
+/** 93c: Remnant U Minh Cốt Trận zone left behind when Bách Phong dies while active (Tam Lộ only, max 1 per ownerId). */
+export interface CotTranZoneState {
+  id: number;
+  ownerId: number;
+  teamId: TeamId;
+  x: number;
+  z: number;
+  level: number;
+  ticksLeft: number;
+  pulseCd: number;
 }
 
 export interface World {
@@ -1069,6 +1124,10 @@ export interface World {
   bigArrows: BigArrowState[];
   /** 91a: monotonically increasing id for `bigArrows`. */
   nextBigArrowId: number;
+  /** 93c: active remnant U Minh Cốt Trận zones (empty outside Tam Lộ or when none remain). */
+  cotTranZones: CotTranZoneState[];
+  /** 93c: monotonically increasing id for `cotTranZones`. */
+  nextCotTranZoneId: number;
 }
 
 export interface ProcDef {

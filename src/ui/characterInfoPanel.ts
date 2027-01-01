@@ -84,10 +84,10 @@ export function createCharacterInfoPanel(): CharacterInfoPanelHandle {
         skTitle.textContent = `${t('select.skillLabel')}: ${t('char.thuong.skillName')}`;
         skIcon.appendChild(createPhongLoiSkillSvg());
         if (balance === 'v2') {
-          // 16r: v2 text (charinfo.v2.thietThuong.*) replaces the long v1 guide text.
+          // 16r/93a: v2 text (charinfo.v2.thietThuong.*) replaces the long v1 guide text; include F2 Kim Long Quyển.
           charDesc.textContent = t('charinfo.v2.thietThuong.desc');
           skDesc.replaceChildren();
-          for (const key of ['f1', 'pass']) {
+          for (const key of ['f1', 'f2', 'pass']) {
             const line = document.createElement('div');
             line.textContent = t(`charinfo.v2.thietThuong.${key}`);
             line.style.marginBottom = '4px';
@@ -96,7 +96,13 @@ export function createCharacterInfoPanel(): CharacterInfoPanelHandle {
           return;
         }
         charDesc.textContent = t('char.thuong.desc');
-        skDesc.textContent = t('char.thuong.skillDesc');
+        skDesc.replaceChildren();
+        const f1Line = document.createElement('div');
+        f1Line.textContent = t('char.thuong.skillDesc');
+        f1Line.style.marginBottom = '4px';
+        const f2Line = document.createElement('div');
+        f2Line.textContent = t('charinfo.thietThuong.f2');
+        skDesc.append(f1Line, f2Line);
         return;
       }
       const def = getCharacter(resolvedId, balance);

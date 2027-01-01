@@ -2,7 +2,7 @@ import { screenBox } from './viewportGuard';
 import { t } from '../i18n';
 import { SIM_TICK_RATE } from '../sim/config';
 import { getCharacter } from '../sim/characters';
-import { getSkill } from '../sim/skills';
+import { COT_TRAN_MIN_HP, getSkill } from '../sim/skills';
 import { TAM_LO_ACTIVE_ITEM_ID, TAM_LO_POTION_ID, TAM_LO_WARD_ID } from '../sim/tamLo/items';
 import type { World } from '../sim/types';
 import type { TouchAction } from '../game/input';
@@ -112,6 +112,7 @@ html.touch-ui canvas{touch-action:none}
 .tc-lock svg{width:34%;height:34%}
 .tc-lock-t{font-size:max(8px,calc(var(--d)*.18*var(--b)));font-weight:800;line-height:1;color:#fde68a;text-shadow:0 1px 2px #000,0 0 3px #000;white-space:nowrap}
 .tc-btn.nomp{filter:saturate(.3) brightness(.7)}
+.tc-btn.active{border-color:#fef08a;box-shadow:0 0 0 2px #facc15,0 0 14px 4px rgba(250,204,21,.9),inset 0 0 10px rgba(253,224,71,.35)}
 .tc-cd{position:absolute;inset:0;border-radius:50%;display:none;align-items:center;justify-content:center;color:#fff;font-size:calc(var(--d)*.3*var(--b));text-shadow:0 1px 3px #000}
 .tc-n{position:absolute;right:16%;bottom:6%;font-size:calc(var(--d)*.26*var(--b));color:#fff;text-shadow:0 1px 2px #000,0 0 3px #000}
 .tc-strip{position:absolute;top:calc(2*var(--h));right:calc(42*var(--h) + var(--sr));display:flex;gap:calc(1.6*var(--h))}
@@ -704,11 +705,15 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     }
     setCooldown(b, locked ? 0 : (me.cooldowns[id] ?? 0), def?.cooldown ?? 0);
     const noDocTan = id === 'baoDoc' && me.characterId === 'ninja' && (me.docTan ?? 0) <= 0;
+    const isToggleActive = id === 'cotTran' && me.cotTranOn;
+    const lowHpCotTran = id === 'cotTran' && !me.cotTranOn && me.hp < COT_TRAN_MIN_HP;
     if (id === 'baoDoc') {
       setText(b.n, String(Math.max(0, me.docTan ?? 0)));
       b.el.classList.toggle('dim', noDocTan);
     }
-    b.el.classList.toggle('nomp', !locked && ((!!def && me.mp < def.mpCost) || noDocTan));
+    b.el.dataset.active = isToggleActive ? 'true' : 'false';
+    b.el.classList.toggle('active', isToggleActive);
+    b.el.classList.toggle('nomp', !locked && ((!!def && me.mp < def.mpCost) || noDocTan || lowHpCotTran));
   };
 
   return {

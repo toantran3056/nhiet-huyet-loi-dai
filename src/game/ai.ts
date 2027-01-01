@@ -140,6 +140,15 @@ export interface AiSelfView {
   readonly docTan?: number;
   /** 90a Ninja F4 Tàng Hình remaining ticks. */
   readonly tangHinhTicks?: number;
+  /** 93b Visible own level (used for minLevel gates like Tam Lộ Đao Khách F2 / Thương Khách F2). */
+  readonly level?: number;
+  /** 93b Visible own Nộ remaining ticks (Ninja gains Tốc Kích vs all targets during Nộ). */
+  readonly rageTicks?: number;
+  /** 93b Visible own Cuồng Khí state. */
+  readonly cuongKhiTicks?: number;
+  readonly cuongKhiAmount?: number;
+  /** 93b Visible own Kim Long Quyển state. */
+  readonly longQuyenTicks?: number;
 }
 
 export interface AiAllyView {
@@ -177,6 +186,14 @@ export interface AiOpponentView {
   readonly combo?: number;
   readonly isPoisoned?: boolean;
   readonly isRooted?: boolean;
+  /** 93b Visible enemy level and active buff/shield states. */
+  readonly level?: number;
+  readonly rageTicks?: number;
+  readonly cuongKhiTicks?: number;
+  readonly cuongKhiAmount?: number;
+  readonly longQuyenTicks?: number;
+  readonly barrierAmount?: number;
+  readonly phuShield?: number;
   readonly cast: {
     readonly skillId: string;
     readonly tick: number;
@@ -274,6 +291,13 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
         combo: f.combo,
         isPoisoned: f.poisonTicks > 0,
         isRooted: f.rootTicks > 0,
+        level: f.level,
+        rageTicks: f.rageTicks,
+        cuongKhiTicks: f.cuongKhiTicks,
+        cuongKhiAmount: f.cuongKhiAmount,
+        longQuyenTicks: f.longQuyenTicks,
+        barrierAmount: f.subSkills?.barrierAmount ?? 0,
+        phuShield: f.inv.phuShield,
         cast: f.cast
           ? {
               skillId: f.cast.skillId,
@@ -375,6 +399,11 @@ export function extractAiObservation(world: World, actorId: number): AiObservati
       tocKichActive: self.tocKichActive,
       docTan: self.docTan,
       tangHinhTicks: self.tangHinhTicks,
+      level: self.level,
+      rageTicks: self.rageTicks,
+      cuongKhiTicks: self.cuongKhiTicks,
+      cuongKhiAmount: self.cuongKhiAmount,
+      longQuyenTicks: self.longQuyenTicks,
     },
     opponent,
     allies,
@@ -1112,9 +1141,10 @@ export function createAiController(
       }
     }
 
-    // 14h: Hard AI Ninja preserves its Tốc Kích target when near/active unless dead or too far
+    // 14h/93b: Hard AI Ninja preserves its Tốc Kích target unless in Nộ (Nộ enables Tốc Kích on every target freely).
     if (
       (self.characterId ?? DEFAULT_CHARACTER_ID) === 'ninja' &&
+      (self.rageTicks ?? 0) <= 0 &&
       self.tocKichTargetId != null &&
       (self.tocKichActive || (self.tocKichElapsedTicks ?? 0) >= 180)
     ) {
@@ -1127,6 +1157,38 @@ export function createAiController(
         }
       }
     }
+
+    // 93b: Ninja in Nộ switches freely to the weakest enemy within reach to maximize continuous F1 hits.
+    if ((self.characterId ?? DEFAULT_CHARACTER_ID) === 'ninja' && (self.rageTicks ?? 0) > 0) {
+      let bestWeak: AiOpponentView | null = null;
+      let bestEffHp = Infinity;
+      let bestDist = Infinity;
+      for (const e of aliveEnemies) {
+        const d = hypot2(e.x - self.x, e.z - self.z);
+        const effHp = e.hp + (e.shield ?? 0) + (e.cuongKhiAmount ?? 0) + (e.barrierAmount ?? 0) + (e.phuShield ?? 0);
+        const inReach = d <= 3.5;
+        const bestInReach = bestWeak !== null && bestDist <= 3.5;
+        if (
+          bestWeak === null ||
+          (inReach && !bestInReach) ||
+          (inReach === bestInReach &&
+            (effHp < bestEffHp - 1e-6 || (Math.abs(effHp - bestEffHp) <= 1e-6 && d < bestDist)))
+        ) {
+          bestWeak = e;
+          bestEffHp = effHp;
+          bestDist = d;
+        }
+      }
+      if (bestWeak !== null) return bestWeak.id;
+    }
+
+    // 93b: Prefer targets without active Cuồng Khí virtual HP when another enemy is available.
+    const hasNonCuongKhiEnemy = aliveEnemies.some(
+      (e) => !((e.cuongKhiTicks ?? 0) > 0 && (e.cuongKhiAmount ?? 0) > 0),
+    );
+    const targetCandidates = hasNonCuongKhiEnemy
+      ? aliveEnemies.filter((e) => !((e.cuongKhiTicks ?? 0) > 0 && (e.cuongKhiAmount ?? 0) > 0))
+      : aliveEnemies;
 
     const aliveAllies = obs.allies.filter((a) => a.state !== 'dead' && a.hp > 0);
     const aliveTeam = [
@@ -1145,16 +1207,16 @@ export function createAiController(
 
     // Team of >= 3: full coordinated team target assignment with priority a -> b -> c & max 3 per target
     if (aliveTeam.length >= 3) {
-      cachedTeamPlan = planTeamTargets(aliveTeam, aliveEnemies, cachedTeamPlan, obs.tick, obs.round);
-      return cachedTeamPlan.assignments[self.id] ?? cachedTeamPlan.primaryTargetId ?? aliveEnemies[0]!.id;
+      cachedTeamPlan = planTeamTargets(aliveTeam, targetCandidates, cachedTeamPlan, obs.tick, obs.round);
+      return cachedTeamPlan.assignments[self.id] ?? cachedTeamPlan.primaryTargetId ?? targetCandidates[0]!.id;
     }
 
     // 2vN (e.g., 2v2): still follow priority a -> b -> c with 10-tick recalc & hysteresis
-    const anyClose = aliveEnemies.some(
+    const anyClose = targetCandidates.some(
       (e) => hypot2(e.x - self.x, e.z - self.z) <= TEAM_TOO_FAR_DIST
     );
     if (duoFocusTargetId !== null) {
-      const cur = aliveEnemies.find((e) => e.id === duoFocusTargetId);
+      const cur = targetCandidates.find((e) => e.id === duoFocusTargetId);
       if (cur && obs.tick - duoFocusTick < TEAM_RECALC_TICKS) {
         const dCur = hypot2(cur.x - self.x, cur.z - self.z);
         if (!anyClose || dCur <= TEAM_TOO_FAR_DIST) {
@@ -1163,9 +1225,9 @@ export function createAiController(
       }
     }
 
-    let bestEnemy = aliveEnemies[0]!;
+    let bestEnemy = targetCandidates[0]!;
     let bestScore = -Infinity;
-    for (const e of aliveEnemies) {
+    for (const e of targetCandidates) {
       const ev = scoreTeamEnemy(e, aliveTeam, anyClose);
       const sticky = e.id === duoFocusTargetId && (!anyClose || ev.minTeamDist <= TEAM_TOO_FAR_DIST) ? 180 : 0;
       const sc = ev.score + sticky;
@@ -1479,6 +1541,7 @@ export function createAiController(
 
     const preserveTocKich =
       selfCharId === 'ninja' &&
+      (rawObs.self.rageTicks ?? 0) <= 0 &&
       rawObs.self.tocKichTargetId != null &&
       (rawObs.self.tocKichActive || (rawObs.self.tocKichElapsedTicks ?? 0) >= 180) &&
       rawObs.enemies.some(
@@ -1905,17 +1968,26 @@ export function createAiController(
       }
 
       const estChuong = estimateChuongDamage(combo, opponent.isPoisoned ?? false);
-      const isLethalNoCombo = !oppProfile.hasDodge && opponent.hp <= 230;
+      const oppEffHp =
+        opponent.hp + (opponent.shield ?? 0) + (opponent.cuongKhiAmount ?? 0) + (opponent.barrierAmount ?? 0) + (opponent.phuShield ?? 0);
+      const oppHasCuongKhi = (opponent.cuongKhiTicks ?? 0) > 0 && (opponent.cuongKhiAmount ?? 0) > 0;
+      const hasAltTargetNoCuongKhi = obs.enemies.some(
+        (e) => e.id !== opponent.id && e.state !== 'dead' && e.hp > 0 && !((e.cuongKhiTicks ?? 0) > 0 && (e.cuongKhiAmount ?? 0) > 0),
+      );
+      const avoidChuongIntoCuongKhi = oppHasCuongKhi && oppEffHp > estChuong && hasAltTargetNoCuongKhi;
+      const isLethalNoCombo = !oppProfile.hasDodge && oppEffHp <= 230;
       const reflectDangerForBigChuong =
         oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction && combo >= 3;
 
       let shouldCastChuong = false;
-      if (oppProfile.hasDodge) {
+      if (avoidChuongIntoCuongKhi) {
+        shouldCastChuong = false;
+      } else if (oppProfile.hasDodge) {
         // STRICT RULE: against Ninja/Kiếm khách, NEVER spend F3 Chưởng while combo < 3
         if (combo >= playbook.minComboToSpendVsDodge && !reflectDangerForBigChuong) {
           shouldCastChuong =
             combo >= 4 ||
-            opponent.hp <= estChuong * 1.1 ||
+            oppEffHp <= estChuong * 1.1 ||
             comboTicks <= 100 ||
             selfHpFrac <= 0.55 ||
             rng.chance(0.75);
@@ -1928,8 +2000,8 @@ export function createAiController(
         } else if (combo >= playbook.minComboToSpendNormal) {
           shouldCastChuong =
             combo >= 5 ||
-            (combo >= playbook.idealComboToSpend && (opponent.hp <= estChuong * 1.2 || comboTicks <= 110 || rng.chance(0.7))) ||
-            opponent.hp <= estChuong ||
+            (combo >= playbook.idealComboToSpend && (oppEffHp <= estChuong * 1.2 || comboTicks <= 110 || rng.chance(0.7))) ||
+            oppEffHp <= estChuong ||
             comboTicks <= 85 ||
             selfHpFrac <= 0.45;
         } else if (combo >= 2 && comboTicks <= 48 && comboTicks > 33) {
@@ -1940,11 +2012,20 @@ export function createAiController(
       return emitManagedSkill(shouldCastChuong ? CHUONG_SKILL.id : QUYEN_LIEN_SKILL.id);
     }
 
-    // --- B. Đao Khách: F1 Đao Pháp (kẹp safety + Nhiệt đan stack) & F2 Thiên Mã Quang Huyết (9m) ---
+    // --- B. Đao Khách: F1 Đao Pháp (kẹp safety + Nhiệt đan stack) & F2 Thiên Mã Quang Huyết (9m, level >= 5 in Tam Lộ) ---
     if (selfCharId === 'daoKhach') {
       const nhietDan = self.nhietDan ?? 0;
-      const f2Cd = getSelfCooldown(obs, THIEN_MA_QUANG_HUYET_SKILL.id);
+      const f2MinLv = getSkill(THIEN_MA_QUANG_HUYET_SKILL.id, obs.mode)?.minLevel;
+      const f2Unlocked = f2MinLv === undefined || (self.level ?? 1) >= f2MinLv;
+      const f2Cd = f2Unlocked ? getSelfCooldown(obs, THIEN_MA_QUANG_HUYET_SKILL.id) : 1;
       const estF2 = estimateThienMaDamage(nhietDan, opponent.isPoisoned ?? false, obs.mode);
+      const oppEffHp =
+        opponent.hp + (opponent.shield ?? 0) + (opponent.cuongKhiAmount ?? 0) + (opponent.barrierAmount ?? 0) + (opponent.phuShield ?? 0);
+      const oppHasCuongKhi = (opponent.cuongKhiTicks ?? 0) > 0 && (opponent.cuongKhiAmount ?? 0) > 0;
+      const hasAltTargetNoCuongKhi = obs.enemies.some(
+        (e) => e.id !== opponent.id && e.state !== 'dead' && e.hp > 0 && !((e.cuongKhiTicks ?? 0) > 0 && (e.cuongKhiAmount ?? 0) > 0),
+      );
+      const avoidF2IntoCuongKhi = oppHasCuongKhi && oppEffHp > estF2 && hasAltTargetNoCuongKhi;
       const reflectDanger =
         oppProfile.hasReflect && selfHpFrac < playbook.cautiousVsReflectHpFraction;
       const wantRelease = shouldHardReleaseKepBank(obs, DAO_PHAP_SKILL.id, opponent);
@@ -1955,16 +2036,18 @@ export function createAiController(
       }
 
       const forceImmediate = managed?.preferImmediateRelease?.(obs) === true;
-      // Check F2 Thiên Mã Quang Huyết (range 9m, consumes Nhiệt đan)
+      // Check F2 Thiên Mã Quang Huyết (range 9m, consumes Nhiệt đan; strictly gated by minLevel)
       if (
+        f2Unlocked &&
         f2Cd === 0 &&
         dist <= THIEN_MA_QUANG_HUYET_SKILL.range &&
         !reflectDanger &&
+        !avoidF2IntoCuongKhi &&
         (!managed || managed.canCastGapCloser(THIEN_MA_QUANG_HUYET_SKILL.id, obs))
       ) {
         const oppLowHp =
-          opponent.hp <= estF2 * (oppProfile.hasDodge ? 0.85 : 1.15) ||
-          opponent.hp / Math.max(1, opponent.maxHp) <= 0.4;
+          oppEffHp <= estF2 * (oppProfile.hasDodge ? 0.85 : 1.15) ||
+          oppEffHp / Math.max(1, opponent.maxHp) <= 0.4;
         const highNhietDan =
           nhietDan >= (oppProfile.hasDodge ? playbook.highNhietDanThreshold + 1 : playbook.highNhietDanThreshold);
         const midRangeSnipe = dist > 2.3 && nhietDan >= playbook.snipeNhietDanThreshold;
@@ -2030,7 +2113,9 @@ export function createAiController(
       const baoDocCd = getSelfCooldown(obs, BAO_DOC_SKILL.id);
       const luotCd = getSelfCooldown(obs, LUOT_NINJA_SKILL.id);
       const storedBonus = self.storedBonus ?? 0;
+      const inRage = (self.rageTicks ?? 0) > 0;
       const keepingTocKichTarget =
+        !inRage &&
         self.tocKichTargetId != null &&
         opponent.id === self.tocKichTargetId &&
         (self.tocKichActive || (self.tocKichElapsedTicks ?? 0) >= 180);
@@ -2064,7 +2149,9 @@ export function createAiController(
       }
 
       // 2) Single-target Bạo Độc if off CD, has >= 1 Độc tán, target unpoisoned, in range, and safe vs Đao reflect
+      // 93b: while in Nộ, spam continuous F1 Tốc Kích on weak targets instead of pausing for Bạo Độc unless target is still healthy
       if (
+        (!inRage || opponent.hp > opponent.maxHp * 0.45) &&
         baoDocCd === 0 &&
         (self.docTan ?? 0) >= 1 &&
         !opponent.isPoisoned &&
@@ -3105,18 +3192,20 @@ export function createAiController(
   };
 
   /**
-   * 91a Quyền Sư F4 Cuồng Khí (hard/normal, all 3 modes; easy never uses it):
-   * activate when actively fighting enemy heroes (visible enemy hero within 10m) and HP is 35–75%.
+   * 91a/93b Quyền Sư F4 Cuồng Khí (hard/normal in Lôi Đài/TLC, normal in Tam Lộ; easy never uses it):
+   * activate while HP >= 35% when starting combat (don't wait until near death since virtual HP = 40% current HP).
+   * In Tam Lộ hard/superHard, `aiTamLo.ts` handles dive/focus-aware timing directly.
    */
   const cuongKhiCommand = (world: World): Command | null => {
     if (difficulty === 'easy' || world.phase !== 'fighting') return null;
+    if (world.config.mode === 'tamLo' && difficulty === 'hard') return null;
     const me = world.fighters[actorId]?.id === actorId ? world.fighters[actorId] : world.fighters.find((f) => f.id === actorId);
     if (!me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0) return null;
     if (me.characterId !== 'quyenSu' || me.cuongKhiTicks > 0 || (me.cooldowns.cuongKhi ?? 0) > 0) return null;
     if (me.recallTicks > 0 || me.inv.invulnTicks > 0) return null;
     if (!getCharacter(me.characterId, world.config.balance, world.config.mode).skills.includes(CUONG_KHI_SKILL.id)) return null;
     const hpFrac = me.hp / Math.max(1, me.maxHp);
-    if (hpFrac < 0.35 || hpFrac > 0.75) return null;
+    if (hpFrac < 0.35 || hpFrac > 0.85) return null;
     let inHeroCombat = false;
     for (const f of world.fighters) {
       if (f.teamId === me.teamId || f.state === 'dead' || f.state === 'respawnHidden' || f.hp <= 0) continue;

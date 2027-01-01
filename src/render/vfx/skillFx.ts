@@ -39,7 +39,9 @@ export interface SkillFxHandle {
     /** 23a: Hồi Xuân Trận aura radius (m) of the match mode (default HOI_XUAN_RADIUS = 4m; Tam Lộ 6m). */
     auraRadius?: number,
     /** 91b: Quyền Sư F4 Cương Khí Hộ Thân thin golden ring around the hero. */
-    cuongKhi?: boolean
+    cuongKhi?: boolean,
+    /** 93a: smooth visual scale multiplier for Cương Khí giant form. */
+    cuongKhiScale?: number
   ): void;
   /**
    * 16l Bách Phong F1/F2 (call every frame per caster; `progress` = cast tick / hit tick, 1 = embers land):
@@ -319,7 +321,7 @@ export function createSkillFx(): SkillFxHandle {
       b.opacityScale = Math.max(0, Math.min(1, opacityScale));
       if (!active) bpHide(b);
     },
-    setStatus(id, x, z, root, poison, suyNhuoc = false, hoiXuanBuff = false, hoiXuanAura = false, opacityScale = 1, auraRadius = HOI_XUAN_RADIUS, cuongKhi = false): void {
+    setStatus(id, x, z, root, poison, suyNhuoc = false, hoiXuanBuff = false, hoiXuanAura = false, opacityScale = 1, auraRadius = HOI_XUAN_RADIUS, cuongKhi = false, cuongKhiScale = 1): void {
       let r = rings.get(id);
       if (!r && !root && !poison && !suyNhuoc && !hoiXuanBuff && !hoiXuanAura && !cuongKhi) return;
       if (!r) {
@@ -390,7 +392,9 @@ export function createSkillFx(): SkillFxHandle {
       r.hoiXuanBuff.position.y = gy + 0.035;
       r.hoiXuanAuraRim.position.y = gy + 0.025;
       r.hoiXuanAuraFill.position.y = gy + 0.02;
-      r.cuongKhi.position.y = gy + 0.92;
+      const ckSc = Math.max(1, cuongKhiScale);
+      r.cuongKhi.position.y = gy + 0.92 * ckSc;
+      r.cuongKhi.scale.setScalar(ckSc);
       r.cuongKhi.rotation.y = clock * 1.4;
       r.poison.rotation.y = clock * 1.5;
       r.suyNhuoc.rotation.y = -clock * 1.2;

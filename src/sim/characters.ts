@@ -1,4 +1,4 @@
-import { TLC_TIER_HP_MULT } from './config';
+import { LONG_QUYEN_RANGE_BONUS, TLC_TIER_HP_MULT } from './config';
 import type { BalanceId, CharacterDef, FighterTier, OnHitFxDef, ProcDef, SimMatchMode } from './types';
 
 export const DEFAULT_CHARACTER_ID = 'thietThuong';
@@ -350,6 +350,10 @@ export const CHARACTERS_V2: Readonly<Record<string, CharacterDef>> = {
 function withTamLoOverrides(table: Readonly<Record<string, CharacterDef>>): Readonly<Record<string, CharacterDef>> {
   return {
     ...table,
+    thietThuong: {
+      ...table.thietThuong!,
+      skills: table.thietThuong!.skills.map((s, i) => (i === 1 ? 'longQuyen' : s)),
+    },
     kiemKhach: {
       ...table.kiemKhach!,
       skills: table.kiemKhach!.skills.map((s, i) => (i === 1 ? 'thienKiem' : s)),
@@ -358,6 +362,10 @@ function withTamLoOverrides(table: Readonly<Record<string, CharacterDef>>): Read
       ...table.cungThu!,
       attackRange: TAM_LO_CUNG_THU_ATTACK_RANGE,
       skills: table.cungThu!.skills.map((s, i) => (i === 1 ? 'xuyenVanTien' : s)),
+    },
+    bachPhong: {
+      ...table.bachPhong!,
+      skills: table.bachPhong!.skills.map((s, i) => (i === 2 ? 'cotTran' : s)),
     },
   };
 }
@@ -455,13 +463,17 @@ export function listAllCharacters(balance?: BalanceId, mode?: SimMatchMode): Cha
 
 /** Effective range (m) of `skill` for a fighter: the character's attackRange override, else the skill's own range. */
 export function effectiveRange(
-  fighter: { readonly characterId?: string | null },
+  fighter: { readonly characterId?: string | null; readonly longQuyenTicks?: number },
   skill: { readonly range: number; readonly fixedRange?: boolean },
   balance?: BalanceId,
   mode?: SimMatchMode,
 ): number {
-  if (skill.fixedRange) return skill.range;
-  return getCharacter(fighter.characterId, balance, mode).attackRange ?? skill.range;
+  const bonus =
+    skill.range > 0 && fighter.characterId === 'thietThuong' && (fighter.longQuyenTicks ?? 0) > 0
+      ? LONG_QUYEN_RANGE_BONUS
+      : 0;
+  if (skill.fixedRange) return skill.range + bonus;
+  return (getCharacter(fighter.characterId, balance, mode).attackRange ?? skill.range) + bonus;
 }
 
 /** Default starting max HP of a hero for `config` (Tam Lộ adds +500 flat at level 1; TLC scales by tier). */
