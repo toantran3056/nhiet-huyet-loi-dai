@@ -28,7 +28,7 @@ export function slotLabel(slot: string): string {
 export function defaultLayout(characterId: string | null | undefined, mode?: HotbarMode): HotbarLayout {
   const layout: HotbarLayout = {};
   for (const s of ALL_SLOTS) layout[s] = null;
-  const skills = getCharacter(characterId).skills;
+  const skills = getCharacter(characterId, undefined, mode ?? undefined).skills;
   for (let i = 0; i < skills.length && i < FKEY_SLOTS.length; i += 1) layout[FKEY_SLOTS[i]!] = skills[i] ?? null;
   layout.d1 = HP_POTION_ACTION;
   // 26b: Tam Lộ also gets the Mắt canh in the next free slot (key 2; J works everywhere).
@@ -108,8 +108,23 @@ function sanitize(raw: unknown, characterId: string, mode?: HotbarMode): HotbarL
   const out: HotbarLayout = {};
   for (const s of ALL_SLOTS) {
     const v = (raw as Record<string, unknown>)[s];
-    const isTamLoOnly = v === WARD_ACTION || v === SUB_SKILL_0_ACTION || v === SUB_SKILL_1_ACTION;
+    const isTamLoOnly =
+      v === WARD_ACTION || v === SUB_SKILL_0_ACTION || v === SUB_SKILL_1_ACTION || v === 'xuyenVanTien';
     out[s] = typeof v === 'string' && (!isTamLoOnly || mode === 'tamLo') ? v : null;
+  }
+  // 91a: Cung Thủ F2 Xuyên Vân Tiễn exists only in Tam Lộ.
+  if (
+    mode === 'tamLo' &&
+    getCharacter(characterId, undefined, 'tamLo').skills.includes('xuyenVanTien') &&
+    !ALL_SLOTS.some((s) => out[s] === 'xuyenVanTien')
+  ) {
+    const target = out.f2 === null ? 'f2' : ALL_SLOTS.find((s) => out[s] === null);
+    if (target) out[target] = 'xuyenVanTien';
+  }
+  // 91a: Quyền Sư F4 Cuồng Khí exists in all 3 modes.
+  if (getCharacter(characterId).skills.includes('cuongKhi') && !ALL_SLOTS.some((s) => out[s] === 'cuongKhi')) {
+    const target = out.f4 === null ? 'f4' : ALL_SLOTS.find((s) => out[s] === null);
+    if (target) out[target] = 'cuongKhi';
   }
   // 90a: layouts saved before F4 Tàng Hình existed get it in F4 if empty, else the first free slot.
   if (getCharacter(characterId).skills.includes('tangHinh') && !ALL_SLOTS.some((s) => out[s] === 'tangHinh')) {

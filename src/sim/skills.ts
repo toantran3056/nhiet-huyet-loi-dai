@@ -49,6 +49,35 @@ export const LIEN_TIEN_SKILL: SkillDef = {
   hits: [{ tick: T(0.6), damage: 90 }, { tick: T(0.8), damage: 90 }, { tick: T(1.0), damage: 120 }],
 };
 
+/** 91a Cung Thủ level >= 8 Tam Lộ F1 Liên Tiễn spread constants. */
+export const ARROW_SPREAD_MIN_LEVEL = 8;
+export const ARROW_SPREAD_CHANCE = 0.4;
+export const ARROW_SPREAD_MAX_TARGETS = 2;
+export const ARROW_SPREAD_DMG_MULT = 0.6;
+
+/** 91a Cung Thủ F2 Xuyên Vân Tiễn (Tam Lộ only): directional piercing arrow shot. */
+export const XUYEN_VAN_TIEN_CHARGE_TICKS = T(0.35);
+export const XUYEN_VAN_TIEN_RECOVERY_TICKS = T(0.2);
+export const XUYEN_VAN_TIEN_DURATION = XUYEN_VAN_TIEN_CHARGE_TICKS + XUYEN_VAN_TIEN_RECOVERY_TICKS;
+export const XUYEN_VAN_TIEN_COOLDOWN = T(150);
+export const XUYEN_VAN_TIEN_MIN_AIM_DIST = 0.3;
+export const XUYEN_VAN_TIEN_DMG_MULT = 6;
+export const XUYEN_VAN_TIEN_SPEED_MULT = 2;
+export const XUYEN_VAN_TIEN_HIT_RADIUS = 1.4;
+export const XUYEN_VAN_TIEN_SKILL: SkillDef = {
+  id: 'xuyenVanTien',
+  duration: XUYEN_VAN_TIEN_DURATION,
+  commitTick: XUYEN_VAN_TIEN_CHARGE_TICKS,
+  range: 200,
+  fixedRange: true,
+  uninterruptible: true,
+  aimSkill: true,
+  mpCost: 0,
+  cooldown: XUYEN_VAN_TIEN_COOLDOWN,
+  canKep: false,
+  hits: [],
+};
+
 /**
  * Ninja F1 (~0.633s = 38 ticks, 10% faster than 42 ticks, 160 base): four random variants, one per clip skill-1..4.
  * Odd clips (skill-1, skill-3) are a single 160 hit, skill-2 and skill-4 are two 80 hits.
@@ -364,6 +393,23 @@ export const BACH_PHONG_F2_SKILL: SkillDef = {
   hits: [{ tick: 36, damage: BACH_PHONG_F2_BASE_DAMAGE }],
 };
 
+/** 91a Quyền Sư F4 Cuồng Khí (all 3 modes): instant virtual HP buff = 40% current HP for 10s, 150s cd, 0 MP. */
+export const CUONG_KHI_HP_RATIO = 0.4;
+export const CUONG_KHI_DURATION_TICKS = T(10);
+export const CUONG_KHI_COOLDOWN = T(150);
+export const CUONG_KHI_SKILL: SkillDef = {
+  id: 'cuongKhi',
+  duration: 0,
+  commitTick: 0,
+  range: 0,
+  instantBuff: true,
+  mpCost: 0,
+  cooldown: CUONG_KHI_COOLDOWN,
+  canKep: false,
+  hits: [],
+  effect: { type: 'cuongKhi', durationTicks: CUONG_KHI_DURATION_TICKS, hpRatio: CUONG_KHI_HP_RATIO },
+};
+
 /** 16f F5 Kinh Công (all characters): instant self-buff, move speed x1.6 for 8s, 60s cooldown, no MP, no cast. */
 export const KINH_CONG_DURATION_TICKS = T(8);
 export const KINH_CONG_SPEED_MULT = 1.6;
@@ -398,6 +444,7 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
   suyNhuoc: SUY_NHUOC_SKILL,
   giaiDoc: GIAI_DOC_SKILL,
   tangHinh: TANG_HINH_SKILL,
+  cuongKhi: CUONG_KHI_SKILL,
   kinhCong: KINH_CONG_SKILL,
   bachPhongF1: BACH_PHONG_F1_SKILL,
   bachPhongF2: BACH_PHONG_F2_SKILL,
@@ -406,6 +453,7 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
 /** 23a: Tam Lộ skill overrides (same ids; looked up through `getSkill` / `getSkillFor` with mode 'tamLo'). */
 export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
   ...SKILLS,
+  xuyenVanTien: XUYEN_VAN_TIEN_SKILL,
   thienMaQuangHuyet: {
     ...THIEN_MA_QUANG_HUYET_SKILL,
     hits: [{ tick: THIEN_MA_QUANG_HUYET_SKILL.hits[0]!.tick, damage: TAM_LO_THIEN_MA_BASE_DAMAGE }],

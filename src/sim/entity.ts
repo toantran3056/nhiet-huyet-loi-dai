@@ -734,6 +734,7 @@ export function createFighter(
     cast: null,
     kepBank: null,
     queuedSkillId: null,
+    queuedAim: null,
     cooldowns: {},
     hpPotions: config.hpPotionsPerRound,
     mpPotions: config.mpPotionsPerRound,
@@ -769,6 +770,8 @@ export function createFighter(
     docTanLastTargetId: null,
     tangHinhTicks: 0,
     clickLockId: null,
+    cuongKhiAmount: 0,
+    cuongKhiTicks: 0,
     bpLowHp: 0,
     bpHpHist: [],
     shield: maxShieldOf(config, character.id, tier),
@@ -862,6 +865,8 @@ export function resetFighterForRound(
   fighter.docTanLastTargetId = null;
   fighter.tangHinhTicks = 0;
   fighter.clickLockId = null;
+  fighter.cuongKhiAmount = 0;
+  fighter.cuongKhiTicks = 0;
   fighter.bpLowHp = 0;
   fighter.bpHpHist = [];
   fighter.shield = maxShieldOf(config, fighter.characterId, fighter.tier);
@@ -878,6 +883,7 @@ export function resetFighterForRound(
   fighter.cast = null;
   fighter.kepBank = null;
   fighter.queuedSkillId = null;
+  fighter.queuedAim = null;
   fighter.cooldowns = {};
   fighter.hpPotions = config.hpPotionsPerRound;
   fighter.mpPotions = config.mpPotionsPerRound;

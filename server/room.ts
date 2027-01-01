@@ -641,6 +641,16 @@ export function createGameRoom(opts: CreateGameRoomOptions): GameRoom {
       return;
     }
 
+    if (
+      decoded.type === 'aimSkill' &&
+      (!Number.isFinite(decoded.x) ||
+        !Number.isFinite(decoded.z) ||
+        Math.abs(decoded.x) > world.config.arenaHalfSize ||
+        Math.abs(decoded.z) > world.config.arenaHalfSize)
+    ) {
+      return;
+    }
+
     if (seq <= c.highestSeenSeq) {
       return;
     }

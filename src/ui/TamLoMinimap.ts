@@ -4,6 +4,7 @@ import {
   TAM_LO_TICKS_PER_REAL_SEC,
   TAM_LO_VISION_INTERVAL_TICKS,
 } from '../sim/tamLo/mapConfig';
+import { getBigArrowRay } from '../sim/combat';
 import { isMinionActive, isStructureActive } from '../sim/tamLo/tamLo';
 import { isActorVisibleToTeam, isTamLoPointVisibleToTeam } from '../sim/tamLo/vision';
 import { TAM_LO_JUNGLE_CAMPS } from '../sim/tamLo/jungle';
@@ -32,6 +33,11 @@ export interface TamLoMinimapOptions {
   readonly getMoveDest?: () => { readonly x: number; readonly z: number } | null;
   /** 28: clock (ms) for the click / hold gesture; defaults to performance.now(). */
   readonly nowMs?: () => number;
+  /** 91b: directional aim skill (Cung Thủ F2 Xuyên Vân Tiễn) callbacks. */
+  readonly isArrowAiming?: () => boolean;
+  readonly getArrowAim?: () => { readonly dx: number; readonly dz: number } | null;
+  readonly onArrowAimMove?: (x: number, z: number) => void;
+  readonly onArrowAimConfirm?: (x: number, z: number) => void;
 }
 
 export interface TamLoMinimapHandle {
@@ -158,6 +164,12 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
     onRelease: () => opts.onCameraLook?.(null),
   });
   let gestureActive = false;
+  let eatAimPointerUp = false;
+  const onCanvasAimMove = (e: PointerEvent): void => {
+    if (!opts.isArrowAiming?.()) return;
+    const p = pointerToWorld(e);
+    if (p.inside) opts.onArrowAimMove?.(p.x, p.z);
+  };
   const onWindowPointerMove = (e: PointerEvent): void => {
     if (!gestureActive) return;
     const p = pointerToWorld(e);
@@ -170,6 +182,13 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
     window.removeEventListener('pointercancel', onWindowPointerCancel, true);
   };
   const onWindowPointerUp = (e: PointerEvent): void => {
+    if (eatAimPointerUp && e.button === 0) {
+      eatAimPointerUp = false;
+      e.preventDefault();
+      e.stopPropagation();
+      detachWindow();
+      return;
+    }
     if (!gestureActive || e.button !== 0) return;
     gestureActive = false;
     const p = pointerToWorld(e);
@@ -177,6 +196,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
     detachWindow();
   };
   const onWindowPointerCancel = (): void => {
+    eatAimPointerUp = false;
     if (!gestureActive) return;
     gestureActive = false;
     gesture.cancel();
@@ -184,6 +204,17 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
   };
   const onPointerDown = (e: PointerEvent): void => {
     e.stopPropagation();
+    if (e.button === 0 && opts.isArrowAiming?.()) {
+      e.preventDefault();
+      const p = pointerToWorld(e);
+      eatAimPointerUp = true;
+      opts.onArrowAimConfirm?.(p.x, p.z);
+      if (typeof window !== 'undefined') {
+        window.addEventListener('pointerup', onWindowPointerUp, true);
+        window.addEventListener('pointercancel', onWindowPointerCancel, true);
+      }
+      return;
+    }
     if (e.button !== 0 || (!opts.onMoveTo && !opts.onCameraLook)) return;
     e.preventDefault();
     const p = pointerToWorld(e);
@@ -195,6 +226,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
     window.addEventListener('pointerup', onWindowPointerUp, true);
     window.addEventListener('pointercancel', onWindowPointerCancel, true);
   };
+  canvas.addEventListener('pointermove', onCanvasAimMove);
   canvas.addEventListener('pointerdown', onPointerDown);
   canvas.addEventListener('pointerup', onWindowPointerUp);
   wrap.addEventListener('pointerup', stopOnly);
@@ -547,6 +579,33 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       }
       if (selfHero) drawHero(selfHero, true);
 
+      // 91b: Xuyên Vân Tiễn aim ray on minimap from archer to map edge (correctly rotated for Red team).
+      const arrowAim = selfHero ? (opts.getArrowAim?.() ?? null) : null;
+      const aimRay =
+        selfHero && arrowAim
+          ? getBigArrowRay(selfHero.x, selfHero.z, selfHero.x + arrowAim.dx * 10, selfHero.z + arrowAim.dz * 10, half)
+          : null;
+      canvas.dataset.arrowAimRay = aimRay ? `${aimRay.endX.toFixed(1)},${aimRay.endZ.toFixed(1)}` : '';
+      if (selfHero && aimRay) {
+        const aPx = worldToMinimapPx(selfHero.x, selfHero.z, sizePx, half, localTeamId);
+        const bPx = worldToMinimapPx(aimRay.endX, aimRay.endZ, sizePx, half, localTeamId);
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = 'rgba(12, 74, 110, 0.72)';
+        ctx.lineWidth = 4.0 * ui;
+        ctx.beginPath();
+        ctx.moveTo(aPx.px, aPx.py);
+        ctx.lineTo(bPx.px, bPx.py);
+        ctx.stroke();
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.lineWidth = 2.0 * ui;
+        ctx.beginPath();
+        ctx.moveTo(aPx.px, aPx.py);
+        ctx.lineTo(bPx.px, bPx.py);
+        ctx.stroke();
+        ctx.restore();
+      }
+
       // 28: move destination of a minimap click: a "+" until arrival / another order (<= 6s)
       const dest = opts.getMoveDest?.() ?? null;
       canvas.dataset.moveDest = dest ? `${dest.x.toFixed(1)},${dest.z.toFixed(1)}` : '';
@@ -574,6 +633,7 @@ export function createTamLoMinimap(opts: TamLoMinimapOptions = {}): TamLoMinimap
       ctx.strokeRect(1, 1, sizePx - 2, sizePx - 2);
     },
     dispose(): void {
+      canvas.removeEventListener('pointermove', onCanvasAimMove);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onWindowPointerUp);
       detachWindow();

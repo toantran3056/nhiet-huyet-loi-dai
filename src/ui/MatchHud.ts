@@ -5,7 +5,7 @@ import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../g
 import type { CharacterVariant } from '../render/character';
 import { RAGE_DURATION_TICKS, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed, rageHitThresholdOf } from '../sim/config';
 import { getCharacter, maxShieldOf } from '../sim/characters';
-import { getSkill, NHIET_DAN_MAX, TAM_LO_NHIET_DAN_DECAY_TICKS, DOC_TAN_CHARGE_TICKS, DOC_TAN_MAX, TANG_HINH_DURATION_TICKS } from '../sim/skills';
+import { CUONG_KHI_DURATION_TICKS, getSkill, NHIET_DAN_MAX, TAM_LO_NHIET_DAN_DECAY_TICKS, DOC_TAN_CHARGE_TICKS, DOC_TAN_MAX, TANG_HINH_DURATION_TICKS } from '../sim/skills';
 import { isTouchFirstDevice } from './TouchControls';
 import {
   FKEY_SLOTS,
@@ -109,6 +109,12 @@ export interface MatchHudOptions {
   readonly onWardAim?: () => void;
   /** 70 Tam Lộ: sub-skill hotbar slot 0 or 1 clicked. */
   readonly onSubSkill?: (slot: 0 | 1) => void;
+  /** 91b Tam Lộ: directional aim skill slot clicked (e.g. Cung Thủ F2 Xuyên Vân Tiễn). */
+  readonly onAimSkill?: (skillId: string) => void;
+  readonly isArrowAiming?: () => boolean;
+  readonly getArrowAim?: () => { readonly dx: number; readonly dz: number } | null;
+  readonly onArrowAimMove?: (x: number, z: number) => void;
+  readonly onArrowAimConfirm?: (x: number, z: number) => void;
 }
 
 export interface MatchHudHandle {
@@ -142,6 +148,8 @@ interface FighterHudEls {
   readonly hpText: HTMLSpanElement;
   /** 16r: thin Khiên Khí bar along the bottom edge of the HP bar (hidden when the fighter has no shield). */
   readonly shieldFill: HTMLDivElement;
+  /** 91b: pale yellow continuation bar for Quyền Sư F4 Cương Khí Hộ Thân virtual HP. */
+  readonly virtualHpFill: HTMLDivElement;
   readonly mpWrap: HTMLDivElement;
   readonly mpMainFill: HTMLDivElement;
   readonly mpText: HTMLSpanElement;
@@ -202,13 +210,19 @@ function createFighterHudCard(
   setClass(hpText, styles.barText ?? '');
   setData(hpText, 'testid', isOpponent ? 'hud-p2-hp-text' : 'hud-p1-hp-text');
   setText(hpText, `${t('hud.hp')}: 1000/1000`);
+  const virtualHpFill = document.createElement('div');
+  setData(virtualHpFill, 'testid', isOpponent ? 'hud-p2-virtual-hp-fill' : 'hud-p1-virtual-hp-fill');
+  virtualHpFill.title = t('hud.virtualHp');
+  virtualHpFill.style.cssText =
+    'position:absolute;top:0;bottom:0;left:0%;width:0%;display:none;pointer-events:none;' +
+    'background:linear-gradient(90deg,#fde047 0%,#fef9c3 100%);';
   const shieldFill = document.createElement('div');
   setData(shieldFill, 'testid', isOpponent ? 'hud-p2-shield-fill' : 'hud-p1-shield-fill');
   shieldFill.title = t('hud.shield');
   shieldFill.style.cssText =
     'position:absolute;left:0;bottom:0;height:4px;width:0%;display:none;pointer-events:none;' +
     'background:linear-gradient(90deg,#38bdf8,#e0f2fe);box-shadow:0 0 4px rgba(56,189,248,0.8);';
-  hpWrap.append(hpTrailFill, hpMainFill, hpText, shieldFill);
+  hpWrap.append(hpTrailFill, hpMainFill, virtualHpFill, hpText, shieldFill);
   hpWrap.style.position = 'relative';
 
   // MP Bar
@@ -332,6 +346,7 @@ function createFighterHudCard(
     hpTrailFill,
     hpText,
     shieldFill,
+    virtualHpFill,
     mpWrap,
     mpMainFill,
     mpText,
@@ -403,6 +418,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let tangHinhBuffEl: HTMLDivElement | null = null;
   let tangHinhSweepEl: HTMLDivElement | null = null;
   let tangHinhSecEl: HTMLSpanElement | null = null;
+  let cuongKhiBuffEl: HTMLDivElement | null = null;
+  let cuongKhiSweepEl: HTMLDivElement | null = null;
+  let cuongKhiSecEl: HTMLSpanElement | null = null;
   let lastDocTanCount = -1;
   let lastDocTanCharge = -1;
   let lastDocTanChar = '';
@@ -543,6 +561,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       if (mode === 'tamLo' && (a === HP_POTION_ACTION || a === WARD_ACTION)) {
         if (a === WARD_ACTION) opts.onWardAim?.();
         else if (me) opts.onCommand?.({ actor: me.id, type: 'useItem', kind: 'potion' });
+      } else if (mode === 'tamLo' && a && getSkill(a, mode)?.aimSkill) {
+        opts.onAimSkill?.(a);
       } else if (a) pickedSlot = id;
     } else if (pickedSlot === id) {
       pickedSlot = null;
@@ -748,6 +768,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     readonly rageTicks: number;
     readonly kepBank: FighterState['kepBank'];
     readonly shield?: number;
+    readonly cuongKhiAmount?: number;
     readonly characterId?: string;
     readonly tier?: FighterState['tier'];
   }
@@ -784,8 +805,11 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       card.trailHp = Math.max(f.hp, card.trailHp - maxHp * HP_TRAIL_DECAY_RATE * dt);
     }
 
-    const hpPct = Math.max(0, Math.min(100, (f.hp / maxHp) * 100));
-    const trailPct = Math.max(hpPct, Math.min(100, (card.trailHp / maxHp) * 100));
+    const ckAmt = Math.max(0, f.cuongKhiAmount ?? 0);
+    const totalHpBar = Math.max(maxHp, f.hp + ckAmt);
+    const hpPct = Math.max(0, Math.min(100, (f.hp / totalHpBar) * 100));
+    const vHpPct = ckAmt > 0 ? Math.max(0, Math.min(100 - hpPct, (ckAmt / totalHpBar) * 100)) : 0;
+    const trailPct = Math.max(hpPct, Math.min(100, (card.trailHp / totalHpBar) * 100));
     const mpPct = Math.max(0, Math.min(100, (f.mp / maxMp) * 100));
 
     const maxShield = f.characterId ? maxShieldOf(world.config, f.characterId, f.tier, (f.rageTicks ?? 0) > 0) : 0;
@@ -796,10 +820,19 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     } else {
       setStyle(card.shieldFill, 'display', 'none');
     }
+    if (ckAmt > 0) {
+      setStyle(card.virtualHpFill, 'display', 'block');
+      setStyle(card.virtualHpFill, 'left', `${hpPct.toFixed(1)}%`);
+      setStyle(card.virtualHpFill, 'width', `${vHpPct.toFixed(1)}%`);
+      setData(card.virtualHpFill, 'amount', String(Math.round(ckAmt)));
+    } else {
+      setStyle(card.virtualHpFill, 'display', 'none');
+      setData(card.virtualHpFill, 'amount', '0');
+    }
     setStyle(card.hpMainFill, 'width', `${hpPct.toFixed(1)}%`);
     setStyle(card.hpTrailFill, 'width', `${trailPct.toFixed(1)}%`);
     setData(card.hpTrailFill, 'trailHp', String(Math.round(card.trailHp)));
-    setText(card.hpText, `${t('hud.hp')}: ${f.hp}/${f.maxHp}`);
+    setText(card.hpText, ckAmt > 0 ? `${t('hud.hp')}: ${f.hp}/${f.maxHp} (+${Math.round(ckAmt)})` : `${t('hud.hp')}: ${f.hp}/${f.maxHp}`);
 
     setStyle(card.mpMainFill, 'width', `${mpPct.toFixed(1)}%`);
     setText(card.mpText, `${t('hud.mp')}: ${f.mp}/${f.maxMp}`);
@@ -1357,6 +1390,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           onMoveTo: opts.onMinimapMove,
           onCameraLook: opts.onMinimapCamera,
           getMoveDest: opts.getMinimapMoveDest,
+          isArrowAiming: opts.isArrowAiming,
+          getArrowAim: opts.getArrowAim,
+          onArrowAimMove: opts.onArrowAimMove,
+          onArrowAimConfirm: opts.onArrowAimConfirm,
         });
         // 16an layout: score pill top-right, 2x5 hero cells under it, target frame top-centre.
         setClass(tlcCenterEl, `${styles.tlcScorePill ?? ''} ${styles.tamLoScorePill ?? ''}`);
@@ -1585,6 +1622,10 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           onMoveTo: opts.onMinimapMove,
           onCameraLook: opts.onMinimapCamera,
           getMoveDest: opts.getMinimapMoveDest,
+          isArrowAiming: opts.isArrowAiming,
+          getArrowAim: opts.getArrowAim,
+          onArrowAimMove: opts.onArrowAimMove,
+          onArrowAimConfirm: opts.onArrowAimConfirm,
         });
         root.appendChild(tamLoMinimap.element);
       }
@@ -1688,6 +1729,42 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           }
         } else if (tangHinhBuffEl && tangHinhBuffEl.style.display !== 'none') {
           setStyle(tangHinhBuffEl, 'display', 'none');
+        }
+        const ckAlive = p0.cuongKhiTicks > 0 && p0.cuongKhiAmount > 0 && p0.state !== 'dead' && p0.state !== 'respawnHidden';
+        if (ckAlive) {
+          if (!cuongKhiBuffEl && p1Hud) {
+            cuongKhiBuffEl = document.createElement('div');
+            setData(cuongKhiBuffEl, 'testid', 'hud-cuong-khi-buff');
+            cuongKhiBuffEl.style.cssText =
+              'position:absolute;left:0.4rem;top:calc(100% + 0.35rem);width:30px;height:30px;' +
+              'border-radius:6px;border:1.5px solid #facc15;overflow:hidden;pointer-events:none;z-index:2;' +
+              'background:radial-gradient(circle at 35% 30%,#ca8a04ee 0%,#ca8a04aa 55%,#120c08 120%);' +
+              'display:flex;align-items:center;justify-content:center;box-shadow:0 2px 6px rgba(0,0,0,0.55);';
+            const icon = createSkillIcon('cuongKhi');
+            if (icon) {
+              icon.setAttribute('width', '26');
+              icon.setAttribute('height', '26');
+              cuongKhiBuffEl.appendChild(icon);
+            }
+            cuongKhiSweepEl = document.createElement('div');
+            cuongKhiSweepEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;';
+            cuongKhiSecEl = document.createElement('span');
+            cuongKhiSecEl.style.cssText =
+              'position:absolute;right:1px;bottom:0;font:800 10px/1.1 "Segoe UI",sans-serif;' +
+              'color:#fff;text-shadow:0 1px 2px #000,0 0 3px #000;pointer-events:none;';
+            cuongKhiBuffEl.append(cuongKhiSweepEl, cuongKhiSecEl);
+            p1Hud.root.appendChild(cuongKhiBuffEl);
+          }
+          if (cuongKhiBuffEl && cuongKhiSweepEl && cuongKhiSecEl) {
+            const secVal = p0.cuongKhiTicks / SIM_TICK_RATE;
+            const secLabel = secVal < 3 ? (Math.ceil(secVal * 10) / 10).toFixed(1) : String(Math.ceil(secVal));
+            const elapsedDeg = Math.round((1 - Math.max(0, Math.min(1, p0.cuongKhiTicks / CUONG_KHI_DURATION_TICKS))) * 360);
+            setStyle(cuongKhiBuffEl, 'display', 'flex');
+            setStyle(cuongKhiSweepEl, 'background', `conic-gradient(rgba(10,6,4,0.68) ${elapsedDeg}deg,transparent ${elapsedDeg}deg)`);
+            setText(cuongKhiSecEl, secLabel);
+          }
+        } else if (cuongKhiBuffEl && cuongKhiBuffEl.style.display !== 'none') {
+          setStyle(cuongKhiBuffEl, 'display', 'none');
         }
       }
       if (isFactionHud) {
@@ -2113,7 +2190,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
               ? 1
               : null;
         const subId = subSlot !== null ? (p0.subSkills?.slots[subSlot] ?? null) : null;
-        const def = action && !isPotion && !isWard && subSlot === null ? getSkill(action) : undefined;
+        const def = action && !isPotion && !isWard && subSlot === null ? getSkill(action, hotModeNow ?? undefined) : undefined;
         const shownKey = subId ? `tamLo:sub:${subId}` : action && isTamLoBar ? `tamLo:${action}` : action;
         if (hs.shown !== shownKey) {
           hs.shown = shownKey;
@@ -2249,6 +2326,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       tangHinhBuffEl = null;
       tangHinhSweepEl = null;
       tangHinhSecEl = null;
+      cuongKhiBuffEl = null;
+      cuongKhiSweepEl = null;
+      cuongKhiSecEl = null;
       lastDocTanCount = -1;
       lastDocTanCharge = -1;
       lastDocTanChar = '';

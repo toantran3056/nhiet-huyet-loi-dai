@@ -271,6 +271,10 @@ export interface VfxSystemHandle {
   triggerBaoDocMist(x: number, z: number, radius: number, durationSeconds: number): void;
   /** 90b: Short wispy grey smoke puff (<= 0.48s) on entering/leaving F4 Tàng Hình; reuses mist & particle pools. */
   triggerStealthSmoke?(x: number, z: number): void;
+  /** 91b: Subtle ice particles behind a flying Xuyên Vân Tiễn arrow (reuses particle pool). */
+  triggerIceTrail?(x: number, y: number, z: number, dirX: number, dirZ: number): void;
+  /** 91b: Short ice crystal burst (<= 0.52s) when Xuyên Vân Tiễn strikes an enemy hero (reuses ring & particle pools). */
+  triggerIceBurst?(x: number, y: number, z: number): void;
   /** Persistent red fiery-dust aura following a fighter while Nộ (Rage) is active. */
   setFighterRage(fighterId: number, x: number, z: number, active: boolean, opacityScale?: number): void;
   /** Persistent cool cyan speed-streak aura on Ninja while Tốc Kích is active. */
@@ -2635,6 +2639,73 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
           b: 0.84,
           alphaMax: 0.42,
           kind: 0,
+        });
+      }
+    },
+    triggerIceTrail(x: number, y: number, z: number, dirX: number, dirZ: number): void {
+      const count = secondaryFx ? 2 : 1;
+      for (let i = 0; i < count; i += 1) {
+        const px = -dirZ * (rand() - 0.5) * 0.55;
+        const pz = dirX * (rand() - 0.5) * 0.55;
+        spawnParticle({
+          x: x + px,
+          y: y + (rand() - 0.5) * 0.35,
+          z: z + pz,
+          vx: -dirX * (0.6 + rand() * 0.7) + (rand() - 0.5) * 0.4,
+          vy: (rand() - 0.4) * 0.35,
+          vz: -dirZ * (0.6 + rand() * 0.7) + (rand() - 0.5) * 0.4,
+          gravity: -0.05,
+          drag: 3.0,
+          duration: 0.22 + rand() * 0.14,
+          sizeStart: 0.22 + rand() * 0.1,
+          sizeEnd: 0.04,
+          r: 0.45,
+          g: 1.55,
+          b: 2.35,
+          alphaMax: 0.55,
+          kind: 1,
+        });
+      }
+    },
+    triggerIceBurst(x: number, y: number, z: number): void {
+      const r = allocRing();
+      r.active = true;
+      r.age = 0;
+      r.duration = 0.42;
+      r.x = x;
+      r.y = y;
+      r.z = z;
+      r.scaleStart = 0.35;
+      r.scaleEnd = 2.05;
+      r.kind = 1;
+      r.billboard = true;
+      r.trackWeaponBone = null;
+      r.r = 0.55;
+      r.g = 1.9;
+      r.b = 2.65;
+      r.intensity = 1.25;
+      r.seed = rand() * Math.PI * 2;
+      const count = secondaryFx ? 16 : 8;
+      for (let i = 0; i < count; i += 1) {
+        const ang = (i / count) * Math.PI * 2 + (rand() - 0.5) * 0.35;
+        const spd = 2.4 + rand() * 3.4;
+        spawnParticle({
+          x,
+          y: y + (rand() - 0.5) * 0.35,
+          z,
+          vx: Math.cos(ang) * spd,
+          vy: 0.9 + rand() * 2.1,
+          vz: Math.sin(ang) * spd,
+          gravity: 4.5,
+          drag: 2.2,
+          duration: 0.32 + rand() * 0.2,
+          sizeStart: 0.28 + rand() * 0.14,
+          sizeEnd: 0.04,
+          r: 0.58 + rand() * 0.25,
+          g: 1.85 + rand() * 0.35,
+          b: 2.75,
+          alphaMax: 0.92,
+          kind: 1,
         });
       }
     },

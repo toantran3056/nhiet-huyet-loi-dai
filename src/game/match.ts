@@ -1476,6 +1476,20 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         onSubSkill: (slot) => {
           input.runAction({ subSkillSlot: slot });
         },
+        onAimSkill: (skillId) => {
+          input.toggleArrowAim(skillId);
+        },
+        isArrowAiming: () => input.isArrowAiming(),
+        getArrowAim: () => {
+          const a = input.getArrowAim();
+          return a ? { dx: a.dx, dz: a.dz } : null;
+        },
+        onArrowAimMove: (x, z) => {
+          input.updateArrowAimWorld(x, z);
+        },
+        onArrowAimConfirm: (x, z) => {
+          input.confirmArrowAimAt(x, z);
+        },
       });
       matchHud.mount(container);
       touchControls = createTouchControls({
@@ -1494,6 +1508,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         onCameraZoom: (f) => orbitCamera.zoomBy(f),
         onWardAim: (v) => input.aimWardBy(v),
         onWardRelease: (plant) => input.releaseWard(plant),
+        onArrowAim: (skillId, v) => input.aimArrowBy(skillId, v),
+        onArrowRelease: (fire) => input.releaseArrow(fire),
+        isArrowAiming: () => input.isArrowAiming(),
+        isArrowReady: (skillId) => input.isArrowReady(skillId),
       });
       if (isTamLoMode) {
         // 24a: Mắt canh targeting hint (shown while aiming with key J / the ward slot).
@@ -1614,6 +1632,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         markers.triggerCancelRing(kepPos.x, kepPos.z);
       } else if (ev.type === 'kepRelease') {
         orbitCamera.triggerShake(0.15, 0.16);
+      } else if (ev.type === 'bigArrowHit' && (ev.actor === localPlayerId || ev.targetId === localPlayerId)) {
+        orbitCamera.triggerShake(0.18, 0.14);
       }
     }
     return hadRoundStart;
@@ -2113,6 +2133,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         initialBosses: world.bosses,
         ...(tamLoEntities ? { tamLoEntities } : {}),
       });
+      if (isTamLoMode && presenter.preloadBigArrow) {
+        await Promise.race([presenter.preloadBigArrow().catch(() => undefined), new Promise((res) => setTimeout(res, 4000))]);
+        if (disposed) return;
+      }
       const setupMs = logTiming ? performance.now() - tSetup0 : 0;
 
       onProgress?.(78, 'loading.shaders');
@@ -2122,6 +2146,9 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       const tShaders0 = logTiming ? performance.now() : 0;
       // Pre-compile all character, variant crimson, VFX, afterimage, ribbon & postprocessing shaders
       vfx.warmup([...models, ...bossModels]);
+      if (isTamLoMode) {
+        presenter.warmupBigArrow?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
+      }
       const hiddenBase = new THREE.Vector3(0, -100, 0);
       const hiddenTip = new THREE.Vector3(0, -99, 0);
       vfx.pushBladeTrailSample(0, hiddenBase, hiddenTip);
@@ -2435,17 +2462,31 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       markers.update(paused ? 0 : renderDt);
       // 24a: Mắt canh targeting preview (key J / ward slot) follows the cursor.
       if (isTamLoMode && tamLoEntities) tamLoEntities.setWardAim(paused ? null : input.getWardAim());
+      if (isTamLoMode && presenter) {
+        const aAim = paused ? null : input.getArrowAim();
+        presenter.setArrowAim?.(aAim ? { dx: aAim.dx, dz: aAim.dz } : null);
+      }
       if (wardAimHintEl) {
+        const arrowAimOn = !paused && input.isArrowAiming();
         const tpAim = !paused && input.isTeleportAiming();
         const wAim = !paused && input.isWardAiming();
-        const want = tpAim || wAim ? 'block' : 'none';
+        const want = arrowAimOn || tpAim || wAim ? 'block' : 'none';
         if (wardAimHintEl.style.display !== want) wardAimHintEl.style.display = want;
-        if (tpAim) {
+        if (arrowAimOn) {
+          const msg = t('tamLo.xuyenVanTien.aimHint');
+          if (wardAimHintEl.textContent !== msg) wardAimHintEl.textContent = msg;
+          wardAimHintEl.style.borderColor = '#7dd3fc';
+          wardAimHintEl.style.color = '#e0f2fe';
+        } else if (tpAim) {
           const msg = t('subSkill.tpAimHint');
           if (wardAimHintEl.textContent !== msg) wardAimHintEl.textContent = msg;
+          wardAimHintEl.style.borderColor = '#4ade80';
+          wardAimHintEl.style.color = '#dcfce7';
         } else if (wAim) {
           const msg = t('tamLo.ward.aimHint');
           if (wardAimHintEl.textContent !== msg) wardAimHintEl.textContent = msg;
+          wardAimHintEl.style.borderColor = '#4ade80';
+          wardAimHintEl.style.color = '#dcfce7';
         }
       }
 

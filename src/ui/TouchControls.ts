@@ -31,6 +31,11 @@ export interface TouchControlsOptions {
   readonly onCameraZoom: (factor: number) => void;
   readonly onWardAim: (v: { readonly x: number; readonly y: number }) => void;
   readonly onWardRelease: (plant: boolean) => void;
+  /** 91b: directional aim skill (Cung Thủ F2 Xuyên Vân Tiễn) drag-to-aim & tap-to-toggle. */
+  readonly onArrowAim?: (skillId: string, v: { readonly x: number; readonly y: number } | null) => void;
+  readonly onArrowRelease?: (fire: boolean) => void;
+  readonly isArrowAiming?: () => boolean;
+  readonly isArrowReady?: (skillId: string) => boolean;
 }
 
 export interface TouchControlsHandle {
@@ -267,7 +272,9 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
 
   // ---- buttons -------------------------------------------------------------------------------------------------------
   /** Round button, diameter d (--b units). Without (x, y) its place comes from `layoutButtons`. */
-  const button = (id: string, d: number, label: string, icon: string, press: () => void): CdButton => {
+  const isAimSkillBtn = (b: CdButton): boolean =>
+    opts.tamLo && !!b.shown && getSkill(b.shown, 'tamLo')?.aimSkill === true;
+  const button = (id: string, d: number, label: string, icon: string, press: () => void, skipAim?: () => boolean): CdButton => {
     const el = document.createElement('button');
     el.type = 'button';
     el.className = 'tc-btn';
@@ -285,6 +292,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     el.addEventListener(
       'pointerdown',
       (e) => {
+        if (skipAim?.()) return;
         e.preventDefault();
         if (paused) return;
         el.classList.add('on');
@@ -301,10 +309,94 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     b.el.style.setProperty('--x', x.toFixed(1));
     b.el.style.setProperty('--y', y.toFixed(1));
   };
+  let arrowPtrId: number | null = null;
+  let arrowBtn: CdButton | null = null;
+  let arrowCx = 0;
+  let arrowCy = 0;
+  let arrowRadius = 28;
+  let arrowDownX = 0;
+  let arrowDownY = 0;
+  let arrowDownAt = 0;
+  let arrowMoved = false;
+  let arrowDragging = false;
   const skillBtns = [20, 16, 16, 16].map((d, i) => {
-    const b = button(`skill-${i + 1}`, d, `F${i + 1}`, '', () => {
-      if (b.shown) opts.onAction({ skillId: b.shown });
-    });
+    const b: CdButton = button(
+      `skill-${i + 1}`,
+      d,
+      `F${i + 1}`,
+      '',
+      () => {
+        if (b.shown) opts.onAction({ skillId: b.shown });
+      },
+      () => isAimSkillBtn(b),
+    );
+    if (opts.tamLo) {
+      b.el.addEventListener(
+        'pointerdown',
+        (e) => {
+          if (!isAimSkillBtn(b) || paused || arrowPtrId !== null) return;
+          e.preventDefault();
+          const alreadyAiming = opts.isArrowAiming?.() === true;
+          if (!alreadyAiming && opts.isArrowReady && !opts.isArrowReady(b.shown)) return;
+          b.el.classList.add('on');
+          arrowPtrId = e.pointerId;
+          arrowBtn = b;
+          capture(b.el, e.pointerId);
+          const r = b.el.getBoundingClientRect();
+          arrowCx = r.width > 0 ? r.left + r.width * 0.5 : e.clientX;
+          arrowCy = r.height > 0 ? r.top + r.height * 0.5 : e.clientY;
+          arrowRadius = r.width > 0 ? Math.min(r.width, r.height) * 0.5 : 28;
+          arrowDownX = e.clientX;
+          arrowDownY = e.clientY;
+          arrowDownAt = performance.now();
+          arrowMoved = false;
+          arrowDragging = false;
+        },
+        on,
+      );
+      b.el.addEventListener(
+        'pointermove',
+        (e) => {
+          if (e.pointerId !== arrowPtrId || arrowBtn !== b) return;
+          if (Math.hypot(e.clientX - arrowDownX, e.clientY - arrowDownY) > TAP_MAX_MOVE_PX) arrowMoved = true;
+          if (!arrowMoved && performance.now() - arrowDownAt <= TAP_MAX_MS) return;
+          arrowDragging = true;
+          const dx = e.clientX - arrowCx;
+          const dy = e.clientY - arrowCy;
+          const dist = Math.hypot(dx, dy);
+          const cancelR = Math.max(16, arrowRadius * 0.55);
+          cancelEl.textContent = t('touch.aimCancel');
+          cancelEl.className = dist <= cancelR ? 'tc-cancel show hot' : 'tc-cancel show';
+          opts.onArrowAim?.(b.shown, dist <= cancelR ? null : { x: dx, y: dy });
+        },
+        on,
+      );
+      const endArrow = (e: PointerEvent, allowFire: boolean): void => {
+        if (e.pointerId !== arrowPtrId || arrowBtn !== b) return;
+        const wasDrag = arrowDragging || arrowMoved || performance.now() - arrowDownAt > TAP_MAX_MS;
+        const dx = e.clientX - arrowCx;
+        const dy = e.clientY - arrowCy;
+        const dist = Math.hypot(dx, dy);
+        const cancelR = Math.max(16, arrowRadius * 0.55);
+        arrowPtrId = null;
+        arrowBtn = null;
+        arrowDragging = false;
+        b.el.classList.remove('on');
+        cancelEl.className = 'tc-cancel';
+        cancelEl.textContent = t('touch.wardCancel');
+        if (!allowFire) {
+          if (wasDrag) opts.onArrowRelease?.(false);
+          return;
+        }
+        if (!wasDrag) {
+          opts.onAction({ skillId: b.shown });
+        } else {
+          opts.onArrowRelease?.(dist > cancelR);
+        }
+      };
+      b.el.addEventListener('pointerup', (e) => endArrow(e, true), on);
+      b.el.addEventListener('pointercancel', (e) => endArrow(e, false), on);
+    }
     return b;
   });
   const runBtn = button('skill-5', 13, 'F5', '', () => {
@@ -480,6 +572,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
       const map = active ? minimapEl() : null;
       if (!map) return;
       const inside = map.contains(e.target as Node);
+      if (inside && opts.isArrowAiming?.()) return;
       mapDownAt = performance.now();
       if (map.classList.contains('tc-big')) {
         if (inside) return;
@@ -567,7 +660,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     const sec = left / SIM_TICK_RATE;
     setText(b.cd, sec >= 1 ? String(Math.ceil(sec)) : sec.toFixed(1));
   };
-  const setSkill = (b: CdButton, skillId: string | null | undefined, me: World['fighters'][number]): void => {
+  const setSkill = (b: CdButton, skillId: string | null | undefined, me: World['fighters'][number], mode: World['config']['mode']): void => {
     const id = skillId ?? '';
     if (b.shown !== id || !b.el.dataset.init) {
       b.shown = id;
@@ -582,7 +675,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
       }
     }
     if (!id) return;
-    const def = getSkill(id);
+    const def = getSkill(id, mode);
     setCooldown(b, me.cooldowns[id] ?? 0, def?.cooldown ?? 0);
     const noDocTan = id === 'baoDoc' && me.characterId === 'ninja' && (me.docTan ?? 0) <= 0;
     if (id === 'baoDoc') {
@@ -597,9 +690,9 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
       if (!active) return;
       const me = world.fighters.find((f) => f.id === opts.localPlayerId);
       if (!me) return;
-      const skills = getCharacter(me.characterId).skills;
-      skillBtns.forEach((b, i) => setSkill(b, skills[i], me));
-      setSkill(runBtn, skills[4], me);
+      const skills = getCharacter(me.characterId, world.config.balance, world.config.mode).skills;
+      skillBtns.forEach((b, i) => setSkill(b, skills[i], me, world.config.mode));
+      setSkill(runBtn, skills[4], me, world.config.mode);
       layoutButtons();
       const potions = opts.tamLo ? me.inv.potions : me.hpPotions;
       setText(potionBtn.n, Number.isFinite(potions) ? String(potions) : '∞');
@@ -633,7 +726,12 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
       if (p) {
         endStick();
         fingers.clear();
+        arrowPtrId = null;
+        arrowBtn = null;
+        arrowDragging = false;
+        cancelEl.className = 'tc-cancel';
         opts.onWardRelease(false);
+        opts.onArrowRelease?.(false);
       }
       root.classList.toggle('off', p || !active);
     },

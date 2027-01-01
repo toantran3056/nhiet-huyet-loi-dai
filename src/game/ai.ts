@@ -8,6 +8,7 @@ import {
   BACH_PHONG_F2_SKILL,
   BAO_DOC_SKILL,
   CHUONG_SKILL,
+  CUONG_KHI_SKILL,
   DAO_PHAP_SKILL,
   GIAI_DOC_RADIUS,
   giaiDocRadiusOf,
@@ -3099,6 +3100,31 @@ export function createAiController(
     return null;
   };
 
+  /**
+   * 91a Quyền Sư F4 Cuồng Khí (hard/normal, all 3 modes; easy never uses it):
+   * activate when actively fighting enemy heroes (visible enemy hero within 10m) and HP is 35–75%.
+   */
+  const cuongKhiCommand = (world: World): Command | null => {
+    if (difficulty === 'easy' || world.phase !== 'fighting') return null;
+    const me = world.fighters[actorId]?.id === actorId ? world.fighters[actorId] : world.fighters.find((f) => f.id === actorId);
+    if (!me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0) return null;
+    if (me.characterId !== 'quyenSu' || me.cuongKhiTicks > 0 || (me.cooldowns.cuongKhi ?? 0) > 0) return null;
+    if (me.recallTicks > 0 || me.inv.invulnTicks > 0) return null;
+    if (!getCharacter(me.characterId, world.config.balance, world.config.mode).skills.includes(CUONG_KHI_SKILL.id)) return null;
+    const hpFrac = me.hp / Math.max(1, me.maxHp);
+    if (hpFrac < 0.35 || hpFrac > 0.75) return null;
+    let inHeroCombat = false;
+    for (const f of world.fighters) {
+      if (f.teamId === me.teamId || f.state === 'dead' || f.state === 'respawnHidden' || f.hp <= 0) continue;
+      if (!isActorVisibleToTeam(world, f, me.teamId)) continue;
+      if (hypot2(f.x - me.x, f.z - me.z) <= 10) {
+        inHeroCombat = true;
+        break;
+      }
+    }
+    return inHeroCombat ? { actor: me.id, type: 'skill', skillId: CUONG_KHI_SKILL.id } : null;
+  };
+
   return {
     difficulty,
     actorId,
@@ -3154,6 +3180,8 @@ export function createAiController(
       }
       const kc = kinhCongCommand(world);
       if (kc && !cmds.some((c) => c.type === 'skill' && c.skillId === 'kinhCong')) cmds.push(kc);
+      const ck = cuongKhiCommand(world);
+      if (ck && !cmds.some((c) => c.type === 'skill' && c.skillId === CUONG_KHI_SKILL.id)) cmds.push(ck);
       return cmds;
     },
     nextCommandsFromObs,

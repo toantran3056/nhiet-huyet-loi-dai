@@ -182,6 +182,10 @@ import {
 } from './procs';
 import { nextRandom } from './rng';
 import {
+  ARROW_SPREAD_CHANCE,
+  ARROW_SPREAD_DMG_MULT,
+  ARROW_SPREAD_MAX_TARGETS,
+  ARROW_SPREAD_MIN_LEVEL,
   BACH_PHONG_F1_BASE_DAMAGE,
   BACH_PHONG_F2_BASE_DAMAGE,
   BACH_PHONG_F2_SELF_COST,
@@ -213,6 +217,7 @@ import {
   HOI_XUAN_DEF_MULT,
   HOI_XUAN_DMG_MULT,
   HOI_XUAN_MAX_TARGETS,
+  LIEN_TIEN_SKILL,
   NHIET_DAN_MAX,
   TAM_LO_NHIET_DAN_DECAY_TICKS,
   TAM_LO_NHIET_DAN_MAIN_CHANCE,
@@ -227,16 +232,22 @@ import {
   TANG_HINH_SPEED_MULT,
   NHAT_KICH_SKILL,
   NHAT_KICH_TOC_KICH_SKILL,
+  XUYEN_VAN_TIEN_DMG_MULT,
+  XUYEN_VAN_TIEN_HIT_RADIUS,
+  XUYEN_VAN_TIEN_MIN_AIM_DIST,
+  XUYEN_VAN_TIEN_SPEED_MULT,
   getSkillFor,
   isTocKichBoosted,
   kepWindowOf,
   skillBaseTotal,
   skillTiming,
 } from './skills';
+import { quantizeWardCoord } from './tamLo/wards';
 import type {
   ActiveCast,
   AnyCombatTarget,
   BalanceId,
+  BigArrowState,
   BossState,
   FighterState,
   FighterTier,
@@ -390,6 +401,9 @@ export function tickTlcRespawn(world: World, fighter: FighterState, events: SimE
     fighter.docTanLastTargetId = null;
     fighter.tangHinhTicks = 0;
     fighter.clickLockId = null;
+    fighter.cuongKhiAmount = 0;
+    fighter.cuongKhiTicks = 0;
+    fighter.queuedAim = null;
     if (fighter.bossBuffTicks > 0) {
       fighter.maxHp = Math.max(1, fighter.maxHp - BOSS_BUFF_MAX_HP);
       fighter.bossBuffTicks = 0;
@@ -581,6 +595,13 @@ export function tickFighterTimers(
   }
   if (fighter.rootTicks > 0) fighter.rootTicks -= 1;
   if (fighter.kinhCongTicks > 0) fighter.kinhCongTicks -= 1;
+  if (fighter.cuongKhiTicks > 0) {
+    fighter.cuongKhiTicks -= 1;
+    if (fighter.cuongKhiTicks === 0 && fighter.cuongKhiAmount > 0) {
+      fighter.cuongKhiAmount = 0;
+      events?.push({ type: 'cuongKhiEnd', tick, actor: fighter.id, reason: 'expire' });
+    }
+  }
   // 16s v2 timed effects (always 0 in v1).
   if (fighter.camDuocTicks > 0) fighter.camDuocTicks -= 1;
   if (fighter.phaKhiTicks > 0) fighter.phaKhiTicks -= 1;
@@ -1643,6 +1664,10 @@ export function triggerCommit(
   if (skill.effect?.type === 'poison') {
     return;
   }
+  if (skill.aimSkill) {
+    fireBigArrow(world, fighter, events);
+    return;
+  }
   if (skill.effect?.type === 'suyNhuoc') {
     resolveSuyNhuoc(world, fighter, skill.effect, events);
     return;
@@ -2040,6 +2065,56 @@ export function triggerCommit(
     });
     world.nextHitId += 1;
   }
+
+  // 91a Cung Thủ level >= 8 Tam Lộ F1 Liên Tiễn spread: up to 2 extra visible targets (heroes first, nearest, smallest id).
+  if (
+    !castDodged &&
+    !targetIsStructure &&
+    world.config.mode === 'tamLo' &&
+    skill.id === LIEN_TIEN_SKILL.id &&
+    fighter.cast.spread === true &&
+    hitCount > 0
+  ) {
+    const spreadRange = effectiveRange(fighter, skill, world.config.balance, world.config.mode);
+    const spreadTargets = collectSplashCandidates(world, fighter, targetId, spreadRange)
+      .filter((c) => isActorVisibleToTeam(world, c, fighter.teamId))
+      .sort((a, b) => {
+        const aIsHero = !isBossActor(a) && !isStructureActor(a) && !isMinionActor(a) && !isMonsterActor(a) ? 0 : 1;
+        const bIsHero = !isBossActor(b) && !isStructureActor(b) && !isMinionActor(b) && !isMonsterActor(b) ? 0 : 1;
+        if (aIsHero !== bIsHero) return aIsHero - bIsHero;
+        const da = Math.max(0, distanceBetween(fighter, a) - bossExtraRadius(a));
+        const db = Math.max(0, distanceBetween(fighter, b) - bossExtraRadius(b));
+        if (Math.abs(da - db) > RANGE_EPSILON) return da - db;
+        return a.id - b.id;
+      })
+      .slice(0, ARROW_SPREAD_MAX_TARGETS);
+    if (spreadTargets.length > 0) {
+      events.push({
+        type: 'arrowSpread',
+        tick: world.tick,
+        actor: fighter.id,
+        targetIds: spreadTargets.map((t) => t.id),
+      });
+      const spreadBase = Math.round(baseTotal * ARROW_SPREAD_DMG_MULT);
+      const spreadBonus = Math.round(flatTotal * ARROW_SPREAD_DMG_MULT);
+      const firstHitTick = world.tick + (timing.hits[0]!.tick - timing.commitTick);
+      for (const st of spreadTargets) {
+        world.pendingHits.push({
+          id: world.nextHitId++,
+          attackerId: fighter.id,
+          targetId: st.id,
+          skillId: skill.id,
+          hitIndex: 0,
+          triggerTick: firstHitTick,
+          baseDamage: spreadBase,
+          multiplier: 1,
+          bonus: spreadBonus,
+          procs: [],
+          proc: 'arrowSpread',
+        });
+      }
+    }
+  }
 }
 
 /** Begin casting a skill, deducting MP and starting cooldown immediately. */
@@ -2093,15 +2168,28 @@ export function startCast(
     variant = Math.min(skill.variants.length - 1, Math.floor(roll.value * skill.variants.length));
   }
   const commitTick = skillTiming(skill, variant).commitTick;
+  const procs = isStructureActor(target) ? [] : rollProcs(world, fighter, skill.id, target.id);
+  let spread = false;
+  if (
+    world.config.mode === 'tamLo' &&
+    skill.id === LIEN_TIEN_SKILL.id &&
+    fighter.level >= ARROW_SPREAD_MIN_LEVEL &&
+    !isStructureActor(target)
+  ) {
+    const spreadRoll = nextRandom(world.rngState);
+    world.rngState = spreadRoll.nextState;
+    spread = spreadRoll.value < ARROW_SPREAD_CHANCE;
+  }
   fighter.state = commitTick === 0 ? 'recovery' : 'startup';
   fighter.cast = {
     skillId: skill.id,
     targetId: target.id,
     tick: 0,
     committed: false,
-    procs: isStructureActor(target) ? [] : rollProcs(world, fighter, skill.id, target.id),
+    procs,
     variant,
     ...(castTocKich ? { tocKich: true } : {}),
+    ...(spread ? { spread: true } : {}),
   };
   // 16p Bách Phong: lowest HP starts from the last 0.5s before this cast (then cast ticks 1..30 are added in advanceCast).
   fighter.bpLowHp =
@@ -2271,6 +2359,7 @@ export function handleMoveCommand(
 
   cancelRecall(world, fighter, events);
   fighter.queuedSkillId = null;
+  fighter.queuedAim = null;
   fighter.autoAttack = false;
   fighter.chaseSkillId = null;
   fighter.docTanGapTicks = 0;
@@ -2502,7 +2591,7 @@ export function handleSkillCommand(
   }
   const skillId = skillIdIn === 'normal' ? normalSkillIdOf(fighter, world.config.balance) : skillIdIn;
   const skill = getSkillFor(fighter, skillId, undefined, undefined, world.config.mode);
-  if (!skill) {
+  if (!skill || skill.aimSkill) {
     return;
   }
   if (skillId !== 'normal' && !getCharacter(fighter.characterId, world.config.balance, world.config.mode).skills.includes(skillId)) {
@@ -2550,6 +2639,12 @@ export function handleSkillCommand(
     if (skill.effect?.type === 'kinhCong') {
       breakStealth(world, fighter, 'action', events);
       fighter.kinhCongTicks = skill.effect.durationTicks;
+    } else if (skill.effect?.type === 'cuongKhi') {
+      breakStealth(world, fighter, 'action', events);
+      const amount = Math.round(fighter.hp * skill.effect.hpRatio);
+      fighter.cuongKhiAmount = amount;
+      fighter.cuongKhiTicks = amount > 0 ? skill.effect.durationTicks : 0;
+      events.push({ type: 'cuongKhiStart', tick: world.tick, actor: fighter.id, amount });
     }
     fighter.mp -= skill.mpCost;
     fighter.cooldowns[skillId] = tamLoItemCooldown(world, fighter, skill.cooldown);
@@ -2557,8 +2652,9 @@ export function handleSkillCommand(
     return;
   }
 
-  // A waiting F4 is not pushed out by the repeated basic attack.
+  // A waiting F4 Tàng Hình or F2 Xuyên Vân Tiễn is not pushed out by the repeated basic attack.
   if (fighter.queuedSkillId === 'tangHinh' && (skillId === 'nhatKich' || skillId === 'normal')) return;
+  if (fighter.queuedSkillId === 'xuyenVanTien' && (skillId === 'lienTien' || skillId === 'normal')) return;
   if (fighter.cast !== null) {
     const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
     if (activeSkill?.uninterruptible && skillId === fighter.cast.skillId) {
@@ -2779,6 +2875,23 @@ export function updateFighterAction(
     const qSkill = getSkillFor(fighter, fighter.queuedSkillId, undefined, undefined, world.config.mode);
     if (!qSkill || (qSkill.id === 'baoDoc' && fighter.docTan < 1)) {
       fighter.queuedSkillId = null;
+      fighter.queuedAim = null;
+    } else if (qSkill.aimSkill) {
+      const aim = fighter.queuedAim;
+      fighter.queuedSkillId = null;
+      fighter.queuedAim = null;
+      if (
+        aim !== null &&
+        world.config.mode === 'tamLo' &&
+        getCharacter(fighter.characterId, world.config.balance, world.config.mode).skills.includes(qSkill.id) &&
+        getSkillCooldown(fighter, qSkill.id) === 0 &&
+        fighter.mp >= qSkill.mpCost &&
+        fighter.rootTicks === 0 &&
+        !isSubSkillTeleportBusy(fighter)
+      ) {
+        startAimCast(world, fighter, qSkill, aim.dx, aim.dz, events);
+        return;
+      }
     } else if (qSkill.effect?.type === 'tangHinh') {
       fighter.queuedSkillId = null;
       if (getSkillCooldown(fighter, qSkill.id) === 0 && fighter.mp >= qSkill.mpCost && fighter.rootTicks === 0 && !isSubSkillTeleportBusy(fighter)) {
@@ -2957,6 +3070,7 @@ export function finalizeFighterDeath(
   victim.state = 'dead';
   victim.cast = null;
   victim.queuedSkillId = null;
+  victim.queuedAim = null;
   victim.moveTarget = null;
   victim.rememberedMove = null;
   victim.chaseSkillId = null;
@@ -2974,6 +3088,11 @@ export function finalizeFighterDeath(
     grantDocTan(world, attacker, DOC_TAN_PER_KILL, 'kill', events);
   }
   victim.recallTicks = 0;
+  if (victim.cuongKhiAmount > 0 || victim.cuongKhiTicks > 0) {
+    victim.cuongKhiAmount = 0;
+    victim.cuongKhiTicks = 0;
+    events.push({ type: 'cuongKhiEnd', tick: world.tick, actor: victim.id, reason: 'death' });
+  }
   clearV2Effects(victim);
   if (world.config.mode === 'tamLo') {
     clearTamLoItemTimers(victim);
@@ -3110,6 +3229,22 @@ export function applyDamageAndCheckDeath(
   if (dmg > 0) {
     if (victim.inv.invulnTicks > 0 || isSubSkillTeleportFlying(victim)) return; // 16am Kim Chung Tráo / 70 TP flight
     cancelRecall(world, victim, events);
+    // 91a Quyền Sư F4 Cuồng Khí virtual HP absorbs 100% BEFORE every other shield/HP (including DoTs).
+    if (victim.cuongKhiAmount > 0) {
+      const ckAbsorb = Math.min(victim.cuongKhiAmount, dmg);
+      victim.cuongKhiAmount -= ckAbsorb;
+      dmg -= ckAbsorb;
+      if (victim.cuongKhiAmount === 0) {
+        victim.cuongKhiTicks = 0;
+        events.push({ type: 'cuongKhiEnd', tick: world.tick, actor: victim.id, reason: 'broken' });
+      }
+      if (dmg <= 0) {
+        if (breakStealthOnHit && isEnemyDamage) {
+          breakStealth(world, victim, 'damage', events);
+        }
+        return;
+      }
+    }
     if (world.config.mode === 'tamLo') {
       victim.inv.idleTicks = 0;
       if (attackerRef !== undefined || findStructure(world, attackerId) !== undefined) victim.inv.calmTicks = 0;
@@ -3575,6 +3710,324 @@ function resolveHutMauOnHit(
   }
 }
 
+function computeAttackerDamageMult(world: World, attacker: FighterState): number {
+  let mult = 1;
+  if (world.config.mode === 'theLucChien') mult *= TLC_TIER_DMG_MULT[attacker.tier];
+  if (world.config.mode === 'tamLo') {
+    mult *= tamLoLevelDamageMult(attacker.level);
+    mult *= tamLoItemDamageMult(attacker);
+  }
+  if (attacker.rageTicks > 0) {
+    mult *= RAGE_DAMAGE_DEALT_MULT;
+    const atkRage = getCharacter(attacker.characterId, world.config.balance, world.config.mode).rage;
+    if (atkRage) mult *= atkRage.dealtMult;
+  }
+  if (attacker.hoiXuanTicks > 0) mult *= HOI_XUAN_DMG_MULT;
+  if (attacker.suyNhuocTicks > 0) mult *= SUY_NHUOC_DMG_MULT;
+  mult *= tamLoSubSkillDamageMult(attacker);
+  if (attacker.bossBuffTicks > 0) mult *= BOSS_BUFF_DMG_MULT;
+  if (attacker.tuLucTicks > 0 && attacker.phaKhiTicks === 0) mult *= TU_LUC_DMG_MULT;
+  if (attacker.chienHonTicks > 0) mult *= CHIEN_HON_DEALT_MULT;
+  if (attacker.noTamTicks > 0) mult *= NO_TAM_DEALT_MULT;
+  return mult;
+}
+
+/** 91a: Ray helper shared by sim/UI: returns unit dir and map-edge intersection from `(fromX, fromZ)` through `(x, z)`. */
+export interface BigArrowRay {
+  readonly dx: number;
+  readonly dz: number;
+  readonly endX: number;
+  readonly endZ: number;
+  readonly length: number;
+}
+
+export function getBigArrowRay(
+  fromX: number,
+  fromZ: number,
+  x: number,
+  z: number,
+  halfSize: number,
+): BigArrowRay | null {
+  if (!Number.isFinite(fromX) || !Number.isFinite(fromZ) || !Number.isFinite(x) || !Number.isFinite(z) || !Number.isFinite(halfSize) || halfSize <= 0) {
+    return null;
+  }
+  const rx = x - fromX;
+  const rz = z - fromZ;
+  const len = Math.sqrt(rx * rx + rz * rz);
+  if (!Number.isFinite(len) || len < XUYEN_VAN_TIEN_MIN_AIM_DIST) {
+    return null;
+  }
+  const dx = rx / len;
+  const dz = rz / len;
+  let tMax = Infinity;
+  if (dx > 1e-12) tMax = Math.min(tMax, (halfSize - fromX) / dx);
+  else if (dx < -1e-12) tMax = Math.min(tMax, (-halfSize - fromX) / dx);
+  if (dz > 1e-12) tMax = Math.min(tMax, (halfSize - fromZ) / dz);
+  else if (dz < -1e-12) tMax = Math.min(tMax, (-halfSize - fromZ) / dz);
+  if (!Number.isFinite(tMax) || tMax < 0) tMax = 0;
+  const endX = Math.max(-halfSize, Math.min(halfSize, fromX + dx * tMax));
+  const endZ = Math.max(-halfSize, Math.min(halfSize, fromZ + dz * tMax));
+  return {
+    dx,
+    dz,
+    endX: endX === 0 ? 0 : endX,
+    endZ: endZ === 0 ? 0 : endZ,
+    length: tMax,
+  };
+}
+
+function startAimCast(
+  world: World,
+  fighter: FighterState,
+  skill: SkillDef,
+  dx: number,
+  dz: number,
+  events: SimEvent[],
+): void {
+  breakStealth(world, fighter, 'action', events);
+  fighter.docTanGapTicks = 0;
+  fighter.docTanLastTargetId = null;
+  if (!world.config.unlimitedMp) fighter.mp -= skill.mpCost;
+  if (skill.cooldown > 0) fighter.cooldowns[skill.id] = tamLoItemCooldown(world, fighter, skill.cooldown);
+  fighter.facing = facingToward(0, 0, dx, dz, fighter.facing);
+  fighter.moveTarget = null;
+  fighter.rememberedMove = null;
+  fighter.chaseSkillId = null;
+  fighter.autoAttack = false;
+  fighter.state = 'startup';
+  fighter.cast = {
+    skillId: skill.id,
+    targetId: fighter.id,
+    tick: 0,
+    committed: false,
+    procs: [],
+    variant: 0,
+    aimDx: dx,
+    aimDz: dz,
+  };
+  events.push({ type: 'castStart', tick: world.tick, actor: fighter.id, targetId: fighter.id, skillId: skill.id });
+  revealBushAttackerOnAction(world, fighter, null);
+}
+
+/** 91a: Handle ground-aimed directional skill command (`xuyenVanTien`, Tam Lộ only). */
+export function handleAimSkillCommand(
+  world: World,
+  fighter: FighterState,
+  skillId: string,
+  x: number,
+  z: number,
+  events: SimEvent[],
+): void {
+  if (world.config.mode !== 'tamLo' || world.phase === 'tlcWait' || !isFighterActive(fighter)) return;
+  const skill = getSkillFor(fighter, skillId, undefined, undefined, world.config.mode);
+  if (!skill || !skill.aimSkill) return;
+  if (!getCharacter(fighter.characterId, world.config.balance, world.config.mode).skills.includes(skillId)) return;
+  if (fighter.rootTicks > 0 || isSubSkillTeleportBusy(fighter) || fighter.inv.invulnTicks > 0) return;
+  if (getSkillCooldown(fighter, skillId) > 0 || fighter.mp < skill.mpCost) return;
+  if (!Number.isFinite(x) || !Number.isFinite(z)) return;
+  const qx = quantizeWardCoord(x);
+  const qz = quantizeWardCoord(z);
+  const half = world.config.arenaHalfSize;
+  if (Math.abs(qx) > half || Math.abs(qz) > half) return;
+  const rx = qx - fighter.x;
+  const rz = qz - fighter.z;
+  const len = Math.sqrt(rx * rx + rz * rz);
+  if (!Number.isFinite(len) || len < XUYEN_VAN_TIEN_MIN_AIM_DIST) return;
+  const dx = rx / len;
+  const dz = rz / len;
+
+  if (fighter.cast !== null) {
+    const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
+    if (activeSkill?.aimSkill) return;
+    fighter.queuedSkillId = skillId;
+    fighter.queuedAim = { dx, dz };
+    fighter.rememberedMove = null;
+    events.push({ type: 'queued', tick: world.tick, actor: fighter.id, skillId });
+    return;
+  }
+
+  cancelRecall(world, fighter, events);
+  fighter.queuedSkillId = null;
+  fighter.queuedAim = null;
+  startAimCast(world, fighter, skill, dx, dz, events);
+}
+
+/** 91a: Release a piercing Xuyên Vân Tiễn arrow entity at the end of its charge phase. */
+function fireBigArrow(world: World, fighter: FighterState, events: SimEvent[]): void {
+  const cast = fighter.cast;
+  if (!cast || cast.aimDx === undefined || cast.aimDz === undefined) return;
+  const dx = cast.aimDx;
+  const dz = cast.aimDz;
+  const baseTotal = XUYEN_VAN_TIEN_DMG_MULT * skillBaseTotal(LIEN_TIEN_SKILL, 0);
+  const procs = rollProcs(world, fighter, LIEN_TIEN_SKILL.id);
+  const fighterDef = getCharacter(fighter.characterId, world.config.balance, world.config.mode);
+  const procDefs = fighterDef.procs.filter((p) => p.skillId === LIEN_TIEN_SKILL.id);
+  let pct = 0;
+  let flatExtra = 0;
+  for (const procId of procs) {
+    events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId, targetId: fighter.id });
+  }
+  for (const p of procDefs) {
+    if (!procs.includes(p.id)) continue;
+    if (procDefs.some((u) => u.upgradeOf === p.id && procs.includes(u.id))) continue;
+    if (p.vsChar !== undefined) continue;
+    if (p.bonusPct !== undefined) {
+      pct += fighter.rageTicks > 0 && p.rageBonusPct !== undefined ? p.rageBonusPct : p.bonusPct;
+    }
+    if (p.maxHpPct !== undefined) flatExtra += Math.round(fighter.maxHp * p.maxHpPct);
+  }
+  if (fighterDef.uatKhi && fighter.phaKhiTicks === 0 && fighter.uatKhi >= fighterDef.uatKhi.max) {
+    pct += fighterDef.uatKhi.bonusPct;
+    fighter.uatKhi = 0;
+    events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId: fighterDef.uatKhi.id, targetId: fighter.id });
+  }
+  if (fighterDef.quanChien && fighter.phaKhiTicks === 0) {
+    const qc = fighterDef.quanChien;
+    let n = 0;
+    for (const f of world.fighters) {
+      if (f.teamId !== fighter.teamId && isFighterActive(f) && isActorVisibleToTeam(world, f, fighter.teamId) && distanceBetween(fighter, f) <= qc.radius + RANGE_EPSILON) n += 1;
+    }
+    for (const b of world.bosses) {
+      if (b.teamId !== fighter.teamId && isBossActive(b) && distanceBetween(fighter, b) <= qc.radius + RANGE_EPSILON) n += 1;
+    }
+    n = Math.min(qc.maxEnemies, n);
+    if (n > 0) {
+      pct += qc.perEnemy * n;
+      events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId: qc.id, targetId: fighter.id });
+    }
+  }
+  const bonus = flatExtra + Math.round(baseTotal * pct + 1e-9);
+  const atkMult = computeAttackerDamageMult(world, fighter);
+  const arrow: BigArrowState = {
+    id: world.nextBigArrowId++,
+    ownerId: fighter.id,
+    teamId: fighter.teamId,
+    x: fighter.x,
+    z: fighter.z,
+    dx,
+    dz,
+    speed: world.config.moveSpeed * XUYEN_VAN_TIEN_SPEED_MULT,
+    baseDamage: baseTotal,
+    bonus,
+    atkMult,
+  };
+  world.bigArrows.push(arrow);
+  events.push({
+    type: 'bigArrowFire',
+    tick: world.tick,
+    actor: fighter.id,
+    arrowId: arrow.id,
+    x: arrow.x,
+    z: arrow.z,
+    dx: arrow.dx,
+    dz: arrow.dz,
+  });
+}
+
+export function cloneBigArrow(a: BigArrowState): BigArrowState {
+  return {
+    id: a.id,
+    ownerId: a.ownerId,
+    teamId: a.teamId,
+    x: a.x === 0 ? 0 : a.x,
+    z: a.z === 0 ? 0 : a.z,
+    dx: a.dx === 0 ? 0 : a.dx,
+    dz: a.dz === 0 ? 0 : a.dz,
+    speed: a.speed,
+    baseDamage: a.baseDamage,
+    bonus: a.bonus,
+    atkMult: a.atkMult,
+  };
+}
+
+/** 91a: Advance all flying Xuyên Vân Tiễn arrows using swept-segment collision (ignores terrain, structures, minions, monsters, wards, bosses, fog, stealth). */
+export function stepBigArrows(world: World, events: SimEvent[]): void {
+  if (world.bigArrows.length === 0) return;
+  const half = world.config.arenaHalfSize;
+  const hitR = XUYEN_VAN_TIEN_HIT_RADIUS;
+  const hitRSq = hitR * hitR + 1e-9;
+  const remaining: BigArrowState[] = [];
+
+  for (let i = 0; i < world.bigArrows.length; i += 1) {
+    const arrow = world.bigArrows[i]!;
+    const stepDist = arrow.speed / world.config.tickRate;
+    const x0 = arrow.x;
+    const z0 = arrow.z;
+    const sx = arrow.dx * stepDist;
+    const sz = arrow.dz * stepDist;
+    const x1 = x0 + sx;
+    const z1 = z0 + sz;
+    const lenSq = sx * sx + sz * sz;
+
+    let hitTarget: FighterState | null = null;
+    let bestTEnter = Infinity;
+    for (let fi = 0; fi < world.fighters.length; fi += 1) {
+      const f = world.fighters[fi]!;
+      if (f.teamId === arrow.teamId || !isFighterActive(f)) continue;
+      const tClosest = lenSq > 1e-12 ? Math.max(0, Math.min(1, ((f.x - x0) * sx + (f.z - z0) * sz) / lenSq)) : 0;
+      const px = x0 + sx * tClosest;
+      const pz = z0 + sz * tClosest;
+      const distSq = (f.x - px) * (f.x - px) + (f.z - pz) * (f.z - pz);
+      if (distSq > hitRSq) continue;
+      const tEnter =
+        stepDist > 1e-9
+          ? Math.max(0, tClosest - Math.sqrt(Math.max(0, hitR * hitR - distSq)) / stepDist)
+          : 0;
+      if (
+        tEnter < bestTEnter - RANGE_EPSILON ||
+        (Math.abs(tEnter - bestTEnter) <= RANGE_EPSILON && (hitTarget === null || f.id < hitTarget.id))
+      ) {
+        bestTEnter = tEnter;
+        hitTarget = f;
+      }
+    }
+
+    if (hitTarget !== null) {
+      const hx = x0 + sx * bestTEnter;
+      const hz = z0 + sz * bestTEnter;
+      events.push({
+        type: 'bigArrowHit',
+        tick: world.tick,
+        actor: arrow.ownerId,
+        arrowId: arrow.id,
+        targetId: hitTarget.id,
+        x: hx,
+        z: hz,
+      });
+      dealHitOutcome(
+        world,
+        {
+          id: world.nextHitId++,
+          attackerId: arrow.ownerId,
+          targetId: hitTarget.id,
+          skillId: 'xuyenVanTien',
+          hitIndex: 0,
+          triggerTick: world.tick,
+          baseDamage: arrow.baseDamage * arrow.atkMult,
+          multiplier: 1,
+          bonus: arrow.bonus,
+          procs: [],
+          noDodge: true,
+          preScaledAttacker: true,
+        },
+        events,
+      );
+      events.push({ type: 'bigArrowEnd', tick: world.tick, arrowId: arrow.id });
+      continue;
+    }
+
+    arrow.x = x1;
+    arrow.z = z1;
+    if (Math.abs(arrow.x) > half || Math.abs(arrow.z) > half) {
+      events.push({ type: 'bigArrowEnd', tick: world.tick, arrowId: arrow.id });
+      continue;
+    }
+    remaining.push(arrow);
+  }
+
+  world.bigArrows = remaining;
+}
+
 /**
  * Damage a hit would deal before reflect / defences / shield: the hit's base damage scaled by tier, Nộ, buffs and debuffs of both
  * sides (pure, no RNG). Also used to size what Tụ Kiếm stores from a dodged hit.
@@ -3594,38 +4047,42 @@ function computeIncomingDamage(
   const targetIsFighter = !isBossActor(target) && !isMinionActor(target) && !isMonsterActor(target);
   let baseDamage = hit.baseDamage;
   if (!isReflected) {
-    if (attacker && world.config.mode === 'theLucChien') {
-      baseDamage *= TLC_TIER_DMG_MULT[attacker.tier];
-    }
-    if (attacker && world.config.mode === 'tamLo') {
-      baseDamage *= tamLoLevelDamageMult(attacker.level);
-      // 16am item % damage stacks multiplicatively with the level multiplier.
-      baseDamage *= tamLoItemDamageMult(attacker);
-      if (isMinionActor(target) && hasTamLoItem(attacker, 'congThanhChuy')) baseDamage *= 1 + ITEM_SIEGE_BONUS;
-      if (hit.multiplier > 1 && hasTamLoItem(attacker, 'lienHoanDai')) baseDamage *= 1 + ITEM_KEP_BONUS;
+    if (!hit.preScaledAttacker) {
+      if (attacker && world.config.mode === 'theLucChien') {
+        baseDamage *= TLC_TIER_DMG_MULT[attacker.tier];
+      }
+      if (attacker && world.config.mode === 'tamLo') {
+        baseDamage *= tamLoLevelDamageMult(attacker.level);
+        // 16am item % damage stacks multiplicatively with the level multiplier.
+        baseDamage *= tamLoItemDamageMult(attacker);
+        if (isMinionActor(target) && hasTamLoItem(attacker, 'congThanhChuy')) baseDamage *= 1 + ITEM_SIEGE_BONUS;
+        if (hit.multiplier > 1 && hasTamLoItem(attacker, 'lienHoanDai')) baseDamage *= 1 + ITEM_KEP_BONUS;
+      }
     }
     if (world.config.mode === 'tamLo' && targetIsFighter && target.inv.abStacks > 0) {
       baseDamage *= 1 + ITEM_ARMOR_BREAK_PCT * target.inv.abStacks; // 16am Phá Giáp Chùy
     }
-    if (attacker && attacker.rageTicks > 0) {
-      baseDamage *= RAGE_DAMAGE_DEALT_MULT;
-      const atkRage = getCharacter(attacker.characterId, world.config.balance, world.config.mode).rage;
-      if (atkRage) baseDamage *= atkRage.dealtMult; // 16r Quyền sư v2: +10% dealt in Nộ
-    }
-    if (attacker && attacker.hoiXuanTicks > 0) {
-      baseDamage *= HOI_XUAN_DMG_MULT;
-    }
-    if (attacker && attacker.suyNhuocTicks > 0) {
-      baseDamage *= SUY_NHUOC_DMG_MULT;
-    }
-    if (attacker) {
-      baseDamage *= tamLoSubSkillDamageMult(attacker);
-    }
-    if (attacker && attacker.bossBuffTicks > 0) {
-      baseDamage *= BOSS_BUFF_DMG_MULT;
-    }
-    if (attackerBoss && attackerBoss.suyNhuocTicks > 0) {
-      baseDamage *= SUY_NHUOC_DMG_MULT;
+    if (!hit.preScaledAttacker) {
+      if (attacker && attacker.rageTicks > 0) {
+        baseDamage *= RAGE_DAMAGE_DEALT_MULT;
+        const atkRage = getCharacter(attacker.characterId, world.config.balance, world.config.mode).rage;
+        if (atkRage) baseDamage *= atkRage.dealtMult; // 16r Quyền sư v2: +10% dealt in Nộ
+      }
+      if (attacker && attacker.hoiXuanTicks > 0) {
+        baseDamage *= HOI_XUAN_DMG_MULT;
+      }
+      if (attacker && attacker.suyNhuocTicks > 0) {
+        baseDamage *= SUY_NHUOC_DMG_MULT;
+      }
+      if (attacker) {
+        baseDamage *= tamLoSubSkillDamageMult(attacker);
+      }
+      if (attacker && attacker.bossBuffTicks > 0) {
+        baseDamage *= BOSS_BUFF_DMG_MULT;
+      }
+      if (attackerBoss && attackerBoss.suyNhuocTicks > 0) {
+        baseDamage *= SUY_NHUOC_DMG_MULT;
+      }
     }
     if (targetIsFighter) {
       if (target.rageTicks > 0) {
@@ -3648,7 +4105,7 @@ function computeIncomingDamage(
       baseDamage *= BAO_DOC_V2_VULN_MULT;
     }
     // 16s v2 timed effects (all 0 in v1): Tụ Lực / Chiến Hồn / Nộ tạm on the attacker, Chiến Hồn / Nộ tạm / Phá Thể on the target.
-    if (attacker) {
+    if (!hit.preScaledAttacker && attacker) {
       if (attacker.tuLucTicks > 0 && attacker.phaKhiTicks === 0) baseDamage *= TU_LUC_DMG_MULT;
       if (attacker.chienHonTicks > 0) baseDamage *= CHIEN_HON_DEALT_MULT;
       if (attacker.noTamTicks > 0) baseDamage *= NO_TAM_DEALT_MULT;

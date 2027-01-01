@@ -41,6 +41,7 @@ import {
 import {
   COMBO_EXPIRE_TICKS,
   COMBO_MAX,
+  CUONG_KHI_DURATION_TICKS,
   HOI_XUAN_DEF_MULT,
   HOI_XUAN_DMG_MULT,
   NHIET_DAN_MAX,
@@ -332,6 +333,9 @@ export function buildTamLoStatusEffects(f: FighterState, ctx: TamLoStatusContext
   }
   if (f.tangHinhTicks > 0) {
     buff('tangHinh', f.tangHinhTicks, TANG_HINH_DURATION_TICKS, { skill: 'tangHinh', glyph: 'wing', color: '#475569' }, { pct: multPct(TANG_HINH_SPEED_MULT) });
+  }
+  if (f.cuongKhiTicks > 0 && f.cuongKhiAmount > 0) {
+    buff('cuongKhi', f.cuongKhiTicks, CUONG_KHI_DURATION_TICKS, { skill: 'cuongKhi', glyph: 'shield', color: '#ca8a04' }, { amt: Math.round(f.cuongKhiAmount) });
   }
   if (f.tuLucTicks > 0) {
     // Tụ Lực only exists in the v2 Thương Khách proc table.

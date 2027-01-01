@@ -30,6 +30,7 @@ import type {
   ActiveCast,
   ArenaBounds,
   BalanceId,
+  BigArrowState,
   BossKind,
   BossPhaseState,
   BossState,
@@ -219,7 +220,9 @@ export type WireCmd =
   /** 24a placeWard: [8, actor, x, z] on the 0.1m grid. */
   | readonly [8, number, number, number]
   /** 70 subSkill: [9, actor, slot, x|null, z|null, targetId|null]. */
-  | readonly [9, number, 0 | 1, number | null, number | null, number | null];
+  | readonly [9, number, 0 | 1, number | null, number | null, number | null]
+  /** 91a aimSkill: [10, actor, skillId, x, z] on the 0.1m grid. */
+  | readonly [10, number, string, number, number];
 
 export interface WireFighterInit {
   readonly id: number;
@@ -281,7 +284,18 @@ export interface WireFighterSparse {
   readonly mt?: readonly [number, number];
   readonly rm?: readonly [number, number];
   readonly cs?: number | string;
-  readonly ca?: readonly [number | string, number, number, 0 | 1, (readonly string[])?, number?, (0 | 1)?];
+  readonly ca?: readonly [
+    number | string,
+    number,
+    number,
+    0 | 1,
+    (readonly string[])?,
+    number?,
+    (0 | 1)?,
+    (0 | 1)?,
+    (number | null)?,
+    (number | null)?,
+  ];
   /** status effects [root, poison, stored, storedTicks, dodgeBuff, combo, comboTicks] */
   readonly fx?: readonly [number, number, number, number, number, number, number];
   /** Đao khách Nhiệt đan stacks (omitted when 0). */
@@ -307,6 +321,10 @@ export interface WireFighterSparse {
   readonly th?: number;
   /** 90a Per-fighter click-lock on a stealthed enemy ninja (omitted when null). */
   readonly cl?: number;
+  /** 91a Quyền Sư F4 Cuồng Khí [amount, ticks] (omitted when both 0). */
+  readonly ck?: readonly [number, number];
+  /** 91a Queued directional aim unit vector [dx, dz] (omitted when null). */
+  readonly qa?: readonly [number, number];
   /** 16o Bách Phong lowest HP in the open F1/F2 window. */
   readonly bl?: number;
   /** 16p Bách Phong HP history min-queue [tick, hp, ...]. */
@@ -610,6 +628,20 @@ function decodeJungle(w: WireJungleState | undefined, into: TamLoWorldState): vo
   }
 }
 
+export type WireBigArrowEntry = readonly [
+  id: number,
+  ownerId: number,
+  teamId: TeamId,
+  x: number,
+  z: number,
+  dx: number,
+  dz: number,
+  speed: number,
+  baseDamage: number,
+  bonus: number,
+  atkMult: number,
+];
+
 export interface CompactWorldSnapshot {
   readonly t: number;
   readonly r?: number;
@@ -628,6 +660,8 @@ export interface CompactWorldSnapshot {
   readonly mn?: readonly WireMinionEntry[];
   readonly tl?: WireTamLoState;
   readonly ph?: readonly WirePendingHit[];
+  readonly ba?: readonly WireBigArrowEntry[];
+  readonly nba?: number;
 }
 
 export interface CompactConfigOverrides {
@@ -703,6 +737,15 @@ export function normalizeCommand(cmd: Command): Command {
   if (cmd.type === 'placeWard') {
     return { actor: cmd.actor, type: 'placeWard', x: quantizeWardCoord(cmd.x), z: quantizeWardCoord(cmd.z) };
   }
+  if (cmd.type === 'aimSkill') {
+    return {
+      actor: cmd.actor,
+      type: 'aimSkill',
+      skillId: cmd.skillId,
+      x: quantizeWardCoord(cmd.x),
+      z: quantizeWardCoord(cmd.z),
+    };
+  }
   return cmd;
 }
 
@@ -741,6 +784,8 @@ export function encodeCommand(cmd: Command): WireCmd {
       return [7, cmd.actor, cmd.kind === 'active' ? 0 : 1];
     case 'placeWard':
       return [8, cmd.actor, quantizeWardCoord(cmd.x), quantizeWardCoord(cmd.z)];
+    case 'aimSkill':
+      return [10, cmd.actor, cmd.skillId, quantizeWardCoord(cmd.x), quantizeWardCoord(cmd.z)];
     case 'subSkill':
       return [
         9,
@@ -785,6 +830,18 @@ export function decodeCommand(raw: unknown): Command | null {
     const z = raw[3];
     if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(x) || !Number.isFinite(z)) return null;
     return { actor, type: 'placeWard', x: quantizeWardCoord(x), z: quantizeWardCoord(z) };
+  }
+  if (kind === 10) {
+    if (raw.length !== 5) return null;
+    const skillId = raw[2];
+    const x = raw[3];
+    const z = raw[4];
+    if (typeof skillId !== 'string' || !getSkill(skillId, 'tamLo')?.aimSkill) return null;
+    if (typeof x !== 'number' || typeof z !== 'number' || !Number.isFinite(x) || !Number.isFinite(z)) return null;
+    const qx = quantizeWardCoord(x);
+    const qz = quantizeWardCoord(z);
+    if (Math.abs(qx) > TAM_LO_ARENA_HALF_SIZE || Math.abs(qz) > TAM_LO_ARENA_HALF_SIZE) return null;
+    return { actor, type: 'aimSkill', skillId, x: qx, z: qz };
   }
   if (kind === 9) {
     const slot = raw[2];
@@ -876,6 +933,9 @@ export function sameCommand(a: Command, b: Command): boolean {
   }
   if (a.type === 'placeWard' && b.type === 'placeWard') {
     return a.x === b.x && a.z === b.z;
+  }
+  if (a.type === 'aimSkill' && b.type === 'aimSkill') {
+    return a.skillId === b.skillId && a.x === b.x && a.z === b.z;
   }
   if (a.type === 'subSkill' && b.type === 'subSkill') {
     return a.slot === b.slot && a.x === b.x && a.z === b.z && a.targetId === b.targetId;
@@ -1014,7 +1074,19 @@ export function compressSnapshot(
     if (f.chaseSkillId !== null) sp.cs = encodeSkillRef(f.chaseSkillId);
     if (f.cast !== null) {
       const base = [encodeSkillRef(f.cast.skillId), f.cast.targetId, f.cast.tick, f.cast.committed ? 1 : 0] as const;
-      if (f.cast.tocKich) {
+      if (f.cast.aimDx !== undefined && f.cast.aimDz !== undefined) {
+        sp.ca = [
+          ...base,
+          f.cast.procs,
+          f.cast.variant,
+          f.cast.tocKich ? 1 : 0,
+          f.cast.spread ? 1 : 0,
+          normNum(f.cast.aimDx),
+          normNum(f.cast.aimDz),
+        ];
+      } else if (f.cast.spread) {
+        sp.ca = [...base, f.cast.procs, f.cast.variant, f.cast.tocKich ? 1 : 0, 1];
+      } else if (f.cast.tocKich) {
         sp.ca = [...base, f.cast.procs, f.cast.variant, 1];
       } else {
         sp.ca = f.cast.variant > 0 ? [...base, f.cast.procs, f.cast.variant] : f.cast.procs.length > 0 ? [...base, f.cast.procs] : base;
@@ -1024,6 +1096,7 @@ export function compressSnapshot(
       sp.kb = [f.kepBank.targetId, f.kepBank.count, f.kepBank.lastKepTick];
     }
     if (f.queuedSkillId !== null) sp.qs = encodeSkillRef(f.queuedSkillId);
+    if (f.queuedAim !== null) sp.qa = [normNum(f.queuedAim.dx), normNum(f.queuedAim.dz)];
     if (Object.keys(f.cooldowns).length > 0) sp.cd = f.cooldowns;
     if (f.hpPotions !== cfg.hpPotionsPerRound) sp.hpp = encodeInfinity(f.hpPotions);
     if (f.mpPotions !== cfg.mpPotionsPerRound) sp.mpp = encodeInfinity(f.mpPotions);
@@ -1062,6 +1135,7 @@ export function compressSnapshot(
     }
     if (f.tangHinhTicks !== 0) sp.th = f.tangHinhTicks;
     if (f.clickLockId !== null) sp.cl = f.clickLockId;
+    if (f.cuongKhiAmount !== 0 || f.cuongKhiTicks !== 0) sp.ck = [f.cuongKhiAmount, f.cuongKhiTicks];
     if (f.shield !== maxShieldOf(cfg, f.characterId, f.tier)) sp.sh = f.shield;
     if (f.uatKhi !== 0) sp.uk = f.uatKhi;
     if (f.tuKiem !== 0 || f.tuKiemAmt !== 0 || f.tuKiemTicks !== 0) sp.tq = [f.tuKiem, f.tuKiemAmt, f.tuKiemTicks];
@@ -1107,6 +1181,22 @@ export function compressSnapshot(
   if (snap.winner !== null) out.w = snap.winner;
   if (snap.winReason !== null) out.wr = snap.winReason;
   if (snap.nextHitId !== 1) out.nhi = snap.nextHitId;
+  if (snap.nextBigArrowId !== 1) out.nba = snap.nextBigArrowId;
+  if (snap.bigArrows.length > 0) {
+    out.ba = snap.bigArrows.map((a): WireBigArrowEntry => [
+      a.id,
+      a.ownerId,
+      a.teamId,
+      normNum(a.x),
+      normNum(a.z),
+      normNum(a.dx),
+      normNum(a.dz),
+      a.speed,
+      a.baseDamage,
+      a.bonus,
+      a.atkMult,
+    ]);
+  }
   if (snap.bosses.length > 0) {
     out.b = snap.bosses.map((b): WireBossEntry => {
       const def = createInitialBoss(b.id, b.kind, b.teamId);
@@ -1296,6 +1386,10 @@ export function decompressSnapshot(
           procs: sp.ca[4] ? [...sp.ca[4]] : [],
           variant: sp.ca[5] ?? 0,
           ...(sp.ca[6] === 1 ? { tocKich: true } : {}),
+          ...(sp.ca[7] === 1 ? { spread: true } : {}),
+          ...(sp.ca[8] !== undefined && sp.ca[8] !== null && sp.ca[9] !== undefined && sp.ca[9] !== null
+            ? { aimDx: normNum(sp.ca[8]), aimDz: normNum(sp.ca[9]) }
+            : {}),
         }
       : null;
 
@@ -1332,6 +1426,7 @@ export function decompressSnapshot(
       cast,
       kepBank,
       queuedSkillId: sp.qs !== undefined ? decodeSkillRef(sp.qs) : null,
+      queuedAim: sp.qa ? { dx: normNum(sp.qa[0]), dz: normNum(sp.qa[1]) } : null,
       cooldowns: sp.cd ? { ...sp.cd } : {},
       hpPotions: sp.hpp !== undefined ? decodeInfinity(sp.hpp) : config.hpPotionsPerRound,
       mpPotions: sp.mpp !== undefined ? decodeInfinity(sp.mpp) : config.mpPotionsPerRound,
@@ -1376,6 +1471,8 @@ export function decompressSnapshot(
       docTanLastTargetId: sp.dt?.[3] ?? null,
       tangHinhTicks: sp.th ?? 0,
       clickLockId: sp.cl ?? null,
+      cuongKhiAmount: sp.ck?.[0] ?? 0,
+      cuongKhiTicks: sp.ck?.[1] ?? 0,
       bpLowHp: sp.bl ?? 0,
       bpHpHist: sp.bh ? sp.bh.slice() : [],
       shield: sp.sh ?? maxShieldOf(config, characterId, tier),
@@ -1603,6 +1700,20 @@ export function decompressSnapshot(
     minions: minionsList,
     tamLo: tamLoState,
     pendingHits,
+    bigArrows: (wire.ba ?? []).map((arr): BigArrowState => ({
+      id: arr[0],
+      ownerId: arr[1],
+      teamId: arr[2] === 1 ? 1 : 0,
+      x: normNum(arr[3]),
+      z: normNum(arr[4]),
+      dx: normNum(arr[5]),
+      dz: normNum(arr[6]),
+      speed: arr[7],
+      baseDamage: arr[8],
+      bonus: arr[9],
+      atkMult: arr[10],
+    })),
+    nextBigArrowId: wire.nba ?? 1,
   };
 }
 

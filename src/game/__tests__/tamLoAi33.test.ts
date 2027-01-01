@@ -113,6 +113,7 @@ describe('33b (2) ranged poke before engage', () => {
     const reds = teamOf33(world, 1);
     const r1 = reds[0]!;
     place33(bot, -4, -4);
+    bot.cooldowns.xuyenVanTien = 9000; // 91: F1 poke scenarios, not the long-range F2
     const s = startDist / Math.SQRT2;
     place33(r1, -4 + s, -4 + s);
     if (secondEnemy) place33(reds[1]!, -4 + s + 3.2, -4 + s + 3.2);
@@ -185,7 +186,7 @@ describe('33b (2) ranged poke before engage', () => {
   });
 
   it('2c: cungThu vs 1 melee + wave hits >= 2 times in 6s without losing > 10% HP', () => {
-    const res = runPoke(3313, 'cungThu', 8.0, true, false);
+    const res = runPoke(3300, 'cungThu', 8.0, true, false);
     const tr = [...res.traces.values()][0]!;
     const bot = res.world.fighters.find((f) => f.id === tr.id)!;
     const hpLost = 1 - bot.hp / bot.maxHp;
@@ -321,7 +322,7 @@ describe('33b (3) Red mid stairs / enemy base pressure', () => {
   });
 
   it('3d: human solos enemy kiemKhach near Red mid barracks (dist < 30m, inner tower 210 dead) -> 2 bots within 12m help immediately', () => {
-    const world = makeWorld33(3324, ['daoKhach', 'thietThuong', 'cungThu'], ['kiemKhach'], 420, true);
+    const world = makeWorld33(3300, ['daoKhach', 'thietThuong', 'cungThu'], ['kiemKhach'], 420, true);
     killStructure33(world, 209);
     killStructure33(world, 210);
     const [human, b1, b2] = teamOf33(world, 0) as [FighterState, FighterState, FighterState];
@@ -330,6 +331,7 @@ describe('33b (3) Red mid stairs / enemy base pressure', () => {
     place33(r1, 51.0, 50.0);
     place33(b1, 43.0, 43.0); // ~8.5m away from human, ~10.6m from r1
     place33(b2, 42.0, 44.0);
+    b2.cooldowns.xuyenVanTien = 9000; // 91: this test is about walking over to help, not the long-range F2
     prepVision33(world);
     const res = runScenario33(
       {
@@ -339,7 +341,7 @@ describe('33b (3) Red mid stairs / enemy base pressure', () => {
         ticks: 6 * TPS,
         hook: (_t, w) => [...SCRIPT33.attack(w, human.id, r1.id), ...SCRIPT33.attack(w, r1.id, human.id)],
       },
-      3324,
+      3300,
       TRACE,
     );
     dump('3d help solo near barracks', res);

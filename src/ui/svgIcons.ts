@@ -310,6 +310,32 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
     );
     return svg;
   },
+  xuyenVanTien: () => {
+    const svg = skillIconBase('#38bdf8', 'rgba(14,116,144,0.28)');
+    svg.append(
+      el('path', { d: 'M8 31L26 13', stroke: '#bae6fd', 'stroke-width': '3.0', ...STROKE }),
+      el('path', { d: 'M7 25l5 1-1 5M11 33l4-4M14 29l-2 4', stroke: '#7dd3fc', 'stroke-width': '1.4', opacity: '0.88', ...STROKE }),
+      el('polygon', { points: '33,7 21,11 25,15 29,19', fill: '#e0f2fe', stroke: '#0284c7', 'stroke-width': '1.2', 'stroke-linejoin': 'round' }),
+      el('polygon', { points: '22,17 20,13 24,15', fill: '#38bdf8' }),
+      el('path', { d: 'M15 10l4 2M28 24l-2-4', stroke: '#e0f2fe', 'stroke-width': '1.4', opacity: '0.85', ...STROKE })
+    );
+    return svg;
+  },
+  cuongKhi: () => {
+    const svg = skillIconBase('#facc15', 'rgba(202,138,4,0.24)');
+    svg.append(
+      el('path', {
+        d: 'M20 7l10 4.5v8.2c0 6.2-4.2 10.6-10 13.3-5.8-2.7-10-7.1-10-13.3v-8.2z',
+        fill: 'rgba(253,224,71,0.34)',
+        stroke: '#fde047',
+        'stroke-width': '1.8',
+        'stroke-linejoin': 'round',
+      }),
+      el('circle', { cx: '20', cy: '19.5', r: '4.5', fill: '#fef9c3', stroke: '#f59e0b', 'stroke-width': '1.2' }),
+      el('path', { d: 'M20 11v4M20 24v4M12.5 19.5h3M24.5 19.5h3', stroke: '#fef08a', 'stroke-width': '1.6', ...STROKE })
+    );
+    return svg;
+  },
   nhatKich: () => {
     const svg = skillIconBase('#b9b9c9', 'rgba(150,150,170,0.2)');
     svg.append(

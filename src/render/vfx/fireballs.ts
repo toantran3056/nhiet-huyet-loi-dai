@@ -93,6 +93,7 @@ interface Ball {
   t: number;
   linger: number;
   scale: number;
+  alphaScale: number;
   phase: number;
   last: THREE.Vector3;
 }
@@ -109,7 +110,7 @@ interface Burst {
 
 export interface FireballFx {
   readonly group: THREE.Group;
-  spawn(from: THREE.Vector3, targetId: number, delaySec: number, flightSec: number, scale: number): void;
+  spawn(from: THREE.Vector3, targetId: number, delaySec: number, flightSec: number, scale: number, alphaScale?: number): void;
   update(dt: number, camera: THREE.Camera | undefined, getTargetChest: (id: number) => THREE.Vector3 | null, onImpact: (at: THREE.Vector3, scale: number) => void, isPointVisible?: ((x: number, z: number) => boolean) | null): void;
   clear(): void;
   dispose(): void;
@@ -167,7 +168,7 @@ export function createFireballFx(): FireballFx {
     shell.renderOrder = 24;
     balls.push({
       root, core, shell, coreMat, shellMat, trail, trailPos, trailFade, hist: new Float32Array(TRAIL_POINTS * 3), histCount: 0,
-      active: false, state: 'wait', from: new THREE.Vector3(), targetId: -1, delay: 0, flight: 0.1, t: 0, linger: 0, scale: 1, phase: 0, last: new THREE.Vector3(),
+      active: false, state: 'wait', from: new THREE.Vector3(), targetId: -1, delay: 0, flight: 0.1, t: 0, linger: 0, scale: 1, alphaScale: 1, phase: 0, last: new THREE.Vector3(),
     });
   }
 
@@ -208,7 +209,7 @@ export function createFireballFx(): FireballFx {
 
   return {
     group,
-    spawn(from, targetId, delaySec, flightSec, scale): void {
+    spawn(from, targetId, delaySec, flightSec, scale, alphaScale = 1): void {
       let b = balls.find((x) => !x.active);
       if (!b) b = balls[ballCursor++ % BALL_POOL]!;
       b.active = true;
@@ -220,6 +221,9 @@ export function createFireballFx(): FireballFx {
       b.t = 0;
       b.linger = 0;
       b.scale = scale;
+      b.alphaScale = Math.max(0.05, Math.min(1, alphaScale));
+      b.coreMat.uniforms.uAlpha!.value = b.alphaScale;
+      b.shellMat.uniforms.uAlpha!.value = b.alphaScale;
       b.phase = Math.random() * 6.28;
       b.histCount = 0;
       b.root.visible = false;
@@ -281,7 +285,7 @@ export function createFireballFx(): FireballFx {
             b.hist[1] = _p.y;
             b.hist[2] = _p.z;
             b.trail.visible = seen;
-            writeTrail(b, 1);
+            writeTrail(b, b.alphaScale);
           }
         }
         if (b.state === 'linger') {
@@ -291,7 +295,7 @@ export function createFireballFx(): FireballFx {
             b.trail.visible = false;
           } else {
             if (isPointVisible && !isPointVisible(b.last.x, b.last.z)) b.trail.visible = false;
-            writeTrail(b, 1 - b.linger / TRAIL_LINGER);
+            writeTrail(b, (1 - b.linger / TRAIL_LINGER) * b.alphaScale);
           }
         }
       }

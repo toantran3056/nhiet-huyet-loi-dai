@@ -36,6 +36,11 @@ import {
   THAN_CHUONG_SKILL,
   thienMaDamageOf,
   THIEN_MA_QUANG_HUYET_SKILL,
+  XUYEN_VAN_TIEN_CHARGE_TICKS,
+  XUYEN_VAN_TIEN_DMG_MULT,
+  XUYEN_VAN_TIEN_MIN_AIM_DIST,
+  XUYEN_VAN_TIEN_SKILL,
+  XUYEN_VAN_TIEN_SPEED_MULT,
   getSkillFor as getSkillForMode,
   skillBaseTotal,
 } from '../sim/skills';
@@ -3175,11 +3180,13 @@ const GAP_CLOSER_SKILLS: ReadonlySet<string> = new Set([
 
 const NON_DAMAGE_SKILLS: ReadonlySet<string> = new Set([
   'kinhCong',
+  'cuongKhi',
   'hoiXuan',
   'giaiDoc',
   'suyNhuoc',
   'khiCong',
   'tangHinh',
+  'xuyenVanTien',
 ]);
 
 function tamLoDamageFactorVsFighter(world: World, self: FighterState, target: FighterState): number {
@@ -4036,7 +4043,7 @@ export function pickTamLoDamageSkill(
     if (!sid || sid === 'kinhCong' || sid === 'bachPhongF2' || GAP_CLOSER_SKILLS.has(sid)) continue;
     if ((self.cooldowns[sid] ?? 0) > 0) continue;
     const sk = getSkillFor(self, sid);
-    if (!sk || sk.instantBuff || sk.selfAoE || sk.hits.length === 0 || self.mp < sk.mpCost) continue;
+    if (!sk || sk.instantBuff || sk.selfAoE || sk.aimSkill || sk.hits.length === 0 || self.mp < sk.mpCost) continue;
     if (sid === 'chuong' && self.combo >= 2) continue; // keep the combo for heroes
     const range = effectiveRange(self, sk, balance, world.config.mode) + extra;
     if (dist > range + 0.05) continue;
@@ -12914,7 +12921,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       for (const sid of def.skills) {
         if (!sid || sid === 'kinhCong' || sid === 'bachPhongF2') continue;
         const sk = getSkillFor(self, sid);
-        if (!sk || sk.instantBuff || sk.selfAoE || sk.effect?.type === 'dash' || sk.hits.length === 0) continue;
+        if (!sk || sk.instantBuff || sk.selfAoE || sk.aimSkill || sk.effect?.type === 'dash' || sk.hits.length === 0) continue;
         if ((self.cooldowns[sid] ?? 0) > 0 || self.mp < sk.mpCost) continue;
         if (!allowLongSkill && sk.duration > maxDuration) continue;
         const effR = effectiveRange(self, sk, world.config.balance, world.config.mode);
@@ -13438,7 +13445,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             for (const sid of def.skills) {
               if (!sid || (self.cooldowns[sid] ?? 0) > 0) continue;
               const sk = getSkillFor(self, sid);
-              if (sk && sk.selfAoE && self.mp >= sk.mpCost && hypot2(rec.x - self.x, rec.z - self.z) <= sk.range) {
+              if (sk && sk.selfAoE && !sk.aimSkill && self.mp >= sk.mpCost && hypot2(rec.x - self.x, rec.z - self.z) <= sk.range) {
                 cmds.push({ actor: self.id, type: 'skill', skillId: sid });
                 return cmds;
               }
@@ -13941,7 +13948,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     let tgtCmd: Extract<Command, { type: 'target' }> | null = null;
     for (let i = 0; i < cmds.length; i += 1) {
       const c = cmds[i]!;
-      if (c.type === 'move' || c.type === 'recall' || c.type === 'placeWard') return;
+      if (c.type === 'move' || c.type === 'recall' || c.type === 'placeWard' || c.type === 'aimSkill') return;
       if (c.type === 'skill') {
         if (c.skillId === NORMAL_SKILL.id) normalIdx = i;
         else if (c.skillId === 'kinhCong') continue;
@@ -14792,6 +14799,115 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return null;
   };
 
+  /** 91a: Cung Thủ bot F2 Xuyên Vân Tiễn state (<= 2 checks/sec per bot; strictly visible-only velocity tracking). */
+  let lastBigArrowCheckTick = -30;
+  const bigArrowEnemySamples = new Map<number, { x: number; z: number; tick: number }>();
+
+  const maybeBigArrowCommand = (world: World, me: FighterState, tier: TamLoDifficultyTier): Command | null => {
+    if (world.config.mode !== 'tamLo' || world.phase !== 'fighting' || !isFighterActive(me)) return null;
+    if (me.characterId !== 'cungThu' || tier === 'easy') return null;
+    if (world.tick < lastBigArrowCheckTick) {
+      lastBigArrowCheckTick = -30;
+      bigArrowEnemySamples.clear();
+    }
+    if (world.tick - lastBigArrowCheckTick < 30) return null;
+    const prevTick = lastBigArrowCheckTick;
+    lastBigArrowCheckTick = world.tick;
+
+    // Sample visible enemies for deterministic velocity estimate (drop enemies no longer visible).
+    const seenIds = new Set<number>();
+    const velocities = new Map<number, { vx: number; vz: number }>();
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (!isFighterActive(e)) continue;
+      seenIds.add(e.id);
+      const prev = bigArrowEnemySamples.get(e.id);
+      let vx = 0;
+      let vz = 0;
+      if (prev !== undefined && world.tick > prev.tick && world.tick - prev.tick <= 60) {
+        const dtSec = (world.tick - prev.tick) / world.config.tickRate;
+        vx = (e.x - prev.x) / dtSec;
+        vz = (e.z - prev.z) / dtSec;
+        const speed = hypot2(vx, vz);
+        if (speed > 20) {
+          vx = (vx / speed) * 20;
+          vz = (vz / speed) * 20;
+        }
+      }
+      velocities.set(e.id, { vx, vz });
+      bigArrowEnemySamples.set(e.id, { x: e.x, z: e.z, tick: world.tick });
+    }
+    if (prevTick >= 0) {
+      for (const id of bigArrowEnemySamples.keys()) {
+        if (!seenIds.has(id)) bigArrowEnemySamples.delete(id);
+      }
+    }
+
+    if (
+      me.rootTicks > 0 ||
+      me.inv.invulnTicks > 0 ||
+      me.recallTicks > 0 ||
+      (me.subSkills && (me.subSkills.tpChannelTicks > 0 || me.subSkills.tpFlying)) ||
+      (me.cooldowns.xuyenVanTien ?? 0) > 0 ||
+      me.cast?.skillId === XUYEN_VAN_TIEN_SKILL.id ||
+      me.queuedSkillId === XUYEN_VAN_TIEN_SKILL.id
+    ) {
+      return null;
+    }
+
+    const baseEst = XUYEN_VAN_TIEN_DMG_MULT * skillBaseTotal(LIEN_TIEN_SKILL, 0);
+    let bestTarget: FighterState | null = null;
+    let bestHpFrac = Infinity;
+    let bestDist = Infinity;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (!isFighterActive(e)) continue;
+      const d = hypot2(e.x - me.x, e.z - me.z);
+      if (d < 8 || d > 40) continue;
+      const estDmg = Math.round(baseEst * tamLoDamageFactorVsFighter(world, me, e));
+      if (e.hp - estDmg > e.maxHp * 0.25) continue;
+      const hpFrac = e.hp / Math.max(1, e.maxHp);
+      if (
+        hpFrac < bestHpFrac - 1e-6 ||
+        (Math.abs(hpFrac - bestHpFrac) <= 1e-6 &&
+          (d < bestDist - 1e-6 || (Math.abs(d - bestDist) <= 1e-6 && bestTarget !== null && e.id < bestTarget.id)))
+      ) {
+        bestTarget = e;
+        bestHpFrac = hpFrac;
+        bestDist = d;
+      }
+    }
+    if (!bestTarget) return null;
+
+    const vel = velocities.get(bestTarget.id) ?? { vx: 0, vz: 0 };
+    const chargeSec = XUYEN_VAN_TIEN_CHARGE_TICKS / world.config.tickRate;
+    const arrowSpeed = world.config.moveSpeed * XUYEN_VAN_TIEN_SPEED_MULT;
+    const t0 = chargeSec + bestDist / arrowSpeed;
+    const px1 = bestTarget.x + vel.vx * t0;
+    const pz1 = bestTarget.z + vel.vz * t0;
+    const d1 = hypot2(px1 - me.x, pz1 - me.z);
+    const t1 = chargeSec + d1 / arrowSpeed;
+    const leadScale = tier === 'normal' ? 0.55 : 1.0;
+    let rx = bestTarget.x + vel.vx * t1 * leadScale - me.x;
+    let rz = bestTarget.z + vel.vz * t1 * leadScale - me.z;
+    if (tier === 'normal') {
+      const jitter = rng.nextRange(-0.08, 0.08);
+      const c = Math.cos(jitter);
+      const s = Math.sin(jitter);
+      const jx = rx * c - rz * s;
+      const jz = rx * s + rz * c;
+      rx = jx;
+      rz = jz;
+    }
+    const rLen = hypot2(rx, rz);
+    if (rLen < XUYEN_VAN_TIEN_MIN_AIM_DIST) return null;
+    const half = world.config.arenaHalfSize;
+    const qx = quantizeWardCoord(Math.max(-half, Math.min(half, me.x + rx)));
+    const qz = quantizeWardCoord(Math.max(-half, Math.min(half, me.z + rz)));
+    if (hypot2(qx - me.x, qz - me.z) < XUYEN_VAN_TIEN_MIN_AIM_DIST) return null;
+    return { actor: me.id, type: 'aimSkill', skillId: XUYEN_VAN_TIEN_SKILL.id, x: qx, z: qz };
+  };
+
   const nextCommands = (world: World): Command[] => {
     const core = nextCommandsCore(world);
     if (world.config.mode !== 'tamLo') return core;
@@ -14808,6 +14924,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     // 26a: break a seen enemy Mắt canh within 6m while not fighting (hard / superHard always; normal 50% per ward).
     const breakCmds = maybeBreakEnemyWard(world, me, resolveTamLoTier(me, difficulty));
     if (breakCmds !== null) return [...shop, ...breakCmds];
+    const bigArrowCmd = maybeBigArrowCommand(world, me, resolveTamLoTier(me, difficulty));
+    if (bigArrowCmd !== null) {
+      const cleaned = withSub.filter((c) => c.type !== 'move' && !(c.type === 'skill' && (c.skillId === 'lienTien' || c.skillId === 'normal')));
+      return [...shop, ...cleaned, bigArrowCmd];
+    }
     const ward = maybeWardCommand(world, me);
     if (shop.length === 0 && ward === null && subCmd === null) return core;
     return ward === null ? [...shop, ...withSub] : [...shop, ...withSub, ward];

@@ -2,7 +2,18 @@ import * as THREE from 'three';
 import { getSharedAudioEngine, type AudioEngineHandle, type SfxKind } from '../audio';
 import { SIM_TICK_RATE } from '../sim/config';
 import { NGU_TINH_MAX_TARGETS, NGU_TINH_RADIUS, SPEAR_FLIGHT_TICKS } from '../sim/procs';
-import { DAO_PHAP_SPLASH_PROC, DAO_PHAP_SPLASH_RADIUS, getSkill, getSkillFor, giaiDocRadiusOf, hoiXuanRadiusOf, kepWindowOf, suyNhuocRadiusOf } from '../sim/skills';
+import {
+  DAO_PHAP_SPLASH_PROC,
+  DAO_PHAP_SPLASH_RADIUS,
+  XUYEN_VAN_TIEN_CHARGE_TICKS,
+  XUYEN_VAN_TIEN_DURATION,
+  getSkill,
+  getSkillFor,
+  giaiDocRadiusOf,
+  hoiXuanRadiusOf,
+  kepWindowOf,
+  suyNhuocRadiusOf,
+} from '../sim/skills';
 import { createVisualActionClock } from './visualActionClock';
 import { getSecondaryFxEnabled } from './fxSettings';
 import { pAdd, pNow } from './perfProbe';
@@ -39,6 +50,7 @@ import {
 } from '../render/character';
 import { createVfxSystem, type VfxStatsSnapshot, type VfxSystemHandle } from '../render/vfx';
 import { createSkillFx } from '../render/vfx/skillFx';
+import { createBigArrowFx, type BigArrowAimRender } from '../render/vfx/bigArrowFx';
 import { createLocomotionState, pickLocomotionClip, type LocomotionState } from '../render/character/locomotion';
 
 export interface ActorPos2D {
@@ -194,6 +206,9 @@ export interface MatchPresenterHandle {
   getAnimDebug(fighterId: number): { readonly anim: CharacterAnimName; readonly tick: number; readonly thighL: readonly number[] } | null;
   isKepWindowActive(fighterId: number): boolean;
   setHoveredTarget(fighterId: number | null): void;
+  setArrowAim?(aim: { readonly dx: number; readonly dz: number } | null): void;
+  preloadBigArrow?(): Promise<void>;
+  warmupBigArrow?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
   applyPositionCorrection(fighterId: number, dx: number, dz: number, durationSec?: number): void;
   getVfxStats(): VfxStatsSnapshot;
   dispose(): void;
@@ -393,6 +408,7 @@ const SKILL_ANIMS: Readonly<Record<string, CharacterAnimName>> = {
   phongLoi: 'phongLoi',
   kiemPhap: 'kiemPhap',
   lienTien: 'lienTien',
+  xuyenVanTien: 'lienTien',
   baoDoc: 'baoDoc',
   chuong: 'chuong',
   daoPhap: 'daoPhap',
@@ -537,6 +553,8 @@ export function createMatchPresenter(
   const _fxChest = new THREE.Vector3();
   const _fxFrom = new THREE.Vector3();
   const localPlayerId = options.localPlayerId ?? 0;
+  const bigArrowFx = createBigArrowFx();
+  let arrowAimDir: { readonly dx: number; readonly dz: number } | null = null;
 
   const animLodActive = options.animLod ?? ((): boolean => false);
   let frameSerial = 0;
@@ -552,6 +570,7 @@ export function createMatchPresenter(
       if (targetParent) {
         targetParent.add(vfx.group);
         targetParent.add(skillFx.group);
+        targetParent.add(bigArrowFx.group);
         sceneAttached = true;
       }
     }
@@ -1430,6 +1449,45 @@ export function createMatchPresenter(
             }
             break;
           }
+          case 'arrowSpread': {
+            const caster = world.fighters.find((f) => f.id === ev.actor);
+            const cv = findVisual(ev.actor);
+            const casterVis = caster !== undefined && isActorVisibleToTeam(world, caster, localTeam);
+            for (const tid of ev.targetIds) {
+              const tPos = resolveTrackedActorPos(world, tid, ev.actor);
+              if (!tPos) continue;
+              const targetVis = shouldShowTamLoTargetAtPoint(world, tid, tPos.x, tPos.z, localTeam);
+              if (!casterVis && !targetVis) continue;
+              if (cv && casterVis) {
+                const bm = cv.model.rig.boneMap;
+                bm.hand_L.getWorldPosition(_fxFrom);
+                bm.hand_R.getWorldPosition(_fxChest);
+                _fxFrom.lerp(_fxChest, 0.5);
+              } else if (caster) {
+                _fxFrom.set(caster.x, (isTamLoMode ? tamLoGroundHeight(caster.x, caster.z) : 0) + 1.25, caster.z);
+              } else {
+                continue;
+              }
+              const pend = world.pendingHits.find((h) => h.attackerId === ev.actor && h.targetId === tid && h.proc === 'arrowSpread');
+              const flightSec = pend ? Math.max(0.03, (pend.triggerTick - ev.tick) / SIM_TICK_RATE) : 0.1;
+              skillFx.spawnArrow(_fxFrom, tid, 0, flightSec, 1.0, 0.52);
+            }
+            break;
+          }
+          case 'bigArrowFire': {
+            if (!isTamLoMode || isTamLoPointVisibleToTeam(world, ev.x, ev.z, localTeam)) {
+              audio.playSfx('whoosh_heavy');
+            }
+            break;
+          }
+          case 'bigArrowHit': {
+            if (!isTamLoMode || isTamLoPointVisibleToTeam(world, ev.x, ev.z, localTeam)) {
+              const hy = (isTamLoMode ? tamLoGroundHeight(ev.x, ev.z) : 0) + 1.05;
+              vfx.triggerIceBurst?.(ev.x, hy, ev.z);
+              audio.playSfx('hit_crit');
+            }
+            break;
+          }
           case 'reflect': {
             const rPos = resolveTrackedActorPos(world, ev.actor);
             const reflectShown =
@@ -1878,11 +1936,19 @@ export function createMatchPresenter(
           );
           activeSkillTick = skillTick;
           // 16v/33a: Phong Lôi (clip 150t, cast 72t) & Liên Tiễn (clip 120t, cast 94t) play at native speed so release/hit frames stay put.
+          // 91b: Xuyên Vân Tiễn reuses Cung Thủ's lienTien draw/release pose mapped across charge (0..21 -> 0..30) and follow-through (21..33 -> 30..45).
           const castDur = skillAnim === 'phongLoi' || skillAnim === 'lienTien'
             ? v.controller.getTickLength(skillAnim)
             : Math.max(1, castSkill?.duration ?? v.controller.getTickLength(skillAnim));
           const clipLen = v.controller.getTickLength(skillAnim);
-          const animTick = castDur !== clipLen ? (skillTick * clipLen) / castDur : skillTick;
+          const animTick =
+            f.cast.skillId === 'xuyenVanTien'
+              ? skillTick <= XUYEN_VAN_TIEN_CHARGE_TICKS
+                ? (skillTick / Math.max(1, XUYEN_VAN_TIEN_CHARGE_TICKS)) * 30
+                : 30 + ((skillTick - XUYEN_VAN_TIEN_CHARGE_TICKS) / Math.max(1, XUYEN_VAN_TIEN_DURATION - XUYEN_VAN_TIEN_CHARGE_TICKS)) * 15
+              : castDur !== clipLen
+                ? (skillTick * clipLen) / castDur
+                : skillTick;
           if (v.controller.currentAnim !== skillAnim) {
             const target = findAnyCombatTarget(world, f.cast!.targetId);
             if (target) {
@@ -2266,7 +2332,8 @@ export function createMatchPresenter(
             // Aura area only for the local player's own Đại phu.
             f.characterId === 'daiPhu' && f.id === localPlayerId && aliveVis && f.hp > 0,
             bushVfxAlpha,
-            hoiXuanRadiusOf(world.config.mode)
+            hoiXuanRadiusOf(world.config.mode),
+            f.cuongKhiAmount > 0 && f.cuongKhiTicks > 0 && aliveVis && f.hp > 0
           );
           vfx.setFighterRage(f.id, v.renderX, v.renderZ, f.rageTicks > 0 && aliveVis && f.hp > 0, bushVfxAlpha);
           vfx.setFighterTocKich(
@@ -2424,6 +2491,22 @@ export function createMatchPresenter(
 
       const _ps = pNow();
       recordMinionPositions(world);
+      const localVisNow = findVisual(localPlayerId);
+      const arrowAimRender: BigArrowAimRender | null =
+        isTamLoMode && arrowAimDir && localVisNow && localFighter && localFighter.state !== 'dead' && localFighter.state !== 'respawnHidden' && localFighter.hp > 0
+          ? { dx: arrowAimDir.dx, dz: arrowAimDir.dz, fromX: localVisNow.renderX, fromZ: localVisNow.renderZ }
+          : null;
+      bigArrowFx.update(
+        world,
+        alpha,
+        dt,
+        camera,
+        isTamLoMode ? (x, z) => isTamLoPointVisibleToTeam(world, x, z, localTeamId) : null,
+        isTamLoMode ? tamLoGroundHeight : null,
+        arrowAimRender,
+        (tx, ty, tz, dx, dz) => vfx.triggerIceTrail?.(tx, ty, tz, dx, dz),
+        cullOffscreen ? _viewFrustum : null
+      );
       skillFx.update(dt, (id) => {
         const v = findVisual(id);
         if (v) return _fxChest.set(v.renderX, v.renderY + 1.2 * v.model.group.scale.y, v.renderZ);
@@ -2565,6 +2648,18 @@ export function createMatchPresenter(
       hoveredTargetId = fighterId;
     },
 
+    setArrowAim(aim: { readonly dx: number; readonly dz: number } | null): void {
+      arrowAimDir = aim ? { dx: aim.dx, dz: aim.dz } : null;
+    },
+
+    preloadBigArrow(): Promise<void> {
+      return bigArrowFx.preload();
+    },
+
+    warmupBigArrow(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void {
+      bigArrowFx.warmup(renderer, scene, camera);
+    },
+
     applyPositionCorrection(fighterId: number, dx: number, dz: number, durationSec = 0.1): void {
       const v = findVisual(fighterId);
       if (!v) return;
@@ -2585,6 +2680,7 @@ export function createMatchPresenter(
         tamLoEntities.dispose();
         tamLoEntities = null;
       }
+      bigArrowFx.dispose();
       skillFx.dispose();
       if (ownsVfx) {
         vfx.dispose();

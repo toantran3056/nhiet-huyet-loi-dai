@@ -60,7 +60,7 @@ export const NINJA: CharacterDef = {
 
 export const QUYEN_SU: CharacterDef = {
   id: 'quyenSu', nameKey: 'char.quyenSu', maxHp: 1100, attackRange: 1.3,
-  skills: ['luot', 'quyenLien', 'chuong', null, 'kinhCong'], passives: [],
+  skills: ['luot', 'quyenLien', 'chuong', 'cuongKhi', 'kinhCong'], passives: [],
   procs: [
     { id: 'khoaChan', skillId: 'luot', chance: 0.15, group: 'independent', status: 'root' },
     px('noChuong', 'quyenLien', 0.35, 1.0),
@@ -353,6 +353,7 @@ function withTamLoOverrides(table: Readonly<Record<string, CharacterDef>>): Read
     cungThu: {
       ...table.cungThu!,
       attackRange: TAM_LO_CUNG_THU_ATTACK_RANGE,
+      skills: table.cungThu!.skills.map((s, i) => (i === 1 ? 'xuyenVanTien' : s)),
     },
   };
 }

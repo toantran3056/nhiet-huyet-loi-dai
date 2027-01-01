@@ -127,6 +127,8 @@ export function tickTamLoRespawn(world: World, fighter: FighterState, events: Si
   fighter.docTanLastTargetId = null;
   fighter.tangHinhTicks = 0;
   fighter.clickLockId = null;
+  fighter.cuongKhiAmount = 0;
+  fighter.cuongKhiTicks = 0;
   if (fighter.bossBuffTicks > 0) {
     fighter.maxHp = Math.max(1, fighter.maxHp - BOSS_BUFF_MAX_HP);
     fighter.bossBuffTicks = 0;
@@ -157,6 +159,7 @@ export function tickTamLoRespawn(world: World, fighter: FighterState, events: Si
   fighter.chaseSkillId = null;
   fighter.cast = null;
   fighter.queuedSkillId = null;
+  fighter.queuedAim = null;
   fighter.state = 'idle';
   const pt = computeTamLoSpawn(slotInTeamOf(world, fighter), fighter.teamId);
   fighter.x = pt.x;

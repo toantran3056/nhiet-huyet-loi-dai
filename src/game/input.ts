@@ -22,6 +22,8 @@ import { TAM_LO_AUTO_TARGET_RANGE } from '../sim/tamLo/mapConfig';
 import { TAM_LO_WARD_PLACE_RANGE } from '../sim/tamLo/items';
 import { TLC_FIGHTER_RADIUS } from '../sim/config';
 import { getCharacter } from '../sim/characters';
+import { getBigArrowRay } from '../sim/combat';
+import { XUYEN_VAN_TIEN_MIN_AIM_DIST, getSkillFor } from '../sim/skills';
 import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 import type { FighterPickBounds } from './presenter';
 import { createTouchStick } from './touchStick';
@@ -53,6 +55,17 @@ export type TouchAction =
   | { readonly skillId: string }
   | { readonly subSkillSlot: 0 | 1 };
 
+export interface ArrowAimState {
+  readonly skillId: string;
+  readonly dx: number;
+  readonly dz: number;
+  readonly endX: number;
+  readonly endZ: number;
+  readonly targetX: number;
+  readonly targetZ: number;
+  readonly valid: boolean;
+}
+
 export interface MatchInputHandle {
   runAction(action: TouchAction): void;
   /** Joystick vector in screen axes (x right, y down), or null when released. */
@@ -63,6 +76,17 @@ export interface MatchInputHandle {
   aimWardBy(v: { readonly x: number; readonly y: number }): void;
   /** Ends a ward button drag: plants the ward, or drops the aim. */
   releaseWard(plant: boolean): void;
+  /** 91b: directional aim skill (Cung Thủ F2 Xuyên Vân Tiễn). */
+  toggleArrowAim(skillId: string): boolean;
+  cancelArrowAim(): void;
+  isArrowAiming(): boolean;
+  isArrowReady(skillId: string): boolean;
+  getArrowAim(): ArrowAimState | null;
+  updateArrowAimWorld(x: number, z: number): boolean;
+  confirmArrowAimAt(x: number, z: number): boolean;
+  /** Touch drag from F2 button centre (`null` = dragged back into cancel zone). */
+  aimArrowBy(skillId: string, v: { readonly x: number; readonly y: number } | null): boolean;
+  releaseArrow(fire: boolean): boolean;
   pollTickCommands(currentTick: number): Command[];
   issueMoveCommand(x: number, z: number): void;
   /** 16am: queue a shop / item command from the HUD (works while dead so heroes can shop). */
@@ -644,6 +668,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   let wardAim = false;
   /** Ward button drag (touch): the aimed spot, used instead of the cursor. */
   let wardTouchAim: { x: number; z: number } | null = null;
+  /** 91b: directional aim skill (Cung Thủ F2 Xuyên Vân Tiễn). */
+  let arrowAimSkill: string | null = null;
+  let arrowAimDir: { dx: number; dz: number } | null = null;
+  let arrowTouchCancel = false;
   let tpAimSlot: 0 | 1 | null = null;
   const stick = createTouchStick();
   let hoveredForbidden = false;
@@ -954,8 +982,11 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   };
 
   const refreshHoverInternal = (): void => {
-    if (disabled || !hasPointerPos || isLeftDragging || rightClassifier.isDrag() || wardAim) {
+    if (disabled || !hasPointerPos || isLeftDragging || rightClassifier.isDrag() || wardAim || arrowAimSkill !== null) {
       setHoveredTarget(null, false);
+      if (arrowAimSkill !== null && domElement.style) {
+        domElement.style.cursor = 'crosshair';
+      }
       return;
     }
     const res = pickOpponentDetailsAt(lastClientX, lastClientY);
@@ -981,6 +1012,144 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     if (disabled || world.config.mode !== 'tamLo' || world.phase !== 'fighting' || isLocalDead(world)) return false;
     const me = world.fighters.find((f) => f.id === playerId);
     return !!me && me.inv.wards > 0;
+  };
+
+  const canAimArrow = (skillId: string, world: World = getWorld()): boolean => {
+    if (disabled || world.config.mode !== 'tamLo' || world.phase !== 'fighting' || isLocalDead(world)) return false;
+    const me = world.fighters.find((f) => f.id === playerId);
+    if (!me) return false;
+    const skill = getSkillFor(me, skillId, undefined, undefined, world.config.mode);
+    if (!skill || !skill.aimSkill) return false;
+    if (!getCharacter(me.characterId, world.config.balance, world.config.mode).skills.includes(skillId)) return false;
+    if ((me.cooldowns[skillId] ?? 0) > 0 || me.mp < skill.mpCost) return false;
+    return true;
+  };
+
+  const clearArrowAim = (): void => {
+    arrowAimSkill = null;
+    arrowAimDir = null;
+    arrowTouchCancel = false;
+    if (domElement.style && domElement.style.cursor === 'crosshair') {
+      domElement.style.cursor = '';
+    }
+  };
+
+  const setArrowDirFromWorld = (wx: number, wz: number): boolean => {
+    const world = getWorld();
+    const me = world.fighters.find((f) => f.id === playerId);
+    if (!me) return false;
+    const rx = wx - me.x;
+    const rz = wz - me.z;
+    const len = Math.hypot(rx, rz);
+    if (!Number.isFinite(len) || len < XUYEN_VAN_TIEN_MIN_AIM_DIST) return false;
+    arrowAimDir = { dx: rx / len, dz: rz / len };
+    arrowTouchCancel = false;
+    return true;
+  };
+
+  const buildArrowAimState = (): ArrowAimState | null => {
+    if (arrowAimSkill === null) return null;
+    if (!canAimArrow(arrowAimSkill)) {
+      clearArrowAim();
+      return null;
+    }
+    if (arrowTouchCancel || !arrowAimDir) return null;
+    const world = getWorld();
+    const me = world.fighters.find((f) => f.id === playerId);
+    if (!me) return null;
+    const half = world.config.arenaHalfSize;
+    const ray = getBigArrowRay(me.x, me.z, me.x + arrowAimDir.dx * 10, me.z + arrowAimDir.dz * 10, half);
+    if (!ray) return null;
+    const tDist = Math.min(ray.length, 10);
+    const targetX = quantizeWardCoord(Math.max(-half, Math.min(half, me.x + ray.dx * tDist)));
+    const targetZ = quantizeWardCoord(Math.max(-half, Math.min(half, me.z + ray.dz * tDist)));
+    return {
+      skillId: arrowAimSkill,
+      dx: ray.dx,
+      dz: ray.dz,
+      endX: ray.endX,
+      endZ: ray.endZ,
+      targetX,
+      targetZ,
+      valid: Math.hypot(targetX - me.x, targetZ - me.z) >= XUYEN_VAN_TIEN_MIN_AIM_DIST,
+    };
+  };
+
+  const toggleArrowAimInternal = (skillId: string): boolean => {
+    if (arrowAimSkill === skillId) {
+      clearArrowAim();
+      return false;
+    }
+    const world = getWorld();
+    if (!canAimArrow(skillId, world)) return false;
+    const me = world.fighters.find((f) => f.id === playerId)!;
+    wardAim = false;
+    wardTouchAim = null;
+    tpAimSlot = null;
+    arrowAimSkill = skillId;
+    arrowTouchCancel = false;
+    let initDir = false;
+    if (hasPointerPos) {
+      const rayInfo = updateRayFromClient(lastClientX, lastClientY);
+      const hit = rayInfo ? raycastGround(rayInfo.ray) : null;
+      if (hit) initDir = setArrowDirFromWorld(hit.x, hit.z);
+    }
+    if (!initDir) {
+      const fx = Math.sin(me.facing);
+      const fz = Math.cos(me.facing);
+      const fl = Math.hypot(fx, fz);
+      arrowAimDir = fl > 1e-5 ? { dx: fx / fl, dz: fz / fl } : { dx: 1, dz: 0 };
+    }
+    setHoveredTarget(null, false);
+    if (domElement.style) domElement.style.cursor = 'crosshair';
+    return true;
+  };
+
+  const fireArrowAimToward = (wx?: number, wz?: number): boolean => {
+    if (arrowAimSkill === null) return false;
+    const skillId = arrowAimSkill;
+    if (!canAimArrow(skillId)) {
+      clearArrowAim();
+      return false;
+    }
+    const world = getWorld();
+    const me = world.fighters.find((f) => f.id === playerId)!;
+    const half = world.config.arenaHalfSize;
+    let dx = arrowAimDir?.dx ?? 0;
+    let dz = arrowAimDir?.dz ?? 0;
+    let cmdX = Number.NaN;
+    let cmdZ = Number.NaN;
+    if (wx !== undefined && wz !== undefined) {
+      const qx = quantizeWardCoord(wx);
+      const qz = quantizeWardCoord(wz);
+      if (Math.abs(qx) <= half && Math.abs(qz) <= half && Math.hypot(qx - me.x, qz - me.z) >= XUYEN_VAN_TIEN_MIN_AIM_DIST) {
+        cmdX = qx;
+        cmdZ = qz;
+      } else {
+        const ray = getBigArrowRay(me.x, me.z, wx, wz, half);
+        if (ray) {
+          dx = ray.dx;
+          dz = ray.dz;
+        }
+      }
+    }
+    if (!Number.isFinite(cmdX) || !Number.isFinite(cmdZ)) {
+      const ray = getBigArrowRay(me.x, me.z, me.x + dx * 10, me.z + dz * 10, half);
+      if (!ray || ray.length < XUYEN_VAN_TIEN_MIN_AIM_DIST) {
+        clearArrowAim();
+        return false;
+      }
+      const dist = Math.min(ray.length, Math.max(XUYEN_VAN_TIEN_MIN_AIM_DIST + 0.5, 10));
+      cmdX = quantizeWardCoord(Math.max(-half, Math.min(half, me.x + ray.dx * dist)));
+      cmdZ = quantizeWardCoord(Math.max(-half, Math.min(half, me.z + ray.dz * dist)));
+      if (Math.abs(cmdX) > half || Math.abs(cmdZ) > half || Math.hypot(cmdX - me.x, cmdZ - me.z) < XUYEN_VAN_TIEN_MIN_AIM_DIST) {
+        cmdX = quantizeWardCoord(Math.max(-half, Math.min(half, ray.endX)));
+        cmdZ = quantizeWardCoord(Math.max(-half, Math.min(half, ray.endZ)));
+      }
+    }
+    pendingCommands.push({ actor: playerId, type: 'aimSkill', skillId, x: cmdX, z: cmdZ });
+    clearArrowAim();
+    return true;
   };
 
   /** Ground point under the cursor, quantized like the wire (0.1m), with the sim's own validity rule. */
@@ -1037,6 +1206,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         pendingCommands.push({ actor: playerId, type: 'subSkill', slot });
       } else {
         wardAim = false;
+        clearArrowAim();
         tpAimSlot = slot;
       }
       return;
@@ -1061,6 +1231,12 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   };
 
   const onAimEscape = (e: KeyboardEvent): void => {
+    if (e.key === 'Escape' && arrowAimSkill !== null) {
+      clearArrowAim();
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (e.key === 'Escape' && tpAimSlot !== null) {
       tpAimSlot = null;
       e.preventDefault();
@@ -1100,8 +1276,13 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   };
 
   const castSkill = (skillId: string, characterId: string | null | undefined): void => {
-    const ch = getCharacter(characterId);
-    const me = getWorld().fighters.find((f) => f.id === playerId);
+    const world = getWorld();
+    const ch = getCharacter(characterId, world.config.balance, world.config.mode);
+    const me = world.fighters.find((f) => f.id === playerId);
+    if (me && getSkillFor(me, skillId, undefined, undefined, world.config.mode)?.aimSkill) {
+      toggleArrowAimInternal(skillId);
+      return;
+    }
     if (skillId === 'baoDoc' && me?.characterId === 'ninja' && (me.docTan ?? 0) <= 0) {
       opts.onNotice?.(t('ninja.needDocTan'));
       return;
@@ -1146,6 +1327,33 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     hasPointerPos = true;
     lastClientX = e.clientX;
     lastClientY = e.clientY;
+
+    if (arrowAimSkill !== null) {
+      if (!canAimArrow(arrowAimSkill)) {
+        clearArrowAim();
+        isLeftDragging = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.button === 2) {
+        clearArrowAim();
+        isLeftDragging = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      if (e.button === 0) {
+        const rayInfo = updateRayFromClient(e.clientX, e.clientY);
+        const hit = rayInfo ? raycastGround(rayInfo.ray) : null;
+        if (hit) fireArrowAimToward(hit.x, hit.z);
+        else fireArrowAimToward();
+        isLeftDragging = false;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+    }
 
     if (tpAimSlot !== null) {
       if (e.button === 2) {
@@ -1259,6 +1467,11 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     if (e.target !== domElement) {
       setHoveredTarget(null);
       return;
+    }
+    if (arrowAimSkill !== null) {
+      const rayInfo = updateRayFromClient(e.clientX, e.clientY);
+      const hit = rayInfo ? raycastGround(rayInfo.ray) : null;
+      if (hit) setArrowDirFromWorld(hit.x, hit.z);
     }
     refreshHoverInternal();
   };
@@ -1380,6 +1593,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       if (!hk) return;
       if (hk.kind === 'ward') {
         tpAimSlot = null;
+        clearArrowAim();
         if (wardAim) wardAim = false;
         else if (canAimWard(world)) wardAim = true;
       } else if (hk.kind === 'subSkill') {
@@ -1431,6 +1645,13 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     },
     tapAt(clientX: number, clientY: number): void {
       if (disabled || isLocalDead()) return;
+      if (arrowAimSkill !== null) {
+        const rayInfo = updateRayFromClient(clientX, clientY);
+        const hit = rayInfo ? raycastGround(rayInfo.ray) : null;
+        if (hit) fireArrowAimToward(hit.x, hit.z);
+        else fireArrowAimToward();
+        return;
+      }
       if (pressPicked(pickOpponentDetailsAt(clientX, clientY, true))) stick.onAction();
     },
     aimWardBy(v): void {
@@ -1463,6 +1684,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       latestTickSeen = currentTick;
       if (isLocalDead()) {
         repeat = null;
+        clearArrowAim();
         isLeftDragging = false;
         if (!stickVec) stick.reset();
         // 16am: a dead hero can still buy / sell (the sim allows it); everything else is dropped.
@@ -1562,6 +1784,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     },
     toggleWardAim(): boolean {
       tpAimSlot = null;
+      clearArrowAim();
       if (wardAim) {
         wardAim = false;
         return false;
@@ -1576,6 +1799,65 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     isWardAiming(): boolean {
       if (wardAim && !canAimWard()) wardAim = false;
       return wardAim;
+    },
+    toggleArrowAim(skillId: string): boolean {
+      return toggleArrowAimInternal(skillId);
+    },
+    cancelArrowAim(): void {
+      clearArrowAim();
+    },
+    isArrowAiming(): boolean {
+      if (arrowAimSkill !== null && !canAimArrow(arrowAimSkill)) clearArrowAim();
+      return arrowAimSkill !== null;
+    },
+    isArrowReady(skillId: string): boolean {
+      return canAimArrow(skillId);
+    },
+    getArrowAim(): ArrowAimState | null {
+      return buildArrowAimState();
+    },
+    updateArrowAimWorld(x: number, z: number): boolean {
+      if (arrowAimSkill === null) return false;
+      if (!canAimArrow(arrowAimSkill)) {
+        clearArrowAim();
+        return false;
+      }
+      return setArrowDirFromWorld(x, z);
+    },
+    confirmArrowAimAt(x: number, z: number): boolean {
+      return fireArrowAimToward(x, z);
+    },
+    aimArrowBy(skillId: string, v): boolean {
+      if (!canAimArrow(skillId)) {
+        clearArrowAim();
+        return false;
+      }
+      wardAim = false;
+      wardTouchAim = null;
+      tpAimSlot = null;
+      arrowAimSkill = skillId;
+      if (domElement.style) domElement.style.cursor = 'crosshair';
+      if (!v) {
+        arrowTouchCancel = true;
+        return false;
+      }
+      const d = screenToWorldDir(v);
+      const len = Math.hypot(d.x, d.z);
+      if (len < 1e-4) {
+        arrowTouchCancel = true;
+        return false;
+      }
+      arrowAimDir = { dx: d.x / len, dz: d.z / len };
+      arrowTouchCancel = false;
+      return true;
+    },
+    releaseArrow(fire: boolean): boolean {
+      if (arrowAimSkill === null) return false;
+      if (!fire || arrowTouchCancel || !arrowAimDir) {
+        clearArrowAim();
+        return false;
+      }
+      return fireArrowAimToward();
     },
     isTeleportAiming(): boolean {
       return tpAimSlot !== null;
@@ -1612,6 +1894,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         repeat = null;
         wardAim = false;
         wardTouchAim = null;
+        clearArrowAim();
         stickVec = null;
         stick.reset();
         isLeftDragging = false;

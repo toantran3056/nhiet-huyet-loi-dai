@@ -184,6 +184,8 @@ export interface NametagSlotState {
   maxHp: number;
   /** 16r v2: Khiên Khí fill 0..1 (0 = no shield). */
   shieldRatio?: number;
+  /** 91b: Quyền Sư F4 Cương Khí Hộ Thân virtual HP continuation fill 0..1 (relative to max(maxHp, hp + ck)). */
+  virtualHpRatio?: number;
   /** Quyền sư combo stack (0 = none) and seconds until it expires. */
   combo: number;
   comboSeconds: number;
@@ -706,8 +708,12 @@ export function syncNametagPoolState(
       slot.alwaysShowHp = isTamLo;
       slot.isSelected = isSelected;
       slot.isHovered = isHovered;
-      slot.hpRatio = Math.max(0, Math.min(1, f.hp / Math.max(1, f.maxHp)));
-      slot.maxHp = Math.max(1, f.maxHp);
+      const ckAmt = Math.max(0, f.cuongKhiAmount ?? 0);
+      const maxHpVal = Math.max(1, f.maxHp);
+      const totalHpBar = Math.max(maxHpVal, f.hp + ckAmt);
+      slot.hpRatio = Math.max(0, Math.min(1, f.hp / totalHpBar));
+      slot.maxHp = maxHpVal;
+      slot.virtualHpRatio = ckAmt > 0 ? Math.max(0, Math.min(1 - slot.hpRatio, ckAmt / totalHpBar)) : 0;
       const maxShield = maxShieldOf(world.config ?? {}, f.characterId, f.tier, f.rageTicks > 0);
       slot.shieldRatio = maxShield > 0 ? Math.max(0, Math.min(1, f.shield / maxShield)) : 0;
       slot.combo = f.combo;
@@ -774,6 +780,7 @@ export function syncNametagPoolState(
     slot.hpRatio = Math.max(0, Math.min(1, b.hp / Math.max(1, b.maxHp)));
     slot.maxHp = Math.max(1, b.maxHp);
     slot.shieldRatio = 0;
+    slot.virtualHpRatio = 0;
     slot.combo = 0;
     slot.comboSeconds = 0;
     slot.suyNhuoc = b.suyNhuocTicks > 0;
@@ -1432,6 +1439,7 @@ interface NametagSlotDom {
   readonly levelEl: HTMLSpanElement;
   readonly hpBarEl: HTMLDivElement;
   readonly hpFillEl: HTMLDivElement;
+  readonly virtualHpEl: HTMLDivElement;
   readonly shieldEl: HTMLDivElement;
   readonly nhietDanEl: HTMLDivElement;
   readonly nhietDanDots: readonly HTMLSpanElement[];
@@ -1580,6 +1588,12 @@ export function createCombatOverlay(
 
     hpBarEl.appendChild(hpFillEl);
     hpBarEl.style.position = 'relative';
+    const virtualHpEl = document.createElement('div');
+    virtualHpEl.dataset.testid = 'nametag-virtual-hp-fill';
+    virtualHpEl.style.cssText =
+      'position:absolute;top:0;bottom:0;left:0%;width:0%;display:none;pointer-events:none;' +
+      'background:linear-gradient(90deg,#fde047 0%,#fef9c3 100%);';
+    hpBarEl.appendChild(virtualHpEl);
     const shieldEl = document.createElement('div');
     shieldEl.dataset.testid = 'nametag-shield-fill';
     shieldEl.style.cssText =
@@ -1683,6 +1697,7 @@ export function createCombatOverlay(
       levelEl,
       hpBarEl,
       hpFillEl,
+      virtualHpEl,
       shieldEl,
       nhietDanEl,
       nhietDanDots,
@@ -1943,9 +1958,19 @@ export function createCombatOverlay(
           if (dom.hpBarEl.style.width !== barWidth) {
             dom.hpBarEl.style.width = barWidth;
           }
-          const hpWidth = `${(Math.max(0, Math.min(1, tag.hpRatio)) * 100).toFixed(1)}%`;
+          const hpFrac = Math.max(0, Math.min(1, tag.hpRatio));
+          const hpWidth = `${(hpFrac * 100).toFixed(1)}%`;
           if (dom.hpFillEl.style.width !== hpWidth) {
             dom.hpFillEl.style.width = hpWidth;
+          }
+          const vHpRatio = tag.virtualHpRatio ?? 0;
+          const vHpDisplay = vHpRatio > 0 ? 'block' : 'none';
+          if (dom.virtualHpEl.style.display !== vHpDisplay) dom.virtualHpEl.style.display = vHpDisplay;
+          if (vHpRatio > 0) {
+            const vLeft = `${(hpFrac * 100).toFixed(1)}%`;
+            const vWidth = `${(Math.min(1 - hpFrac, vHpRatio) * 100).toFixed(1)}%`;
+            if (dom.virtualHpEl.style.left !== vLeft) dom.virtualHpEl.style.left = vLeft;
+            if (dom.virtualHpEl.style.width !== vWidth) dom.virtualHpEl.style.width = vWidth;
           }
           const shieldRatio = tag.shieldRatio ?? 0;
           const shieldDisplay = shieldRatio > 0 ? 'block' : 'none';

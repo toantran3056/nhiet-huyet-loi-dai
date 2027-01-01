@@ -53,6 +53,18 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.actor + 1} TÀNG HÌNH`;
     case 'tangHinhEnd':
       return `[t:${ev.tick}] P${ev.actor + 1} HIỆN HÌNH (${ev.reason})`;
+    case 'bigArrowFire':
+      return `[t:${ev.tick}] P${ev.actor + 1} XUYÊN VÂN TIỄN #${ev.arrowId}`;
+    case 'bigArrowHit':
+      return `[t:${ev.tick}] XUYÊN VÂN TIỄN #${ev.arrowId} -> P${ev.targetId + 1}`;
+    case 'bigArrowEnd':
+      return `[t:${ev.tick}] XUYÊN VÂN TIỄN #${ev.arrowId} END`;
+    case 'arrowSpread':
+      return `[t:${ev.tick}] P${ev.actor + 1} LAN TÊN -> ${ev.targetIds.length}`;
+    case 'cuongKhiStart':
+      return `[t:${ev.tick}] P${ev.actor + 1} CUỒNG KHÍ +${ev.amount}`;
+    case 'cuongKhiEnd':
+      return `[t:${ev.tick}] P${ev.actor + 1} HẾT CUỒNG KHÍ (${ev.reason})`;
     case 'reflect':
       return `[t:${ev.tick}] P${ev.actor + 1} PHẢN ĐÒN -> P${ev.attackerId + 1}${ev.reflectedStatus ? ` (${ev.reflectedStatus})` : ` ${ev.dmg}`}`;
     case 'kep':

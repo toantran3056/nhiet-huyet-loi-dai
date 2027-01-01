@@ -229,6 +229,23 @@ export {
   TANG_HINH_DURATION_TICKS,
   TANG_HINH_SPEED_MULT,
   TANG_HINH_COOLDOWN,
+  ARROW_SPREAD_MIN_LEVEL,
+  ARROW_SPREAD_CHANCE,
+  ARROW_SPREAD_MAX_TARGETS,
+  ARROW_SPREAD_DMG_MULT,
+  XUYEN_VAN_TIEN_SKILL,
+  XUYEN_VAN_TIEN_CHARGE_TICKS,
+  XUYEN_VAN_TIEN_RECOVERY_TICKS,
+  XUYEN_VAN_TIEN_DURATION,
+  XUYEN_VAN_TIEN_COOLDOWN,
+  XUYEN_VAN_TIEN_MIN_AIM_DIST,
+  XUYEN_VAN_TIEN_DMG_MULT,
+  XUYEN_VAN_TIEN_SPEED_MULT,
+  XUYEN_VAN_TIEN_HIT_RADIUS,
+  CUONG_KHI_SKILL,
+  CUONG_KHI_HP_RATIO,
+  CUONG_KHI_DURATION_TICKS,
+  CUONG_KHI_COOLDOWN,
   PHONG_LOI_SKILL,
   SKILLS,
   getSkill,
@@ -250,7 +267,8 @@ export {
   hashWorld,
 } from './world';
 export type { CreateWorldOptions, CreateTheLucChienWorldOptions, CreateTamLoWorldOptions, WorldSnapshot } from './world';
-export { isGateOpen } from './combat';
+export { isGateOpen, getBigArrowRay } from './combat';
+export type { BigArrowRay } from './combat';
 export {
   deterministicAtan2,
   findAnyCombatTarget,
@@ -273,6 +291,7 @@ export type {
   ArenaObstacle,
   ArenaRect,
   ArenaWall,
+  BigArrowState,
   BossAttackerRecord,
   BossKind,
   BossPhaseState,

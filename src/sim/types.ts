@@ -113,7 +113,8 @@ export type SkillEffect =
     }
   | { readonly type: 'giaiDoc'; readonly radius: number }
   | { readonly type: 'kinhCong'; readonly durationTicks: number; readonly speedMult: number }
-  | { readonly type: 'tangHinh'; readonly durationTicks: number; readonly speedMult: number };
+  | { readonly type: 'tangHinh'; readonly durationTicks: number; readonly speedMult: number }
+  | { readonly type: 'cuongKhi'; readonly durationTicks: number; readonly hpRatio: number };
 
 export interface SkillDef {
   readonly id: string;
@@ -128,6 +129,8 @@ export interface SkillDef {
   readonly uninterruptible?: boolean;
   /** 16f: instant self-buff applied on the command (no cast, no movement interruption; e.g. F5 Kinh Công). */
   readonly instantBuff?: boolean;
+  /** 91a: ground-aimed directional skill fired via the `aimSkill` command (e.g. Cung Thủ F2 Xuyên Vân Tiễn). */
+  readonly aimSkill?: boolean;
   readonly mpCost: number;
   readonly cooldown: number;
   readonly canKep: boolean;
@@ -154,6 +157,8 @@ export type Command =
       readonly clicked?: boolean;
     }
   | { readonly actor: number; readonly type: 'skill'; readonly skillId: string }
+  /** 91a Tam Lộ: fire a ground-aimed directional skill (e.g. Cung Thủ F2 Xuyên Vân Tiễn) toward (x, z) on the 0.1m grid. */
+  | { readonly actor: number; readonly type: 'aimSkill'; readonly skillId: string; readonly x: number; readonly z: number }
   | { readonly actor: number; readonly type: 'potion'; readonly kind: 'hp' | 'mp' }
   | { readonly actor: number; readonly type: 'recall' }
   /** 16am Tam Lộ shop: buy an item (or the potion) while at the home fountain / dead. */
@@ -272,6 +277,54 @@ export type SimEvent =
       readonly tick: number;
       readonly actor: number;
       readonly reason: 'expire' | 'damage' | 'action' | 'death';
+    }
+  | {
+      /** 91a Cung Thủ F2 Xuyên Vân Tiễn launched a piercing arrow entity. */
+      readonly type: 'bigArrowFire';
+      readonly tick: number;
+      readonly actor: number;
+      readonly arrowId: number;
+      readonly x: number;
+      readonly z: number;
+      readonly dx: number;
+      readonly dz: number;
+    }
+  | {
+      /** 91a Cung Thủ F2 Xuyên Vân Tiễn struck an enemy hero. */
+      readonly type: 'bigArrowHit';
+      readonly tick: number;
+      readonly actor: number;
+      readonly arrowId: number;
+      readonly targetId: number;
+      readonly x: number;
+      readonly z: number;
+    }
+  | {
+      /** 91a Cung Thủ F2 Xuyên Vân Tiễn arrow expired (hit or left arena bounds). */
+      readonly type: 'bigArrowEnd';
+      readonly tick: number;
+      readonly arrowId: number;
+    }
+  | {
+      /** 91a Cung Thủ level >= 8 Tam Lộ F1 Liên Tiễn spread arrows to secondary targets. */
+      readonly type: 'arrowSpread';
+      readonly tick: number;
+      readonly actor: number;
+      readonly targetIds: readonly number[];
+    }
+  | {
+      /** 91a Quyền Sư F4 Cuồng Khí virtual HP buff started. */
+      readonly type: 'cuongKhiStart';
+      readonly tick: number;
+      readonly actor: number;
+      readonly amount: number;
+    }
+  | {
+      /** 91a Quyền Sư F4 Cuồng Khí virtual HP buff ended. */
+      readonly type: 'cuongKhiEnd';
+      readonly tick: number;
+      readonly actor: number;
+      readonly reason: 'expire' | 'broken' | 'death';
     }
   | {
       /** Đao khách passive Phản đòn: reflects damage or debuff onto attacker without harming Đao khách. */
@@ -645,6 +698,11 @@ export interface ActiveCast {
   variant: number;
   /** True when cast started under Ninja Tốc Kích (÷1.4 faster timing). */
   tocKich?: boolean;
+  /** 91a: true when Cung Thủ level >= 8 Tam Lộ F1 Liên Tiễn rolled arrow spread at cast start. */
+  spread?: boolean;
+  /** 91a: unit aim direction locked when starting an `aimSkill` cast (e.g. Xuyên Vân Tiễn). */
+  aimDx?: number;
+  aimDz?: number;
 }
 
 export interface FighterState {
@@ -672,6 +730,8 @@ export interface FighterState {
   cast: ActiveCast | null;
   kepBank: KepBank | null;
   queuedSkillId: string | null;
+  /** 91a: saved unit direction for a queued `aimSkill` (cleared on move / death / reset / dequeue). */
+  queuedAim: { dx: number; dz: number } | null;
   cooldowns: Record<string, number>;
   hpPotions: number;
   mpPotions: number;
@@ -734,6 +794,10 @@ export interface FighterState {
   tangHinhTicks: number;
   /** 90a Per-fighter click-lock on a stealthed enemy ninja (null = none; never shared with teammates). */
   clickLockId: number | null;
+  /** 91a Quyền Sư F4 Cuồng Khí remaining virtual HP (absorbed before every other shield/HP). */
+  cuongKhiAmount: number;
+  /** 91a Quyền Sư F4 Cuồng Khí remaining duration ticks. */
+  cuongKhiTicks: number;
   /** 16o Bách Phong: lowest HP seen since the current F1/F2 cast began (0 = not tracking): the lowest HP from 30 ticks (0.5s) before the cast start to cast tick 30; HP lost is read from it at commit. */
   bpLowHp: number;
   /** 16p Bách Phong: HP over the last 30 ticks as a rising min-queue, flat [tick, hp, tick, hp, ...]; front hp = lowest. */
@@ -921,6 +985,8 @@ export interface PendingHit {
   /** 19a (Tam Lộ ranged projectiles): tracked projectile world coords for in-flight wall collision. */
   projX?: number;
   projZ?: number;
+  /** 91a: transient flag when `baseDamage` already includes the shooter's release-time multipliers. */
+  preScaledAttacker?: boolean;
 }
 
 export type MatchPhase = 'countdown' | 'warmup' | 'tlcWait' | 'fighting' | 'roundEnd' | 'matchEnd';
@@ -944,6 +1010,21 @@ export interface TlcRosterSlot {
   readonly subSkills?: readonly [TamLoSubSkillId, TamLoSubSkillId];
 }
 
+/** 91a: piercing skillshot arrow launched by Cung Thủ F2 Xuyên Vân Tiễn (Tam Lộ only). */
+export interface BigArrowState {
+  id: number;
+  ownerId: number;
+  teamId: TeamId;
+  x: number;
+  z: number;
+  dx: number;
+  dz: number;
+  speed: number;
+  baseDamage: number;
+  bonus: number;
+  atkMult: number;
+}
+
 export interface World {
   tick: number;
   round: number;
@@ -963,6 +1044,10 @@ export interface World {
   minions: MinionState[];
   tamLo: TamLoWorldState | null;
   pendingHits: PendingHit[];
+  /** 91a: active piercing Xuyên Vân Tiễn arrows (empty outside Tam Lộ or when none are flying). */
+  bigArrows: BigArrowState[];
+  /** 91a: monotonically increasing id for `bigArrows`. */
+  nextBigArrowId: number;
 }
 
 export interface ProcDef {
