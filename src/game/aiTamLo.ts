@@ -96,6 +96,7 @@ import {
   tamLoTowerDamageVsFighter,
   tamLoUltDamage,
 } from '../sim/tamLo/levels';
+import { tamLoSubSkillDamageMult } from '../sim/tamLo/subSkills';
 import { tamLoBuildFor } from '../sim/tamLo/itemBuilds';
 import {
   isTamLoWallClass,
@@ -3201,7 +3202,6 @@ function tamLoDamageFactorVsFighter(
   world: World,
   self: FighterState,
   target: FighterState,
-  includeLevel = true,
 ): number {
   const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
   let mult = 1;
@@ -3215,12 +3215,22 @@ function tamLoDamageFactorVsFighter(
   if (self.chienHonTicks > 0) mult *= CHIEN_HON_DEALT_MULT;
   if (self.noTamTicks > 0) mult *= NO_TAM_DEALT_MULT;
   if (world.config.mode === 'tamLo') {
-    mult *= tamLoItemDamageMult(self) * (includeLevel ? tamLoLevelDamageMult(self.level) : 1);
+    mult *= tamLoItemDamageMult(self) * tamLoLevelDamageMult(self.level);
     mult *= tamLoLevelDefenseMult(target.level) * tamLoItemDefenseMult(target);
   }
   if (target.suyNhuocTicks > 0) mult *= SUY_NHUOC_VULN_MULT;
   if (world.config.balance === 'v2' && target.poisonTicks > 0) mult *= BAO_DOC_V2_VULN_MULT;
   return mult;
+}
+
+/** 92b: F2 ults ignore every damage-increasing effect; only weakening debuffs and the target's defences count. */
+function tamLoUltFactorVsFighter(self: FighterState, target: FighterState): number {
+  return (
+    (self.suyNhuocTicks > 0 ? SUY_NHUOC_DMG_MULT : 1) *
+    tamLoSubSkillDamageMult(self) *
+    tamLoLevelDefenseMult(target.level) *
+    tamLoItemDefenseMult(target)
+  );
 }
 
 function estimateSkillTotalDamageVsFighter(
@@ -14878,7 +14888,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       if (!isFighterActive(e)) continue;
       const d = hypot2(e.x - me.x, e.z - me.z);
       if (d < 8 || d > 40) continue;
-      const estDmg = Math.round(baseEst * tamLoDamageFactorVsFighter(world, me, e, false));
+      const estDmg = Math.round(baseEst * tamLoUltFactorVsFighter(me, e));
       if (e.hp - estDmg > e.maxHp * 0.25) continue;
       const hpFrac = e.hp / Math.max(1, e.maxHp);
       if (
@@ -14951,7 +14961,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const d = hypot2(e.x - me.x, e.z - me.z);
       if (d > 7) continue;
       if (me.rootTicks > 0 && d > THIEN_KIEM_RANGE) continue;
-      const estDmg = Math.round(baseEst * tamLoDamageFactorVsFighter(world, me, e, false));
+      const estDmg = Math.round(baseEst * tamLoUltFactorVsFighter(me, e));
       if (e.hp - estDmg > e.maxHp * 0.35) continue;
       const hpFrac = e.hp / Math.max(1, e.maxHp);
       if (

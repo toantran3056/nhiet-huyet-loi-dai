@@ -228,8 +228,8 @@ describe('92a — Level lock (lv5), Cung Thủ F2 curve (1000..2000), Kiếm Kh�
       }
     });
 
-    it('keeps Nộ, items, F1 kiemPhap procs (Bạo Kiếm, Tụ Kiếm, dodgeBuff), and target shields/reductions on Thiên Kiếm Giáng', () => {
-      // v1: Bạo Kiếm (+250%) + dodgeBuff (+30%) + Nộ (1.4x)
+    it('92b: ignores Nộ, items, crit, procs, Tụ Kiếm, dodgeBuff and target vulnerability, but keeps weakening debuffs and shields', () => {
+      // v1: Bạo Kiếm, dodgeBuff, Nộ, damage/crit items and a weakened, armour-broken target add nothing
       setForcedProcs(['baoKiem']);
       const w1 = mkTamLo(['kiemKhach'], ['thietThuong'], 'v1', 9230);
       const kk1 = w1.fighters[0]!;
@@ -237,6 +237,11 @@ describe('92a — Level lock (lv5), Cung Thủ F2 curve (1000..2000), Kiếm Kh�
       kk1.level = 11;
       kk1.rageTicks = RAGE_DURATION_TICKS;
       kk1.dodgeBuff = 0.3;
+      kk1.inv.slots = ['doatMenhDao', 'phaGiapChuy'];
+      foe1.inv.abStacks = 3;
+      foe1.inv.abTicks = 600;
+      foe1.suyNhuocTicks = 600;
+      foe1.phaTheTicks = 600;
       kk1.kepBank = { targetId: 1, count: 3, lastKepTick: w1.tick };
       place(kk1, 0, 0);
       place(foe1, 3, 0);
@@ -246,14 +251,13 @@ describe('92a — Level lock (lv5), Cung Thủ F2 curve (1000..2000), Kiếm Kh�
       ]);
       const ev1 = runTicks(w1, THIEN_KIEM_DURATION + 5);
       const base11 = tamLoUltDamage(THIEN_KIEM_DMG_MIN, THIEN_KIEM_DMG_MAX, 11);
-      const expectBase = Math.round(base11 * 1.4);
-      const expectBonus = Math.round(base11 * (2.5 + 0.3));
       const hit1 = ev1.find((e) => e.type === 'hit' && e.skillId === 'thienKiem');
-      expect(hit1?.type === 'hit' && hit1.dmg).toBe(expectBase + expectBonus);
-      expect(kk1.dodgeBuff).toBe(0);
+      expect(hit1?.type === 'hit' && hit1.dmg).toBe(Math.round(base11));
+      expect(ev1.some((e) => e.type === 'proc' && e.procId === 'baoKiem')).toBe(false);
+      expect(kk1.dodgeBuff).toBe(0.3); // kept for the next normal hit
       expect(kk1.kepBank?.count).toBe(3); // no kẹp consumed!
 
-      // v2: Kiếm Khí (+35%) + Tụ Kiếm flat bonus + target shield absorbs part of hit
+      // v2: Kiếm Khí and Tụ Kiếm add nothing and are not spent; poison adds nothing; target shield absorbs part of hit
       setForcedProcs(['kiemKhi']);
       const w2 = mkTamLo(['kiemKhach'], ['cungThu'], 'v2', 9231);
       const kk2 = w2.fighters[0]!;
@@ -263,6 +267,7 @@ describe('92a — Level lock (lv5), Cung Thủ F2 curve (1000..2000), Kiếm Kh�
       kk2.tuKiemAmt = 200;
       kk2.tuKiemTicks = 300;
       foe2.shield = 300;
+      foe2.poisonTicks = 600;
       place(kk2, 0, 0);
       place(foe2, 4, 0);
       const hpBefore = foe2.hp;
@@ -272,12 +277,43 @@ describe('92a — Level lock (lv5), Cung Thủ F2 curve (1000..2000), Kiếm Kh�
       ]);
       const ev2 = runTicks(w2, THIEN_KIEM_DURATION + 5);
       const hit2 = ev2.find((e) => e.type === 'hit' && e.skillId === 'thienKiem');
-      const totalRaw = 800 + Math.round(800 * 0.35) + 200;
+      const totalRaw = 800;
       expect(hit2?.type === 'hit' && hit2.dmg).toBe(totalRaw);
       expect(foe2.shield).toBeLessThan(300); // shield absorbed part of damage
       expect(hpBefore - foe2.hp).toBeLessThan(totalRaw);
-      expect(kk2.tuKiem).toBe(0);
-      expect(kk2.tuKiemAmt).toBe(0);
+      expect(kk2.tuKiem).toBe(2);
+      expect(kk2.tuKiemAmt).toBe(200);
+
+      // Weakened attacker still deals less.
+      setForcedProcs(null);
+      const w3 = mkTamLo(['kiemKhach'], ['thietThuong'], 'v1', 9232);
+      const kk3 = w3.fighters[0]!;
+      kk3.level = 5;
+      kk3.suyNhuocTicks = 600;
+      place(kk3, 0, 0);
+      place(w3.fighters[1]!, 4, 0);
+      step(w3, [
+        { actor: 0, type: 'target', targetId: 1, autoAttack: false },
+        { actor: 0, type: 'skill', skillId: 'thienKiem' },
+      ]);
+      const hit3 = runTicks(w3, THIEN_KIEM_DURATION + 5).find((e) => e.type === 'hit' && e.skillId === 'thienKiem');
+      expect(hit3?.type === 'hit' && hit3.dmg).toBe(720);
+
+      // Đoạt Mệnh Đao's 12% critical never applies.
+      for (let seed = 0; seed < 40; seed += 1) {
+        const w4 = mkTamLo(['kiemKhach'], ['thietThuong'], 'v1', 9300 + seed);
+        const kk4 = w4.fighters[0]!;
+        kk4.level = 5;
+        kk4.inv.slots = ['doatMenhDao'];
+        place(kk4, 0, 0);
+        place(w4.fighters[1]!, 4, 0);
+        step(w4, [
+          { actor: 0, type: 'target', targetId: 1, autoAttack: false },
+          { actor: 0, type: 'skill', skillId: 'thienKiem' },
+        ]);
+        const hit4 = runTicks(w4, THIEN_KIEM_DURATION + 5).find((e) => e.type === 'hit' && e.skillId === 'thienKiem');
+        expect(hit4?.type === 'hit' && hit4.dmg).toBe(800);
+      }
     });
   });
 

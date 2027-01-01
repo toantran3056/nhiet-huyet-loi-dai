@@ -218,7 +218,6 @@ import {
   HOI_XUAN_DEF_MULT,
   HOI_XUAN_DMG_MULT,
   HOI_XUAN_MAX_TARGETS,
-  KIEM_PHAP_SKILL,
   LIEN_TIEN_SKILL,
   NHIET_DAN_MAX,
   TAM_LO_NHIET_DAN_DECAY_TICKS,
@@ -3822,26 +3821,9 @@ function resolveHutMauOnHit(
   }
 }
 
-function computeAttackerDamageMult(world: World, attacker: FighterState, includeLevel = true): number {
-  let mult = 1;
-  if (world.config.mode === 'theLucChien') mult *= TLC_TIER_DMG_MULT[attacker.tier];
-  if (world.config.mode === 'tamLo') {
-    if (includeLevel) mult *= tamLoLevelDamageMult(attacker.level);
-    mult *= tamLoItemDamageMult(attacker);
-  }
-  if (attacker.rageTicks > 0) {
-    mult *= RAGE_DAMAGE_DEALT_MULT;
-    const atkRage = getCharacter(attacker.characterId, world.config.balance, world.config.mode).rage;
-    if (atkRage) mult *= atkRage.dealtMult;
-  }
-  if (attacker.hoiXuanTicks > 0) mult *= HOI_XUAN_DMG_MULT;
-  if (attacker.suyNhuocTicks > 0) mult *= SUY_NHUOC_DMG_MULT;
-  mult *= tamLoSubSkillDamageMult(attacker);
-  if (attacker.bossBuffTicks > 0) mult *= BOSS_BUFF_DMG_MULT;
-  if (attacker.tuLucTicks > 0 && attacker.phaKhiTicks === 0) mult *= TU_LUC_DMG_MULT;
-  if (attacker.chienHonTicks > 0) mult *= CHIEN_HON_DEALT_MULT;
-  if (attacker.noTamTicks > 0) mult *= NO_TAM_DEALT_MULT;
-  return mult;
+/** 92b: F2 ults deal exactly their level table: no damage-increasing effect applies, only the attacker's weakening debuffs. */
+function ultAttackerWeakenMult(attacker: FighterState): number {
+  return (attacker.suyNhuocTicks > 0 ? SUY_NHUOC_DMG_MULT : 1) * tamLoSubSkillDamageMult(attacker);
 }
 
 /** 91a: Ray helper shared by sim/UI: returns unit dir and map-edge intersection from `(fromX, fromZ)` through `(x, z)`. */
@@ -3965,68 +3947,6 @@ export function handleAimSkillCommand(
   startAimCast(world, fighter, skill, dx, dz, events);
 }
 
-/** 91a/92: Roll a skill's F1 proc set once and compute flat bonus (shared by Xuyên Vân Tiễn and Thiên Kiếm Giáng). */
-function rollAndComputeUltBonus(
-  world: World,
-  fighter: FighterState,
-  procSkillId: string,
-  baseTotal: number,
-  rollTargetId: number | undefined,
-  eventTargetId: number,
-  events: SimEvent[],
-): number {
-  const procs = rollProcs(world, fighter, procSkillId, rollTargetId);
-  const fighterDef = getCharacter(fighter.characterId, world.config.balance, world.config.mode);
-  const procDefs = fighterDef.procs.filter((p) => p.skillId === procSkillId);
-  let pct = 0;
-  let flatExtra = 0;
-  for (const procId of procs) {
-    events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId, targetId: eventTargetId });
-  }
-  const targetForVs = rollTargetId !== undefined ? findAnyCombatTarget(world, rollTargetId) : undefined;
-  for (const p of procDefs) {
-    if (!procs.includes(p.id)) continue;
-    if (procDefs.some((u) => u.upgradeOf === p.id && procs.includes(u.id))) continue;
-    if (p.vsChar !== undefined && targetForVs?.characterId !== p.vsChar) continue;
-    if (p.bonusPct !== undefined) {
-      pct += fighter.rageTicks > 0 && p.rageBonusPct !== undefined ? p.rageBonusPct : p.bonusPct;
-    }
-    if (p.maxHpPct !== undefined) flatExtra += Math.round(fighter.maxHp * p.maxHpPct);
-  }
-  if (fighter.dodgeBuff > 0) {
-    pct += fighter.dodgeBuff;
-    fighter.dodgeBuff = 0;
-  }
-  let tuKiemFlat = 0;
-  if (fighter.tuKiem > 0 && fighter.phaKhiTicks === 0) {
-    tuKiemFlat = fighter.tuKiemAmt;
-    fighter.tuKiem = 0;
-    fighter.tuKiemAmt = 0;
-    fighter.tuKiemTicks = 0;
-  }
-  if (fighterDef.uatKhi && fighter.phaKhiTicks === 0 && fighter.uatKhi >= fighterDef.uatKhi.max) {
-    pct += fighterDef.uatKhi.bonusPct;
-    fighter.uatKhi = 0;
-    events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId: fighterDef.uatKhi.id, targetId: eventTargetId });
-  }
-  if (fighterDef.quanChien && fighter.phaKhiTicks === 0) {
-    const qc = fighterDef.quanChien;
-    let n = 0;
-    for (const f of world.fighters) {
-      if (f.teamId !== fighter.teamId && isFighterActive(f) && isActorVisibleToTeam(world, f, fighter.teamId) && distanceBetween(fighter, f) <= qc.radius + RANGE_EPSILON) n += 1;
-    }
-    for (const b of world.bosses) {
-      if (b.teamId !== fighter.teamId && isBossActive(b) && distanceBetween(fighter, b) <= qc.radius + RANGE_EPSILON) n += 1;
-    }
-    n = Math.min(qc.maxEnemies, n);
-    if (n > 0) {
-      pct += qc.perEnemy * n;
-      events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId: qc.id, targetId: eventTargetId });
-    }
-  }
-  return flatExtra + Math.round(baseTotal * pct + 1e-9) + tuKiemFlat;
-}
-
 /** 91a/92: Release a piercing Xuyên Vân Tiễn arrow entity at the end of its charge phase (damage table includes level). */
 function fireBigArrow(world: World, fighter: FighterState, events: SimEvent[]): void {
   const cast = fighter.cast;
@@ -4034,8 +3954,7 @@ function fireBigArrow(world: World, fighter: FighterState, events: SimEvent[]): 
   const dx = cast.aimDx;
   const dz = cast.aimDz;
   const baseTotal = tamLoUltDamage(XUYEN_VAN_TIEN_DMG_MIN, XUYEN_VAN_TIEN_DMG_MAX, fighter.level);
-  const bonus = rollAndComputeUltBonus(world, fighter, LIEN_TIEN_SKILL.id, baseTotal, undefined, fighter.id, events);
-  const atkMult = computeAttackerDamageMult(world, fighter, false);
+  const atkMult = ultAttackerWeakenMult(fighter);
   const arrow: BigArrowState = {
     id: world.nextBigArrowId++,
     ownerId: fighter.id,
@@ -4046,7 +3965,7 @@ function fireBigArrow(world: World, fighter: FighterState, events: SimEvent[]): 
     dz,
     speed: world.config.moveSpeed * XUYEN_VAN_TIEN_SPEED_MULT,
     baseDamage: baseTotal,
-    bonus,
+    bonus: 0,
     atkMult,
   };
   world.bigArrows.push(arrow);
@@ -4062,15 +3981,14 @@ function fireBigArrow(world: World, fighter: FighterState, events: SimEvent[]): 
   });
 }
 
-/** 92: Schedule Thiên Kiếm Giáng's drop hit at commit (damage table includes level; rolls F1 kiemPhap procs once; undodgeable; survives caster death). */
+/** 92: Schedule Thiên Kiếm Giáng's drop hit at commit (damage table includes level; no damage bonuses; undodgeable; survives caster death). */
 function scheduleSkySword(world: World, fighter: FighterState, events: SimEvent[]): void {
   const cast = fighter.cast;
   if (!cast) return;
   const target = findFighter(world, cast.targetId);
   if (!target || !isFighterActive(target)) return;
   const baseTotal = tamLoUltDamage(THIEN_KIEM_DMG_MIN, THIEN_KIEM_DMG_MAX, fighter.level);
-  const bonus = rollAndComputeUltBonus(world, fighter, KIEM_PHAP_SKILL.id, baseTotal, target.id, target.id, events);
-  const atkMult = computeAttackerDamageMult(world, fighter, false);
+  const atkMult = ultAttackerWeakenMult(fighter);
   const fighterDef = getCharacter(fighter.characterId, world.config.balance, world.config.mode);
   const hasLifestealInMatch = world.fighters.some(
     (f) => getCharacter(f.characterId, world.config.balance, world.config.mode).lifesteal !== undefined,
@@ -4086,7 +4004,7 @@ function scheduleSkySword(world: World, fighter: FighterState, events: SimEvent[
     triggerTick: world.tick + THIEN_KIEM_DROP_TICKS,
     baseDamage: baseTotal * atkMult,
     multiplier: 1,
-    bonus,
+    bonus: 0,
     procs: [],
     noDodge: true,
     preScaledAttacker: true,
@@ -4230,7 +4148,7 @@ function computeIncomingDamage(
         if (hit.multiplier > 1 && hasTamLoItem(attacker, 'lienHoanDai')) baseDamage *= 1 + ITEM_KEP_BONUS;
       }
     }
-    if (world.config.mode === 'tamLo' && targetIsFighter && target.inv.abStacks > 0) {
+    if (!hit.preScaledAttacker && world.config.mode === 'tamLo' && targetIsFighter && target.inv.abStacks > 0) {
       baseDamage *= 1 + ITEM_ARMOR_BREAK_PCT * target.inv.abStacks; // 16am Phá Giáp Chùy
     }
     if (!hit.preScaledAttacker) {
@@ -4268,11 +4186,11 @@ function computeIncomingDamage(
         baseDamage *= BOSS_BUFF_DEF_MULT;
       }
     }
-    if (target.suyNhuocTicks > 0) {
+    if (!hit.preScaledAttacker && target.suyNhuocTicks > 0) {
       baseDamage *= SUY_NHUOC_VULN_MULT;
     }
     // 16r Ninja Bạo Độc (v2): poisoned targets take +7% damage while poisoned.
-    if (world.config.balance === 'v2' && target.poisonTicks > 0) {
+    if (!hit.preScaledAttacker && world.config.balance === 'v2' && target.poisonTicks > 0) {
       baseDamage *= BAO_DOC_V2_VULN_MULT;
     }
     // 16s v2 timed effects (all 0 in v1): Tụ Lực / Chiến Hồn / Nộ tạm on the attacker, Chiến Hồn / Nộ tạm / Phá Thể on the target.
@@ -4284,7 +4202,7 @@ function computeIncomingDamage(
     if (targetIsFighter) {
       if (target.chienHonTicks > 0) baseDamage *= CHIEN_HON_TAKEN_MULT;
       if (target.noTamTicks > 0) baseDamage *= NO_TAM_TAKEN_MULT;
-      if (target.phaTheTicks > 0) baseDamage *= PHA_THE_VULN_MULT;
+      if (!hit.preScaledAttacker && target.phaTheTicks > 0) baseDamage *= PHA_THE_VULN_MULT;
     }
   }
   return Math.round(baseDamage * hit.multiplier + hit.bonus);
@@ -4427,6 +4345,7 @@ export function dealHitOutcome(
     targetIsFighter &&
     !isReflected &&
     !fromNonFighter &&
+    !hit.preScaledAttacker &&
     incomingDmg > 0 &&
     hasTamLoItem(attacker, 'doatMenhDao') &&
     rollChance(world, ITEM_CRIT_CHANCE)

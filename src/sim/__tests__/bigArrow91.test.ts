@@ -377,7 +377,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       expect(ninja.hp).toBe(5000 - 1000);
     });
 
-    it('deals level-scaled ult base (1000 at lv5 -> 2000 at lv18 without tamLoLevelDamageMult), scales with procs/Nộ/items snapshot at release, ignores kẹp, and credits kill after shooter dies', () => {
+    it('deals level-scaled ult base (1000 at lv5 -> 2000 at lv18 without tamLoLevelDamageMult), 92b: ignores procs/Nộ/items/kẹp, and credits kill after shooter dies', () => {
       setForcedProcs(['baoTien']); // v1 +90%
       const w = mkTamLoClean(['cungThu'], ['thietThuong'], 'v1');
       const shooter = w.fighters[0];
@@ -387,14 +387,15 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       shooter.level = 5;
       shooter.rageTicks = RAGE_DURATION_TICKS;
       shooter.kepBank = { targetId: foe.id, count: 4, lastKepTick: w.tick };
-      foe.hp = 1500;
+      shooter.inv.slots = ['doatMenhDao', 'phaGiapChuy'];
+      foe.hp = 900;
       foe.maxHp = 5000;
 
       step(w, [{ actor: 0, type: 'aimSkill', skillId: 'xuyenVanTien', x: 20, z: 0 }]);
       // Run until release tick.
       const fireEvs = runTicks(w, XUYEN_VAN_TIEN_CHARGE_TICKS + 1);
       expect(fireEvs.some((e) => e.type === 'bigArrowFire')).toBe(true);
-      // Kill shooter immediately after release and clear rage/level to prove release-time snapshot!
+      // Kill shooter immediately after release and clear level to prove release-time snapshot!
       shooter.hp = 0;
       shooter.state = 'dead';
       shooter.rageTicks = 0;
@@ -406,9 +407,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       expect(hit).toBeDefined();
       const baseLv5 = tamLoUltDamage(XUYEN_VAN_TIEN_DMG_MIN, XUYEN_VAN_TIEN_DMG_MAX, 5);
       expect(baseLv5).toBe(1000);
-      const expectedBase = Math.round(baseLv5 * 1.4);
-      const expectedBonus = Math.round(baseLv5 * 0.9);
-      expect(hit?.type === 'hit' && hit.dmg).toBe(expectedBase + expectedBonus);
+      expect(hit?.type === 'hit' && hit.dmg).toBe(1000);
       expect(hit?.type === 'hit' && hit.multiplier).toBe(1);
       expect(foe.hp).toBe(0);
       expect(hitEvs.some((e) => e.type === 'death' && e.actor === foe.id && e.killerId === shooter.id)).toBe(true);
