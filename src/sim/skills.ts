@@ -55,13 +55,15 @@ export const ARROW_SPREAD_CHANCE = 0.4;
 export const ARROW_SPREAD_MAX_TARGETS = 2;
 export const ARROW_SPREAD_DMG_MULT = 0.6;
 
-/** 91a Cung Thủ F2 Xuyên Vân Tiễn (Tam Lộ only): directional piercing arrow shot. */
+/** 91a/92 Cung Thủ F2 Xuyên Vân Tiễn (Tam Lộ only, level 5+): directional piercing arrow shot. */
+export const XUYEN_VAN_TIEN_MIN_LEVEL = 5;
 export const XUYEN_VAN_TIEN_CHARGE_TICKS = T(0.35);
 export const XUYEN_VAN_TIEN_RECOVERY_TICKS = T(0.2);
 export const XUYEN_VAN_TIEN_DURATION = XUYEN_VAN_TIEN_CHARGE_TICKS + XUYEN_VAN_TIEN_RECOVERY_TICKS;
 export const XUYEN_VAN_TIEN_COOLDOWN = T(150);
 export const XUYEN_VAN_TIEN_MIN_AIM_DIST = 0.3;
-export const XUYEN_VAN_TIEN_DMG_MULT = 6;
+export const XUYEN_VAN_TIEN_DMG_MIN = 1000;
+export const XUYEN_VAN_TIEN_DMG_MAX = 2000;
 export const XUYEN_VAN_TIEN_SPEED_MULT = 2;
 export const XUYEN_VAN_TIEN_HIT_RADIUS = 1.4;
 export const XUYEN_VAN_TIEN_SKILL: SkillDef = {
@@ -72,8 +74,33 @@ export const XUYEN_VAN_TIEN_SKILL: SkillDef = {
   fixedRange: true,
   uninterruptible: true,
   aimSkill: true,
+  minLevel: XUYEN_VAN_TIEN_MIN_LEVEL,
   mpCost: 0,
   cooldown: XUYEN_VAN_TIEN_COOLDOWN,
+  canKep: false,
+  hits: [],
+};
+
+/** 92 Kiếm Khách F2 Thiên Kiếm Giáng (Tam Lộ only, level 5+): hero-only sky sword drop. */
+export const THIEN_KIEM_MIN_LEVEL = 5;
+export const THIEN_KIEM_RANGE = 5;
+export const THIEN_KIEM_CHARGE_TICKS = T(0.35);
+export const THIEN_KIEM_DROP_TICKS = T(0.35);
+export const THIEN_KIEM_DURATION = THIEN_KIEM_CHARGE_TICKS + THIEN_KIEM_DROP_TICKS;
+export const THIEN_KIEM_COOLDOWN = T(120);
+export const THIEN_KIEM_DMG_MIN = 800;
+export const THIEN_KIEM_DMG_MAX = 1500;
+export const THIEN_KIEM_SKILL: SkillDef = {
+  id: 'thienKiem',
+  duration: THIEN_KIEM_DURATION,
+  commitTick: THIEN_KIEM_CHARGE_TICKS,
+  range: THIEN_KIEM_RANGE,
+  fixedRange: true,
+  uninterruptible: true,
+  heroOnly: true,
+  minLevel: THIEN_KIEM_MIN_LEVEL,
+  mpCost: 0,
+  cooldown: THIEN_KIEM_COOLDOWN,
   canKep: false,
   hits: [],
 };
@@ -454,6 +481,7 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
 export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
   ...SKILLS,
   xuyenVanTien: XUYEN_VAN_TIEN_SKILL,
+  thienKiem: THIEN_KIEM_SKILL,
   thienMaQuangHuyet: {
     ...THIEN_MA_QUANG_HUYET_SKILL,
     hits: [{ tick: THIEN_MA_QUANG_HUYET_SKILL.hits[0]!.tick, damage: TAM_LO_THIEN_MA_BASE_DAMAGE }],

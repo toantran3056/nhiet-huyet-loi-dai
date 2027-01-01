@@ -273,6 +273,8 @@ export interface VfxSystemHandle {
   triggerStealthSmoke?(x: number, z: number): void;
   /** 91b: Subtle ice particles behind a flying Xuyên Vân Tiễn arrow (reuses particle pool). */
   triggerIceTrail?(x: number, y: number, z: number, dirX: number, dirZ: number): void;
+  /** 92: Golden shockwave ring + short bright crack on Thiên Kiếm Giáng impact (reuses existing ring/crack pools). */
+  triggerSkySwordImpact?(x: number, z: number): void;
   /** 91b: Short ice crystal burst (<= 0.52s) when Xuyên Vân Tiễn strikes an enemy hero (reuses ring & particle pools). */
   triggerIceBurst?(x: number, y: number, z: number): void;
   /** Persistent red fiery-dust aura following a fighter while Nộ (Rage) is active. */
@@ -2666,6 +2668,36 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
           kind: 1,
         });
       }
+    },
+    triggerSkySwordImpact(x: number, z: number): void {
+      const crack = allocGroundCrack();
+      crack.active = true;
+      crack.age = 0;
+      crack.duration = 0.72;
+      crack.x = x;
+      crack.z = z;
+      crack.scale = 3.2;
+      crack.yaw = rand() * Math.PI * 2;
+      crack.seed = rand() * Math.PI * 2;
+      crack.intensity = 1.45;
+
+      const r = allocRing();
+      r.active = true;
+      r.age = 0;
+      r.duration = 0.48;
+      r.x = x;
+      r.y = groundY(x, z) + 0.08;
+      r.z = z;
+      r.scaleStart = 0.55;
+      r.scaleEnd = 3.8;
+      r.kind = 2;
+      r.billboard = false;
+      r.trackWeaponBone = null;
+      r.r = 2.85;
+      r.g = 2.05;
+      r.b = 0.48;
+      r.intensity = 1.4;
+      r.seed = rand() * Math.PI * 2;
     },
     triggerIceBurst(x: number, y: number, z: number): void {
       const r = allocRing();

@@ -131,6 +131,10 @@ export interface SkillDef {
   readonly instantBuff?: boolean;
   /** 91a: ground-aimed directional skill fired via the `aimSkill` command (e.g. Cung Thủ F2 Xuyên Vân Tiễn). */
   readonly aimSkill?: boolean;
+  /** 92: minimum fighter level required to cast this skill (rejected cleanly below level). */
+  readonly minLevel?: number;
+  /** 92: true when the skill can only target a visible enemy hero (no auto-target, no minions/monsters/structures/wards). */
+  readonly heroOnly?: boolean;
   readonly mpCost: number;
   readonly cooldown: number;
   readonly canKep: boolean;
@@ -325,6 +329,23 @@ export type SimEvent =
       readonly tick: number;
       readonly actor: number;
       readonly reason: 'expire' | 'broken' | 'death';
+    }
+  | {
+      /** 92 Kiếm Khách F2 Thiên Kiếm Giáng cast started (sword appears above target). */
+      readonly type: 'skySwordStart';
+      readonly tick: number;
+      readonly actor: number;
+      readonly targetId: number;
+      readonly landTick: number;
+    }
+  | {
+      /** 92 Kiếm Khách F2 Thiên Kiếm Giáng sword landed on the target. */
+      readonly type: 'skySwordLand';
+      readonly tick: number;
+      readonly actor: number;
+      readonly targetId: number;
+      readonly x: number;
+      readonly z: number;
     }
   | {
       /** Đao khách passive Phản đòn: reflects damage or debuff onto attacker without harming Đao khách. */

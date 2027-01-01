@@ -424,6 +424,7 @@ describe('91b UI: Xuyên Vân Tiễn minimap ray, Touch drag, Cương Khí virtu
         { id: 1, teamId: 1, characterId: 'thietThuong', x: 8, z: 0 },
       ],
     });
+    w.fighters[0]!.level = 5;
     tc.update(w);
 
     const f2Btn = body.querySelector('[data-testid="touch-skill-2"]')!;

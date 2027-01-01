@@ -350,6 +350,10 @@ export const CHARACTERS_V2: Readonly<Record<string, CharacterDef>> = {
 function withTamLoOverrides(table: Readonly<Record<string, CharacterDef>>): Readonly<Record<string, CharacterDef>> {
   return {
     ...table,
+    kiemKhach: {
+      ...table.kiemKhach!,
+      skills: table.kiemKhach!.skills.map((s, i) => (i === 1 ? 'thienKiem' : s)),
+    },
     cungThu: {
       ...table.cungThu!,
       attackRange: TAM_LO_CUNG_THU_ATTACK_RANGE,

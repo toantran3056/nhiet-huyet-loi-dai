@@ -736,14 +736,18 @@ export function createAiController(
       readonly nhietDan?: number;
       readonly docTan?: number;
       readonly hp: number;
+      readonly level?: number;
     },
     dist: number,
     targetPoisoned: boolean,
     daiPhuCtx?: { readonly enemiesIn4m: number; readonly allyDebuffedIn4m: boolean }
   ): { pick: string | null; ready: (id: string | null | undefined) => id is string } => {
     const charId = me.characterId ?? DEFAULT_CHARACTER_ID;
-    const ready = (id: string | null | undefined): id is string =>
-      !!id && ((me.cooldowns && me.cooldowns[id]) ?? 0) === 0 && getCharacter(charId).skills.includes(id);
+    const ready = (id: string | null | undefined): id is string => {
+      if (!id || ((me.cooldowns && me.cooldowns[id]) ?? 0) !== 0 || !getCharacter(charId).skills.includes(id)) return false;
+      const minLv = getSkill(id, 'tamLo')?.minLevel;
+      return minLv === undefined || (me.level ?? 1) >= minLv;
+    };
     let pick: string | null = null;
     switch (charId) {
       case 'quyenSu':

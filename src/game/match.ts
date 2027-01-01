@@ -60,6 +60,7 @@ import {
 import { createTamLoMinion } from '../sim/tamLo/tamLo';
 import { setForcedProcs } from '../sim/procs';
 import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable, listAllCharacters } from '../sim/characters';
+import { getSkill } from '../sim/skills';
 import type {
   Command,
   FighterInit,
@@ -1477,7 +1478,11 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
           input.runAction({ subSkillSlot: slot });
         },
         onAimSkill: (skillId) => {
-          input.toggleArrowAim(skillId);
+          if (getSkill(skillId, 'tamLo')?.heroOnly) {
+            input.runAction({ skillId });
+          } else {
+            input.toggleArrowAim(skillId);
+          }
         },
         isArrowAiming: () => input.isArrowAiming(),
         getArrowAim: () => {
@@ -1633,6 +1638,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       } else if (ev.type === 'kepRelease') {
         orbitCamera.triggerShake(0.15, 0.16);
       } else if (ev.type === 'bigArrowHit' && (ev.actor === localPlayerId || ev.targetId === localPlayerId)) {
+        orbitCamera.triggerShake(0.18, 0.14);
+      } else if (ev.type === 'skySwordLand' && (ev.actor === localPlayerId || ev.targetId === localPlayerId)) {
         orbitCamera.triggerShake(0.18, 0.14);
       }
     }
@@ -2025,6 +2032,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       const tLoadStart = logTiming ? performance.now() : 0;
       // Audio streams in the background; the match never waits for it (missing buffers just stay silent).
       getSharedAudioEngine().preload().catch(() => undefined);
+      // 92: the heavy Vietnamese letters of the alert banner load now, or its first message shows broken accents.
+      for (const weight of [700, 900]) document.fonts?.load?.(`${weight} 16px "Noto Serif"`, 'Mở cấp').catch(() => undefined);
       onProgress?.(18, 'loading.models');
       await nextFrameYield();
       if (disposed) return;
@@ -2133,8 +2142,11 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         initialBosses: world.bosses,
         ...(tamLoEntities ? { tamLoEntities } : {}),
       });
-      if (isTamLoMode && presenter.preloadBigArrow) {
-        await Promise.race([presenter.preloadBigArrow().catch(() => undefined), new Promise((res) => setTimeout(res, 4000))]);
+      if (isTamLoMode && (presenter.preloadBigArrow || presenter.preloadSkySword)) {
+        const preloads: Promise<unknown>[] = [];
+        if (presenter.preloadBigArrow) preloads.push(presenter.preloadBigArrow().catch(() => undefined));
+        if (presenter.preloadSkySword) preloads.push(presenter.preloadSkySword().catch(() => undefined));
+        await Promise.race([Promise.all(preloads), new Promise((res) => setTimeout(res, 4000))]);
         if (disposed) return;
       }
       const setupMs = logTiming ? performance.now() - tSetup0 : 0;
@@ -2148,6 +2160,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       vfx.warmup([...models, ...bossModels]);
       if (isTamLoMode) {
         presenter.warmupBigArrow?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
+        presenter.warmupSkySword?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
       }
       const hiddenBase = new THREE.Vector3(0, -100, 0);
       const hiddenTip = new THREE.Vector3(0, -99, 0);
@@ -2466,17 +2479,33 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         const aAim = paused ? null : input.getArrowAim();
         presenter.setArrowAim?.(aAim ? { dx: aAim.dx, dz: aAim.dz } : null);
       }
+      if (isTamLoMode && markers.setSkySwordIndicators) {
+        const skyState = !paused ? input.getSkySwordState() : null;
+        if (skyState) {
+          const selfPos = getFighterPos(localPlayerId);
+          const chasePos = skyState.targetId !== null ? getFighterPos(skyState.targetId) : null;
+          markers.setSkySwordIndicators(true, selfPos.x, selfPos.z, skyState.range, chasePos);
+        } else {
+          markers.setSkySwordIndicators(false, 0, 0, 5, null);
+        }
+      }
       if (wardAimHintEl) {
         const arrowAimOn = !paused && input.isArrowAiming();
+        const skyOn = !paused && input.isSkySwordActive();
         const tpAim = !paused && input.isTeleportAiming();
         const wAim = !paused && input.isWardAiming();
-        const want = arrowAimOn || tpAim || wAim ? 'block' : 'none';
+        const want = arrowAimOn || skyOn || tpAim || wAim ? 'block' : 'none';
         if (wardAimHintEl.style.display !== want) wardAimHintEl.style.display = want;
         if (arrowAimOn) {
           const msg = t('tamLo.xuyenVanTien.aimHint');
           if (wardAimHintEl.textContent !== msg) wardAimHintEl.textContent = msg;
           wardAimHintEl.style.borderColor = '#7dd3fc';
           wardAimHintEl.style.color = '#e0f2fe';
+        } else if (skyOn) {
+          const msg = t('tamLo.thienKiem.aimHint');
+          if (wardAimHintEl.textContent !== msg) wardAimHintEl.textContent = msg;
+          wardAimHintEl.style.borderColor = '#facc15';
+          wardAimHintEl.style.color = '#fef9c3';
         } else if (tpAim) {
           const msg = t('subSkill.tpAimHint');
           if (wardAimHintEl.textContent !== msg) wardAimHintEl.textContent = msg;

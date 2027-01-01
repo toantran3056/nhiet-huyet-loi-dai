@@ -9,6 +9,14 @@ export interface ArenaMarkersHandle {
   triggerCancelRing(x: number, z: number): void;
   /** 28: persistent "+" on the ground at a minimap move destination (hidden with visible = false). */
   setDestMarker(visible: boolean, x: number, z: number): void;
+  /** 92: thin yellow 5m range ring around own Kiếm Khách + yellow ring under chased enemy hero (only visible to local player). */
+  setSkySwordIndicators?(
+    visible: boolean,
+    selfX: number,
+    selfZ: number,
+    range: number,
+    chaseTarget: { readonly x: number; readonly z: number } | null,
+  ): void;
   /** Online warm-up team rectangles. opacity 0 hides them (fade out by lowering over time). */
   setWarmupZones(opacity: number): void;
   update(deltaSeconds: number): void;
@@ -175,6 +183,39 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
   group.add(destGroup);
   let destAnimTime = 0;
 
+  // 92: Thiên Kiếm Giáng 5m range ring around own Kiếm Khách + yellow ring under chased hero target.
+  const skyRangeGeo = new THREE.RingGeometry(0.984, 1.008, 72);
+  skyRangeGeo.rotateX(-Math.PI / 2);
+  const skyRangeMat = new THREE.MeshBasicMaterial({
+    color: 0xfacc15,
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    forceSinglePass: true,
+    depthWrite: false,
+  });
+  const skyRangeMesh = new THREE.Mesh(skyRangeGeo, skyRangeMat);
+  skyRangeMesh.name = 'sky-sword-range-ring';
+  skyRangeMesh.visible = false;
+  skyRangeMesh.layers.set(2);
+  group.add(skyRangeMesh);
+
+  const skyTargetGeo = new THREE.RingGeometry(0.68, 0.82, 48);
+  skyTargetGeo.rotateX(-Math.PI / 2);
+  const skyTargetMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+    forceSinglePass: true,
+    depthWrite: false,
+  });
+  const skyTargetMesh = new THREE.Mesh(skyTargetGeo, skyTargetMat);
+  skyTargetMesh.name = 'sky-sword-target-ring';
+  skyTargetMesh.visible = false;
+  skyTargetMesh.layers.set(2);
+  group.add(skyTargetMesh);
+
   let targetAnimTime = 0;
   let hoverAnimTime = 0;
   let clickLife = 0;
@@ -270,6 +311,17 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
       destGroup.visible = visible;
       if (visible) destGroup.position.set(x, groundYAt(x, z) + 0.05, z);
     },
+    setSkySwordIndicators(visible, selfX, selfZ, range, chaseTarget): void {
+      skyRangeMesh.visible = visible;
+      if (visible) {
+        skyRangeMesh.position.set(selfX, groundYAt(selfX, selfZ) + 0.06, selfZ);
+        skyRangeMesh.scale.setScalar(range);
+      }
+      skyTargetMesh.visible = visible && chaseTarget !== null;
+      if (visible && chaseTarget) {
+        skyTargetMesh.position.set(chaseTarget.x, groundYAt(chaseTarget.x, chaseTarget.z) + 0.065, chaseTarget.z);
+      }
+    },
     update(deltaSeconds: number): void {
       const dt = Math.max(0, deltaSeconds);
       if (destGroup.visible) {
@@ -336,6 +388,10 @@ export function createArenaMarkers(scene: THREE.Scene): ArenaMarkersHandle {
       for (const g of destGeos) g.dispose();
       destMat.dispose();
       destOutlineMat.dispose();
+      skyRangeGeo.dispose();
+      skyRangeMat.dispose();
+      skyTargetGeo.dispose();
+      skyTargetMat.dispose();
       for (const g of zoneGeos) g.dispose();
       for (const z of zoneMats) z.mat.dispose();
     },

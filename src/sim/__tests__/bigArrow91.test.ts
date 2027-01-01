@@ -11,9 +11,11 @@ import {
   TANG_HINH_SKILL,
   XUYEN_VAN_TIEN_CHARGE_TICKS,
   XUYEN_VAN_TIEN_COOLDOWN,
-  XUYEN_VAN_TIEN_DMG_MULT,
+  XUYEN_VAN_TIEN_DMG_MAX,
+  XUYEN_VAN_TIEN_DMG_MIN,
   XUYEN_VAN_TIEN_DURATION,
   XUYEN_VAN_TIEN_HIT_RADIUS,
+  XUYEN_VAN_TIEN_MIN_LEVEL,
   XUYEN_VAN_TIEN_RECOVERY_TICKS,
   XUYEN_VAN_TIEN_SKILL,
   XUYEN_VAN_TIEN_SPEED_MULT,
@@ -30,6 +32,7 @@ import {
   snapshot,
   snapshotWorld,
   step,
+  tamLoUltDamage,
 } from '../index';
 import { CHAY_MAU_INTERVAL } from '../characters';
 import { LIEN_TIEN_SKILL } from '../skills';
@@ -179,6 +182,10 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       expect(XUYEN_VAN_TIEN_RECOVERY_TICKS).toBe(12);
       expect(XUYEN_VAN_TIEN_DURATION).toBe(33);
       expect(XUYEN_VAN_TIEN_COOLDOWN).toBe(9000);
+      expect(XUYEN_VAN_TIEN_MIN_LEVEL).toBe(5);
+      expect(XUYEN_VAN_TIEN_DMG_MIN).toBe(1000);
+      expect(XUYEN_VAN_TIEN_DMG_MAX).toBe(2000);
+      expect(XUYEN_VAN_TIEN_SKILL.minLevel).toBe(5);
       expect(CUONG_KHI_DURATION_TICKS).toBe(600);
       expect(CUONG_KHI_COOLDOWN).toBe(9000);
       expect(CUONG_KHI_HP_RATIO).toBe(0.4);
@@ -212,6 +219,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
     it('fires with unit direction, speed 2x base moveSpeed (ignoring kinhCong), cooldown from charge start, and uninterruptible charge', () => {
       const w = mkTamLoClean(['cungThu'], ['thietThuong']);
       const shooter = w.fighters[0];
+      shooter.level = 5;
       const foe = w.fighters[1];
       place(shooter, 0, 0);
       place(foe, -50, -50);
@@ -255,6 +263,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
     it('passes through walls, trees, structures, minions, jungle monsters, wards, and bosses untouched', () => {
       const w = mkTamLoClean(['cungThu'], ['thietThuong']);
       const shooter = w.fighters[0];
+      shooter.level = 5;
       const foe = w.fighters[1];
       place(shooter, 0, 0);
       place(foe, 30, 0);
@@ -302,6 +311,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
     it('stops at the first enemy hero (smallest id tie-break), prevents tunneling, and despawns at map border', () => {
       // Tie-break at identical position.
       const wTie = mkTamLoClean(['cungThu'], ['thietThuong', 'daoKhach']);
+      wTie.fighters[0]!.level = 5;
       place(wTie.fighters[0]!, 0, 0);
       place(wTie.fighters[1]!, 10, 0);
       place(wTie.fighters[2]!, 10, 0);
@@ -309,13 +319,14 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       const tieEvs = runTicks(wTie, 80);
       const hit = tieEvs.find((e) => e.type === 'bigArrowHit');
       expect(hit?.type === 'bigArrowHit' && hit.targetId).toBe(wTie.fighters[1]!.id);
-      expect(wTie.fighters[1]!.hp).toBe(5000 - 1800);
+      expect(wTie.fighters[1]!.hp).toBe(5000 - 1000);
       expect(wTie.fighters[2]!.hp).toBe(5000);
       expect(wTie.bigArrows).toHaveLength(0);
       expect(tieEvs.some((e) => e.type === 'bigArrowEnd')).toBe(true);
 
       // Swept segment anti-tunneling check with huge speed (jumps 40m in 1 tick past foe at x=10, z=1.35 <= 1.4).
       const wSweep = mkTamLoClean(['cungThu'], ['thietThuong']);
+      wSweep.fighters[0]!.level = 5;
       place(wSweep.fighters[0], 0, 0);
       place(wSweep.fighters[1], 10, XUYEN_VAN_TIEN_HIT_RADIUS - 0.05);
       wSweep.bigArrows.push({
@@ -327,7 +338,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
         dx: 1,
         dz: 0,
         speed: 2400, // 40m per tick
-        baseDamage: 1800,
+        baseDamage: 1000,
         bonus: 0,
         atkMult: 1,
       });
@@ -337,6 +348,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
 
       // Miss all -> despawn past arenaHalfSize.
       const wOut = mkTamLoClean(['cungThu'], ['thietThuong']);
+      wOut.fighters[0]!.level = 5;
       place(wOut.fighters[0], 70, 0);
       place(wOut.fighters[1], -70, -70);
       step(wOut, [{ actor: 0, type: 'aimSkill', skillId: 'xuyenVanTien', x: 80, z: 0 }]);
@@ -349,6 +361,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
     it('hits stealthed ninja (breaks stealth with reason damage) and cannot be dodged', () => {
       const w = mkTamLoClean(['cungThu'], ['ninja']);
       const shooter = w.fighters[0];
+      shooter.level = 5;
       const ninja = w.fighters[1];
       place(shooter, 0, 0);
       place(ninja, 8, 0);
@@ -361,10 +374,10 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       expect(evs.some((e) => e.type === 'bigArrowHit' && e.targetId === ninja.id)).toBe(true);
       expect(evs.some((e) => e.type === 'tangHinhEnd' && e.actor === ninja.id && e.reason === 'damage')).toBe(true);
       expect(ninja.tangHinhTicks).toBe(0);
-      expect(ninja.hp).toBe(5000 - 1800);
+      expect(ninja.hp).toBe(5000 - 1000);
     });
 
-    it('deals 6x F1 base (1800), scales with procs/Nộ/level/items snapshot at release, ignores kẹp, and credits kill after shooter dies', () => {
+    it('deals level-scaled ult base (1000 at lv5 -> 2000 at lv18 without tamLoLevelDamageMult), scales with procs/Nộ/items snapshot at release, ignores kẹp, and credits kill after shooter dies', () => {
       setForcedProcs(['baoTien']); // v1 +90%
       const w = mkTamLoClean(['cungThu'], ['thietThuong'], 'v1');
       const shooter = w.fighters[0];
@@ -391,8 +404,10 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       const hitEvs = runTicks(w, 120);
       const hit = hitEvs.find((e) => e.type === 'hit' && e.skillId === 'xuyenVanTien');
       expect(hit).toBeDefined();
-      const expectedBase = Math.round(1800 * tamLoLevelDamageMult(5) * 1.4);
-      const expectedBonus = Math.round(1800 * 0.9);
+      const baseLv5 = tamLoUltDamage(XUYEN_VAN_TIEN_DMG_MIN, XUYEN_VAN_TIEN_DMG_MAX, 5);
+      expect(baseLv5).toBe(1000);
+      const expectedBase = Math.round(baseLv5 * 1.4);
+      const expectedBonus = Math.round(baseLv5 * 0.9);
       expect(hit?.type === 'hit' && hit.dmg).toBe(expectedBase + expectedBonus);
       expect(hit?.type === 'hit' && hit.multiplier).toBe(1);
       expect(foe.hp).toBe(0);
@@ -404,6 +419,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
     it('hits enemy in bush/stealth, cancels recall, honors invulnerability, and reveals bush shooter', () => {
       const w = mkTamLoClean(['cungThu'], ['thietThuong', 'daoKhach']);
       const shooter = w.fighters[0]!;
+      shooter.level = 5;
       const foe = w.fighters[1]!;
       const foe2 = w.fighters[2]!;
       // Find a bush point for shooter and place foe recalling in line.
@@ -418,10 +434,11 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       expect(shooter.revealTicks[1]).toBeGreaterThan(0); // shooting from bush reveals shooter to enemy team near 12m
       runTicks(w, 70);
       expect(foe.recallTicks).toBe(0); // hit cancelled recall
-      expect(foe.hp).toBe(5000 - 1800);
+      expect(foe.hp).toBe(5000 - 1000);
 
       // Invulnerable target stops arrow and takes 0 damage.
       const wInv = mkTamLoClean(['cungThu'], ['thietThuong']);
+      wInv.fighters[0]!.level = 5;
       place(wInv.fighters[0]!, 0, 0);
       place(wInv.fighters[1]!, 8, 0);
       wInv.fighters[1]!.inv.invulnTicks = 120;
@@ -435,6 +452,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
     it('cancels shot if shooter dies while charging; respects queueing during F1, repeated F1 protection, move cancel, and rejection rules', () => {
       // Die during charge -> never fires.
       const wDie = mkTamLoClean(['cungThu'], ['thietThuong']);
+      wDie.fighters[0]!.level = 5;
       place(wDie.fighters[0], 0, 0);
       place(wDie.fighters[1], 10, 0);
       step(wDie, [{ actor: 0, type: 'aimSkill', skillId: 'xuyenVanTien', x: 10, z: 0 }]);
@@ -447,6 +465,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
 
       // Queue during F1, repeated F1 does not push it out, fires in saved direction after F1 ends.
       const wQ = mkTamLoClean(['cungThu'], ['thietThuong']);
+      wQ.fighters[0]!.level = 5;
       place(wQ.fighters[0], 0, 0);
       place(wQ.fighters[1], 5, 0);
       step(wQ, [{ actor: 0, type: 'target', targetId: 1, autoAttack: false }]);
@@ -467,6 +486,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
 
       // Move command cancels queued F2.
       const wCancel = mkTamLoClean(['cungThu'], ['thietThuong']);
+      wCancel.fighters[0]!.level = 5;
       place(wCancel.fighters[0], 0, 0);
       place(wCancel.fighters[1], 5, 0);
       step(wCancel, [{ actor: 0, type: 'skill', skillId: 'lienTien' }]);
@@ -480,6 +500,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       // Aim < 0.3m, rooted, dead, out of bounds rejected without spending cd.
       const wRej = mkTamLoClean(['cungThu'], ['thietThuong']);
       const f0 = wRej.fighters[0];
+      f0.level = 5;
       place(f0, 0, 0);
       step(wRej, [{ actor: 0, type: 'aimSkill', skillId: 'xuyenVanTien', x: 0.2, z: 0 }]);
       expect(f0.cooldowns.xuyenVanTien ?? 0).toBe(0);
@@ -618,7 +639,6 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
         expect(sh.dmg).toBe(Math.round(300 * ARROW_SPREAD_DMG_MULT * lvMult + Math.round(300 * 0.9 * ARROW_SPREAD_DMG_MULT)));
       }
       void LIEN_TIEN_SKILL;
-      void XUYEN_VAN_TIEN_DMG_MULT;
 
       // Primary target is a structure -> never spreads.
       const wStruct = mkTamLoClean(['cungThu'], ['thietThuong', 'daoKhach'], 'v1', pickedSeed);
@@ -796,6 +816,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       expect(hashWorld(baseClone)).toBe(hashWorld(base));
 
       const w = mkTamLoClean(['cungThu', 'quyenSu'], ['thietThuong']);
+      w.fighters[0]!.level = 5;
       place(w.fighters[0]!, 0, 0);
       place(w.fighters[1]!, 2, 0);
       place(w.fighters[2]!, 30, 0);
@@ -923,6 +944,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
         w.minions.length = 0;
         const me = w.fighters[0];
         const foe = w.fighters[1];
+        me.level = 5;
         me.tier = diff;
         place(me, 0, -20);
         place(foe, 12, -20);

@@ -478,6 +478,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     count: HTMLSpanElement;
     sweep: HTMLDivElement;
     cd: HTMLSpanElement;
+    lock: HTMLDivElement;
+    lockText: HTMLSpanElement;
     /** Action currently drawn (undefined = not drawn yet, null = empty). */
     shown: string | null | undefined;
   }
@@ -555,13 +557,18 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       const a = layout[id];
       // 26b/71 Tam Lộ: clicking potion / ward uses it; sub-skills follow normal skill slot pick-and-swap on left click.
       const me = lastWorldRef?.fighters.find((f) => f.id === (opts.localPlayerId ?? 0));
+      const slotDef = a ? getSkill(a, mode ?? undefined) : undefined;
+      if (slotDef?.minLevel !== undefined && (me?.level ?? 1) < slotDef.minLevel) {
+        triggerNotice(t('skill.lockedLevel', { level: slotDef.minLevel }));
+        return;
+      }
       if (a === 'baoDoc' && me?.characterId === 'ninja' && (me.docTan ?? 0) <= 0) {
         triggerNotice(t('ninja.needDocTan'));
       }
       if (mode === 'tamLo' && (a === HP_POTION_ACTION || a === WARD_ACTION)) {
         if (a === WARD_ACTION) opts.onWardAim?.();
         else if (me) opts.onCommand?.({ actor: me.id, type: 'useItem', kind: 'potion' });
-      } else if (mode === 'tamLo' && a && getSkill(a, mode)?.aimSkill) {
+      } else if (mode === 'tamLo' && a && slotDef && (slotDef.aimSkill || slotDef.heroOnly)) {
         opts.onAimSkill?.(a);
       } else if (a) pickedSlot = id;
     } else if (pickedSlot === id) {
@@ -1270,6 +1277,16 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           const cd = document.createElement('span');
           setClass(cd, styles.cooldownText ?? '');
           sweep.appendChild(cd);
+          const lock = document.createElement('div');
+          setClass(lock, styles.slotLockOverlay ?? '');
+          setData(lock, 'testid', `skill-${id}-lock`);
+          setStyle(lock, 'display', 'none');
+          const lockIcon = createLockSvg();
+          lockIcon.setAttribute('width', '12');
+          lockIcon.setAttribute('height', '12');
+          const lockText = document.createElement('span');
+          setClass(lockText, styles.slotLockLabel ?? '');
+          lock.append(lockIcon, lockText);
           slot.addEventListener('click', () => onHotSlotClick(id));
           // 26b: drag-and-drop swap (press on a filled slot, release on another).
           slot.addEventListener('pointerdown', (e) => {
@@ -1296,7 +1313,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           });
           slot.append(key);
           row.appendChild(slot);
-          hotSlots.push({ id, el: slot, key, count, sweep, cd, shown: undefined });
+          hotSlots.push({ id, el: slot, key, count, sweep, cd, lock, lockText, shown: undefined });
         }
         return row;
       };
@@ -2212,9 +2229,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
             setData(hs.sweep, 'testid', `skill-${hs.id}-cooldown`);
             if (action === 'baoDoc') {
               setData(hs.count, 'testid', `skill-${hs.id}-count`);
-              hs.el.append(createSkillIcon(action) ?? createSkillGlyph(t(`skill.${action}`)), hs.key, hs.count, hs.sweep);
+              hs.el.append(createSkillIcon(action) ?? createSkillGlyph(t(`skill.${action}`)), hs.key, hs.count, hs.sweep, hs.lock);
             } else {
-              hs.el.append(createSkillIcon(action) ?? createSkillGlyph(t(`skill.${action}`)), hs.key, hs.sweep);
+              hs.el.append(createSkillIcon(action) ?? createSkillGlyph(t(`skill.${action}`)), hs.key, hs.sweep, hs.lock);
             }
           } else {
             hs.el.append(hs.key);
@@ -2241,18 +2258,34 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           setClass(hs.el, `${styles.skillSlot ?? ''} ${empty} ${picked}`);
           updateCooldownOverlay(hs.sweep, hs.cd, p0.hpPotionCd, world.config.potionCooldownTicks);
         } else if (def) {
+          const locked = def.minLevel !== undefined && p0.level < def.minLevel;
           const cd = p0.cooldowns[def.id] ?? 0;
           const noMp = p0.mp < def.mpCost;
           const noDocTan = def.id === 'baoDoc' && p0.characterId === 'ninja' && (p0.docTan ?? 0) <= 0;
           if (def.id === 'baoDoc') {
             setText(hs.count, String(Math.max(0, p0.docTan ?? 0)));
           }
-          setClass(hs.el, `${styles.skillSlot ?? ''} ${noMp || noDocTan ? (styles.skillSlotNoMp ?? '') : ''} ${picked}`);
+          setClass(
+            hs.el,
+            `${styles.skillSlot ?? ''} ${locked ? (styles.skillSlotLocked ?? '') : ''} ${!locked && (noMp || noDocTan) ? (styles.skillSlotNoMp ?? '') : ''} ${picked}`
+          );
+          setData(hs.el, 'locked', locked ? 'true' : 'false');
+          setData(hs.el, 'minLevel', def.minLevel !== undefined ? String(def.minLevel) : '');
           setData(hs.el, 'noMp', noMp ? 'true' : 'false');
           setData(hs.el, 'empty', noDocTan ? 'true' : 'false');
           setData(hs.el, 'cooldownTicks', String(cd));
-          updateCooldownOverlay(hs.sweep, hs.cd, cd, def.cooldown);
+          if (locked) {
+            setStyle(hs.lock, 'display', 'flex');
+            setText(hs.lockText, t('skill.lockBadge', { level: def.minLevel! }));
+            updateCooldownOverlay(hs.sweep, hs.cd, 0, 1);
+          } else {
+            setStyle(hs.lock, 'display', 'none');
+            updateCooldownOverlay(hs.sweep, hs.cd, cd, def.cooldown);
+          }
         } else {
+          setData(hs.el, 'locked', 'false');
+          setData(hs.el, 'minLevel', '');
+          setStyle(hs.lock, 'display', 'none');
           setClass(hs.el, `${styles.skillSlot ?? ''} ${styles.skillSlotEmpty ?? ''}`);
         }
       }

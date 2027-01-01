@@ -302,6 +302,18 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
     );
     return svg;
   },
+  thienKiem: () => {
+    const svg = skillIconBase('#facc15', 'rgba(180,120,12,0.28)');
+    svg.append(
+      el('path', { d: 'M20 5v25', stroke: '#fef08a', 'stroke-width': '4.4', opacity: '0.32', ...STROKE }),
+      el('polygon', { points: '20,32 16.6,15 23.4,15', fill: '#fef08a', stroke: '#ca8a04', 'stroke-width': '1.2', 'stroke-linejoin': 'round' }),
+      el('path', { d: 'M14 14.5h12M20 7.5v7', stroke: '#fde047', 'stroke-width': '2.4', ...STROKE }),
+      el('circle', { cx: '20', cy: '7.2', r: '1.8', fill: '#fffbeb' }),
+      el('ellipse', { cx: '20', cy: '31', rx: '9.5', ry: '2.7', fill: 'none', stroke: '#facc15', 'stroke-width': '1.5', opacity: '0.9' }),
+      el('path', { d: 'M10 17l3.5 2M30 17l-3.5 2M12.5 27l3-1.5M27.5 27l-3-1.5', stroke: '#fef9c3', 'stroke-width': '1.3', opacity: '0.85', ...STROKE })
+    );
+    return svg;
+  },
   lienTien: () => {
     const svg = skillIconBase('#7ed8a0', 'rgba(60,160,100,0.2)');
     svg.append(

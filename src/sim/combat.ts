@@ -38,6 +38,7 @@ import {
   recordTamLoSupport,
   tamLoLevelDamageMult,
   tamLoLevelDefenseMult,
+  tamLoUltDamage,
 } from './tamLo/levels';
 import { awardTamLoKillGold, awardTamLoMinionGold } from './tamLo/economy';
 import {
@@ -217,6 +218,7 @@ import {
   HOI_XUAN_DEF_MULT,
   HOI_XUAN_DMG_MULT,
   HOI_XUAN_MAX_TARGETS,
+  KIEM_PHAP_SKILL,
   LIEN_TIEN_SKILL,
   NHIET_DAN_MAX,
   TAM_LO_NHIET_DAN_DECAY_TICKS,
@@ -232,7 +234,14 @@ import {
   TANG_HINH_SPEED_MULT,
   NHAT_KICH_SKILL,
   NHAT_KICH_TOC_KICH_SKILL,
-  XUYEN_VAN_TIEN_DMG_MULT,
+  THIEN_KIEM_DMG_MAX,
+  THIEN_KIEM_DMG_MIN,
+  THIEN_KIEM_DROP_TICKS,
+  THIEN_KIEM_DURATION,
+  THIEN_KIEM_RANGE,
+  THIEN_KIEM_SKILL,
+  XUYEN_VAN_TIEN_DMG_MAX,
+  XUYEN_VAN_TIEN_DMG_MIN,
   XUYEN_VAN_TIEN_HIT_RADIUS,
   XUYEN_VAN_TIEN_MIN_AIM_DIST,
   XUYEN_VAN_TIEN_SPEED_MULT,
@@ -1259,6 +1268,20 @@ export function resolveTarget(world: World, fighter: FighterState, autoPickSkill
   return null;
 }
 
+/** 92: strict visible enemy hero lookup (no auto-target, no minions/monsters/structures/wards, no stealthed enemies). */
+function isValidEnemyHeroTarget(world: World, fighter: FighterState, targetId: number | null): FighterState | null {
+  if (targetId === null || targetId === fighter.id || isTamLoWardTargetId(targetId)) return null;
+  const target = findFighter(world, targetId);
+  if (!target || target.id === fighter.id || target.teamId === fighter.teamId || !isFighterActive(target)) return null;
+  if (!isActorVisibleToTeam(world, target, fighter.teamId)) return null;
+  return target;
+}
+
+/** 92: shared level-gate check for skills with `minLevel`. */
+function isSkillLockedByLevel(fighter: Pick<FighterState, 'level'>, skill: SkillDef): boolean {
+  return skill.minLevel !== undefined && fighter.level < skill.minLevel;
+}
+
 /** Check whether target is within skill range (accounting for boss body radius + floating-point tolerance). */
 export function isInRange(
   attacker: AnyCombatTarget,
@@ -1666,6 +1689,10 @@ export function triggerCommit(
   }
   if (skill.aimSkill) {
     fireBigArrow(world, fighter, events);
+    return;
+  }
+  if (skill.heroOnly) {
+    scheduleSkySword(world, fighter, events);
     return;
   }
   if (skill.effect?.type === 'suyNhuoc') {
@@ -2210,6 +2237,17 @@ export function startCast(
     skillId: skill.id,
   });
 
+  if (skill.id === THIEN_KIEM_SKILL.id) {
+    fighter.autoAttack = false;
+    events.push({
+      type: 'skySwordStart',
+      tick: world.tick,
+      actor: fighter.id,
+      targetId: target.id,
+      landTick: world.tick + THIEN_KIEM_DURATION,
+    });
+  }
+
   // 82: Starting any targeted skill/attack against an enemy hero immediately counts as hostile for tower aggro
   // (covers cancelled casts, kẹp skills, dashes, and skills that later miss/evade).
   if (
@@ -2597,13 +2635,19 @@ export function handleSkillCommand(
   if (skillId !== 'normal' && !getCharacter(fighter.characterId, world.config.balance, world.config.mode).skills.includes(skillId)) {
     return;
   }
+  // 92: reject cleanly below required level (no cancel, no queue, no cooldown, no MP spent).
+  if (isSkillLockedByLevel(fighter, skill)) {
+    return;
+  }
 
   // 90a: F2 Bạo Độc requires at least 1 Độc tán pellet; reject cleanly without cancelling action or spending cooldown.
   if (skillId === 'baoDoc' && fighter.docTan < 1) {
     return;
   }
 
-  cancelRecall(world, fighter, events);
+  if (!skill.heroOnly) {
+    cancelRecall(world, fighter, events);
+  }
 
   if (skill.instantBuff) {
     if (skill.effect?.type === 'tangHinh') {
@@ -2652,9 +2696,39 @@ export function handleSkillCommand(
     return;
   }
 
-  // A waiting F4 Tàng Hình or F2 Xuyên Vân Tiễn is not pushed out by the repeated basic attack.
+  // A waiting F4 Tàng Hình, F2 Xuyên Vân Tiễn, or F2 Thiên Kiếm Giáng is not pushed out by the repeated basic attack.
   if (fighter.queuedSkillId === 'tangHinh' && (skillId === 'nhatKich' || skillId === 'normal')) return;
   if (fighter.queuedSkillId === 'xuyenVanTien' && (skillId === 'lienTien' || skillId === 'normal')) return;
+  if (fighter.queuedSkillId === 'thienKiem' && (skillId === 'kiemPhap' || skillId === 'normal')) return;
+  if (skill.heroOnly) {
+    const heroTarget = isValidEnemyHeroTarget(world, fighter, fighter.targetId);
+    if (!heroTarget) return;
+    if (getSkillCooldown(fighter, skillId) > 0) return;
+    if (fighter.cast !== null) {
+      const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
+      if (activeSkill?.heroOnly) return;
+      fighter.queuedSkillId = skillId;
+      fighter.rememberedMove = null;
+      events.push({ type: 'queued', tick: world.tick, actor: fighter.id, skillId });
+      return;
+    }
+    if (fighter.mp < skill.mpCost) {
+      events.push({ type: 'noMp', tick: world.tick, actor: fighter.id, skillId });
+      return;
+    }
+    cancelRecall(world, fighter, events);
+    fighter.queuedSkillId = null;
+    fighter.moveTarget = null;
+    fighter.rememberedMove = null;
+    fighter.autoAttack = false;
+    if (distanceBetween(fighter, heroTarget) <= THIEN_KIEM_RANGE + RANGE_EPSILON) {
+      startCast(world, fighter, heroTarget, skill, events);
+    } else {
+      fighter.chaseSkillId = skillId;
+      fighter.state = 'chase';
+    }
+    return;
+  }
   if (fighter.cast !== null) {
     const activeSkill = getSkillFor(fighter, fighter.cast.skillId, fighter.cast.targetId, fighter.cast.tocKich, world.config.mode);
     if (activeSkill?.uninterruptible && skillId === fighter.cast.skillId) {
@@ -2873,9 +2947,24 @@ export function updateFighterAction(
 
   if (fighter.queuedSkillId !== null) {
     const qSkill = getSkillFor(fighter, fighter.queuedSkillId, undefined, undefined, world.config.mode);
-    if (!qSkill || (qSkill.id === 'baoDoc' && fighter.docTan < 1)) {
+    if (!qSkill || isSkillLockedByLevel(fighter, qSkill) || (qSkill.id === 'baoDoc' && fighter.docTan < 1)) {
       fighter.queuedSkillId = null;
       fighter.queuedAim = null;
+    } else if (qSkill.heroOnly) {
+      fighter.queuedSkillId = null;
+      if (getSkillCooldown(fighter, qSkill.id) === 0 && fighter.mp >= qSkill.mpCost) {
+        const heroTarget = isValidEnemyHeroTarget(world, fighter, fighter.targetId);
+        if (heroTarget) {
+          fighter.autoAttack = false;
+          if (distanceBetween(fighter, heroTarget) <= THIEN_KIEM_RANGE + RANGE_EPSILON) {
+            startCast(world, fighter, heroTarget, qSkill, events);
+            return;
+          }
+          fighter.state = 'chase';
+          fighter.chaseSkillId = qSkill.id;
+          fighter.moveTarget = null;
+        }
+      }
     } else if (qSkill.aimSkill) {
       const aim = fighter.queuedAim;
       fighter.queuedSkillId = null;
@@ -2985,6 +3074,29 @@ export function updateFighterAction(
 
   if (fighter.state === 'chase' && fighter.chaseSkillId !== null) {
     const skill = getSkillFor(fighter, fighter.chaseSkillId, undefined, undefined, world.config.mode);
+    if (skill?.heroOnly) {
+      if (isSkillLockedByLevel(fighter, skill) || getSkillCooldown(fighter, skill.id) > 0) {
+        fighter.chaseSkillId = null;
+        fighter.state = 'idle';
+        return;
+      }
+      const heroTarget = isValidEnemyHeroTarget(world, fighter, fighter.targetId);
+      if (!heroTarget) {
+        fighter.chaseSkillId = null;
+        fighter.state = 'idle';
+        return;
+      }
+      fighter.autoAttack = false;
+      if (distanceBetween(fighter, heroTarget) <= THIEN_KIEM_RANGE + RANGE_EPSILON) {
+        attemptCastOrStop(world, fighter, heroTarget, skill, events);
+        return;
+      }
+      stepFighterToward(world, fighter, heroTarget.x, heroTarget.z, stepDist);
+      if (distanceBetween(fighter, heroTarget) <= THIEN_KIEM_RANGE + RANGE_EPSILON) {
+        attemptCastOrStop(world, fighter, heroTarget, skill, events);
+      }
+      return;
+    }
     const target = resolveTarget(world, fighter, skill);
     if (!skill || !target) {
       fighter.chaseSkillId = null;
@@ -3710,11 +3822,11 @@ function resolveHutMauOnHit(
   }
 }
 
-function computeAttackerDamageMult(world: World, attacker: FighterState): number {
+function computeAttackerDamageMult(world: World, attacker: FighterState, includeLevel = true): number {
   let mult = 1;
   if (world.config.mode === 'theLucChien') mult *= TLC_TIER_DMG_MULT[attacker.tier];
   if (world.config.mode === 'tamLo') {
-    mult *= tamLoLevelDamageMult(attacker.level);
+    if (includeLevel) mult *= tamLoLevelDamageMult(attacker.level);
     mult *= tamLoItemDamageMult(attacker);
   }
   if (attacker.rageTicks > 0) {
@@ -3822,6 +3934,7 @@ export function handleAimSkillCommand(
   const skill = getSkillFor(fighter, skillId, undefined, undefined, world.config.mode);
   if (!skill || !skill.aimSkill) return;
   if (!getCharacter(fighter.characterId, world.config.balance, world.config.mode).skills.includes(skillId)) return;
+  if (isSkillLockedByLevel(fighter, skill)) return;
   if (fighter.rootTicks > 0 || isSubSkillTeleportBusy(fighter) || fighter.inv.invulnTicks > 0) return;
   if (getSkillCooldown(fighter, skillId) > 0 || fighter.mp < skill.mpCost) return;
   if (!Number.isFinite(x) || !Number.isFinite(z)) return;
@@ -3852,34 +3965,49 @@ export function handleAimSkillCommand(
   startAimCast(world, fighter, skill, dx, dz, events);
 }
 
-/** 91a: Release a piercing Xuyên Vân Tiễn arrow entity at the end of its charge phase. */
-function fireBigArrow(world: World, fighter: FighterState, events: SimEvent[]): void {
-  const cast = fighter.cast;
-  if (!cast || cast.aimDx === undefined || cast.aimDz === undefined) return;
-  const dx = cast.aimDx;
-  const dz = cast.aimDz;
-  const baseTotal = XUYEN_VAN_TIEN_DMG_MULT * skillBaseTotal(LIEN_TIEN_SKILL, 0);
-  const procs = rollProcs(world, fighter, LIEN_TIEN_SKILL.id);
+/** 91a/92: Roll a skill's F1 proc set once and compute flat bonus (shared by Xuyên Vân Tiễn and Thiên Kiếm Giáng). */
+function rollAndComputeUltBonus(
+  world: World,
+  fighter: FighterState,
+  procSkillId: string,
+  baseTotal: number,
+  rollTargetId: number | undefined,
+  eventTargetId: number,
+  events: SimEvent[],
+): number {
+  const procs = rollProcs(world, fighter, procSkillId, rollTargetId);
   const fighterDef = getCharacter(fighter.characterId, world.config.balance, world.config.mode);
-  const procDefs = fighterDef.procs.filter((p) => p.skillId === LIEN_TIEN_SKILL.id);
+  const procDefs = fighterDef.procs.filter((p) => p.skillId === procSkillId);
   let pct = 0;
   let flatExtra = 0;
   for (const procId of procs) {
-    events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId, targetId: fighter.id });
+    events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId, targetId: eventTargetId });
   }
+  const targetForVs = rollTargetId !== undefined ? findAnyCombatTarget(world, rollTargetId) : undefined;
   for (const p of procDefs) {
     if (!procs.includes(p.id)) continue;
     if (procDefs.some((u) => u.upgradeOf === p.id && procs.includes(u.id))) continue;
-    if (p.vsChar !== undefined) continue;
+    if (p.vsChar !== undefined && targetForVs?.characterId !== p.vsChar) continue;
     if (p.bonusPct !== undefined) {
       pct += fighter.rageTicks > 0 && p.rageBonusPct !== undefined ? p.rageBonusPct : p.bonusPct;
     }
     if (p.maxHpPct !== undefined) flatExtra += Math.round(fighter.maxHp * p.maxHpPct);
   }
+  if (fighter.dodgeBuff > 0) {
+    pct += fighter.dodgeBuff;
+    fighter.dodgeBuff = 0;
+  }
+  let tuKiemFlat = 0;
+  if (fighter.tuKiem > 0 && fighter.phaKhiTicks === 0) {
+    tuKiemFlat = fighter.tuKiemAmt;
+    fighter.tuKiem = 0;
+    fighter.tuKiemAmt = 0;
+    fighter.tuKiemTicks = 0;
+  }
   if (fighterDef.uatKhi && fighter.phaKhiTicks === 0 && fighter.uatKhi >= fighterDef.uatKhi.max) {
     pct += fighterDef.uatKhi.bonusPct;
     fighter.uatKhi = 0;
-    events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId: fighterDef.uatKhi.id, targetId: fighter.id });
+    events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId: fighterDef.uatKhi.id, targetId: eventTargetId });
   }
   if (fighterDef.quanChien && fighter.phaKhiTicks === 0) {
     const qc = fighterDef.quanChien;
@@ -3893,11 +4021,21 @@ function fireBigArrow(world: World, fighter: FighterState, events: SimEvent[]): 
     n = Math.min(qc.maxEnemies, n);
     if (n > 0) {
       pct += qc.perEnemy * n;
-      events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId: qc.id, targetId: fighter.id });
+      events.push({ type: 'proc', tick: world.tick, actor: fighter.id, procId: qc.id, targetId: eventTargetId });
     }
   }
-  const bonus = flatExtra + Math.round(baseTotal * pct + 1e-9);
-  const atkMult = computeAttackerDamageMult(world, fighter);
+  return flatExtra + Math.round(baseTotal * pct + 1e-9) + tuKiemFlat;
+}
+
+/** 91a/92: Release a piercing Xuyên Vân Tiễn arrow entity at the end of its charge phase (damage table includes level). */
+function fireBigArrow(world: World, fighter: FighterState, events: SimEvent[]): void {
+  const cast = fighter.cast;
+  if (!cast || cast.aimDx === undefined || cast.aimDz === undefined) return;
+  const dx = cast.aimDx;
+  const dz = cast.aimDz;
+  const baseTotal = tamLoUltDamage(XUYEN_VAN_TIEN_DMG_MIN, XUYEN_VAN_TIEN_DMG_MAX, fighter.level);
+  const bonus = rollAndComputeUltBonus(world, fighter, LIEN_TIEN_SKILL.id, baseTotal, undefined, fighter.id, events);
+  const atkMult = computeAttackerDamageMult(world, fighter, false);
   const arrow: BigArrowState = {
     id: world.nextBigArrowId++,
     ownerId: fighter.id,
@@ -3921,6 +4059,39 @@ function fireBigArrow(world: World, fighter: FighterState, events: SimEvent[]): 
     z: arrow.z,
     dx: arrow.dx,
     dz: arrow.dz,
+  });
+}
+
+/** 92: Schedule Thiên Kiếm Giáng's drop hit at commit (damage table includes level; rolls F1 kiemPhap procs once; undodgeable; survives caster death). */
+function scheduleSkySword(world: World, fighter: FighterState, events: SimEvent[]): void {
+  const cast = fighter.cast;
+  if (!cast) return;
+  const target = findFighter(world, cast.targetId);
+  if (!target || !isFighterActive(target)) return;
+  const baseTotal = tamLoUltDamage(THIEN_KIEM_DMG_MIN, THIEN_KIEM_DMG_MAX, fighter.level);
+  const bonus = rollAndComputeUltBonus(world, fighter, KIEM_PHAP_SKILL.id, baseTotal, target.id, target.id, events);
+  const atkMult = computeAttackerDamageMult(world, fighter, false);
+  const fighterDef = getCharacter(fighter.characterId, world.config.balance, world.config.mode);
+  const hasLifestealInMatch = world.fighters.some(
+    (f) => getCharacter(f.characterId, world.config.balance, world.config.mode).lifesteal !== undefined,
+  );
+  const hutMauGroupId = hasLifestealInMatch ? world.nextHitId : undefined;
+  const fxGroupId = world.config.balance === 'v2' && fighterDef.onHit !== undefined ? world.nextHitId : undefined;
+  world.pendingHits.push({
+    id: world.nextHitId++,
+    attackerId: fighter.id,
+    targetId: target.id,
+    skillId: THIEN_KIEM_SKILL.id,
+    hitIndex: 0,
+    triggerTick: world.tick + THIEN_KIEM_DROP_TICKS,
+    baseDamage: baseTotal * atkMult,
+    multiplier: 1,
+    bonus,
+    procs: [],
+    noDodge: true,
+    preScaledAttacker: true,
+    ...(hutMauGroupId !== undefined ? { hutMauGroupId } : {}),
+    ...(fxGroupId !== undefined ? { fxGroupId } : {}),
   });
 }
 
@@ -4735,6 +4906,19 @@ export function resolvePendingHits(world: World, events: SimEvent[]): void {
       continue;
     }
     if (!hit.nguTinhOnly) {
+      if (hit.skillId === THIEN_KIEM_SKILL.id) {
+        const landTarget = findAnyCombatTarget(world, hit.targetId);
+        if (landTarget && isActorActive(landTarget)) {
+          events.push({
+            type: 'skySwordLand',
+            tick: world.tick,
+            actor: hit.attackerId,
+            targetId: hit.targetId,
+            x: landTarget.x,
+            z: landTarget.z,
+          });
+        }
+      }
       const attacker = findFighter(world, hit.attackerId);
       const attackerWasActive = attacker !== undefined && isFighterActive(attacker);
       const outcome = dealHitOutcome(world, hit, events, hit.proc);

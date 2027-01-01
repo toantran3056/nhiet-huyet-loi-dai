@@ -65,6 +65,10 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.actor + 1} CUỒNG KHÍ +${ev.amount}`;
     case 'cuongKhiEnd':
       return `[t:${ev.tick}] P${ev.actor + 1} HẾT CUỒNG KHÍ (${ev.reason})`;
+    case 'skySwordStart':
+      return `[t:${ev.tick}] P${ev.actor + 1} THIÊN KIẾM GIÁNG -> P${ev.targetId + 1} (land:${ev.landTick})`;
+    case 'skySwordLand':
+      return `[t:${ev.tick}] THIÊN KIẾM GIÁNG HIT -> P${ev.targetId + 1}`;
     case 'reflect':
       return `[t:${ev.tick}] P${ev.actor + 1} PHẢN ĐÒN -> P${ev.attackerId + 1}${ev.reflectedStatus ? ` (${ev.reflectedStatus})` : ` ${ev.dmg}`}`;
     case 'kep':

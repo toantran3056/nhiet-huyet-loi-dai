@@ -294,6 +294,16 @@ async function loadGltfAsset(
   return cached;
 }
 
+/** 92: Load a weapon GLB through the shared `gltfCache` and return its uncloned BufferGeometry (no texture duplication). */
+export async function loadSharedWeaponGeometry(glbUrl: string): Promise<THREE.BufferGeometry | null> {
+  try {
+    const gltf = await loadGltfAsset(glbUrl);
+    return extractFirstMesh(gltf, glbUrl).geometry;
+  } catch {
+    return null;
+  }
+}
+
 function configureStandardPbrMaterial(
   srcMat: THREE.Material,
   textures: CharacterTextureBundle,

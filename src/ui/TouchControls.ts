@@ -6,7 +6,7 @@ import { getSkill } from '../sim/skills';
 import { TAM_LO_ACTIVE_ITEM_ID, TAM_LO_POTION_ID, TAM_LO_WARD_ID } from '../sim/tamLo/items';
 import type { World } from '../sim/types';
 import type { TouchAction } from '../game/input';
-import { createHpPotionSvg, createSkillIcon } from './svgIcons';
+import { createHpPotionSvg, createLockSvg, createSkillIcon } from './svgIcons';
 import { createTamLoItemIcon } from './tamLoItemIcons';
 import { createSubSkillIcon } from './TamLoSubSkillPicker';
 import { TAM_LO_SUB_SKILLS } from '../sim/tamLo/subSkills';
@@ -107,6 +107,10 @@ html.touch-ui canvas{touch-action:none}
 .tc-ic{display:flex;width:100%;height:100%;align-items:center;justify-content:center}
 .tc-btn.on{transform:scale(.93);border-color:#fff7c2;filter:brightness(1.25)}
 .tc-btn.dim{opacity:.45}
+.tc-btn.locked{opacity:.52;filter:saturate(.3) brightness(.72);border-color:rgba(148,163,184,.65)}
+.tc-lock{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;border-radius:50%;background:rgba(10,6,4,.42);pointer-events:none}
+.tc-lock svg{width:34%;height:34%}
+.tc-lock-t{font-size:max(8px,calc(var(--d)*.18*var(--b)));font-weight:800;line-height:1;color:#fde68a;text-shadow:0 1px 2px #000,0 0 3px #000;white-space:nowrap}
 .tc-btn.nomp{filter:saturate(.3) brightness(.7)}
 .tc-cd{position:absolute;inset:0;border-radius:50%;display:none;align-items:center;justify-content:center;color:#fff;font-size:calc(var(--d)*.3*var(--b));text-shadow:0 1px 3px #000}
 .tc-n{position:absolute;right:16%;bottom:6%;font-size:calc(var(--d)*.26*var(--b));color:#fff;text-shadow:0 1px 2px #000,0 0 3px #000}
@@ -192,6 +196,8 @@ interface CdButton {
   readonly icon: HTMLSpanElement;
   readonly cd: HTMLSpanElement;
   readonly n: HTMLSpanElement;
+  readonly lock: HTMLSpanElement;
+  readonly lockText: HTMLSpanElement;
   shown: string;
 }
 
@@ -288,7 +294,14 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     cd.className = 'tc-cd';
     const n = document.createElement('span');
     n.className = 'tc-n';
-    el.append(ic, cd, n);
+    const lock = document.createElement('span');
+    lock.className = 'tc-lock';
+    lock.dataset.testid = `touch-${id}-lock`;
+    const lockIcon = createLockSvg();
+    const lockText = document.createElement('span');
+    lockText.className = 'tc-lock-t';
+    lock.append(lockIcon, lockText);
+    el.append(ic, cd, n, lock);
     el.addEventListener(
       'pointerdown',
       (e) => {
@@ -302,7 +315,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     );
     for (const ev of ['pointerup', 'pointercancel', 'pointerleave'] as const) el.addEventListener(ev, () => el.classList.remove('on'), on);
     root.appendChild(el);
-    return { el, icon: ic, cd, n, shown: '' };
+    return { el, icon: ic, cd, n, lock, lockText, shown: '' };
   };
 
   const place = (b: CdButton, x: number, y: number): void => {
@@ -336,6 +349,10 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
         (e) => {
           if (!isAimSkillBtn(b) || paused || arrowPtrId !== null) return;
           e.preventDefault();
+          if (b.el.dataset.locked === 'true') {
+            opts.onAction({ skillId: b.shown });
+            return;
+          }
           const alreadyAiming = opts.isArrowAiming?.() === true;
           if (!alreadyAiming && opts.isArrowReady && !opts.isArrowReady(b.shown)) return;
           b.el.classList.add('on');
@@ -676,13 +693,22 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     }
     if (!id) return;
     const def = getSkill(id, mode);
-    setCooldown(b, me.cooldowns[id] ?? 0, def?.cooldown ?? 0);
+    const locked = !!def && def.minLevel !== undefined && me.level < def.minLevel;
+    b.el.dataset.locked = locked ? 'true' : 'false';
+    b.el.classList.toggle('locked', locked);
+    if (locked) {
+      b.lock.style.display = 'flex';
+      setText(b.lockText, t('skill.lockBadge', { level: def!.minLevel! }));
+    } else {
+      b.lock.style.display = 'none';
+    }
+    setCooldown(b, locked ? 0 : (me.cooldowns[id] ?? 0), def?.cooldown ?? 0);
     const noDocTan = id === 'baoDoc' && me.characterId === 'ninja' && (me.docTan ?? 0) <= 0;
     if (id === 'baoDoc') {
       setText(b.n, String(Math.max(0, me.docTan ?? 0)));
       b.el.classList.toggle('dim', noDocTan);
     }
-    b.el.classList.toggle('nomp', (!!def && me.mp < def.mpCost) || noDocTan);
+    b.el.classList.toggle('nomp', !locked && ((!!def && me.mp < def.mpCost) || noDocTan));
   };
 
   return {

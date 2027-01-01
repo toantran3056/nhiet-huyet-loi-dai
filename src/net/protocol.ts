@@ -266,6 +266,8 @@ export type WirePendingHit = readonly [
   /** 19a (Tam Lộ ranged projectiles): tracked projectile world coords. */
   projX?: number | null,
   projZ?: number | null,
+  /** 92: true when baseDamage already includes release/commit-time attacker multipliers (e.g. Thiên Kiếm Giáng). */
+  preScaledAttacker?: 0 | 1 | null,
 ];
 
 export interface WireFighterSparse {
@@ -886,7 +888,7 @@ export function decodeCommand(raw: unknown): Command | null {
   }
   if (kind === 2) {
     const skillId = decodeSkillRef(raw[2] as number | string);
-    if (!getSkill(skillId)) return null;
+    if (!getSkill(skillId) && !getSkill(skillId, 'tamLo')) return null;
     return { actor, type: 'skill', skillId };
   }
   if (kind === 3) {
@@ -1325,6 +1327,7 @@ export function compressSnapshot(
         h.fxGroupId ?? null, // 16s v2
         h.projX !== undefined ? normNum(h.projX) : null,
         h.projZ !== undefined ? normNum(h.projZ) : null,
+        h.preScaledAttacker ? 1 : null,
       ];
       const used = [
         h.grantGroupId !== undefined,
@@ -1339,6 +1342,7 @@ export function compressSnapshot(
         h.fxGroupId !== undefined,
         h.projX !== undefined,
         h.projZ !== undefined,
+        h.preScaledAttacker === true,
       ];
       let last = -1;
       for (let i = 0; i < used.length; i += 1) if (used[i]) last = i;
@@ -1594,6 +1598,7 @@ export function decompressSnapshot(
     ...(arr[19] !== undefined && arr[19] !== null ? { fxGroupId: arr[19] } : {}),
     ...(arr[20] !== undefined && arr[20] !== null ? { projX: normNum(arr[20]) } : {}),
     ...(arr[21] !== undefined && arr[21] !== null ? { projZ: normNum(arr[21]) } : {}),
+    ...(arr[22] === 1 ? { preScaledAttacker: true } : {}),
   }));
 
   const structuresList: StructureState[] = wire.st

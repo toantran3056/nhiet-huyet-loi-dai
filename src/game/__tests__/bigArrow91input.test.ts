@@ -74,6 +74,7 @@ function makeTamLoWorld(teamId: 0 | 1 = 0, charId = 'cungThu'): World {
     ],
   });
   w.minions.length = 0;
+  w.fighters[0]!.level = 5;
   w.fighters[0]!.inv.wards = 2;
   w.fighters[0]!.subSkills = createInitialSubSkillState(['flash', 'teleport']);
   recomputeTamLoVision(w);

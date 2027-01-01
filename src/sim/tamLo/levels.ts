@@ -92,6 +92,15 @@ export function tamLoLevelDamageMult(level: number): number {
   return 1 + TAM_LO_LEVEL_DMG_PCT * (Math.max(1, level) - 1);
 }
 
+/** 92: minimum level for Tam Lộ ultimate skills whose damage table already includes level scaling. */
+export const TAM_LO_ULT_MIN_LEVEL = 5;
+
+/** 92: linear level-scaled base damage for Tam Lộ ultimates (lv 5 = `from`, lv 18 = `to`). Do NOT multiply by `tamLoLevelDamageMult`. */
+export function tamLoUltDamage(from: number, to: number, level: number): number {
+  const lv = Math.max(TAM_LO_ULT_MIN_LEVEL, Math.min(TAM_LO_MAX_LEVEL, level));
+  return Math.round(from + ((to - from) * (lv - TAM_LO_ULT_MIN_LEVEL)) / (TAM_LO_MAX_LEVEL - TAM_LO_ULT_MIN_LEVEL));
+}
+
 export function tamLoLevelDefenseMult(level: number): number {
   return 1 - TAM_LO_LEVEL_DEF_PCT * (Math.max(1, level) - 1);
 }

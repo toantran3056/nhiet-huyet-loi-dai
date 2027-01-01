@@ -5,6 +5,8 @@ import { NGU_TINH_MAX_TARGETS, NGU_TINH_RADIUS, SPEAR_FLIGHT_TICKS } from '../si
 import {
   DAO_PHAP_SPLASH_PROC,
   DAO_PHAP_SPLASH_RADIUS,
+  THIEN_KIEM_CHARGE_TICKS,
+  THIEN_KIEM_DURATION,
   XUYEN_VAN_TIEN_CHARGE_TICKS,
   XUYEN_VAN_TIEN_DURATION,
   getSkill,
@@ -51,6 +53,7 @@ import {
 import { createVfxSystem, type VfxStatsSnapshot, type VfxSystemHandle } from '../render/vfx';
 import { createSkillFx } from '../render/vfx/skillFx';
 import { createBigArrowFx, type BigArrowAimRender } from '../render/vfx/bigArrowFx';
+import { createSkySwordFx } from '../render/vfx/skySwordFx';
 import { createLocomotionState, pickLocomotionClip, type LocomotionState } from '../render/character/locomotion';
 
 export interface ActorPos2D {
@@ -209,6 +212,8 @@ export interface MatchPresenterHandle {
   setArrowAim?(aim: { readonly dx: number; readonly dz: number } | null): void;
   preloadBigArrow?(): Promise<void>;
   warmupBigArrow?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
+  preloadSkySword?(): Promise<void>;
+  warmupSkySword?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
   applyPositionCorrection(fighterId: number, dx: number, dz: number, durationSec?: number): void;
   getVfxStats(): VfxStatsSnapshot;
   dispose(): void;
@@ -407,6 +412,7 @@ function applyHoverGlowToSingleMaterial(
 const SKILL_ANIMS: Readonly<Record<string, CharacterAnimName>> = {
   phongLoi: 'phongLoi',
   kiemPhap: 'kiemPhap',
+  thienKiem: 'kiemPhap',
   lienTien: 'lienTien',
   xuyenVanTien: 'lienTien',
   baoDoc: 'baoDoc',
@@ -554,6 +560,7 @@ export function createMatchPresenter(
   const _fxFrom = new THREE.Vector3();
   const localPlayerId = options.localPlayerId ?? 0;
   const bigArrowFx = createBigArrowFx();
+  const skySwordFx = createSkySwordFx();
   let arrowAimDir: { readonly dx: number; readonly dz: number } | null = null;
 
   const animLodActive = options.animLod ?? ((): boolean => false);
@@ -571,6 +578,7 @@ export function createMatchPresenter(
         targetParent.add(vfx.group);
         targetParent.add(skillFx.group);
         targetParent.add(bigArrowFx.group);
+        targetParent.add(skySwordFx.group);
         sceneAttached = true;
       }
     }
@@ -909,6 +917,7 @@ export function createMatchPresenter(
           case 'roundStart': {
             vfx.resetRound();
             skillFx.clearFx();
+            skySwordFx.clear();
             lastKnownActorPos.clear();
             phongLoiTargetByActor.clear();
             lastKoSfxTick = -1;
@@ -1488,6 +1497,22 @@ export function createMatchPresenter(
             }
             break;
           }
+          case 'skySwordStart': {
+            skySwordFx.onStart(ev, world);
+            const tPos = resolveTrackedActorPos(world, ev.targetId);
+            if (!isTamLoMode || (tPos && isTamLoPointVisibleToTeam(world, tPos.x, tPos.z, localTeam))) {
+              audio.playSfx('whoosh_heavy');
+            }
+            break;
+          }
+          case 'skySwordLand': {
+            skySwordFx.onLand(ev, world);
+            if (!isTamLoMode || isTamLoPointVisibleToTeam(world, ev.x, ev.z, localTeam)) {
+              vfx.triggerSkySwordImpact?.(ev.x, ev.z);
+              audio.playSfx('slam');
+            }
+            break;
+          }
           case 'reflect': {
             const rPos = resolveTrackedActorPos(world, ev.actor);
             const reflectShown =
@@ -1946,9 +1971,13 @@ export function createMatchPresenter(
               ? skillTick <= XUYEN_VAN_TIEN_CHARGE_TICKS
                 ? (skillTick / Math.max(1, XUYEN_VAN_TIEN_CHARGE_TICKS)) * 30
                 : 30 + ((skillTick - XUYEN_VAN_TIEN_CHARGE_TICKS) / Math.max(1, XUYEN_VAN_TIEN_DURATION - XUYEN_VAN_TIEN_CHARGE_TICKS)) * 15
-              : castDur !== clipLen
-                ? (skillTick * clipLen) / castDur
-                : skillTick;
+              : f.cast.skillId === 'thienKiem'
+                ? skillTick <= THIEN_KIEM_CHARGE_TICKS
+                  ? (skillTick / Math.max(1, THIEN_KIEM_CHARGE_TICKS)) * 24
+                  : 24 + ((skillTick - THIEN_KIEM_CHARGE_TICKS) / Math.max(1, THIEN_KIEM_DURATION - THIEN_KIEM_CHARGE_TICKS)) * 18
+                : castDur !== clipLen
+                  ? (skillTick * clipLen) / castDur
+                  : skillTick;
           if (v.controller.currentAnim !== skillAnim) {
             const target = findAnyCombatTarget(world, f.cast!.targetId);
             if (target) {
@@ -1990,10 +2019,11 @@ export function createMatchPresenter(
 
         // Visual-only skill choreography offset (Kiếm khách lunge, Cung thủ backflip + glide, Đao khách F2 leap).
         {
+          const isThienKiem = f.cast?.skillId === 'thienKiem';
           const off = v.controller.getVisualOffset();
-          let tgtZ = f.state === 'dead' ? 0 : off.z;
+          let tgtZ = f.state === 'dead' || isThienKiem ? 0 : off.z;
           const exactOff =
-            (v.controller.currentAnim === 'kiemPhap' || v.controller.currentAnim === 'thienMaQuangHuyet') &&
+            (f.cast?.skillId === 'kiemPhap' || isThienKiem || v.controller.currentAnim === 'thienMaQuangHuyet') &&
             f.cast !== null &&
             f.state !== 'dead';
           if (!exactOff && tgtZ > 0 && f.cast !== null) {
@@ -2004,7 +2034,7 @@ export function createMatchPresenter(
           if (exactOff || v.visDashActive) {
             // Pure function of cast tick, so follow it exactly and snap to 0 immediately on cancel/interrupt.
             v.visOffsetZ = tgtZ;
-            v.visOffsetY = exactOff ? off.y : 0;
+            v.visOffsetY = exactOff && !isThienKiem ? off.y : 0;
             v.visDashActive = exactOff;
           } else {
             v.visOffsetZ += Math.max(-maxStep, Math.min(maxStep, tgtZ - v.visOffsetZ));
@@ -2507,6 +2537,16 @@ export function createMatchPresenter(
         (tx, ty, tz, dx, dz) => vfx.triggerIceTrail?.(tx, ty, tz, dx, dz),
         cullOffscreen ? _viewFrustum : null
       );
+      skySwordFx.update(
+        world,
+        alpha,
+        dt,
+        camera,
+        isTamLoMode ? (x, z) => isTamLoPointVisibleToTeam(world, x, z, localTeamId) : null,
+        isTamLoMode ? tamLoGroundHeight : null,
+        (id) => resolveTrackedActorPos(world, id),
+        cullOffscreen ? _viewFrustum : null
+      );
       skillFx.update(dt, (id) => {
         const v = findVisual(id);
         if (v) return _fxChest.set(v.renderX, v.renderY + 1.2 * v.model.group.scale.y, v.renderZ);
@@ -2660,6 +2700,14 @@ export function createMatchPresenter(
       bigArrowFx.warmup(renderer, scene, camera);
     },
 
+    preloadSkySword(): Promise<void> {
+      return skySwordFx.preload();
+    },
+
+    warmupSkySword(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void {
+      skySwordFx.warmup(renderer, scene, camera);
+    },
+
     applyPositionCorrection(fighterId: number, dx: number, dz: number, durationSec = 0.1): void {
       const v = findVisual(fighterId);
       if (!v) return;
@@ -2681,6 +2729,7 @@ export function createMatchPresenter(
         tamLoEntities = null;
       }
       bigArrowFx.dispose();
+      skySwordFx.dispose();
       skillFx.dispose();
       if (ownsVfx) {
         vfx.dispose();

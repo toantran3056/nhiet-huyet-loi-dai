@@ -23,7 +23,8 @@ import { TAM_LO_WARD_PLACE_RANGE } from '../sim/tamLo/items';
 import { TLC_FIGHTER_RADIUS } from '../sim/config';
 import { getCharacter } from '../sim/characters';
 import { getBigArrowRay } from '../sim/combat';
-import { XUYEN_VAN_TIEN_MIN_AIM_DIST, getSkillFor } from '../sim/skills';
+import { THIEN_KIEM_RANGE, XUYEN_VAN_TIEN_MIN_AIM_DIST, getSkillFor } from '../sim/skills';
+import { quantizeCoord } from '../net/protocol';
 import { tamLoGroundHeight } from '../render/arena/tamLoHeight';
 import type { FighterPickBounds } from './presenter';
 import { createTouchStick } from './touchStick';
@@ -87,6 +88,10 @@ export interface MatchInputHandle {
   /** Touch drag from F2 button centre (`null` = dragged back into cancel zone). */
   aimArrowBy(skillId: string, v: { readonly x: number; readonly y: number } | null): boolean;
   releaseArrow(fire: boolean): boolean;
+  /** 92: Kiếm Khách F2 Thiên Kiếm Giáng hero-selection/chase state. */
+  isSkySwordActive(): boolean;
+  getSkySwordState(): { readonly mode: 'wait' | 'chase'; readonly targetId: number | null; readonly range: number } | null;
+  cancelSkySword(): void;
   pollTickCommands(currentTick: number): Command[];
   issueMoveCommand(x: number, z: number): void;
   /** 16am: queue a shop / item command from the HUD (works while dead so heroes can shop). */
@@ -672,6 +677,10 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
   let arrowAimSkill: string | null = null;
   let arrowAimDir: { dx: number; dz: number } | null = null;
   let arrowTouchCancel = false;
+  /** 92: Kiếm Khách F2 Thiên Kiếm Giáng client wait state (state c) & chase transition tracker (state b -> c). */
+  let skySwordWait = false;
+  let wasChasingSkySword = false;
+  let skySwordPendingCancel = false;
   let tpAimSlot: 0 | 1 | null = null;
   const stick = createTouchStick();
   let hoveredForbidden = false;
@@ -981,11 +990,98 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     return { target: null, forbidden: invulnerableHit, wardId: null, clickedStealthed: false };
   };
 
+  const isEnemyHeroActor = (world: World, target: AnyCombatTarget, localTeamId: 0 | 1): boolean =>
+    !isBossActor(target) &&
+    !isMinionActor(target) &&
+    !isMonsterActor(target) &&
+    !isStructureActor(target) &&
+    target.teamId !== localTeamId &&
+    target.id !== playerId &&
+    isFighterActive(target) &&
+    isActorVisibleToTeam(world, target, localTeamId);
+
+  const isChasingSkySword = (me: World['fighters'][number] | undefined): boolean =>
+    !!me && me.chaseSkillId === 'thienKiem' && me.state === 'chase';
+
+  const syncSkySwordFromWorld = (world: World): { readonly mode: 'wait' | 'chase'; readonly targetId: number | null; readonly range: number } | null => {
+    if (disabled || world.config.mode !== 'tamLo' || world.phase !== 'fighting') {
+      skySwordWait = false;
+      wasChasingSkySword = false;
+      skySwordPendingCancel = false;
+      return null;
+    }
+    const me = world.fighters.find((f) => f.id === playerId);
+    if (!me || me.characterId !== 'kiemKhach' || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0) {
+      skySwordWait = false;
+      wasChasingSkySword = false;
+      skySwordPendingCancel = false;
+      return null;
+    }
+    if (isChasingSkySword(me)) {
+      if (skySwordPendingCancel) {
+        return null;
+      }
+      wasChasingSkySword = true;
+      skySwordWait = false;
+      const tgt = me.targetId !== null ? world.fighters.find((f) => f.id === me.targetId) : undefined;
+      if (tgt && isEnemyHeroActor(world, tgt, me.teamId)) {
+        return { mode: 'chase', targetId: tgt.id, range: THIEN_KIEM_RANGE };
+      }
+      return { mode: 'wait', targetId: null, range: THIEN_KIEM_RANGE };
+    }
+    if (wasChasingSkySword) {
+      wasChasingSkySword = false;
+      const cancelled = skySwordPendingCancel;
+      skySwordPendingCancel = false;
+      const castOrCd = me.cast?.skillId === 'thienKiem' || (me.cooldowns.thienKiem ?? 0) > 0;
+      if (!cancelled && !castOrCd) {
+        skySwordWait = true;
+      }
+    } else if (skySwordPendingCancel) {
+      skySwordPendingCancel = false;
+    }
+    if (skySwordWait) {
+      if ((me.cooldowns.thienKiem ?? 0) > 0 || me.level < (getSkillFor(me, 'thienKiem', undefined, undefined, world.config.mode)?.minLevel ?? 5)) {
+        skySwordWait = false;
+        return null;
+      }
+      return { mode: 'wait', targetId: null, range: THIEN_KIEM_RANGE };
+    }
+    return null;
+  };
+
+  const cancelSkySwordInternal = (sendStopIfChasing: boolean): void => {
+    const world = getWorld();
+    const me = world.fighters.find((f) => f.id === playerId);
+    const chasing = isChasingSkySword(me) || me?.queuedSkillId === 'thienKiem';
+    skySwordWait = false;
+    wasChasingSkySword = false;
+    if (sendStopIfChasing && chasing && me && me.cast === null) {
+      skySwordPendingCancel = true;
+      pendingCommands.push({ actor: playerId, type: 'move', x: quantizeCoord(me.x), z: quantizeCoord(me.z) });
+    } else if (chasing) {
+      skySwordPendingCancel = true;
+    }
+  };
+
   const refreshHoverInternal = (): void => {
     if (disabled || !hasPointerPos || isLeftDragging || rightClassifier.isDrag() || wardAim || arrowAimSkill !== null) {
       setHoveredTarget(null, false);
       if (arrowAimSkill !== null && domElement.style) {
         domElement.style.cursor = 'crosshair';
+      }
+      return;
+    }
+    const world = getWorld();
+    const sky = syncSkySwordFromWorld(world);
+    if (sky !== null) {
+      const me = world.fighters.find((f) => f.id === playerId);
+      const res = pickOpponentDetailsAt(lastClientX, lastClientY);
+      if (me && res.target && isEnemyHeroActor(world, res.target, me.teamId)) {
+        setHoveredTarget(res.target.id, false);
+        if (domElement.style) domElement.style.cursor = 'crosshair';
+      } else {
+        setHoveredTarget(null, false);
       }
       return;
     }
@@ -1020,6 +1116,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     if (!me) return false;
     const skill = getSkillFor(me, skillId, undefined, undefined, world.config.mode);
     if (!skill || !skill.aimSkill) return false;
+    if (skill.minLevel !== undefined && me.level < skill.minLevel) return false;
     if (!getCharacter(me.characterId, world.config.balance, world.config.mode).skills.includes(skillId)) return false;
     if ((me.cooldowns[skillId] ?? 0) > 0 || me.mp < skill.mpCost) return false;
     return true;
@@ -1237,6 +1334,12 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       e.stopImmediatePropagation();
       return;
     }
+    if (e.key === 'Escape' && syncSkySwordFromWorld(getWorld()) !== null) {
+      cancelSkySwordInternal(true);
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
     if (e.key === 'Escape' && tpAimSlot !== null) {
       tpAimSlot = null;
       e.preventDefault();
@@ -1279,8 +1382,39 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     const world = getWorld();
     const ch = getCharacter(characterId, world.config.balance, world.config.mode);
     const me = world.fighters.find((f) => f.id === playerId);
-    if (me && getSkillFor(me, skillId, undefined, undefined, world.config.mode)?.aimSkill) {
+    const def = me ? getSkillFor(me, skillId, undefined, undefined, world.config.mode) : undefined;
+    if (me && def && def.minLevel !== undefined && me.level < def.minLevel) {
+      opts.onNotice?.(t('skill.lockedLevel', { level: def.minLevel }));
+      return;
+    }
+    if (me && def?.aimSkill) {
       toggleArrowAimInternal(skillId);
+      return;
+    }
+    if (me && def?.heroOnly) {
+      if (world.config.mode !== 'tamLo' || world.phase !== 'fighting' || isLocalDead(world)) return;
+      const curSky = syncSkySwordFromWorld(world);
+      if (curSky !== null || me.queuedSkillId === skillId) {
+        cancelSkySwordInternal(true);
+        return;
+      }
+      if ((me.cooldowns[skillId] ?? 0) > 0 || me.cast?.skillId === skillId) return;
+      wardAim = false;
+      wardTouchAim = null;
+      tpAimSlot = null;
+      clearArrowAim();
+      const lockedHero =
+        me.targetId !== null ? world.fighters.find((f) => f.id === me.targetId) : undefined;
+      if (lockedHero && isEnemyHeroActor(world, lockedHero, me.teamId)) {
+        skySwordWait = false;
+        skySwordPendingCancel = false;
+        repeat = null;
+        stick.onAction();
+        pendingCommands.push({ actor: playerId, type: 'skill', skillId });
+      } else {
+        skySwordWait = true;
+        skySwordPendingCancel = false;
+      }
       return;
     }
     if (skillId === 'baoDoc' && me?.characterId === 'ninja' && (me.docTan ?? 0) <= 0) {
@@ -1416,6 +1550,46 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       return;
     }
 
+    const skyState = syncSkySwordFromWorld(world);
+    if (skyState !== null) {
+      const me = world.fighters.find((f) => f.id === playerId)!;
+      const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY, false);
+      if (pickRes.target && isEnemyHeroActor(world, pickRes.target, me.teamId)) {
+        skySwordWait = false;
+        wasChasingSkySword = false;
+        skySwordPendingCancel = false;
+        repeat = null;
+        stick.onAction();
+        pendingCommands.push({ actor: playerId, type: 'target', targetId: pickRes.target.id, autoAttack: false });
+        pendingCommands.push({ actor: playerId, type: 'skill', skillId: 'thienKiem' });
+        isLeftDragging = false;
+        return;
+      }
+      if (pickRes.target || pickRes.wardId !== null) {
+        // Ignore clicks on minions/monsters/structures/wards while picking a hero for Thiên Kiếm Giáng.
+        isLeftDragging = false;
+        return;
+      }
+      const rayInfo = updateRayFromClient(e.clientX, e.clientY);
+      if (!rayInfo) return;
+      const groundHit = raycastGround(rayInfo.ray);
+      if (groundHit) {
+        if (skyState.mode === 'chase') {
+          wasChasingSkySword = false;
+          skySwordPendingCancel = true;
+          skySwordWait = false;
+        }
+        pendingCommands.push({ actor: playerId, type: 'move', x: groundHit.x, z: groundHit.z });
+        lastSentMoveX = groundHit.x;
+        lastSentMoveZ = groundHit.z;
+        lastMoveTick = latestTickSeen;
+        isLeftDragging = true;
+        setHoveredTarget(null);
+        onGroundMoveMarker?.(groundHit.x, groundHit.z);
+      }
+      return;
+    }
+
     const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY, true);
     if (pressPicked(pickRes)) {
       setHoveredTarget(pickRes.clickedStealthed ? null : (pickRes.target?.id ?? pickRes.wardId), false);
@@ -1502,6 +1676,25 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
           : performance.now();
       const gesture = rightClassifier.end(e.clientX, e.clientY, ts);
       if (!disabled && gesture === 'click') {
+        const wNow = getWorld();
+        const skyState = syncSkySwordFromWorld(wNow);
+        if (skyState !== null) {
+          const me = wNow.fighters.find((f) => f.id === playerId)!;
+          const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY, false);
+          if (pickRes.target && isEnemyHeroActor(wNow, pickRes.target, me.teamId)) {
+            skySwordWait = false;
+            wasChasingSkySword = false;
+            skySwordPendingCancel = false;
+            repeat = null;
+            stick.onAction();
+            pendingCommands.push({ actor: playerId, type: 'target', targetId: pickRes.target.id, autoAttack: false });
+            pendingCommands.push({ actor: playerId, type: 'skill', skillId: 'thienKiem' });
+          }
+          if (hasPointerPos && e.target === domElement) {
+            refreshHoverInternal();
+          }
+          return;
+        }
         const pickRes = pickOpponentDetailsAt(e.clientX, e.clientY, true);
         if (pickRes.target) {
           const hitOpponent = pickRes.target;
@@ -1652,6 +1845,21 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         else fireArrowAimToward();
         return;
       }
+      const wNow = getWorld();
+      if (syncSkySwordFromWorld(wNow) !== null) {
+        const me = wNow.fighters.find((f) => f.id === playerId)!;
+        const pickRes = pickOpponentDetailsAt(clientX, clientY, false);
+        if (pickRes.target && isEnemyHeroActor(wNow, pickRes.target, me.teamId)) {
+          skySwordWait = false;
+          wasChasingSkySword = false;
+          skySwordPendingCancel = false;
+          repeat = null;
+          stick.onAction();
+          pendingCommands.push({ actor: playerId, type: 'target', targetId: pickRes.target.id, autoAttack: false });
+          pendingCommands.push({ actor: playerId, type: 'skill', skillId: 'thienKiem' });
+        }
+        return;
+      }
       if (pressPicked(pickOpponentDetailsAt(clientX, clientY, true))) stick.onAction();
     },
     aimWardBy(v): void {
@@ -1685,6 +1893,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
       if (isLocalDead()) {
         repeat = null;
         clearArrowAim();
+        skySwordWait = false;
+        wasChasingSkySword = false;
+        skySwordPendingCancel = false;
         isLeftDragging = false;
         if (!stickVec) stick.reset();
         // 16am: a dead hero can still buy / sell (the sim allows it); everything else is dropped.
@@ -1692,6 +1903,7 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         pendingCommands.length = 0;
         return shopOnly;
       }
+      syncSkySwordFromWorld(getWorld());
       if (!disabled) {
         // The heading follows the camera, so the held stick is converted again every tick.
         if (stickVec) stick.set(screenToWorldDir(stickVec));
@@ -1771,6 +1983,12 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     },
     issueMoveCommand(x: number, z: number): void {
       if (disabled || isLocalDead()) return;
+      const sky = syncSkySwordFromWorld(getWorld());
+      if (sky?.mode === 'chase') {
+        wasChasingSkySword = false;
+        skySwordPendingCancel = true;
+        skySwordWait = false;
+      }
       repeat = null;
       pendingCommands.push({ actor: playerId, type: 'move', x, z });
       lastSentMoveX = x;
@@ -1812,6 +2030,15 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
     },
     isArrowReady(skillId: string): boolean {
       return canAimArrow(skillId);
+    },
+    isSkySwordActive(): boolean {
+      return syncSkySwordFromWorld(getWorld()) !== null;
+    },
+    getSkySwordState() {
+      return syncSkySwordFromWorld(getWorld());
+    },
+    cancelSkySword(): void {
+      cancelSkySwordInternal(true);
     },
     getArrowAim(): ArrowAimState | null {
       return buildArrowAimState();
@@ -1895,6 +2122,9 @@ export function createMatchInput(opts: MatchInputOptions): MatchInputHandle {
         wardAim = false;
         wardTouchAim = null;
         clearArrowAim();
+        skySwordWait = false;
+        wasChasingSkySword = false;
+        skySwordPendingCancel = false;
         stickVec = null;
         stick.reset();
         isLeftDragging = false;

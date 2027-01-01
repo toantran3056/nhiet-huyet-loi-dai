@@ -35,9 +35,15 @@ import {
   SUY_NHUOC_VULN_MULT,
   THAN_CHUONG_SKILL,
   thienMaDamageOf,
+  THIEN_KIEM_DMG_MAX,
+  THIEN_KIEM_DMG_MIN,
+  THIEN_KIEM_MIN_LEVEL,
+  THIEN_KIEM_RANGE,
+  THIEN_KIEM_SKILL,
   THIEN_MA_QUANG_HUYET_SKILL,
   XUYEN_VAN_TIEN_CHARGE_TICKS,
-  XUYEN_VAN_TIEN_DMG_MULT,
+  XUYEN_VAN_TIEN_DMG_MAX,
+  XUYEN_VAN_TIEN_DMG_MIN,
   XUYEN_VAN_TIEN_MIN_AIM_DIST,
   XUYEN_VAN_TIEN_SKILL,
   XUYEN_VAN_TIEN_SPEED_MULT,
@@ -88,6 +94,7 @@ import {
   tamLoLevelDamageMult,
   tamLoLevelDefenseMult,
   tamLoTowerDamageVsFighter,
+  tamLoUltDamage,
 } from '../sim/tamLo/levels';
 import { tamLoBuildFor } from '../sim/tamLo/itemBuilds';
 import {
@@ -3187,9 +3194,15 @@ const NON_DAMAGE_SKILLS: ReadonlySet<string> = new Set([
   'khiCong',
   'tangHinh',
   'xuyenVanTien',
+  'thienKiem',
 ]);
 
-function tamLoDamageFactorVsFighter(world: World, self: FighterState, target: FighterState): number {
+function tamLoDamageFactorVsFighter(
+  world: World,
+  self: FighterState,
+  target: FighterState,
+  includeLevel = true,
+): number {
   const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
   let mult = 1;
   if (self.rageTicks > 0) {
@@ -3202,7 +3215,7 @@ function tamLoDamageFactorVsFighter(world: World, self: FighterState, target: Fi
   if (self.chienHonTicks > 0) mult *= CHIEN_HON_DEALT_MULT;
   if (self.noTamTicks > 0) mult *= NO_TAM_DEALT_MULT;
   if (world.config.mode === 'tamLo') {
-    mult *= tamLoItemDamageMult(self) * tamLoLevelDamageMult(self.level);
+    mult *= tamLoItemDamageMult(self) * (includeLevel ? tamLoLevelDamageMult(self.level) : 1);
     mult *= tamLoLevelDefenseMult(target.level) * tamLoItemDefenseMult(target);
   }
   if (target.suyNhuocTicks > 0) mult *= SUY_NHUOC_VULN_MULT;
@@ -3302,7 +3315,7 @@ export function estimateAvailableBurstDamageInWindow(
   let bestBurst = 0;
   for (const sid of candidates) {
     const sk = getSkillFor(self, sid);
-    if (!sk) continue;
+    if (!sk || (sk.minLevel !== undefined && self.level < sk.minLevel)) continue;
     const cd = self.cooldowns[sid] ?? 0;
     if (cd > windowTicks * 0.4 || self.mp < sk.mpCost) continue;
     const skRange = effectiveRange(self, sk, world.config.balance, world.config.mode);
@@ -14844,6 +14857,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
 
     if (
+      me.level < (XUYEN_VAN_TIEN_SKILL.minLevel ?? 1) ||
       me.rootTicks > 0 ||
       me.inv.invulnTicks > 0 ||
       me.recallTicks > 0 ||
@@ -14855,7 +14869,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return null;
     }
 
-    const baseEst = XUYEN_VAN_TIEN_DMG_MULT * skillBaseTotal(LIEN_TIEN_SKILL, 0);
+    const baseEst = tamLoUltDamage(XUYEN_VAN_TIEN_DMG_MIN, XUYEN_VAN_TIEN_DMG_MAX, me.level);
     let bestTarget: FighterState | null = null;
     let bestHpFrac = Infinity;
     let bestDist = Infinity;
@@ -14864,7 +14878,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       if (!isFighterActive(e)) continue;
       const d = hypot2(e.x - me.x, e.z - me.z);
       if (d < 8 || d > 40) continue;
-      const estDmg = Math.round(baseEst * tamLoDamageFactorVsFighter(world, me, e));
+      const estDmg = Math.round(baseEst * tamLoDamageFactorVsFighter(world, me, e, false));
       if (e.hp - estDmg > e.maxHp * 0.25) continue;
       const hpFrac = e.hp / Math.max(1, e.maxHp);
       if (
@@ -14908,6 +14922,55 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return { actor: me.id, type: 'aimSkill', skillId: XUYEN_VAN_TIEN_SKILL.id, x: qx, z: qz };
   };
 
+  /** 92: Kiếm Khách bot F2 Thiên Kiếm Giáng state (<= 2 checks/sec per bot; normal/hard/superHard; level >= 5). */
+  let lastSkySwordCheckTick = -30;
+  const maybeSkySwordCommands = (world: World, me: FighterState, tier: TamLoDifficultyTier): Command[] | null => {
+    if (world.config.mode !== 'tamLo' || world.phase !== 'fighting' || !isFighterActive(me)) return null;
+    if (me.characterId !== 'kiemKhach' || tier === 'easy' || me.level < THIEN_KIEM_MIN_LEVEL) return null;
+    if (world.tick < lastSkySwordCheckTick) lastSkySwordCheckTick = -30;
+    if (world.tick - lastSkySwordCheckTick < 30) return null;
+    lastSkySwordCheckTick = world.tick;
+    if (
+      me.inv.invulnTicks > 0 ||
+      me.recallTicks > 0 ||
+      (me.subSkills && (me.subSkills.tpChannelTicks > 0 || me.subSkills.tpFlying)) ||
+      (me.cooldowns.thienKiem ?? 0) > 0 ||
+      me.cast?.skillId === THIEN_KIEM_SKILL.id ||
+      me.queuedSkillId === THIEN_KIEM_SKILL.id ||
+      me.chaseSkillId === THIEN_KIEM_SKILL.id
+    ) {
+      return null;
+    }
+    const baseEst = tamLoUltDamage(THIEN_KIEM_DMG_MIN, THIEN_KIEM_DMG_MAX, me.level);
+    let bestTarget: FighterState | null = null;
+    let bestHpFrac = Infinity;
+    let bestDist = Infinity;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (!isFighterActive(e)) continue;
+      const d = hypot2(e.x - me.x, e.z - me.z);
+      if (d > 7) continue;
+      if (me.rootTicks > 0 && d > THIEN_KIEM_RANGE) continue;
+      const estDmg = Math.round(baseEst * tamLoDamageFactorVsFighter(world, me, e, false));
+      if (e.hp - estDmg > e.maxHp * 0.35) continue;
+      const hpFrac = e.hp / Math.max(1, e.maxHp);
+      if (
+        hpFrac < bestHpFrac - 1e-6 ||
+        (Math.abs(hpFrac - bestHpFrac) <= 1e-6 &&
+          (d < bestDist - 1e-6 || (Math.abs(d - bestDist) <= 1e-6 && bestTarget !== null && e.id < bestTarget.id)))
+      ) {
+        bestTarget = e;
+        bestHpFrac = hpFrac;
+        bestDist = d;
+      }
+    }
+    if (!bestTarget) return null;
+    return [
+      { actor: me.id, type: 'target', targetId: bestTarget.id, autoAttack: false },
+      { actor: me.id, type: 'skill', skillId: THIEN_KIEM_SKILL.id },
+    ];
+  };
+
   const nextCommands = (world: World): Command[] => {
     const core = nextCommandsCore(world);
     if (world.config.mode !== 'tamLo') return core;
@@ -14928,6 +14991,23 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (bigArrowCmd !== null) {
       const cleaned = withSub.filter((c) => c.type !== 'move' && !(c.type === 'skill' && (c.skillId === 'lienTien' || c.skillId === 'normal')));
       return [...shop, ...cleaned, bigArrowCmd];
+    }
+    if (me.state === 'chase' && me.chaseSkillId === THIEN_KIEM_SKILL.id && me.targetId !== null) {
+      const chaseTgt = findFighterFast(world.fighters, me.targetId);
+      if (
+        chaseTgt &&
+        isFighterActive(chaseTgt) &&
+        isActorVisibleToTeam(world, chaseTgt, me.teamId) &&
+        hypot2(chaseTgt.x - me.x, chaseTgt.z - me.z) <= 7.5
+      ) {
+        const cleaned = withSub.filter((c) => c.type !== 'move' && c.type !== 'target' && !(c.type === 'skill' && (c.skillId === 'kiemPhap' || c.skillId === 'normal')));
+        return shop.length === 0 && cleaned.length === 0 ? [] : [...shop, ...cleaned];
+      }
+    }
+    const skySwordCmds = maybeSkySwordCommands(world, me, resolveTamLoTier(me, difficulty));
+    if (skySwordCmds !== null) {
+      const cleaned = withSub.filter((c) => c.type !== 'move' && c.type !== 'target' && !(c.type === 'skill' && (c.skillId === 'kiemPhap' || c.skillId === 'normal')));
+      return [...shop, ...cleaned, ...skySwordCmds];
     }
     const ward = maybeWardCommand(world, me);
     if (shop.length === 0 && ward === null && subCmd === null) return core;
