@@ -11,6 +11,7 @@ import {
   COT_TRAN_TOGGLE_CD_TICKS,
   ITEM_HEAL_CUT_TICKS,
   TAM_LO_TICKS_PER_REAL_SEC,
+  cotTranCreepDamageAtLevel,
   cotTranDamageAtLevel,
   createTamLoWorld,
   createTheLucChienWorld,
@@ -141,7 +142,7 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (sim)', () => {
     expect(bp.cotTranOn).toBe(false);
   });
 
-  it('drains exactly 50 HP/sec real evenly, never kills, never cancels recall/adds rage/absorbs shield, and deactivates below 300', () => {
+  it('drains exactly 90 HP/sec real evenly, never kills, never cancels recall/adds rage/absorbs shield, and deactivates below 300', () => {
     const w = mkTamLo(['bachPhong'], ['kiemKhach']);
     const bp = w.fighters[0]!;
     bp.x = 0; bp.z = 0; bp.level = 5; bp.maxHp = 1500; bp.hp = 1000;
@@ -207,7 +208,7 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (sim)', () => {
     expect(evHit.some((e) => e.type === 'cotTranToggle' && !e.active && e.reason === 'lowHp')).toBe(true);
   });
 
-  it('pulses every 0.25s (12t) with exact level 5=30 / level 18=69 damage, exact 5m radius, skips structures/wards, hits creeps/monsters/stealth', () => {
+  it('pulses every 0.25s (12t) with exact level 5=23 / level 18=52 damage, exact 5m radius, skips structures/wards, hits creeps/monsters/stealth', () => {
     const w = mkTamLo(['bachPhong'], ['ninja', 'kiemKhach']);
     const bp = w.fighters.find((f) => f.characterId === 'bachPhong')!;
     const ninja = w.fighters.find((f) => f.characterId === 'ninja')!;
@@ -268,31 +269,33 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (sim)', () => {
     }
     const pulseEv = step(w, []);
     const cotHits = pulseEv.filter((e) => e.type === 'hit' && e.proc === 'cotTran');
-    expect(cotHits.some((e) => e.type === 'hit' && e.targetId === ninja.id && e.dmg === 30)).toBe(true);
+    expect(cotHits.some((e) => e.type === 'hit' && e.targetId === ninja.id && e.dmg === 23)).toBe(true);
     expect(cotHits.some((e) => e.type === 'hit' && e.targetId === kk.id)).toBe(false);
-    expect(cotHits.some((e) => e.type === 'hit' && e.targetId === mIn.id && e.dmg === 30)).toBe(true);
-    expect(cotHits.some((e) => e.type === 'hit' && e.targetId === mon.id && e.dmg === 30)).toBe(true);
-    expect(ninja.hp).toBe(970);
+    expect(cotHits.some((e) => e.type === 'hit' && e.targetId === mIn.id && e.dmg === 11)).toBe(true);
+    expect(cotHits.some((e) => e.type === 'hit' && e.targetId === mon.id && e.dmg === 11)).toBe(true);
+    expect(ninja.hp).toBe(977);
     expect(ninja.tangHinhTicks).toBe(0); // revealed by damage!
     expect(ninja.hitReactTicks).toBe(0); // no hit flinch!
     expect(kk.hp).toBe(1000);
-    expect(mIn.hp).toBe(470);
-    expect(mon.hp).toBe(470);
+    expect(mIn.hp).toBe(489);
+    expect(mon.hp).toBe(489);
     expect(mon.state).toBe('fight'); // monster reacts to Bách Phong!
     expect(tower.hp).toBe(towerHpBefore); // structures untouched
     expect(w.tamLo!.wards[0]!.hp).toBe(3); // wards untouched
     // Hostile action logged for tower aggro
     expect(w.tamLo!.heroAggro.some((a) => a.attackerId === bp.id && a.victimId === ninja.id)).toBe(true);
 
-    // Level 18 fixed damage = 69 (even with Nộ & damage items!)
+    // Level 18 fixed damage = 52 (even with Nộ & damage items!)
     bp.level = 18;
     bp.rageTicks = 500;
     bp.inv.slots = ['doatMenhDao', 'docXaCham', 'huyetAmKiem'];
     kk.x = 2; kk.z = 0; kk.level = 1; kk.maxHp = 1000; kk.hp = 1000;
     for (let i = 0; i < COT_TRAN_PULSE_INTERVAL_TICKS; i += 1) step(w, []);
-    expect(cotTranDamageAtLevel(5)).toBe(30);
-    expect(cotTranDamageAtLevel(18)).toBe(69);
-    expect(kk.hp).toBe(1000 - 69);
+    expect(cotTranDamageAtLevel(5)).toBe(23);
+    expect(cotTranCreepDamageAtLevel(5)).toBe(11);
+    expect(cotTranCreepDamageAtLevel(18)).toBe(26);
+    expect(cotTranDamageAtLevel(18)).toBe(52);
+    expect(kk.hp).toBe(1000 - 52);
     expect(kk.inv.venomTicks).toBe(0); // no Độc Xà Châm item proc!
 
     // Target invulnerable (Kim Chung Tráo) and Teleport flying take 0 damage; virtual HP (Cuồng Khí) absorbs!
@@ -300,7 +303,7 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (sim)', () => {
     ninja.hp = 1000; ninja.cuongKhiAmount = 100; ninja.cuongKhiTicks = 200;
     for (let i = 0; i < COT_TRAN_PULSE_INTERVAL_TICKS; i += 1) step(w, []);
     expect(kk.hp).toBe(1000);
-    expect(ninja.cuongKhiAmount).toBe(31);
+    expect(ninja.cuongKhiAmount).toBe(48);
     expect(ninja.hp).toBe(1000);
   });
 
@@ -436,7 +439,7 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (sim)', () => {
     const kk = w.fighters[1]!;
     bp.x = 0; bp.z = 0; bp.level = 5; bp.maxHp = 1200; bp.hp = 500;
     kk.x = 2; kk.z = 0; kk.maxHp = 1000; kk.hp = 20;
-    addMinion(w, TAM_LO_MINION_ID_BASE + 1, 1, -2, 0, 20);
+    addMinion(w, TAM_LO_MINION_ID_BASE + 1, 1, -2, 0, 10);
 
     step(w, [{ actor: 0, type: 'skill', skillId: 'cotTran' }]);
     const hpPrePulse = bp.hp;
@@ -452,7 +455,7 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (sim)', () => {
     // Heal cut (-40%) via Tán Huyết Phấn
     bp.hp = 500;
     bp.inv.healCutTicks = ITEM_HEAL_CUT_TICKS;
-    addMinion(w, TAM_LO_MINION_ID_BASE + 2, 1, 1, 0, 20);
+    addMinion(w, TAM_LO_MINION_ID_BASE + 2, 1, 1, 0, 10);
     const evCut: SimEvent[] = [];
     for (let i = 0; i < COT_TRAN_PULSE_INTERVAL_TICKS; i += 1) evCut.push(...step(w, []));
     const cutHeal = evCut.find((e) => e.type === 'proc' && e.procId === 'cotTranHeal');
@@ -471,7 +474,7 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (sim)', () => {
       x: 1,
       z: 0,
       facing: 0,
-      hp: 20,
+      hp: 10,
       maxHp: 500,
       power: 1,
       radius: 1.0,

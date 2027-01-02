@@ -286,6 +286,7 @@ export {
   COT_TRAN_DMG_PER_LEVEL,
   COT_TRAN_KILL_HEAL_MINION,
   COT_TRAN_KILL_HEAL_HERO,
+  cotTranCreepDamageAtLevel,
   cotTranDamageAtLevel,
   THIEN_MA_MIN_LEVEL,
   THIEN_MA_PER_LEVEL_BONUS,

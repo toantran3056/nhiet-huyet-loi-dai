@@ -24,6 +24,9 @@ import {
   COT_TRAN_MIN_LEVEL,
   COT_TRAN_RADIUS,
   COT_TRAN_SKILL,
+  COT_TRAN_DRAIN_PER_SEC,
+  COT_TRAN_PULSE_INTERVAL_TICKS,
+  cotTranCreepDamageAtLevel,
   cotTranDamageAtLevel,
   CUONG_KHI_SKILL,
   CUONG_KHI_SPEED_MULT,
@@ -4132,91 +4135,248 @@ export function evaluateTamLoTowerGroupDecision(
   return out;
 }
 
-/**
- * 93c: Pure avoidance planner for visible enemy U Minh Cốt Trận zones (active hero zones + post-death remnants).
- * Hard/superHard bots step outside the 5m radius unless finishing a low-HP target or holding a clear winning advantage.
- */
-export function planCotTranAvoid(world: World, me: FighterState): Command[] | null {
-  if (world.config.mode !== 'tamLo' || world.phase !== 'fighting' || !isFighterActive(me)) return null;
-  if (me.rootTicks > 0 || me.inv.invulnTicks > 0) return null;
+/** 94: fight-or-avoid thresholds (group strength ratio with the zone counted in) and how long a choice is kept. */
+const COT_TRAN_FIGHT_ENTER_RATIO = 0.9;
+const COT_TRAN_FIGHT_EXIT_RATIO = 0.55;
+const COT_TRAN_DECISION_HOLD_TICKS = 2 * TAM_LO_TICKS_PER_REAL_SEC;
+const COT_TRAN_PASSIVE_TICKS = Math.round(1.5 * TAM_LO_TICKS_PER_REAL_SEC);
+/** Inside this distance a bot that avoids the zone walks out... */
+const COT_TRAN_AVOID_INNER = COT_TRAN_RADIUS + 0.5;
+/** ...and it never walks back closer than this, so it cannot bounce on the rim. */
+const COT_TRAN_AVOID_OUTER = COT_TRAN_RADIUS + 1.8;
 
-  // Gather visible enemy active zones and post-death remnant zones.
-  const zones: { x: number; z: number }[] = [];
+/**
+ * 94: Local group strength (ours / theirs) around an enemy Bách Phong whose U Minh Cốt Trận is on. His zone adds its
+ * damage for every one of us who has to stand in it; the HP it costs him over the fight is taken off his side.
+ */
+export function cotTranFightRatio(world: World, me: FighterState, owner: FighterState): number {
+  let allyEff = 0;
+  let allyDps = 0;
+  let inZone = 0;
+  let enemyEff = 0;
+  let enemyDps = 0;
   for (let i = 0; i < world.fighters.length; i += 1) {
     const f = world.fighters[i]!;
-    if (f.teamId === me.teamId || !f.cotTranOn || !isFighterActive(f)) continue;
-    if (!isActorVisibleToTeam(world, f, me.teamId)) continue;
-    zones.push({ x: f.x, z: f.z });
-  }
-  for (let i = 0; i < world.cotTranZones.length; i += 1) {
-    const z = world.cotTranZones[i]!;
-    if (z.teamId === me.teamId || z.ticksLeft <= 0) continue;
-    if (!isTamLoPointVisibleToTeam(world, z.x, z.z, me.teamId)) continue;
-    zones.push({ x: z.x, z: z.z });
-  }
-  if (zones.length === 0) return null;
-
-  // Check whether standing inside (or on edge of) any enemy zone.
-  const triggerR = COT_TRAN_RADIUS + 0.35;
-  let insideZone: { x: number; z: number } | null = null;
-  let closestDist = Infinity;
-  for (let i = 0; i < zones.length; i += 1) {
-    const z = zones[i]!;
-    const d = hypot2(me.x - z.x, me.z - z.z);
-    if (d <= triggerR && d < closestDist) {
-      closestDist = d;
-      insideZone = z;
+    if (!isFighterActive(f)) continue;
+    if (f.id !== me.id && f.id !== owner.id && hypot2(f.x - owner.x, f.z - owner.z) > 11) continue;
+    if (f.teamId === me.teamId) {
+      if (f.id !== me.id && (f.recallTicks > 0 || f.hp < 0.2 * f.maxHp)) continue;
+      allyEff += heroEffHpNow(world, f);
+      allyDps += heroDpsPerSecNow(world, f);
+      if (effectiveRange(f, NORMAL_SKILL, world.config.balance, world.config.mode) < COT_TRAN_AVOID_OUTER) inZone += 1;
+    } else if (f.id === owner.id || isActorVisibleToTeam(world, f, me.teamId)) {
+      enemyEff += heroEffHpNow(world, f);
+      enemyDps += heroDpsPerSecNow(world, f);
     }
   }
-  if (!insideZone) return null;
+  const zoneDps = cotTranDamageAtLevel(owner.level) * (TAM_LO_TICKS_PER_REAL_SEC / COT_TRAN_PULSE_INTERVAL_TICKS);
+  enemyDps += zoneDps * inZone;
+  const fightSec = Math.max(1, Math.min(8, enemyEff / Math.max(1, allyDps)));
+  enemyEff = Math.max(1, enemyEff - COT_TRAN_DRAIN_PER_SEC * fightSec);
+  return (allyEff * allyDps) / Math.max(1, enemyEff * enemyDps);
+}
 
-  // Exception 1: finishing a low-HP enemy hero in reach.
-  const myAtkRange = effectiveRange(me, NORMAL_SKILL, world.config.balance, world.config.mode);
-  const finishReach = Math.max(myAtkRange + 1.5, 6.0);
-  for (let i = 0; i < world.fighters.length; i += 1) {
-    const e = world.fighters[i]!;
-    if (e.teamId === me.teamId || !isFighterActive(e) || !isActorVisibleToTeam(world, e, me.teamId)) continue;
-    if (hypot2(e.x - me.x, e.z - me.z) <= finishReach) {
-      const eff = fighterRawEffHp(e);
-      if (eff <= Math.max(450, e.maxHp * 0.25)) return null;
+export interface CotTranReaction {
+  /** Commands that replace the plan, or `null` to keep the plan as it is. */
+  plan(world: World, me: FighterState, core: readonly Command[]): Command[] | null;
+}
+
+/**
+ * 94: How a hard bot treats an enemy U Minh Cốt Trận (one instance per bot; deterministic).
+ * - Zone on a living Bách Phong: compare both groups, then either fight him normally (standing in the zone is fine) or
+ *   keep clear. The choice is held for 2s with a wide gap between the two thresholds, so it does not flip every tick.
+ * - Keeping clear: walk out once, then stay beyond the rim. Attacks that reach from outside still go through; orders that
+ *   would walk back in are replaced by waiting or by a way around.
+ * - A zone left by a dead Bách Phong is always kept clear of (it disappears after 5s).
+ */
+export function createCotTranReaction(): CotTranReaction {
+  let ownerId = -1;
+  let fighting = false;
+  let holdUntil = -1;
+  let lastHeroTick = -1;
+  let lastTick = -1;
+  let leaving = false;
+
+  const shouldFight = (world: World, me: FighterState, owner: FighterState, core: readonly Command[]): boolean => {
+    const now = world.tick;
+    const isNew = ownerId !== owner.id || now < lastTick || now - lastTick > 3 * TAM_LO_TICKS_PER_REAL_SEC;
+    lastTick = now;
+    let onHero = false;
+    const heroTarget = (id: number | null): boolean => {
+      const t = id === null ? undefined : findFighterFast(world.fighters, id);
+      return t !== undefined && t.teamId !== me.teamId && isFighterActive(t);
+    };
+    if (me.cast !== null || me.state === 'chase' || me.autoAttack) onHero = heroTarget(me.targetId);
+    for (let i = 0; i < core.length; i += 1) {
+      const k = core[i]!;
+      if (k.type === 'target' && heroTarget(k.targetId)) onHero = true;
     }
-  }
+    if (onHero || isNew) lastHeroTick = now;
 
-  // Exception 2: clear advantage (healthy, outnumbers nearby enemies, and pressing a weakened enemy hero).
-  const hpFrac = me.hp / Math.max(1, me.maxHp);
-  if (hpFrac >= 0.72) {
-    let alliesNear = 1;
-    let enemiesNear = 0;
-    let lowEnemyNear = false;
-    for (let i = 0; i < world.fighters.length; i += 1) {
-      const f = world.fighters[i]!;
-      if (f.id === me.id || !isFighterActive(f)) continue;
-      if (hypot2(f.x - me.x, f.z - me.z) > 9.0) continue;
-      if (f.teamId === me.teamId) alliesNear += 1;
-      else if (isActorVisibleToTeam(world, f, me.teamId)) {
-        enemiesNear += 1;
-        if (fighterRawEffHp(f) < f.maxHp * 0.45) lowEnemyNear = true;
+    const eff = fighterRawEffHp(owner);
+    const reach = Math.max(effectiveRange(me, NORMAL_SKILL, world.config.balance, world.config.mode) + 1.5, 6.0);
+    const finish = eff <= Math.max(450, owner.maxHp * 0.25) && hypot2(owner.x - me.x, owner.z - me.z) <= reach;
+    if (isNew || finish || now >= holdUntil) {
+      const ratio = cotTranFightRatio(world, me, owner);
+      const wasFighting = isNew ? ratio >= (COT_TRAN_FIGHT_ENTER_RATIO + COT_TRAN_FIGHT_EXIT_RATIO) / 2 : fighting;
+      const hpFrac = me.hp / Math.max(1, me.maxHp);
+      let next = wasFighting ? ratio >= COT_TRAN_FIGHT_EXIT_RATIO : ratio >= COT_TRAN_FIGHT_ENTER_RATIO;
+      if (hpFrac < (wasFighting ? 0.2 : 0.35)) next = false;
+      if (finish) next = true;
+      if (isNew || next !== fighting) holdUntil = now + COT_TRAN_DECISION_HOLD_TICKS;
+      fighting = next;
+      ownerId = owner.id;
+    }
+    // Farming or passing by inside the zone without hitting any hero only burns HP: step out until we want to fight.
+    return fighting && now - lastHeroTick <= COT_TRAN_PASSIVE_TICKS;
+  };
+
+  return {
+    plan(world, me, core): Command[] | null {
+      if (world.config.mode !== 'tamLo' || world.phase !== 'fighting' || !isFighterActive(me)) return null;
+      if (me.rootTicks > 0 || me.inv.invulnTicks > 0) return null;
+      let zone: { x: number; z: number } | null = null;
+      let zoneD = COT_TRAN_RADIUS + 7;
+      let fightOwner: FighterState | null = null;
+      for (let i = 0; i < world.fighters.length; i += 1) {
+        const f = world.fighters[i]!;
+        if (f.teamId === me.teamId || !f.cotTranOn || !isFighterActive(f)) continue;
+        if (!isActorVisibleToTeam(world, f, me.teamId)) continue;
+        const d = hypot2(me.x - f.x, me.z - f.z);
+        if (d < zoneD) {
+          zoneD = d;
+          zone = f;
+          fightOwner = f;
+        }
       }
-    }
-    if (alliesNear > enemiesNear && lowEnemyNear) return null;
-  }
+      if (fightOwner !== null && shouldFight(world, me, fightOwner, core)) {
+        zone = null;
+        zoneD = COT_TRAN_RADIUS + 7;
+      }
+      for (let i = 0; i < world.cotTranZones.length; i += 1) {
+        const z = world.cotTranZones[i]!;
+        if (z.teamId === me.teamId || z.ticksLeft <= 0) continue;
+        const d = hypot2(me.x - z.x, me.z - z.z);
+        if (d >= zoneD || !isTamLoPointVisibleToTeam(world, z.x, z.z, me.teamId)) continue;
+        zoneD = d;
+        zone = z;
+      }
+      if (zone === null) {
+        leaving = false;
+        return null;
+      }
+      if (me.cast !== null) return null; // the blow in progress finishes first
+      const zx = zone.x;
+      const zz = zone.z;
+      const d = zoneD;
+      const range = effectiveRange(me, NORMAL_SKILL, world.config.balance, world.config.mode);
 
-  // Step radially away from the zone center (fallback toward own home if standing directly on center).
-  const ownHome = TAM_LO_HOMES[me.teamId];
-  let dx = me.x - insideZone.x;
-  let dz = me.z - insideZone.z;
-  let len = hypot2(dx, dz);
-  if (len < 0.05) {
-    dx = ownHome.x - me.x;
-    dz = ownHome.z - me.z;
-    len = hypot2(dx, dz) || 1;
-  }
-  const safeDist = COT_TRAN_RADIUS + 1.2;
-  const half = world.config.arenaHalfSize - 1.5;
-  const rawX = Math.max(-half, Math.min(half, insideZone.x + (dx / len) * safeDist));
-  const rawZ = Math.max(-half, Math.min(half, insideZone.z + (dz / len) * safeDist));
-  const safe = nearestTamLoWalkablePoint(rawX, rawZ);
-  return [{ actor: me.id, type: 'move', x: safe.x, z: safe.z }];
+      /** True when walking straight to (x, z) goes (back) into the kept-clear circle. */
+      const entersZone = (x: number, z: number): boolean => {
+        const sx = x - me.x;
+        const sz = z - me.z;
+        const l2 = sx * sx + sz * sz;
+        const t = l2 < 1e-6 ? 0 : Math.max(0, Math.min(1, ((zx - me.x) * sx + (zz - me.z) * sz) / l2));
+        return hypot2(me.x + sx * t - zx, me.z + sz * t - zz) < Math.min(COT_TRAN_AVOID_OUTER, d) - 0.05;
+      };
+
+      if (d <= COT_TRAN_AVOID_INNER) leaving = true;
+      else if (d >= COT_TRAN_AVOID_OUTER) leaving = false;
+      if (leaving) {
+        // Already walking out on our own plan (e.g. a retreat): keep that direction.
+        for (let i = 0; i < core.length; i += 1) {
+          const k = core[i]!;
+          if (k.type === 'move' && hypot2(k.x - zx, k.z - zz) >= COT_TRAN_AVOID_OUTER && !entersZone(k.x, k.z)) return null;
+        }
+        const home = TAM_LO_HOMES[me.teamId];
+        let ang = d > 0.05 ? Math.atan2(me.z - zz, me.x - zx) : Math.atan2(home.z - zz, home.x - zx);
+        const homeAng = Math.atan2(home.z - zz, home.x - zx);
+        let diff = homeAng - ang;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const side = diff >= 0 ? 1 : -1;
+        const half = world.config.arenaHalfSize - 1.5;
+        let out = { x: me.x, z: me.z };
+        for (let step = 0; step < 5; step += 1) {
+          const a = ang + side * step * 0.6;
+          const px = Math.max(-half, Math.min(half, zx + Math.cos(a) * (COT_TRAN_AVOID_OUTER + 0.6)));
+          const pz = Math.max(-half, Math.min(half, zz + Math.sin(a) * (COT_TRAN_AVOID_OUTER + 0.6)));
+          out = nearestTamLoWalkablePoint(px, pz);
+          if (hypot2(out.x - zx, out.z - zz) < COT_TRAN_AVOID_INNER) continue;
+          let underTower = false;
+          for (let i = 0; i < world.structures.length; i += 1) {
+            const s = world.structures[i]!;
+            if (s.teamId === me.teamId || !isStructureActive(s) || s.attackRange <= 0) continue;
+            if (hypot2(out.x - s.x, out.z - s.z) <= towerDangerRadius(s)) underTower = true;
+          }
+          if (!underTower) break;
+        }
+        const keep = core.filter((k) => k.type === 'potion' || k.type === 'useItem' || k.type === 'buy' || k.type === 'sell');
+        return [...keep, { actor: me.id, type: 'move', x: out.x, z: out.z }];
+      }
+
+      // Outside: let everything through except orders that walk back in.
+      const stop: Command = { actor: me.id, type: 'move', x: me.x, z: me.z };
+      const chaseEnters = (id: number | null): boolean => {
+        const t = id === null ? null : findTamLoActorPos(world, id);
+        if (t === null) return false;
+        const dist = hypot2(t.x - me.x, t.z - me.z);
+        const walk = dist - Math.max(0.5, range - 0.2);
+        if (walk <= 0) return false;
+        return entersZone(me.x + ((t.x - me.x) / dist) * walk, me.z + ((t.z - me.z) / dist) * walk);
+      };
+      let changed = false;
+      let blockedTarget = false;
+      let moves = false;
+      const out: Command[] = [];
+      for (let i = 0; i < core.length; i += 1) {
+        const k = core[i]!;
+        if (k.type === 'target') blockedTarget = chaseEnters(k.targetId);
+        if (blockedTarget && (k.type === 'target' || k.type === 'skill')) {
+          changed = true;
+          continue;
+        }
+        if (k.type === 'move') {
+          moves = true;
+          if (entersZone(k.x, k.z)) {
+            changed = true;
+            if (hypot2(k.x - zx, k.z - zz) < COT_TRAN_AVOID_OUTER) {
+              out.push(stop);
+            } else {
+              // go around the circle on the shorter side
+              const cross = (k.x - me.x) * (me.z - zz) - (k.z - me.z) * (me.x - zx);
+              const a = Math.atan2(me.z - zz, me.x - zx) + (cross > 0 ? -0.7 : 0.7);
+              const wp = nearestTamLoWalkablePoint(zx + Math.cos(a) * (COT_TRAN_AVOID_OUTER + 1), zz + Math.sin(a) * (COT_TRAN_AVOID_OUTER + 1));
+              out.push({ actor: me.id, type: 'move', x: wp.x, z: wp.z });
+            }
+            continue;
+          }
+        }
+        out.push(k);
+      }
+      // An earlier order still walking in (chase or move) is stopped too.
+      if (!moves) {
+        const going =
+          ((me.state === 'chase' || me.autoAttack) && chaseEnters(me.targetId)) ||
+          (me.state === 'move' && me.moveTarget !== null && entersZone(me.moveTarget.x, me.moveTarget.z));
+        if (going) {
+          out.push(stop);
+          changed = true;
+        }
+      }
+      return changed ? out : null;
+    },
+  };
+}
+
+function findTamLoActorPos(world: World, id: number): { x: number; z: number } | null {
+  return (
+    findFighterFast(world.fighters, id) ??
+    world.minions.find((m) => m.id === id) ??
+    world.tamLo?.monsters.find((m) => m.id === id) ??
+    world.structures.find((m) => m.id === id) ??
+    null
+  );
 }
 
 /**
@@ -16166,6 +16326,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   };
 
   /** 93c: Bách Phong F3 U Minh Cốt Trận toggle state (hold >= 1.5s real, no toggle on ambush/recall). */
+  const cotTranReaction = createCotTranReaction();
   let lastCotTranToggleTick = -999;
   let cotTranEmptySince = -1;
   const COT_TRAN_HOLD_TICKS = Math.round(1.5 * TAM_LO_TICKS_PER_REAL_SEC); // 72 ticks
@@ -16192,11 +16353,13 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         if (eff <= Math.max(450, e.maxHp * 0.25, pulseDmg4)) canFinishSoon = true;
       }
     }
+    // 94: only creeps that die within ~3s of pulses are worth the 90 HP/s.
+    const creepReach = cotTranCreepDamageAtLevel(me.level) * 12;
     let creepsIn5 = 0;
     let creepsIn6 = 0;
     for (let i = 0; i < world.minions.length; i += 1) {
       const m = world.minions[i]!;
-      if (m.teamId === me.teamId || m.hp <= 0) continue;
+      if (m.teamId === me.teamId || m.hp <= 0 || m.hp > creepReach) continue;
       const d = hypot2(m.x - me.x, m.z - me.z);
       if (d <= 6.0) {
         creepsIn6 += 1;
@@ -16207,7 +16370,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (monsters) {
       for (let i = 0; i < monsters.length; i += 1) {
         const mon = monsters[i]!;
-        if (mon.hp <= 0 || !isActorVisibleToTeam(world, mon, me.teamId)) continue;
+        if (mon.hp <= 0 || mon.hp > creepReach || !isActorVisibleToTeam(world, mon, me.teamId)) continue;
         const d = hypot2(mon.x - me.x, mon.z - me.z);
         if (d <= 6.0) {
           creepsIn6 += 1;
@@ -16238,7 +16401,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         world.tick - lastDamagedTick <= 96 ||
         me.cast !== null ||
         (me.targetId !== null && heroesIn5 >= 1);
-      const wantHero = heroesIn5 >= 1 && inFight && (me.hp >= 450 || canFinishSoon);
+      const wantHero = heroesIn5 >= 1 && inFight && (me.hp >= 650 || canFinishSoon);
       const wantWave = creepsIn5 >= 3 && me.hp > me.maxHp * 0.6;
       if (wantHero || wantWave) {
         lastCotTranToggleTick = world.tick;
@@ -16255,7 +16418,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       cotTranEmptySince = world.tick;
     }
     const emptyTooLong = cotTranEmptySince >= 0 && world.tick - cotTranEmptySince >= TAM_LO_TICKS_PER_REAL_SEC;
-    const lowHpLeave = me.hp < 450 && !canFinishSoon;
+    const lowHpLeave = me.hp < 500 && !canFinishSoon;
     if (isRecalling || inBushAmbush || emptyTooLong || lowHpLeave) {
       lastCotTranToggleTick = world.tick;
       cotTranEmptySince = -1;
@@ -16277,9 +16440,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const dodgeCmds = planBigArrowDodge(world, me);
       if (dodgeCmds !== null) return [...shop, ...dodgeCmds];
     }
-    // 93c: Hard/superHard bots step out of enemy U Minh Cốt Trận zones (active or remnant) unless finishing or winning cleanly.
+    // 94: Hard/superHard bots weigh the fight before they stand in or keep clear of an enemy U Minh Cốt Trận.
     if (tier === 'hard' || tier === 'superHard') {
-      const avoidCot = planCotTranAvoid(world, me);
+      const avoidCot = cotTranReaction.plan(world, me, core);
       if (avoidCot !== null) {
         return cotTranCmd && me.cotTranOn ? [...shop, ...avoidCot, cotTranCmd] : [...shop, ...avoidCot];
       }

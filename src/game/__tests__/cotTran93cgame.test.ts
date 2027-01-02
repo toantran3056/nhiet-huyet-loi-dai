@@ -21,7 +21,7 @@ import {
   feedCombatOverlayEvents,
 } from '../../render/vfx/combatOverlay';
 import { createAiController } from '../ai';
-import { planCotTranAvoid } from '../aiTamLo';
+import { cotTranFightRatio, createCotTranReaction } from '../aiTamLo';
 import { createMatchInput } from '../input';
 import { t } from '../../i18n';
 
@@ -181,7 +181,7 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (FX, overlay, input, bots)', ()
     }
   });
 
-  it('Bách Phong bots: easy never uses, hard toggles on >=3 minions (>60% HP) / holds >=1.5s; other hard bots avoid active & remnant zones unless finishing', () => {
+  it('Bách Phong bots: easy never uses, hard toggles on >=3 weak minions (>60% HP) / holds >=1.5s; other hard bots avoid active & remnant zones unless finishing', () => {
     // Easy never toggles
     const wEasy = mkWorld();
     wEasy.fighters[0]!.level = 6; wEasy.fighters[0]!.hp = 1000; wEasy.fighters[0]!.maxHp = 1000;
@@ -203,7 +203,7 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (FX, overlay, input, bots)', ()
     wHard.fighters[1]!.x = 60; wHard.fighters[1]!.z = 60;
     for (let i = 0; i < 3; i += 1) {
       const m = createTamLoMinion(TAM_LO_MINION_ID_BASE + i, 'melee', 'mid', 1, 2 + i * 0.5, 0, 0, 0);
-      m.hp = 400; m.maxHp = 400; m.attackCooldown = 9999;
+      m.hp = 120; m.maxHp = 400; m.attackCooldown = 9999;
       wHard.minions.push(m);
     }
     const aiHard = createAiController('hard', 2, 0);
@@ -216,27 +216,59 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (FX, overlay, input, bots)', ()
     bp.hp = 400;
     expect(aiHard.nextCommands(wHard).some((c) => c.type === 'skill' && c.skillId === 'cotTran')).toBe(false);
 
-    // Hard enemy avoids active enemy cotTran zone and remnant zone unless finishing low-HP hero
-    const wAvoid = mkWorld();
-    wAvoid.fighters[0]!.x = 0; wAvoid.fighters[0]!.z = 0; wAvoid.fighters[0]!.cotTranOn = true;
-    wAvoid.fighters[0]!.hp = 1000; wAvoid.fighters[0]!.maxHp = 1000; wAvoid.fighters[0]!.visibleMask = 3;
-    wAvoid.fighters[1]!.x = 3; wAvoid.fighters[1]!.z = 0; wAvoid.fighters[1]!.hp = 1000; wAvoid.fighters[1]!.maxHp = 1000;
-    const dodgeActive = planCotTranAvoid(wAvoid, wAvoid.fighters[1]!);
-    expect(dodgeActive).not.toBeNull();
-    expect(dodgeActive![0]!.type).toBe('move');
-    if (dodgeActive![0]!.type === 'move') {
-      expect(Math.hypot(dodgeActive![0]!.x, dodgeActive![0]!.z)).toBeGreaterThan(COT_TRAN_RADIUS);
+  });
+
+  it('94: hard bots fight when stronger, keep clear when weaker, never re-enter the rim, and avoid remnants', () => {
+    // Full-HP Bách Phong vs a badly hurt swordsman: walks out, then an order to walk back in is refused.
+    const w = mkWorld();
+    const bp = w.fighters[0]!;
+    const kk = w.fighters[1]!;
+    bp.x = 0; bp.z = 0; bp.level = 10; bp.cotTranOn = true; bp.visibleMask = 3;
+    kk.x = 3; kk.z = 0; kk.level = 10; kk.hp = Math.round(kk.maxHp * 0.4);
+    expect(cotTranFightRatio(w, kk, bp)).toBeLessThan(0.55);
+    const weak = createCotTranReaction();
+    const leave = weak.plan(w, kk, [{ actor: kk.id, type: 'target', targetId: bp.id, autoAttack: true }]);
+    const mv = leave!.find((k) => k.type === 'move');
+    expect(mv && mv.type === 'move' ? Math.hypot(mv.x - bp.x, mv.z - bp.z) : 0).toBeGreaterThan(COT_TRAN_RADIUS + 1);
+    kk.x = 7;
+    w.tick += 24;
+    const held = weak.plan(w, kk, [{ actor: kk.id, type: 'target', targetId: bp.id, autoAttack: true }]);
+    expect(held).not.toBeNull();
+    expect(held!.some((k) => k.type === 'target')).toBe(false);
+
+    // Same zone, Bách Phong weakened: the plan is left alone, and one tick of change does not flip it.
+    const strong = createCotTranReaction();
+    kk.x = 3; kk.hp = kk.maxHp; bp.hp = Math.round(bp.maxHp * 0.5);
+    const attack = [{ actor: kk.id, type: 'target', targetId: bp.id, autoAttack: true }] as const;
+    expect(cotTranFightRatio(w, kk, bp)).toBeGreaterThan(0.9);
+    expect(strong.plan(w, kk, attack)).toBeNull();
+    bp.hp = bp.maxHp;
+    w.tick += 1;
+    expect(strong.plan(w, kk, attack)).toBeNull();
+
+    // Zone left by a dead Bách Phong: always walk out.
+    bp.state = 'dead'; bp.hp = 0; bp.cotTranOn = false;
+    w.cotTranZones.push({ id: 1, ownerId: 0, teamId: 0, x: 0, z: 0, level: 10, ticksLeft: 180, pulseCd: 12 });
+    expect(strong.plan(w, kk, [])!.some((k) => k.type === 'move')).toBe(true);
+  });
+
+  it('94: two full-HP heroes outweigh one Bách Phong with the zone on, also at level 18', () => {
+    const w = createTamLoWorld({
+      seed: 9404,
+      teamSize: 2,
+      players: [
+        { id: 0, teamId: 0, characterId: 'bachPhong', name: 'BP' },
+        { id: 1, teamId: 1, characterId: 'kiemKhach', name: 'KK' },
+        { id: 2, teamId: 1, characterId: 'daoKhach', name: 'DK' },
+      ],
+      config: { countdownTicks: 0, warmupTicks: 0, balance: 'v2' },
+    });
+    const [bp, kk, dk] = [w.fighters[0]!, w.fighters.find((f) => f.characterId === 'kiemKhach')!, w.fighters.find((f) => f.characterId === 'daoKhach')!];
+    bp.cotTranOn = true;
+    bp.x = 0; bp.z = 0; kk.x = 3; kk.z = 0; dk.x = -3; dk.z = 0;
+    for (const lv of [5, 18]) {
+      bp.level = lv; kk.level = lv; dk.level = lv;
+      expect(cotTranFightRatio(w, kk, bp)).toBeGreaterThan(0.9);
     }
-
-    // Finishing low-HP enemy hero -> stays inside!
-    wAvoid.fighters[0]!.hp = 200;
-    expect(planCotTranAvoid(wAvoid, wAvoid.fighters[1]!)).toBeNull();
-
-    // Avoids post-death remnant zone too!
-    wAvoid.fighters[0]!.state = 'dead'; wAvoid.fighters[0]!.hp = 0; wAvoid.fighters[0]!.cotTranOn = false;
-    wAvoid.cotTranZones.push({ id: 1, ownerId: 0, teamId: 0, x: 0, z: 0, level: 6, ticksLeft: 180, pulseCd: 12 });
-    const dodgeRemnant = planCotTranAvoid(wAvoid, wAvoid.fighters[1]!);
-    expect(dodgeRemnant).not.toBeNull();
-    expect(dodgeRemnant![0]!.type).toBe('move');
   });
 });

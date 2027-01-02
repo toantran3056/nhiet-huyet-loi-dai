@@ -18,6 +18,7 @@ import {
   COT_TRAN_PULSE_INTERVAL_TICKS,
   COT_TRAN_RADIUS,
   COT_TRAN_REMNANT_TICKS,
+  cotTranCreepDamageAtLevel,
   cotTranDamageAtLevel,
 } from '../skills';
 import type {
@@ -79,7 +80,7 @@ export function deactivateCotTran(
 }
 
 /**
- * 93c Step 1 (start of tick, before trackBachPhongHp): drain exactly 50 HP per real second evenly
+ * 93c Step 1 (start of tick, before trackBachPhongHp): drain exactly COT_TRAN_DRAIN_PER_SEC HP per real second evenly
  * while `cotTranOn` is active. Never kills self, never cancels Recall, never triggers hit/rage/shield/reveal.
  * Immediately deactivates when HP falls below 300 (no remnant zone).
  */
@@ -146,6 +147,7 @@ function applyPulseFromZone(
   if (world.phase !== 'fighting') return;
   const owner = findFighter(world, ownerId);
   const rawBase = cotTranDamageAtLevel(level);
+  const creepBase = cotTranCreepDamageAtLevel(level);
   const center = { x: cx, z: cz };
   const ownerActive = owner !== undefined && isFighterActive(owner);
   let hitAnyHero = false;
@@ -205,7 +207,7 @@ function applyPulseFromZone(
     }
     const prevHitReact = m.hitReactTicks;
     const preHp = m.hp;
-    applyDamageToMinion(world, m, ownerId, rawBase, events);
+    applyDamageToMinion(world, m, ownerId, creepBase, events);
     m.hitReactTicks = prevHitReact;
     events.push({
       type: 'hit',
@@ -213,7 +215,7 @@ function applyPulseFromZone(
       actor: ownerId,
       targetId: m.id,
       skillId: 'cotTran',
-      dmg: rawBase,
+      dmg: creepBase,
       evaded: false,
       hitIndex: 0,
       multiplier: 1,
@@ -232,7 +234,7 @@ function applyPulseFromZone(
       if (!isMonsterActive(mon) || isMonsterInvulnerable(mon)) continue;
       if (distanceBetween(center, mon) > COT_TRAN_RADIUS + RANGE_EPSILON) continue;
       const prevHitReact = mon.hitReactTicks;
-      applyDamageToMonster(world, mon, ownerId, rawBase, events);
+      applyDamageToMonster(world, mon, ownerId, creepBase, events);
       mon.hitReactTicks = prevHitReact;
       events.push({
         type: 'hit',
@@ -240,7 +242,7 @@ function applyPulseFromZone(
         actor: ownerId,
         targetId: mon.id,
         skillId: 'cotTran',
-        dmg: rawBase,
+        dmg: creepBase,
         evaded: false,
         hitIndex: 0,
         multiplier: 1,

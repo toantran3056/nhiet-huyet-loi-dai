@@ -463,23 +463,33 @@ export const BACH_PHONG_F2_SKILL: SkillDef = {
   hits: [{ tick: 36, damage: BACH_PHONG_F2_BASE_DAMAGE }],
 };
 
-/** 93c Bách Phong F3 U Minh Cốt Trận (Tam Lộ only, level 5+): instant toggle aura draining 50 HP/s real. */
+/** 93c Bách Phong F3 U Minh Cốt Trận (Tam Lộ only, level 5+): instant toggle aura draining 90 HP/s real (94: +10 HP per 0.25s beat). */
 export const COT_TRAN_MIN_LEVEL = 5;
 export const COT_TRAN_MIN_HP = 300;
 export const COT_TRAN_RADIUS = 5;
-export const COT_TRAN_DRAIN_PER_SEC = 50;
+export const COT_TRAN_DRAIN_PER_SEC = 90;
 export const COT_TRAN_PULSE_INTERVAL_TICKS = Math.round(0.25 * TAM_LO_TICKS_PER_REAL_SEC); // 12 ticks (0.25s real)
 export const COT_TRAN_TOGGLE_CD_TICKS = Math.round(0.5 * TAM_LO_TICKS_PER_REAL_SEC); // 24 ticks (0.5s real anti-flicker)
 export const COT_TRAN_REMNANT_TICKS = 5 * TAM_LO_TICKS_PER_REAL_SEC; // 240 ticks (5s real)
 export const COT_TRAN_DMG_BASE = 15;
 export const COT_TRAN_DMG_PER_LEVEL = 3;
+/** 94: overall damage cut of the zone (-25%). */
+export const COT_TRAN_DMG_MULT = 0.75;
+/** 94: minions and jungle monsters take half of the hero damage. */
+export const COT_TRAN_CREEP_MULT = 0.5;
 export const COT_TRAN_KILL_HEAL_MINION = 60;
 export const COT_TRAN_KILL_HEAL_HERO = 500;
 
-/** 93c Fixed pulse damage of U Minh Cốt Trận at `level` (level 5 = 30, level 18 = 69). */
+/** 93c Fixed pulse damage of U Minh Cốt Trận at `level` against heroes (level 5 = 23, level 18 = 52). */
 export function cotTranDamageAtLevel(level: number): number {
   const lv = Math.max(1, Math.min(18, Math.floor(level)));
-  return COT_TRAN_DMG_BASE + COT_TRAN_DMG_PER_LEVEL * lv;
+  return Math.round((COT_TRAN_DMG_BASE + COT_TRAN_DMG_PER_LEVEL * lv) * COT_TRAN_DMG_MULT);
+}
+
+/** 94: pulse damage against minions and jungle monsters (level 5 = 11, level 18 = 26). */
+export function cotTranCreepDamageAtLevel(level: number): number {
+  const lv = Math.max(1, Math.min(18, Math.floor(level)));
+  return Math.round((COT_TRAN_DMG_BASE + COT_TRAN_DMG_PER_LEVEL * lv) * COT_TRAN_DMG_MULT * COT_TRAN_CREEP_MULT);
 }
 
 export const COT_TRAN_SKILL: SkillDef = {
