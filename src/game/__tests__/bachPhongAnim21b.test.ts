@@ -103,7 +103,7 @@ function run(world: World, tr: Tracker, bp: FighterState, ticks: number, cmds: (
 afterEach(() => setForcedProcs(null));
 
 describe('21b Bách Phong run clip after skills / states', () => {
-  it('run clip is on within 0.2s of moving after F1, kẹp cancel, F2, Chân Vũ, Kinh Công and Bất tử', () => {
+  it('run clip is on within 0.2s of moving after F1, a move ordered mid-cast, F2, Chân Vũ, Kinh Công and Bất tử', () => {
     const { world, bp, foe } = makeWorld(2150);
     const tr = makeTracker(bp);
     const away = (dx: number): Command => ({ actor: bp.id, type: 'move', x: bp.x + dx, z: bp.z + 0.5 });
@@ -113,7 +113,7 @@ describe('21b Bách Phong run clip after skills / states', () => {
     // F1 (normal) full cast, then move
     run(world, tr, bp, 130, (t) => (t === 0 ? [{ actor: bp.id, type: 'target', targetId: foe.id, autoAttack: true }] : []));
     run(world, tr, bp, 40, (t) => (t === 0 ? [away(-6)] : []));
-    // F1 cancelled by a move during startup, and moved inside the kẹp window
+    // 103: a move ordered during startup is kept until the cast ends
     run(world, tr, bp, 8, (t) => (t === 0 ? [{ actor: bp.id, type: 'target', targetId: foe.id, autoAttack: true }] : []));
     run(world, tr, bp, 30, (t) => (t === 0 ? [away(5)] : []));
     run(world, tr, bp, 33, (t) => (t === 0 ? [{ actor: bp.id, type: 'target', targetId: foe.id, autoAttack: true }] : []));

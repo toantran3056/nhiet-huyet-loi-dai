@@ -450,7 +450,8 @@ export const BACH_PHONG_F1_SKILL: SkillDef = {
   range: 6,
   mpCost: 0,
   cooldown: 0,
-  canKep: true,
+  uninterruptible: true, // 103: no kẹp, cannot be cancelled once started
+  canKep: false,
   visual: 'beam',
   hits: [{ tick: 36, damage: BACH_PHONG_F1_BASE_DAMAGE }],
 };
@@ -463,7 +464,8 @@ export const BACH_PHONG_F2_SKILL: SkillDef = {
   range: 6,
   mpCost: 0,
   cooldown: 0,
-  canKep: true,
+  uninterruptible: true, // 103: no kẹp, cannot be cancelled once started
+  canKep: false,
   visual: 'beam',
   hits: [{ tick: 36, damage: BACH_PHONG_F2_BASE_DAMAGE }],
 };

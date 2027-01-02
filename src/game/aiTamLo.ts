@@ -4183,6 +4183,8 @@ export function countTamLoFightHeroes(world: World, me: FighterState, x: number,
 /** 94: fight-or-avoid thresholds (group strength ratio with the zone counted in) and how long a choice is kept. */
 const COT_TRAN_FIGHT_ENTER_RATIO = 0.9;
 const COT_TRAN_FIGHT_EXIT_RATIO = 0.55;
+/** 102: allies this close to him join the fight within about two seconds. */
+const COT_TRAN_ALLY_SCAN_M = 17;
 const COT_TRAN_DECISION_HOLD_TICKS = 2 * TAM_LO_TICKS_PER_REAL_SEC;
 const COT_TRAN_PASSIVE_TICKS = Math.round(1.5 * TAM_LO_TICKS_PER_REAL_SEC);
 /** Inside this distance a bot that avoids the zone walks out... */
@@ -4203,7 +4205,9 @@ export function cotTranFightRatio(world: World, me: FighterState, owner: Fighter
   for (let i = 0; i < world.fighters.length; i += 1) {
     const f = world.fighters[i]!;
     if (!isFighterActive(f)) continue;
-    if (f.id !== me.id && f.id !== owner.id && hypot2(f.x - owner.x, f.z - owner.z) > 11) continue;
+    // 102: our side is counted from further out. Each hero waiting around the zone used to see only itself against him.
+    const scan = f.teamId === me.teamId ? COT_TRAN_ALLY_SCAN_M : 11;
+    if (f.id !== me.id && f.id !== owner.id && hypot2(f.x - owner.x, f.z - owner.z) > scan) continue;
     if (f.teamId === me.teamId) {
       if (f.id !== me.id && (f.recallTicks > 0 || f.hp < 0.2 * f.maxHp)) continue;
       allyEff += heroEffHpNow(world, f);
@@ -4214,11 +4218,155 @@ export function cotTranFightRatio(world: World, me: FighterState, owner: Fighter
       enemyDps += heroDpsPerSecNow(world, f);
     }
   }
-  const zoneDps = cotTranDamageAtLevel(owner.level) * (TAM_LO_TICKS_PER_REAL_SEC / COT_TRAN_PULSE_INTERVAL_TICKS);
+  const zoneDps = !owner.cotTranOn ? 0 : cotTranDamageAtLevel(owner.level) * (TAM_LO_TICKS_PER_REAL_SEC / COT_TRAN_PULSE_INTERVAL_TICKS);
   enemyDps += zoneDps * inZone;
   const fightSec = Math.max(1, Math.min(8, enemyEff / Math.max(1, allyDps)));
-  enemyEff = Math.max(1, enemyEff - COT_TRAN_DRAIN_PER_SEC * fightSec);
+  if (owner.cotTranOn) enemyEff = Math.max(1, enemyEff - COT_TRAN_DRAIN_PER_SEC * fightSec);
   return (allyEff * allyDps) / Math.max(1, enemyEff * enemyDps);
+}
+
+/** 104: what decides the match: stand at our falling nexus, or finish theirs / a nearly dead barracks. */
+export interface FinalStand {
+  /** Commands that replace the plan, or `null` to keep it. */
+  plan(world: World, me: FighterState, core: readonly Command[]): Command[] | null;
+  readonly reason: string | null;
+}
+
+const FINAL_STAND_NEXUS_HP = 0.6;
+/** Below this share of nexus HP nobody saves itself any more. */
+const FINAL_STAND_DESPERATE_HP = 0.3;
+const FINAL_STAND_RAIDER_M = 13;
+const FINAL_STAND_JOIN_M = 32;
+const FINISH_JOIN_M = 20;
+const FINISH_NEXUS_SEC = 12;
+const FINISH_BARRACKS_SEC = 7;
+
+/**
+ * 104: Losing the nexus loses the match, so while it is at 60% HP or less with an enemy hero at it, everybody in the base
+ * goes for that hero (retreat, distance keeping and fear of numbers are off). The other way round, heroes at an enemy nexus
+ * (or a barracks) that falls within seconds keep hitting it instead of leaving for a wave, a chase or a retreat.
+ */
+export function createFinalStand(): FinalStand {
+  let reason: string | null = null;
+  let raiderId = -1;
+  let finishId = -1;
+
+  const strike = (world: World, me: FighterState, core: readonly Command[], target: FighterState | StructureState): Command[] => {
+    const keep = core.filter((k) => k.type === 'potion' || k.type === 'useItem' || k.type === 'buy' || k.type === 'sell');
+    if (me.cast !== null) return keep;
+    let skillId: string | null;
+    if ('structureKind' in target) {
+      skillId = pickTamLoNonHeroAttackSkill(me, world, target, { lastStand: true, heroNear: false, aoeMin: 2 });
+    } else {
+      skillId = pickTamLoDamageSkill(me, world, hypot2(target.x - me.x, target.z - me.z), {}).skillId;
+    }
+    // still out of reach: run up with a skill ready, else the basic attack is what keeps swinging once we arrive
+    if (skillId === null && !getCharacter(me.characterId, world.config.balance, world.config.mode).normalIsF1) {
+      skillId = pickTamLoDamageSkill(me, world, 0, {}).skillId;
+    }
+    const chasing = me.state === 'chase' && me.targetId === target.id;
+    if (chasing) return keep;
+    const aim: Command = { actor: me.id, type: 'target', targetId: target.id, autoAttack: skillId === null };
+    return skillId === null ? [...keep, aim] : [...keep, aim, { actor: me.id, type: 'skill', skillId }];
+  };
+
+  const pickRaider = (world: World, me: FighterState): FighterState | null => {
+    const nexus = world.structures.find((s) => s.teamId === me.teamId && s.structureKind === 'nexus');
+    if (!nexus || !isStructureActive(nexus) || isStructureInvulnerable(world, nexus)) return null;
+    const share = nexus.hp / Math.max(1, nexus.maxHp);
+    if (share > FINAL_STAND_NEXUS_HP || hypot2(me.x - nexus.x, me.z - nexus.z) > FINAL_STAND_JOIN_M) return null;
+    if (share > FINAL_STAND_DESPERATE_HP && me.hp < me.maxHp * 0.3) return null;
+    let best: FighterState | null = null;
+    let bestScore = Infinity;
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      const e = world.fighters[i]!;
+      if (e.teamId === me.teamId || !isFighterActive(e) || !isActorVisibleToTeam(world, e, me.teamId)) continue;
+      if (hypot2(e.x - nexus.x, e.z - nexus.z) > FINAL_STAND_RAIDER_M) continue;
+      const score =
+        heroEffHpNow(world, e) +
+        hypot2(e.x - me.x, e.z - me.z) * 80 -
+        (e.targetId === nexus.id ? 900 : 0) -
+        (e.id === raiderId ? 500 : 0);
+      if (score < bestScore) {
+        bestScore = score;
+        best = e;
+      }
+    }
+    return best;
+  };
+
+  const pickFinish = (world: World, me: FighterState): StructureState | null => {
+    let best: StructureState | null = null;
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const s = world.structures[i]!;
+      if (s.teamId === me.teamId || s.structureKind === 'tower' || !isStructureActive(s) || isStructureInvulnerable(world, s)) continue;
+      const nexus = s.structureKind === 'nexus';
+      if (hypot2(s.x - me.x, s.z - me.z) > (nexus ? FINISH_JOIN_M : 10)) continue;
+      let dps = 0;
+      let allies = 0;
+      let enemies = 0;
+      for (let k = 0; k < world.fighters.length; k += 1) {
+        const f = world.fighters[k]!;
+        if (!isFighterActive(f) || hypot2(f.x - s.x, f.z - s.z) > 14) continue;
+        if (f.teamId === me.teamId) {
+          if (f.id !== me.id && (f.recallTicks > 0 || f.hp < f.maxHp * 0.2)) continue;
+          allies += 1;
+          dps += heroDpsPerSecNow(world, f) * 0.7;
+        } else if (isActorVisibleToTeam(world, f, me.teamId)) {
+          enemies += 1;
+        }
+      }
+      if (allies === 0) dps = heroDpsPerSecNow(world, me) * 0.7;
+      const secs = s.hp / Math.max(1, dps);
+      const slack = s.id === finishId ? 1.5 : 1;
+      if (nexus) {
+        if (secs <= FINISH_NEXUS_SEC * slack) return s;
+      } else if (secs <= FINISH_BARRACKS_SEC * slack && enemies <= allies && me.hp >= me.maxHp * 0.4) {
+        best = s;
+      }
+    }
+    return best;
+  };
+
+  return {
+    get reason() {
+      return reason;
+    },
+    plan(world, me, core): Command[] | null {
+      reason = null;
+      if (world.config.mode !== 'tamLo' || world.phase !== 'fighting' || !isFighterActive(me)) return null;
+      const finish = pickFinish(world, me);
+      finishId = finish?.id ?? -1;
+      // winning now beats saving our own nexus; a barracks does not
+      const raider = finish?.structureKind === 'nexus' ? null : pickRaider(world, me);
+      raiderId = raider?.id ?? -1;
+      if (raider !== null) {
+        reason = 'nexus_last_stand';
+        return strike(world, me, core, raider);
+      }
+      if (finish === null) return null;
+      reason = finish.structureKind === 'nexus' ? 'finish_nexus' : 'finish_barracks';
+      return strike(world, me, core, finish);
+    },
+  };
+}
+
+/** 102: nearest visible enemy hero within 16m that is hitting one of our barracks or the nexus. */
+function findBaseRaider(world: World, me: FighterState, visible: readonly FighterState[]): FighterState | null {
+  let best: FighterState | null = null;
+  let bestD = 16;
+  for (let i = 0; i < visible.length; i += 1) {
+    const e = visible[i]!;
+    if (e.targetId === null || !isFighterActive(e)) continue;
+    const d = hypot2(e.x - me.x, e.z - me.z);
+    if (d >= bestD) continue;
+    const s = world.structures.find((o) => o.id === e.targetId);
+    if (!s || s.teamId !== me.teamId || s.structureKind === 'tower' || !isStructureActive(s)) continue;
+    if (hypot2(e.x - s.x, e.z - s.z) > 10) continue;
+    best = e;
+    bestD = d;
+  }
+  return best;
 }
 
 export interface CotTranReaction {
@@ -4267,6 +4415,12 @@ export function createCotTranReaction(): CotTranReaction {
     for (let i = 0; i < core.length; i += 1) {
       const k = core[i]!;
       if (k.type === 'target' && heroTarget(k.targetId)) onHero = true;
+      // 102: walking up to the hero we target is part of the fight. It counted as idling, so a bot that had decided to
+      // fight was stopped at the rim after 1.5s and stood there.
+      if (k.type === 'move' && heroTarget(me.targetId)) {
+        const t = findFighterFast(world.fighters, me.targetId!)!;
+        if (hypot2(k.x - t.x, k.z - t.z) < hypot2(me.x - t.x, me.z - t.z) - 0.3) onHero = true;
+      }
     }
     if (onHero || isNew) lastHeroTick = now;
 
@@ -13368,6 +13522,17 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return { adv, defendInfo, surviveThreat: null };
     }
 
+    // 102: an enemy hero hitting our barracks or nexus is fought by whoever is near when the local fight is even or better.
+    // Lone defenders used to stand 9m away at full HP and watch the building go down.
+    let baseDefense = false;
+    if (selfHpFrac >= 0.45 && !isEmergencyTower && towers.unsafeTargetTower === null) {
+      const raider = findBaseRaider(world, self, visibleEnemiesScratch);
+      if (raider !== null && !outsideLeash(raider) && cotTranFightRatio(world, self, raider) >= (lockedTargetId === raider.id ? 0.7 : 1.0)) {
+        baseDefense = true;
+        defendBias = true;
+        engageCandidate = raider;
+      }
+    }
     const standoffFight =
       updateStandoff(world, self, nearestVisEnemy, nearestVisEnemyDist, selfHpFrac) &&
       nearestVisEnemy !== null &&
@@ -13418,6 +13583,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           ambushSpringMatch ||
           outnumberHold ||
           allyEngagedCommit ||
+          baseDefense ||
           (homeTowerHold && isEnemyUnderOwnTower(world, engageCandidate, self.teamId)) ||
           isTeamFocusKill(world, self, engageCandidate)
         ) {
@@ -13440,6 +13606,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
                   ? 0.25
                   : 0.1) ||
         canDive ||
+        baseDefense ||
         // 21d: an enemy hero under our tower is the priority target while we hold the tower
         (homeTowerHold && isEnemyUnderOwnTower(world, engageCandidate, self.teamId)) ||
         // 21d: focus - the bots around it kill it within 2.5s
@@ -16829,6 +16996,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   /** 93c: Bách Phong F3 U Minh Cốt Trận toggle state (hold >= 1.5s real, no toggle on ambush/recall). */
   const cotTranReaction = createCotTranReaction();
   const arrowDodger = createBigArrowDodger();
+  const finalStand = createFinalStand();
   let arrowDodgeTick = -1;
   let lastCotTranToggleTick = -999;
   let cotTranEmptySince = -1;
@@ -16998,6 +17166,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
     // 94: Hard/superHard bots weigh the fight before they stand in or keep clear of an enemy U Minh Cốt Trận.
     if (tier === 'hard' || tier === 'superHard') {
+      const stand = finalStand.plan(world, me, core);
+      if (stand !== null) {
+        const buffs = [maybeLongQuyenCommand(world, me, tier), maybeCuongKhiCommand(world, me, tier), cotTranCmd].filter((c) => c !== null);
+        return [...shop, ...stand, ...buffs];
+      }
       const avoidCot = cotTranReaction.plan(world, me, core);
       if (avoidCot !== null) {
         return cotTranCmd && me.cotTranOn ? [...shop, ...avoidCot, cotTranCmd] : [...shop, ...avoidCot];
@@ -17078,7 +17251,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       targetSwitches: targetSwitchCount,
       lastSwitchReason: lastTargetSwitchReason,
       surviveGoal: surviveGoal === null ? null : { x: surviveGoal.x, z: surviveGoal.z },
-      awarenessReason,
+      awarenessReason: finalStand.reason ?? awarenessReason,
       pushMode: pushModeSince >= 0 ? pushReason : null,
       siege: siegeStructId !== null ? `${siegeReason}:${siegeStructId}` : siegeReason || null,
       defense: defStructId !== null ? `${defReason}:${defStructId}:${defSiteLatch.on ? 'site' : 'travel'}` : null,

@@ -158,3 +158,127 @@ describe('101: tower rubble', () => {
     expect(Math.hypot(me.x - 29.819, me.z - 21.968)).toBeGreaterThan(5);
   });
 });
+
+describe('102: bots facing a Bach Phong whose U Minh Cot Tran is already on', () => {
+  // He hits their barracks alone. Without the zone they killed him in 8s; with it, nobody dared to touch him for 12s.
+  const firstHit = (foesCh: string[], zone: boolean, hpFrac: number): number => {
+    const w = makeWorld33(3, ['bachPhong'], foesCh, 940, true);
+    for (const id of [209, 210]) killStructure33(w, id);
+    const me = w.fighters.find((f) => f.teamId === 0 && f.hp > 0)!;
+    const foes = w.fighters.filter((f) => f.teamId === 1 && f.hp > 0);
+    for (const f of [me, ...foes]) {
+      f.level = 13;
+      f.maxHp = f.hp = 2300;
+    }
+    me.hp = Math.round(me.maxHp * hpFrac);
+    place33(me, 49.3, 50.7);
+    const at = [[35.5, 54.4], [54.9, 37.6], [39, 38]] as const;
+    foes.forEach((f, i) => place33(f, at[i]![0], at[i]![1]));
+    const brains = foes.map((f) => createAiController('hard', 21 + f.id, f.id));
+    recomputeTamLoVision(w);
+    for (let t = 0; t < 8 * TPS; t += 1) {
+      const cmds: Command[] = brains.flatMap((b, i) => (foes[i]!.hp > 0 ? b.nextCommands(w) : []));
+      if (zone && t === 0) cmds.push({ actor: me.id, type: 'skill', skillId: 'cotTran' });
+      if (t === 2) cmds.push({ actor: me.id, type: 'target', targetId: 218, autoAttack: true });
+      const ev = step(w, cmds);
+      if (ev.some((e) => e.type === 'hit' && e.targetId === me.id && foes.some((f) => f.id === e.actor))) return t / TPS;
+    }
+    return Infinity;
+  };
+  for (const foes of [['ninja', 'kiemKhach', 'daiPhu'], ['cungThu', 'kiemKhach'], ['daoKhach', 'daiPhu']]) {
+    it(`${foes.join(' + ')} attack him within 4s`, () => {
+      expect(firstHit(foes, true, 1)).toBeLessThan(4);
+    });
+  }
+  it('a lone healthy defender goes for a worn-down raider, zone or not', () => {
+    expect(firstHit(['quyenSu'], true, 0.63)).toBeLessThan(4);
+    expect(firstHit(['quyenSu'], false, 0.63)).toBeLessThan(4);
+  });
+});
+
+describe('103: Bach Phong F1 and F2', () => {
+  for (const skillId of ['bachPhongF1', 'bachPhongF2']) {
+    it(`${skillId}: a move order during the windup neither cancels nor banks a kep, and the blow lands`, () => {
+      for (const at of [5, 30]) {
+        const w = makeWorld33(3, ['bachPhong'], ['thietThuong'], 285, true);
+        const me = w.fighters.find((f) => f.teamId === 0 && f.hp > 0)!;
+        const foe = w.fighters.find((f) => f.teamId === 1 && f.hp > 0)!;
+        place33(me, 0, 0);
+        place33(foe, 3, 0);
+        recomputeTamLoVision(w);
+        const kinds: string[] = [];
+        for (let t = 0; t < 60; t += 1) {
+          const cmds: Command[] = [];
+          if (t === 0) cmds.push({ actor: me.id, type: 'target', targetId: foe.id }, { actor: me.id, type: 'skill', skillId });
+          if (t === at) cmds.push({ actor: me.id, type: 'move', x: -8, z: 0 });
+          for (const e of step(w, cmds)) if ('actor' in e && e.actor === me.id) kinds.push(e.type);
+        }
+        expect(kinds).toContain('hit');
+        expect(kinds).not.toContain('cancel');
+        expect(me.kepBank).toBeNull();
+      }
+    });
+  }
+});
+
+describe('104: the nexus decides the match', () => {
+  // Rebuilt from a copied situation: a human hits the red nexus with four allies, five healthy red heroes around.
+  // Before, nobody hit him for 13s or more, and his allies left after 5 blows on the nexus.
+  it('red heroes attack the raider at once, and blue heroes stay on the nexus until it falls', () => {
+    const w = makeWorld33(3, ['bachPhong', 'daiPhu', 'cungThu', 'thietThuong', 'quyenSu'], ['quyenSu', 'daiPhu', 'cungThu', 'thietThuong', 'kiemKhach'], 1340, true);
+    for (const id of [209, 210, 212, 218, 219]) killStructure33(w, id);
+    const blue = w.fighters.filter((f) => f.teamId === 0);
+    const red = w.fighters.filter((f) => f.teamId === 1);
+    const at = [
+      [60.4, 65.9], [61.9, 59.4], [59.9, 59.6], [62.1, 62], [54.1, 51.6],
+      [73.9, 73.8], [69.5, 47.6], [69.2, 47.2], [68.9, 22.8], [68.6, 27.9],
+    ] as const;
+    [...blue, ...red].forEach((f, i) => {
+      f.level = 14;
+      f.maxHp = f.hp = 2700;
+      place33(f, at[i]![0], at[i]![1]);
+    });
+    const nexus = w.structures.find((s) => s.id === 213)!;
+    nexus.hp = Math.round(nexus.maxHp * 0.3);
+    const bots = [...blue.slice(1), ...red].map((f) => ({ f, c: createAiController('hard', 21 + f.id, f.id) }));
+    recomputeTamLoVision(w);
+    let firstHit = Infinity;
+    let allyBlows = 0;
+    for (let t = 0; t < 16 * TPS && nexus.hp > 0; t += 1) {
+      const cmds: Command[] = bots.flatMap((b) => (b.f.hp > 0 ? b.c.nextCommands(w) : []));
+      if (t % TPS === 3) cmds.push({ actor: blue[0]!.id, type: 'target', targetId: 213, autoAttack: true });
+      for (const e of step(w, cmds)) {
+        if (e.type !== 'hit') continue;
+        if (e.targetId === blue[0]!.id && red.some((f) => f.id === e.actor)) firstHit = Math.min(firstHit, t / TPS);
+        if (e.targetId === 213 && blue.slice(1).some((f) => f.id === e.actor)) allyBlows += 1;
+      }
+    }
+    expect(firstHit).toBeLessThan(5);
+    expect(allyBlows).toBeGreaterThanOrEqual(12);
+    expect(nexus.hp).toBe(0);
+  });
+
+  it('a hero on a barracks that is about to fall keeps hitting it when one enemy shows up', () => {
+    const w = makeWorld33(3, ['bachPhong', 'thietThuong'], ['quyenSu'], 940, true);
+    for (const id of [209, 210]) killStructure33(w, id);
+    const [human, bot] = w.fighters.filter((f) => f.teamId === 0 && f.hp > 0);
+    const foe = w.fighters.find((f) => f.teamId === 1 && f.hp > 0)!;
+    for (const f of [human!, bot!, foe]) {
+      f.level = 13;
+      f.maxHp = f.hp = 2500;
+    }
+    place33(human!, 49.3, 50.7);
+    place33(bot!, 49.5, 47.1);
+    place33(foe, 37.6, 53.1);
+    const st = w.structures.find((s) => s.id === 218)!;
+    st.hp = Math.round(st.maxHp * 0.15);
+    const c = createAiController('hard', 5, bot!.id);
+    recomputeTamLoVision(w);
+    for (let t = 0; t < 10 * TPS && st.hp > 0; t += 1) {
+      const cmds = c.nextCommands(w);
+      if (t === 2) cmds.push({ actor: human!.id, type: 'target', targetId: 218, autoAttack: true });
+      step(w, cmds);
+    }
+    expect(st.hp).toBe(0);
+  });
+});
