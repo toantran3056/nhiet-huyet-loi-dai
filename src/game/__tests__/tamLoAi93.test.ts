@@ -272,7 +272,8 @@ describe('93b — Tam Lộ Hard AI: group tower decision, gap-closer discipline,
     place33(spear, 0, 0);
     place33(foe, 5.5, 0);
     recomputeTamLoVision(wLqFight);
-    expect(createAiController('hard', 1, spear.id).nextCommands(wLqFight).some((c) => c.type === 'skill' && c.skillId === LONG_QUYEN_SKILL.id)).toBe(true);
+    // 96: hard keeps it for team fights (3v3 covered in tamLoAi96), so a fresh 1v1 is not enough
+    expect(createAiController('hard', 1, spear.id).nextCommands(wLqFight).some((c) => c.type === 'skill' && c.skillId === LONG_QUYEN_SKILL.id)).toBe(false);
     expect(createAiController('normal', 1, spear.id).nextCommands(wLqFight).some((c) => c.type === 'skill' && c.skillId === LONG_QUYEN_SKILL.id)).toBe(true);
     expect(createAiController('easy', 1, spear.id).nextCommands(wLqFight).some((c) => c.type === 'skill' && c.skillId === LONG_QUYEN_SKILL.id)).toBe(false);
 
@@ -288,7 +289,7 @@ describe('93b — Tam Lộ Hard AI: group tower decision, gap-closer discipline,
     expect(createAiController('hard', 1, spear.id).nextCommands(wLqFight).some((c) => c.type === 'skill' && c.skillId === LONG_QUYEN_SKILL.id)).toBe(false);
 
     // Contested big boss -> activate longQuyen!
-    const wBoss = mkOpenWorld(['thietThuong', 'quyenSu', 'daoKhach'], ['daiPhu'], 9305, 8);
+    const wBoss = mkOpenWorld(['thietThuong', 'quyenSu', 'daoKhach'], ['daiPhu', 'ninja'], 9305, 8);
     const spBoss = wBoss.fighters.find((f) => f.teamId === 0 && f.characterId === 'thietThuong')!;
     const ally1 = wBoss.fighters.find((f) => f.teamId === 0 && f.characterId === 'quyenSu')!;
     const ally2 = wBoss.fighters.find((f) => f.teamId === 0 && f.characterId === 'daoKhach')!;
@@ -303,6 +304,8 @@ describe('93b — Tam Lộ Hard AI: group tower decision, gap-closer discipline,
     place33(ally1, gCamp.x - 2, gCamp.z + 1.5);
     place33(ally2, gCamp.x - 2, gCamp.z - 1.5);
     place33(foeBoss, gCamp.x + 11, gCamp.z); // contesting boss at 11m (> 7m F1+3m hero range so only boss-contest rule triggers!)
+    const foeBoss2 = wBoss.fighters.filter((f) => f.teamId === 1 && f.hp > 0)[1]!;
+    place33(foeBoss2, gCamp.x + 11, gCamp.z + 1.5); // 96: a contest needs 2+ heroes on both sides
     bossMon.targetId = spBoss.id;
     bossMon.hp = Math.round(bossMon.maxHp * 0.6);
     wBoss.tamLo!.camps[gIdx]!.mode = 1;
@@ -319,7 +322,8 @@ describe('93b — Tam Lộ Hard AI: group tower decision, gap-closer discipline,
     place33(qsFoe, 3, 0);
     qs.hp = Math.round(qs.maxHp * 0.6);
     recomputeTamLoVision(wCk);
-    expect(createAiController('hard', 3, qs.id).nextCommands(wCk).some((c) => c.type === 'skill' && c.skillId === CUONG_KHI_SKILL.id)).toBe(true);
+    // 96: 1v1 at 60% HP -> kept for a team fight (3v3 and the life saver are covered in tamLoAi96)
+    expect(createAiController('hard', 3, qs.id).nextCommands(wCk).some((c) => c.type === 'skill' && c.skillId === CUONG_KHI_SKILL.id)).toBe(false);
     expect(createAiController('easy', 3, qs.id).nextCommands(wCk).some((c) => c.type === 'skill' && c.skillId === CUONG_KHI_SKILL.id)).toBe(false);
     qs.hp = Math.round(qs.maxHp * 0.25);
     expect(createAiController('hard', 3, qs.id).nextCommands(wCk).some((c) => c.type === 'skill' && c.skillId === CUONG_KHI_SKILL.id)).toBe(false);

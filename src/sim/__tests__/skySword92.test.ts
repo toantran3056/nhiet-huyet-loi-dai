@@ -592,7 +592,7 @@ describe('92a — Level lock (lv5), Cung Thủ F2 curve (1000..2000), Kiếm Kh�
 
       // Normal & Hard at 6.5m when target HP drops <= 35%: emit target + skill, chase cleanly, and land
       for (const diff of ['normal', 'hard'] as const) {
-        const p = mkPair(diff, 5, 1300, 6.5);
+        const p = mkPair(diff, 5, diff === 'hard' ? 700 : 1300, 6.5) /* 96: alone, hard needs a real kill */;
         let fired = false;
         let landed = false;
         for (let t = 0; t < 120; t += 1) {

@@ -973,7 +973,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       hard.foe.hp = 5000;
       let hardCmd: Command | null = null;
       for (let t = 0; t < 60; t += 1) {
-        if (t === 25) hard.foe.hp = 1500;
+        if (t === 25) hard.foe.hp = 700; // 96: alone, hard only shoots for a real kill
         hard.foe.z += 7 / hard.w.config.tickRate;
         recomputeTamLoVision(hard.w);
         const cmds = hard.ai.nextCommands(hard.w);
@@ -1032,7 +1032,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
                   ]);
           const ai = createAiController(diff, 9400, 0);
           const cmds = ai.nextCommands(w);
-          expect(cmds.some((c) => c.type === 'skill' && c.skillId === 'cuongKhi')).toBe(true);
+          expect(cmds.some((c) => c.type === 'skill' && c.skillId === 'cuongKhi'), `${mode} ${diff}`).toBe(!(mode === 'tamLo' && diff === 'hard')); // 96: hard keeps it in a Tam Lộ 1v1
         }
       }
       const wQsEasy = mkLoiDai([

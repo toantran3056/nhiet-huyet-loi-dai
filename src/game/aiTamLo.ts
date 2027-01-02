@@ -4056,11 +4056,13 @@ export function evaluateTamLoTowerGroupDecision(
     candidates.push(f);
   }
 
+  // 96: bots pop Cuồng Khí on a dive only with 3+ allies, so smaller dives must not count on its virtual HP.
+  const ckUsable = candidates.length >= 3;
   // Deterministic tankiness ordering: frontline tanks enter first to soak tower aggro.
   const tankScore = (f: FighterState): number => {
     const defM = Math.max(0.3, tamLoLevelDefenseMult(f.level) * tamLoItemDefenseMult(f));
     const ckPot =
-      f.characterId === 'quyenSu' && f.level >= CUONG_KHI_MIN_LEVEL && f.cuongKhiTicks <= 0 && (f.cooldowns.cuongKhi ?? 0) <= 0 && f.hp >= f.maxHp * 0.35
+      ckUsable && f.characterId === 'quyenSu' && f.level >= CUONG_KHI_MIN_LEVEL && f.cuongKhiTicks <= 0 && (f.cooldowns.cuongKhi ?? 0) <= 0 && f.hp >= f.maxHp * 0.35
         ? f.hp * 0.4
         : 0;
     return (TANK_ROLE_PRIORITY[f.characterId] ?? 0) + ((fighterRawEffHp(f) + ckPot) / (Math.max(1, f.maxHp) * defM)) * 100;
@@ -4082,7 +4084,7 @@ export function evaluateTamLoTowerGroupDecision(
     const f = candidates[i]!;
     const fTowerDmg = towerDamageOverSec(f.maxHp, f.level, 1.5);
     const fCkPot =
-      f.characterId === 'quyenSu' && f.level >= CUONG_KHI_MIN_LEVEL && f.cuongKhiTicks <= 0 && (f.cooldowns.cuongKhi ?? 0) <= 0 && f.hp >= f.maxHp * 0.35
+      ckUsable && f.characterId === 'quyenSu' && f.level >= CUONG_KHI_MIN_LEVEL && f.cuongKhiTicks <= 0 && (f.cooldowns.cuongKhi ?? 0) <= 0 && f.hp >= f.maxHp * 0.35
         ? f.hp * 0.4
         : 0;
     if (fighterRawEffHp(f) + fCkPot <= fTowerDmg * 0.95) continue;
@@ -4101,7 +4103,7 @@ export function evaluateTamLoTowerGroupDecision(
     const tank = participants[0]!;
     const tankTowerDmg = towerDamageOverSec(tank.maxHp, tank.level, estKillSec);
     const tankCkPot =
-      tank.characterId === 'quyenSu' && tank.level >= CUONG_KHI_MIN_LEVEL && tank.cuongKhiTicks <= 0 && (tank.cooldowns.cuongKhi ?? 0) <= 0 && tank.hp >= tank.maxHp * 0.35
+      ckUsable && tank.characterId === 'quyenSu' && tank.level >= CUONG_KHI_MIN_LEVEL && tank.cuongKhiTicks <= 0 && (tank.cooldowns.cuongKhi ?? 0) <= 0 && tank.hp >= tank.maxHp * 0.35
         ? tank.hp * 0.4
         : 0;
     const estTargetDmg = heroDpsPerSecNow(world, target) * estKillSec + otherEnemyDps * estKillSec;
@@ -4134,6 +4136,35 @@ export function evaluateTamLoTowerGroupDecision(
   };
   if (batch !== 0) towerGroupMemo.set(key, { batch, out });
   return out;
+}
+
+/** 96: a team fight worth a long-cooldown skill: this many heroes on BOTH sides around the fight point. */
+export const TAM_LO_ULT_BIG_FIGHT = 3;
+const TAM_LO_LONG_ULT_BY_CHAR: Readonly<Record<string, string>> = {
+  cungThu: XUYEN_VAN_TIEN_SKILL.id,
+  kiemKhach: THIEN_KIEM_SKILL.id,
+  thietThuong: LONG_QUYEN_SKILL.id,
+  quyenSu: CUONG_KHI_SKILL.id,
+};
+/** 96: after holding a ready long-cooldown skill this long, a 2v2 is good enough (an unused skill is wasted too). */
+export const TAM_LO_ULT_HOLD_MAX_TICKS = 90 * TAM_LO_TICKS_PER_REAL_SEC;
+/** 96: a lone kill is worth a strike skill only when the target still has this share of the strike's damage left as HP. */
+const TAM_LO_ULT_MIN_OVERKILL_SHARE = 0.45;
+
+/** 96: living heroes of both sides within the group-fight radius of (x, z); `me` always counts, only visible enemies do. */
+export function countTamLoFightHeroes(world: World, me: FighterState, x: number, z: number): { allies: number; enemies: number } {
+  let allies = 1;
+  let enemies = 0;
+  for (let i = 0; i < world.fighters.length; i += 1) {
+    const f = world.fighters[i]!;
+    if (f.id === me.id || !isFighterActive(f) || hypot2(f.x - x, f.z - z) > TAM_LO_GROUP_FIGHT_RADIUS_M) continue;
+    if (f.teamId === me.teamId) {
+      if (f.recallTicks <= 0) allies += 1;
+    } else if (isActorVisibleToTeam(world, f, me.teamId)) {
+      enemies += 1;
+    }
+  }
+  return { allies, enemies };
 }
 
 /** 94: fight-or-avoid thresholds (group strength ratio with the zone counted in) and how long a choice is kept. */
@@ -16087,6 +16118,48 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return null;
   };
 
+  /** 96: tick since which this bot's long-cooldown skill has been ready (-1 = on cooldown). */
+  let ultReadySince = -1;
+  const trackUltReady = (world: World, ready: boolean): void => {
+    if (!ready) ultReadySince = -1;
+    else if (ultReadySince < 0 || world.tick < ultReadySince) ultReadySince = world.tick;
+  };
+  /** 96: hard bots keep 110-150s skills for fights of 3v3 and up; a 2v2 is enough once the skill has been idle for 90s. */
+  const isUltFight = (world: World, me: FighterState, x: number, z: number): boolean => {
+    const n = countTamLoFightHeroes(world, me, x, z);
+    const size = Math.min(n.allies, n.enemies);
+    if (size >= TAM_LO_ULT_BIG_FIGHT) return true;
+    return size >= 2 && ultReadySince >= 0 && world.tick - ultReadySince >= TAM_LO_ULT_HOLD_MAX_TICKS;
+  };
+  /** 96: 3+ allies wait outside a tower and only this strike makes the group dive on the hero under it deadly enough. */
+  const isUltDiveOpener = (world: World, me: FighterState, e: FighterState, estDmg: number): boolean => {
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const s = world.structures[i]!;
+      if (s.teamId === me.teamId || s.structureKind !== 'tower' || s.hp <= 0) continue;
+      if (hypot2(s.x - e.x, s.z - e.z) > s.attackRange) continue;
+      const d = evaluateTamLoTowerGroupDecision(world, me.teamId, s, e);
+      return d !== null && d.decision === 'hold' && d.participantIds.length >= 3 && d.groupBurst >= (d.targetEffHp - estDmg) * 1.15;
+    }
+    return false;
+  };
+  /** 96: outside a team fight a strike skill is only for a real kill, never for poking or finishing a nearly dead hero. */
+  const isUltKill = (world: World, me: FighterState, e: FighterState, estDmg: number): boolean => {
+    const eff = fighterRawEffHp(e);
+    if (estDmg * 0.95 < eff) return false;
+    // a healthy bot with the target in normal reach wins without it: keep it for the next team fight
+    const normalReach = effectiveRange(me, NORMAL_SKILL, world.config.balance, world.config.mode) + 1.5;
+    if (me.hp > me.maxHp * 0.5 && hypot2(e.x - me.x, e.z - me.z) <= normalReach) return false;
+    if (eff >= estDmg * TAM_LO_ULT_MIN_OVERKILL_SHARE) return true;
+    // a smaller target only when it is getting away from everyone who could finish it normally
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      const a = world.fighters[i]!;
+      if (a.teamId !== me.teamId || !isFighterActive(a)) continue;
+      const reach = a.characterId === 'cungThu' ? 10 : 6;
+      if (hypot2(a.x - e.x, a.z - e.z) <= reach) return false;
+    }
+    return eff >= estDmg * 0.2;
+  };
+
   /** 91a: Cung Thủ bot F2 Xuyên Vân Tiễn state (<= 2 checks/sec per bot; strictly visible-only velocity tracking). */
   let lastBigArrowCheckTick = -30;
   const bigArrowEnemySamples = new Map<number, { x: number; z: number; tick: number }>();
@@ -16145,6 +16218,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
 
     const baseEst = tamLoUltDamage(XUYEN_VAN_TIEN_DMG_MIN, XUYEN_VAN_TIEN_DMG_MAX, me.level);
+    const saveUlt = tier === 'hard' || tier === 'superHard';
     let bestTarget: FighterState | null = null;
     let bestHpFrac = Infinity;
     let bestDist = Infinity;
@@ -16155,7 +16229,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       if (d < 8 || d > 40) continue;
       const estDmg = Math.round(baseEst * tamLoUltFactorVsFighter(me, e));
       const targetEffHp = fighterRawEffHp(e);
-      if (targetEffHp - estDmg > e.maxHp * 0.25) continue;
+      if (saveUlt) {
+        if (isUltFight(world, me, e.x, e.z)) {
+          if (targetEffHp - estDmg > e.maxHp * 0.5) continue;
+        } else if (!isUltKill(world, me, e, estDmg) && !isUltDiveOpener(world, me, e, estDmg)) continue;
+      } else if (targetEffHp - estDmg > e.maxHp * 0.25) continue;
       const hpFrac = targetEffHp / Math.max(1, e.maxHp);
       if (
         hpFrac < bestHpFrac - 1e-6 ||
@@ -16218,6 +16296,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return null;
     }
     const baseEst = tamLoUltDamage(THIEN_KIEM_DMG_MIN, THIEN_KIEM_DMG_MAX, me.level);
+    const saveUlt = tier === 'hard' || tier === 'superHard';
     let bestTarget: FighterState | null = null;
     let bestHpFrac = Infinity;
     let bestDist = Infinity;
@@ -16229,7 +16308,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       if (me.rootTicks > 0 && d > THIEN_KIEM_RANGE) continue;
       const estDmg = Math.round(baseEst * tamLoUltFactorVsFighter(me, e));
       const targetEffHp = fighterRawEffHp(e);
-      if (targetEffHp - estDmg > e.maxHp * 0.35) continue;
+      if (saveUlt) {
+        if (isUltFight(world, me, e.x, e.z)) {
+          if (targetEffHp - estDmg > e.maxHp * 0.55) continue;
+        } else if (!isUltKill(world, me, e, estDmg)) continue;
+      } else if (targetEffHp - estDmg > e.maxHp * 0.35) continue;
       // 93b: Don't initiate a long chase (>5m) into an unsafe enemy tower when solo & target >50% HP and ult doesn't finish.
       if (d > THIEN_KIEM_RANGE && estDmg < targetEffHp && !isGapCloserAllowedForTarget(world, me, e)) continue;
       const hpFrac = targetEffHp / Math.max(1, e.maxHp);
@@ -16273,8 +16356,16 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         ? { actor: me.id, type: 'skill', skillId: LONG_QUYEN_SKILL.id }
         : null;
     }
-    // Hard / superHard: real hero fight start or contested big boss/dragon — never while farming or fleeing near death.
+    // Hard / superHard (96): kept for team fights of 3v3 and up. Alone only to turn a close duel for our life.
+    const bigFight = isUltFight(world, me, me.x, me.z);
+    const closeDuel =
+      hpFrac <= 0.55 &&
+      world.tick - lastDamagedTick <= 48 &&
+      visibleEnemiesScratch.some(
+        (e) => isFighterActive(e) && hypot2(e.x - me.x, e.z - me.z) <= f1Range + 1.5 && e.hp >= e.maxHp * 0.25 && e.hp <= me.hp * 1.6,
+      );
     if (
+      (bigFight || closeDuel) &&
       (hardRegime === 'engage' || diveActiveThisTick) &&
       nearEnemyDist <= (diveActiveThisTick ? heroTriggerR + 2.5 : heroTriggerR)
     ) {
@@ -16292,7 +16383,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         const contested = visibleEnemiesScratch.some(
           (e) => isFighterActive(e) && hypot2(e.x - m.x, e.z - m.z) <= 16.0,
         );
-        if (contested) return { actor: me.id, type: 'skill', skillId: LONG_QUYEN_SKILL.id };
+        const atBoss = countTamLoFightHeroes(world, me, m.x, m.z);
+        if (contested && atBoss.allies >= 2 && atBoss.enemies >= 2) return { actor: me.id, type: 'skill', skillId: LONG_QUYEN_SKILL.id };
       }
     }
     return null;
@@ -16308,7 +16400,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const hpFrac = me.hp / Math.max(1, me.maxHp);
     if (hpFrac < 0.35) return null;
     // Trigger immediately when starting a tower dive (virtual HP = 40% current HP, so pop while healthy!).
-    if (diveActiveThisTick && !diveWaitOutsideThisTick) {
+    const fight = countTamLoFightHeroes(world, me, me.x, me.z);
+    const bigFight = isUltFight(world, me, me.x, me.z);
+    if (diveActiveThisTick && !diveWaitOutsideThisTick && (bigFight || fight.allies >= 3)) {
       return { actor: me.id, type: 'skill', skillId: CUONG_KHI_SKILL.id };
     }
     // Trigger when focused / taking damage in a real fight (do NOT trigger while fleeing unpressured — saves -10% speed).
@@ -16320,6 +16414,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const enemyInFace =
       hpFrac <= 0.75 &&
       visibleEnemiesScratch.some((e) => isFighterActive(e) && hypot2(e.x - me.x, e.z - me.z) <= 6.5);
+    // 96: outside a team fight only as a life saver (the virtual HP is 40% of the HP still left, so not too late).
+    if (!bigFight) {
+      return hitRecently && targetedByEnemy && hpFrac <= 0.5 ? { actor: me.id, type: 'skill', skillId: CUONG_KHI_SKILL.id } : null;
+    }
     if ((hitRecently && targetedByEnemy) || (inDiveOrFight && (targetedByEnemy || hpFrac <= 0.85)) || enemyInFace) {
       return { actor: me.id, type: 'skill', skillId: CUONG_KHI_SKILL.id };
     }
@@ -16435,6 +16533,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (!me) return core;
     const tier = resolveTamLoTier(me, difficulty);
     const shop = shopper.commands(world, me);
+    const ultId = TAM_LO_LONG_ULT_BY_CHAR[me.characterId];
+    if (ultId !== undefined) {
+      trackUltReady(world, isFighterActive(me) && me.level >= 5 && (me.cooldowns[ultId] ?? 0) <= 0);
+    }
     const cotTranCmd = maybeCotTranCommand(world, me, tier);
     // 93b: Urgent big-arrow dodge (only for hard/superHard; only when visible arrow threatens us and is dodgeable).
     if ((tier === 'hard' || tier === 'superHard') && world.bigArrows.length > 0) {
