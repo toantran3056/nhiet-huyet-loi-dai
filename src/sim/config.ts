@@ -213,7 +213,7 @@ export const BOSS_BUFF_DEF_MULT = 0.95;
 
 /** 93a Thương Khách F2 Kim Long Quyển shared modifiers (Tam Lộ only; here to avoid circular imports). */
 export const LONG_QUYEN_RANGE_BONUS = 2;
-export const LONG_QUYEN_CHANCE_BONUS = 0.15;
+export const LONG_QUYEN_CHANCE_BONUS = 0.2;
 
 export const BOSS_LEFT_SMALL_ZONE: ArenaRect = {
   minX: -37.5,

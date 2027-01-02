@@ -1752,7 +1752,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         } else if (tangHinhBuffEl && tangHinhBuffEl.style.display !== 'none') {
           setStyle(tangHinhBuffEl, 'display', 'none');
         }
-        const ckAlive = p0.cuongKhiTicks > 0 && p0.cuongKhiAmount > 0 && p0.state !== 'dead' && p0.state !== 'respawnHidden';
+        const ckAlive = p0.cuongKhiTicks > 0 && p0.state !== 'dead' && p0.state !== 'respawnHidden';
         if (ckAlive) {
           if (!cuongKhiBuffEl && p1Hud) {
             cuongKhiBuffEl = document.createElement('div');

@@ -18,6 +18,7 @@ import {
   COT_TRAN_PULSE_INTERVAL_TICKS,
   COT_TRAN_RADIUS,
   COT_TRAN_REMNANT_TICKS,
+  CUONG_KHI_TAKEN_MULT,
   cotTranCreepDamageAtLevel,
   cotTranDamageAtLevel,
 } from '../skills';
@@ -167,6 +168,7 @@ function applyPulseFromZone(
     if (dmg > 0 && victim.inv.slots.length > 0) {
       dmg = Math.max(1, Math.round(dmg * tamLoItemDefenseMult(victim)));
     }
+    if (dmg > 0 && victim.cuongKhiTicks > 0) dmg = Math.max(1, Math.round(dmg * CUONG_KHI_TAKEN_MULT));
     hitAnyHero = true;
     if (owner) {
       recordTamLoHeroAggro(world, owner, victim, dmg > 0);

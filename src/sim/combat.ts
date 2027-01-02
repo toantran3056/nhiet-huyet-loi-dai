@@ -200,6 +200,7 @@ import {
   BIG_ARROW_PROFILE,
   BIG_ARROW_TIP_OFFSET_X,
   CUONG_KHI_SPEED_MULT,
+  CUONG_KHI_TAKEN_MULT,
   LONG_QUYEN_DMG_MULT,
   TAM_LO_BACH_PHONG_LOST_HP_HERO,
   TAM_LO_BACH_PHONG_LOST_HP_MINION,
@@ -621,7 +622,7 @@ export function tickFighterTimers(
   if (fighter.kinhCongTicks > 0) fighter.kinhCongTicks -= 1;
   if (fighter.cuongKhiTicks > 0) {
     fighter.cuongKhiTicks -= 1;
-    if (fighter.cuongKhiTicks === 0 && fighter.cuongKhiAmount > 0) {
+    if (fighter.cuongKhiTicks === 0) {
       fighter.cuongKhiAmount = 0;
       events?.push({ type: 'cuongKhiEnd', tick, actor: fighter.id, reason: 'expire' });
     }
@@ -3461,7 +3462,7 @@ export function applyDamageAndCheckDeath(
       victim.cuongKhiAmount -= ckAbsorb;
       dmg -= ckAbsorb;
       if (victim.cuongKhiAmount === 0) {
-        victim.cuongKhiTicks = 0;
+        // 95: only the virtual HP is gone; size, reach and the other F4 effects run until the timer ends.
         events.push({ type: 'cuongKhiEnd', tick: world.tick, actor: victim.id, reason: 'broken' });
       }
       if (dmg <= 0) {
@@ -4665,6 +4666,11 @@ export function dealHitOutcome(
   // 16am item defence (after the level armour; towers and minions included).
   if (targetIsFighter && world.config.mode === 'tamLo' && rawDmg > 0 && target.inv.slots.length > 0) {
     rawDmg = Math.max(1, Math.round(rawDmg * tamLoItemDefenseMult(target)));
+  }
+
+  // 95 Quyền Sư F4: attacks hurt 5% less while it lasts.
+  if (targetIsFighter && rawDmg > 0 && target.cuongKhiTicks > 0) {
+    rawDmg = Math.max(1, Math.round(rawDmg * CUONG_KHI_TAKEN_MULT));
   }
 
   const dmg = targetIsStructure

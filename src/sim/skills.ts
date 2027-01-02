@@ -217,7 +217,7 @@ export const TANG_HINH_SKILL: SkillDef = {
 
 /** Quyền sư F1 Lướt: instant dash to a target within 8m. */
 export const LUOT_SKILL: SkillDef = {
-  id: 'luot', duration: 6, commitTick: 0, range: 8, fixedRange: true, mpCost: 0, cooldown: T(1), canKep: false,
+  id: 'luot', duration: 6, commitTick: 0, range: 8, fixedRange: true, mpCost: 0, cooldown: T(2), canKep: false,
   uninterruptible: true, // 77: non-kẹp skill cannot be cancelled once started
   hits: [], effect: { type: 'dash', stopDistance: 0.7 }, // 16g: 0.5m closer (was 1.2)
 };
@@ -507,11 +507,16 @@ export const COT_TRAN_SKILL: SkillDef = {
   hits: [],
 };
 
-/** 91a/93a Quyền Sư F4 Cuồng Khí (all 3 modes): virtual HP = 40% current HP for 20s, speed ×0.9, 150s cd, 0 MP. */
+/** 91a/93a Quyền Sư F4 Cuồng Khí (all 3 modes): virtual HP = 40% current HP for 20s, speed ×0.9, 150s cd, 0 MP.
+ * 95: F1/F2/F3 reach +1m and -5% damage taken; body size, speed and both bonuses last the full 20s even after the virtual HP is gone. */
 export const CUONG_KHI_HP_RATIO = 0.4;
 export const CUONG_KHI_DURATION_TICKS = T(20);
 export const CUONG_KHI_SPEED_MULT = 0.9;
 export const CUONG_KHI_COOLDOWN = T(150);
+/** 95: Tam Lộ level gate (the other modes have no levels). */
+export const CUONG_KHI_MIN_LEVEL = 5;
+/** 95: damage of incoming attacks while F4 lasts (-5%). */
+export const CUONG_KHI_TAKEN_MULT = 0.95;
 export const CUONG_KHI_SKILL: SkillDef = {
   id: 'cuongKhi',
   duration: 0,
@@ -530,11 +535,11 @@ export const CUONG_KHI_SKILL: SkillDef = {
   },
 };
 
-/** 93a Thương Khách F2 Kim Long Quyển (Tam Lộ only, level 5+): instant self-buff for 20s, 150s cd, 0 MP. */
+/** 93a Thương Khách F2 Kim Long Quyển (Tam Lộ only, level 5+): instant self-buff for 20s, 110s cd, 0 MP. */
 export const LONG_QUYEN_MIN_LEVEL = 5;
 export const LONG_QUYEN_DURATION_TICKS = T(20);
-export const LONG_QUYEN_COOLDOWN = T(150);
-export const LONG_QUYEN_DMG_MULT = 1.1;
+export const LONG_QUYEN_COOLDOWN = T(110);
+export const LONG_QUYEN_DMG_MULT = 1.15;
 export const LONG_QUYEN_HP_RATIO = 0.2;
 export const LONG_QUYEN_SKILL: SkillDef = {
   id: 'longQuyen',
@@ -627,6 +632,7 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
 export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
   ...SKILLS,
   longQuyen: LONG_QUYEN_SKILL,
+  cuongKhi: { ...CUONG_KHI_SKILL, minLevel: CUONG_KHI_MIN_LEVEL },
   cotTran: COT_TRAN_SKILL,
   xuyenVanTien: XUYEN_VAN_TIEN_SKILL,
   thienKiem: THIEN_KIEM_SKILL,

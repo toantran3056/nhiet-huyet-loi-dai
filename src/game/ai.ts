@@ -3201,6 +3201,7 @@ export function createAiController(
     if (world.config.mode === 'tamLo' && difficulty === 'hard') return null;
     const me = world.fighters[actorId]?.id === actorId ? world.fighters[actorId] : world.fighters.find((f) => f.id === actorId);
     if (!me || me.state === 'dead' || me.state === 'respawnHidden' || me.hp <= 0) return null;
+    if (me.level < (getSkill(CUONG_KHI_SKILL.id, world.config.mode)?.minLevel ?? 1)) return null;
     if (me.characterId !== 'quyenSu' || me.cuongKhiTicks > 0 || (me.cooldowns.cuongKhi ?? 0) > 0) return null;
     if (me.recallTicks > 0 || me.inv.invulnTicks > 0) return null;
     if (!getCharacter(me.characterId, world.config.balance, world.config.mode).skills.includes(CUONG_KHI_SKILL.id)) return null;

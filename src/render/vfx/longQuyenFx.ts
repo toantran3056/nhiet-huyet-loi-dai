@@ -6,8 +6,8 @@ export const LONG_QUYEN_HEIGHT_M = 3.0;
 export const LONG_QUYEN_BOTTOM_RADIUS_M = 1.1;
 export const LONG_QUYEN_TOP_RADIUS_M = 1.7;
 export const LONG_QUYEN_BREATH_PERIOD_SEC = 1.6;
-export const LONG_QUYEN_BREATH_MIN = 0.25;
-export const LONG_QUYEN_BREATH_MAX = 0.85;
+export const LONG_QUYEN_BREATH_MIN = 0.175;
+export const LONG_QUYEN_BREATH_MAX = 0.595;
 export const LONG_QUYEN_OUTER_SPIN = 2.2;
 export const LONG_QUYEN_INNER_SPIN = -3.1;
 
@@ -73,7 +73,7 @@ void main() {
 }
 `;
 
-/** Breathing opacity oscillating smoothly between 0.25 and 0.85 with period 1.6s. */
+/** Breathing opacity oscillating smoothly between 0.175 and 0.595 (95: 30% fainter so the hero stays readable) with period 1.6s. */
 export function longQuyenBreathAt(elapsedSec: number): number {
   const mid = (LONG_QUYEN_BREATH_MIN + LONG_QUYEN_BREATH_MAX) * 0.5;
   const amp = (LONG_QUYEN_BREATH_MAX - LONG_QUYEN_BREATH_MIN) * 0.5;

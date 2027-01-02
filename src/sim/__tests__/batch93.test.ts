@@ -257,7 +257,7 @@ describe('93a — Balance, Arrow Silhouette, Vision, Long Quyen, Ninja Rage, Dao
     expect(wBoth.fighters[0]!.x).toBeCloseTo(baseDist * KINH_CONG_SPEED_MULT * CUONG_KHI_SPEED_MULT, 5);
   });
 
-  it('5. Thương Khách F2 longQuyen: Tam Lộ only, level 4 locked / 5 ok, all buffs, HP safe on expire/levelUp/death, +15pp procs, exclusive <= 1, RNG unchanged', () => {
+  it('5. Thương Khách F2 longQuyen: Tam Lộ only, level 4 locked / 5 ok, all buffs, HP safe on expire/levelUp/death, +20pp procs, exclusive <= 1, RNG unchanged', () => {
     // Only in Tam Lộ tables
     expect(CHARACTERS.thietThuong!.skills[1]).toBeNull();
     expect(CHARACTERS_V2.thietThuong!.skills[1]).toBeNull();
@@ -303,7 +303,7 @@ describe('93a — Balance, Arrow Silhouette, Vision, Long Quyen, Ninja Rage, Dao
     expect(effectiveRange(hero, getSkill('phongLoi', 'tamLo')!, 'v2', 'tamLo')).toBeCloseTo(6.0, 5);
     expect(getSkill('longQuyen', 'tamLo')!.range).toBe(0);
 
-    // +15pp chance bonus & exclusive sum <= 1 & RNG draw count unchanged
+    // +20pp chance bonus & exclusive sum <= 1 & RNG draw count unchanged
     expect(scaledProcChance(0.38, hero, 'damage')).toBeCloseTo(0.38 + LONG_QUYEN_CHANCE_BONUS, 6);
     expect(scaledProcChance(0.2, hero, 'avoid')).toBeCloseTo(0.2 + LONG_QUYEN_CHANCE_BONUS, 6);
     expect(scaledProcChance(0.92, hero, 'damage')).toBe(1);
@@ -318,7 +318,7 @@ describe('93a — Balance, Arrow Silhouette, Vision, Long Quyen, Ninja Rage, Dao
     rollProcs(wRngB, wRngB.fighters[0]!, 'phongLoi', 1);
     expect(wRngB.rngState).toBe(wRngA.rngState);
 
-    // Damage x1.1 check (clean deterministic comparison with forcedProcs([]))
+    // Damage x1.15 check (clean deterministic comparison with forcedProcs([]))
     setForcedProcs([]);
     const wDmgA = mkTamLo(['thietThuong'], ['daiPhu'], 11, 'v2');
     const wDmgB = restoreWorld(snapshotWorld(wDmgA));
@@ -336,7 +336,7 @@ describe('93a — Balance, Arrow Silhouette, Vision, Long Quyen, Ninja Rage, Dao
     const dmgA = 5000 - wDmgA.fighters[1]!.hp;
     const dmgB = 5000 - wDmgB.fighters[1]!.hp;
     expect(dmgA).toBeGreaterThan(0);
-    expect(dmgB / dmgA).toBeCloseTo(LONG_QUYEN_DMG_MULT, 1);
+    expect(dmgB / dmgA).toBeCloseTo(LONG_QUYEN_DMG_MULT, 2);
     setForcedProcs(null);
 
     // Expire at 1 HP never kills; clamps when full HP

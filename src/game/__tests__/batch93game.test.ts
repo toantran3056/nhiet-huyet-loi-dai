@@ -131,7 +131,7 @@ describe('93a — Audio Range, BigArrow Shared Fog/Constants, LongQuyen VFX', ()
     expect(fogCellAt(field, bush.x, bush.z)).toBe(0);
   });
 
-  it('5. longQuyenFx uses 2 pooled meshes per hero and breathes between 0.25 and 0.85 every 1.6s', () => {
+  it('5. longQuyenFx uses 2 pooled meshes per hero and breathes between 0.175 and 0.595 every 1.6s', () => {
     expect(longQuyenBreathAt(LONG_QUYEN_BREATH_PERIOD_SEC * 0.25)).toBeCloseTo(LONG_QUYEN_BREATH_MAX, 5);
     expect(longQuyenBreathAt(LONG_QUYEN_BREATH_PERIOD_SEC * 0.75)).toBeCloseTo(LONG_QUYEN_BREATH_MIN, 5);
     expect(longQuyenBreathAt(0)).toBeCloseTo(longQuyenBreathAt(LONG_QUYEN_BREATH_PERIOD_SEC), 5);

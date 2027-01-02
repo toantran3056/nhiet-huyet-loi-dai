@@ -29,6 +29,7 @@ import {
   cotTranCreepDamageAtLevel,
   cotTranDamageAtLevel,
   CUONG_KHI_SKILL,
+  CUONG_KHI_MIN_LEVEL,
   CUONG_KHI_SPEED_MULT,
   DAO_PHAP_SKILL,
   HOI_XUAN_DMG_MULT,
@@ -285,7 +286,7 @@ export const TAM_LO_TOWER_DIVE_MAX_TICKS = 5 * TAM_LO_TICKS_PER_REAL_SEC; // 240
 export const TAM_LO_THIEN_KIEM_AVOID_HP = THIEN_KIEM_DMG_MAX + 50; // keep > 5m from Kiếm Khách F2 threat
 export const TAM_LO_BIG_ARROW_DODGE_HORIZON_SEC = 1.2;
 const NINJA_RAGE_DPS_MULT = TOC_KICH_SPEED_MULT * TOC_KICH_BASE_DMG_MULT; // 1.4 * 1.1 = 1.54
-const LONG_QUYEN_DUEL_DPS_MULT = LONG_QUYEN_DMG_MULT * 1.08; // x1.1 dmg + ~15pp proc value
+const LONG_QUYEN_DUEL_DPS_MULT = LONG_QUYEN_DMG_MULT * 1.11; // x1.15 dmg + ~20pp proc value
 export const TAM_LO_GROUP_FIGHT_RADIUS_M = 14.0; // heroes this close to the fight point count in the group strength
 export const TAM_LO_GROUP_ARRIVE_SEC = 3.0; // ... plus heroes that can walk in within 3s
 export const TAM_LO_OUTNUMBER_RATIO = 1.6; // group strength ratio that counts as outnumbering
@@ -4059,7 +4060,7 @@ export function evaluateTamLoTowerGroupDecision(
   const tankScore = (f: FighterState): number => {
     const defM = Math.max(0.3, tamLoLevelDefenseMult(f.level) * tamLoItemDefenseMult(f));
     const ckPot =
-      f.characterId === 'quyenSu' && f.cuongKhiTicks <= 0 && (f.cooldowns.cuongKhi ?? 0) <= 0 && f.hp >= f.maxHp * 0.35
+      f.characterId === 'quyenSu' && f.level >= CUONG_KHI_MIN_LEVEL && f.cuongKhiTicks <= 0 && (f.cooldowns.cuongKhi ?? 0) <= 0 && f.hp >= f.maxHp * 0.35
         ? f.hp * 0.4
         : 0;
     return (TANK_ROLE_PRIORITY[f.characterId] ?? 0) + ((fighterRawEffHp(f) + ckPot) / (Math.max(1, f.maxHp) * defM)) * 100;
@@ -4081,7 +4082,7 @@ export function evaluateTamLoTowerGroupDecision(
     const f = candidates[i]!;
     const fTowerDmg = towerDamageOverSec(f.maxHp, f.level, 1.5);
     const fCkPot =
-      f.characterId === 'quyenSu' && f.cuongKhiTicks <= 0 && (f.cooldowns.cuongKhi ?? 0) <= 0 && f.hp >= f.maxHp * 0.35
+      f.characterId === 'quyenSu' && f.level >= CUONG_KHI_MIN_LEVEL && f.cuongKhiTicks <= 0 && (f.cooldowns.cuongKhi ?? 0) <= 0 && f.hp >= f.maxHp * 0.35
         ? f.hp * 0.4
         : 0;
     if (fighterRawEffHp(f) + fCkPot <= fTowerDmg * 0.95) continue;
@@ -4100,7 +4101,7 @@ export function evaluateTamLoTowerGroupDecision(
     const tank = participants[0]!;
     const tankTowerDmg = towerDamageOverSec(tank.maxHp, tank.level, estKillSec);
     const tankCkPot =
-      tank.characterId === 'quyenSu' && tank.cuongKhiTicks <= 0 && (tank.cooldowns.cuongKhi ?? 0) <= 0 && tank.hp >= tank.maxHp * 0.35
+      tank.characterId === 'quyenSu' && tank.level >= CUONG_KHI_MIN_LEVEL && tank.cuongKhiTicks <= 0 && (tank.cooldowns.cuongKhi ?? 0) <= 0 && tank.hp >= tank.maxHp * 0.35
         ? tank.hp * 0.4
         : 0;
     const estTargetDmg = heroDpsPerSecNow(world, target) * estKillSec + otherEnemyDps * estKillSec;
@@ -16301,7 +16302,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   const maybeCuongKhiCommand = (world: World, me: FighterState, tier: TamLoDifficultyTier): Command | null => {
     if (world.config.mode !== 'tamLo' || world.phase !== 'fighting' || !isFighterActive(me)) return null;
     if (tier !== 'hard' && tier !== 'superHard') return null;
-    if (me.characterId !== 'quyenSu' || me.cuongKhiTicks > 0 || (me.cooldowns.cuongKhi ?? 0) > 0) return null;
+    if (me.characterId !== 'quyenSu' || me.level < CUONG_KHI_MIN_LEVEL || me.cuongKhiTicks > 0 || (me.cooldowns.cuongKhi ?? 0) > 0) return null;
     if (me.recallTicks > 0 || me.inv.invulnTicks > 0) return null;
     if (!getCharacter(me.characterId, world.config.balance, world.config.mode).skills.includes(CUONG_KHI_SKILL.id)) return null;
     const hpFrac = me.hp / Math.max(1, me.maxHp);

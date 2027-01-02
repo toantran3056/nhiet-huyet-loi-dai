@@ -303,7 +303,7 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (sim)', () => {
     ninja.hp = 1000; ninja.cuongKhiAmount = 100; ninja.cuongKhiTicks = 200;
     for (let i = 0; i < COT_TRAN_PULSE_INTERVAL_TICKS; i += 1) step(w, []);
     expect(kk.hp).toBe(1000);
-    expect(ninja.cuongKhiAmount).toBe(48);
+    expect(ninja.cuongKhiAmount).toBe(51);
     expect(ninja.hp).toBe(1000);
   });
 

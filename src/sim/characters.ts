@@ -462,8 +462,11 @@ export function listAllCharacters(balance?: BalanceId, mode?: SimMatchMode): Cha
 }
 
 /** Effective range (m) of `skill` for a fighter: the character's attackRange override, else the skill's own range. */
+/** 95: extra reach (m) of Quyền Sư's attacks and dash while F4 Cương Khí lasts. */
+export const CUONG_KHI_RANGE_BONUS = 1;
+
 export function effectiveRange(
-  fighter: { readonly characterId?: string | null; readonly longQuyenTicks?: number },
+  fighter: { readonly characterId?: string | null; readonly longQuyenTicks?: number; readonly cuongKhiTicks?: number },
   skill: { readonly range: number; readonly fixedRange?: boolean },
   balance?: BalanceId,
   mode?: SimMatchMode,
@@ -471,7 +474,9 @@ export function effectiveRange(
   const bonus =
     skill.range > 0 && fighter.characterId === 'thietThuong' && (fighter.longQuyenTicks ?? 0) > 0
       ? LONG_QUYEN_RANGE_BONUS
-      : 0;
+      : skill.range > 0 && fighter.characterId === 'quyenSu' && (fighter.cuongKhiTicks ?? 0) > 0
+        ? CUONG_KHI_RANGE_BONUS
+        : 0;
   if (skill.fixedRange) return skill.range + bonus;
   return (getCharacter(fighter.characterId, balance, mode).attackRange ?? skill.range) + bonus;
 }

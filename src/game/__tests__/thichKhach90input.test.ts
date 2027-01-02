@@ -314,7 +314,7 @@ describe('90b Thích Khách input, click-lock, stealth visibility (3 modes)', ()
     input.dispose();
   });
 
-  it('presenter & combatOverlay enforce stealth alpha 0.45 (self/ally) and 0 (enemy) in all 3 modes and reveal on matchEnd', () => {
+  it('presenter & combatOverlay enforce stealth alpha 0.45 (self/ally) and a faint ghost (enemy) in all 3 modes and reveal on matchEnd', () => {
     const modes: Array<'loiDai' | 'theLucChien' | 'tamLo'> = ['loiDai', 'theLucChien', 'tamLo'];
     for (const mode of modes) {
       const w: World =
@@ -361,7 +361,7 @@ describe('90b Thích Khách input, click-lock, stealth visibility (3 modes)', ()
       expect(stubsAlly[nIdx]!.model.group.visible, mode).toBe(true);
       presAlly.dispose();
 
-      // 2. Viewed by Enemy -> alpha 0, hidden body/weapon, rage/tocKich off, smoke on start/end, nametag hidden
+      // 2. Viewed by Enemy -> 95: barely visible ghost of the body only, rage/tocKich off, smoke on start/end, nametag hidden
       const stubsEnemy = w.fighters.map(() => makeModelStub());
       const vfxEnemy = makeVfxSpy();
       const presEnemy = createMatchPresenter(
@@ -372,9 +372,9 @@ describe('90b Thích Khách input, click-lock, stealth visibility (3 modes)', ()
       );
       presEnemy.onTickEvents([{ type: 'tangHinhStart', tick: 1, actor: ninja.id, durationTicks: 900 } as SimEvent], w);
       presEnemy.update(w, poses, poses, 1, 0.016);
-      expect(stubsEnemy[nIdx]!.bodyMat.opacity, mode).toBe(0);
-      expect(stubsEnemy[nIdx]!.weaponMat.opacity, mode).toBe(0);
-      expect(stubsEnemy[nIdx]!.model.group.visible, mode).toBe(false);
+      expect(stubsEnemy[nIdx]!.bodyMat.opacity, mode).toBeLessThanOrEqual(0.05);
+      expect(stubsEnemy[nIdx]!.weaponMat.opacity, mode).toBeLessThanOrEqual(0.05);
+      expect(stubsEnemy[nIdx]!.model.group.visible, mode).toBe(true);
       expect(vfxEnemy.smokeCalls.length, mode).toBe(1);
       expect(vfxEnemy.rageCalls.some((c) => c.id === ninja.id && c.active), mode).toBe(false);
       expect(vfxEnemy.tkCalls.some((c) => c.id === ninja.id && c.active), mode).toBe(false);

@@ -76,6 +76,7 @@ function mkTamLo(
     fighters,
   });
   world.minions.length = 0;
+  for (const f of world.fighters) if (f.id === 0 && f.characterId === 'quyenSu') f.level = 5; // 95: F4 opens at level 5 in Tam Lộ
   recomputeTamLoVision(world);
   return world;
 }
@@ -763,7 +764,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       const brEvs = step(w);
       expect(brEvs.some((e) => e.type === 'cuongKhiEnd' && e.reason === 'broken')).toBe(true);
       expect(qs.cuongKhiAmount).toBe(0);
-      expect(qs.cuongKhiTicks).toBe(0);
+      expect(qs.cuongKhiTicks).toBeGreaterThan(0); // 95: the other F4 effects keep running
       expect(qs.subSkills!.barrierAmount).toBeLessThan(300);
       expect(qs.hp).toBe(1000);
 

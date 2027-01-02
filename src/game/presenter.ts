@@ -56,6 +56,7 @@ import { createBigArrowFx, type BigArrowAimRender } from '../render/vfx/bigArrow
 import { createLongQuyenFx } from '../render/vfx/longQuyenFx';
 import { createSkySwordFx } from '../render/vfx/skySwordFx';
 import { createCotTranFx } from '../render/vfx/cotTranFx';
+import { createStealthGhost, STEALTH_GHOST_ALPHA } from '../render/character/stealthGhost';
 import { TAM_LO_HERO_VISION_RADIUS } from '../sim/tamLo/mapConfig';
 import { createLocomotionState, pickLocomotionClip, type LocomotionState } from '../render/character/locomotion';
 
@@ -745,6 +746,7 @@ export function createMatchPresenter(
     vis.model.group.rotation.y = vis.renderFacing;
   }
 
+  const stealthGhost = createStealthGhost();
   // Scratch vectors (zero per-frame allocations)
   const _bladeBaseLocal = new THREE.Vector3();
   const _weaponHeadLocal = new THREE.Vector3();
@@ -1941,11 +1943,10 @@ export function createMatchPresenter(
 
         v.model.group.position.set(smoothedX + kbOffsetX, v.renderY, smoothedZ + kbOffsetZ);
         v.model.group.rotation.y = v.renderFacing;
-        // 93a Quyền Sư F4 Cuồng Khí: smoothly grow to 1.5x over ~0.25s and shrink back on expire/break/death.
+        // 93a Quyền Sư F4 Cuồng Khí: smoothly grow to 1.5x over ~0.25s and shrink back when F4 ends (95: not when its virtual HP breaks) or on death.
         const wantGiant =
           f.characterId === 'quyenSu' &&
           f.cuongKhiTicks > 0 &&
-          f.cuongKhiAmount > 0 &&
           f.state !== 'dead' &&
           f.state !== 'respawnHidden' &&
           f.hp > 0;
@@ -1966,8 +1967,15 @@ export function createMatchPresenter(
         // 16ak: a dead enemy has no vision mask (the sim clears it), so test its corpse position instead of the mask.
         const fogHidden = !isAllyToLocal && !isTamLoFighterBodyVisibleToTeam(world, f, localTeamId);
         {
+          // 95: an enemy in Tàng Hình that we would otherwise see is a barely visible ghost: no ring, shadow, name or effect.
+          const enemyGhost =
+            fogHidden && isStealthedFrom(world, f, localTeamId) && isActorVisibleWithoutStealth(world, f, localTeamId);
+          stealthGhost.set(v.model.group, enemyGhost);
           let a: number;
-          if (fogHidden) {
+          if (enemyGhost) {
+            v.deadSeconds = 0;
+            a = STEALTH_GHOST_ALPHA;
+          } else if (fogHidden) {
             v.deadSeconds = f.state === 'dead' ? v.deadSeconds + dt : 0;
             a = 0;
           } else if (isRespawnHidden) {
@@ -2909,6 +2917,7 @@ export function createMatchPresenter(
       longQuyenFx.dispose();
       skySwordFx.dispose();
       cotTranFx.dispose();
+      stealthGhost.dispose();
       skillFx.dispose();
       if (ownsVfx) {
         vfx.dispose();
