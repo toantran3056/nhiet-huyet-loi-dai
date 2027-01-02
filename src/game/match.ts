@@ -1794,6 +1794,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         orbitCamera.triggerShake(0.15, 0.16);
       } else if (ev.type === 'bigArrowHit' && (ev.actor === localPlayerId || ev.targetId === localPlayerId)) {
         orbitCamera.triggerShake(0.18, 0.14);
+      } else if (ev.type === 'thienLoiStrike' && (ev.actor === localPlayerId || ev.targetId === localPlayerId)) {
+        orbitCamera.triggerShake(0.22, 0.22);
       } else if (ev.type === 'skySwordLand' && (ev.actor === localPlayerId || ev.targetId === localPlayerId)) {
         orbitCamera.triggerShake(0.18, 0.14);
       }
@@ -2321,6 +2323,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       if (isTamLoMode) {
         presenter.warmupBigArrow?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
         presenter.warmupSkySword?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
+        presenter.warmupThienLoi?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
         presenter.warmupLongQuyen?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
         presenter.warmupCotTran?.(sceneHandle.renderer, sceneHandle.scene, sceneHandle.camera);
       }

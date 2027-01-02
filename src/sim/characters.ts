@@ -101,7 +101,7 @@ export const DAI_PHU: CharacterDef = {
   id: 'daiPhu',
   nameKey: 'char.daiPhu',
   maxHp: 900,
-  attackRange: 6,
+  attackRange: 7,
   skills: ['thanChuong', 'suyNhuoc', 'giaiDoc', null, 'kinhCong'],
   passives: ['hoiXuanTran'],
   procs: [
@@ -362,6 +362,10 @@ function withTamLoOverrides(table: Readonly<Record<string, CharacterDef>>): Read
       ...table.cungThu!,
       attackRange: TAM_LO_CUNG_THU_ATTACK_RANGE,
       skills: table.cungThu!.skills.map((s, i) => (i === 1 ? 'xuyenVanTien' : s)),
+    },
+    daiPhu: {
+      ...table.daiPhu!,
+      skills: table.daiPhu!.skills.map((s, i) => (i === 3 ? 'thienLoi' : s)),
     },
     bachPhong: {
       ...table.bachPhong!,

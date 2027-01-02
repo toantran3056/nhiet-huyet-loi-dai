@@ -569,6 +569,7 @@ export function handleSubSkillCommand(
       f.inv.burnTicks = 0;
       f.inv.burnTotal = 0;
       f.inv.slowTicks = 0;
+      f.inv.shockTicks = 0;
       f.inv.healCutTicks = 0;
       s.igniteTicks = 0;
       s.igniteTotal = 0;

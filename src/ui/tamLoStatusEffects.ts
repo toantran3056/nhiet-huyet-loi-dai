@@ -58,6 +58,8 @@ import {
   TAM_LO_THIEN_MA_NHIET_DAN_BONUS_PCT,
   TANG_HINH_DURATION_TICKS,
   TANG_HINH_SPEED_MULT,
+  THIEN_LOI_SLOW,
+  THIEN_LOI_SLOW_TICKS,
   cotTranDamageAtLevel,
   getSkill,
   hoiXuanLingerTicksOf,
@@ -256,6 +258,7 @@ export function buildTamLoStatusEffects(f: FighterState, ctx: TamLoStatusContext
     });
   }
   if (inv.slowTicks > 0) debuff('slow', inv.slowTicks, BUFF_RED_SLOW_TICKS, { glyph: 'snail', color: '#0369a1' }, { pct: pct(BUFF_RED_SLOW) });
+  if (inv.shockTicks > 0) debuff('shock', inv.shockTicks, THIEN_LOI_SLOW_TICKS, { skill: 'thienLoi', glyph: 'snail', color: '#1d4ed8' }, { pct: pct(THIEN_LOI_SLOW) });
   if (inv.venomTicks > 0) debuff('venom', inv.venomTicks, ITEM_VENOM_TICKS, { item: 'docXaCham' }, { dmg: inv.venomTotal, sec: secs(ITEM_VENOM_TICKS) });
   if (inv.healCutTicks > 0) debuff('healCut', inv.healCutTicks, ITEM_HEAL_CUT_TICKS, { item: 'tanHuyetPhan' }, { pct: pct(ITEM_HEAL_CUT) });
   if (inv.abTicks > 0 && inv.abStacks > 0) {

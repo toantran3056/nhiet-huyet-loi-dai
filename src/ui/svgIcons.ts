@@ -314,6 +314,16 @@ const SKILL_ICON_BUILDERS: Readonly<Record<string, () => SVGSVGElement>> = {
     );
     return svg;
   },
+  thienLoi: () => {
+    const svg = skillIconBase('#60a5fa', 'rgba(37,99,235,0.28)');
+    svg.append(
+      el('path', { d: 'M10 13c0-3 3-4.6 5.4-3.6C17 6.6 23 6.4 24.6 9.6 28 8.8 31 10.6 30.6 13.6H10z', fill: '#1e3a8a', stroke: '#93c5fd', 'stroke-width': '1.4', 'stroke-linejoin': 'round' }),
+      el('polygon', { points: '21.5,13 15,23.5 19.6,23.5 17,33 26,20.5 21.2,20.5 24,13', fill: '#eff6ff', stroke: '#3b82f6', 'stroke-width': '1.2', 'stroke-linejoin': 'round' }),
+      el('path', { d: 'M12.5 16l-2.6 5h2.4l-1.8 4.6M29 16l-2 4h2.2l-1.6 4.4', stroke: '#93c5fd', 'stroke-width': '1.5', ...STROKE }),
+      el('ellipse', { cx: '18', cy: '33', rx: '8.5', ry: '2', fill: 'none', stroke: '#60a5fa', 'stroke-width': '1.3', opacity: '0.85' })
+    );
+    return svg;
+  },
   lienTien: () => {
     const svg = skillIconBase('#7ed8a0', 'rgba(60,160,100,0.2)');
     svg.append(

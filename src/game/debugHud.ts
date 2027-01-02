@@ -71,6 +71,10 @@ function formatEventLine(ev: SimEvent): string {
       return `[t:${ev.tick}] P${ev.actor + 1} HẾT KIM LONG QUYỂN (${ev.reason})`;
     case 'cotTranToggle':
       return `[t:${ev.tick}] P${ev.actor + 1} U MINH CỐT TRẬN ${ev.active ? 'BẬT' : 'TẮT'} (${ev.reason})`;
+    case 'thienLoiStart':
+      return `[t:${ev.tick}] P${ev.actor + 1} THIÊN LÔI CHƯỞNG (strike:${ev.strikeTick})`;
+    case 'thienLoiStrike':
+      return `[t:${ev.tick}] THIÊN LÔI -> P${ev.targetId + 1}`;
     case 'skySwordStart':
       return `[t:${ev.tick}] P${ev.actor + 1} THIÊN KIẾM GIÁNG -> P${ev.targetId + 1} (land:${ev.landTick})`;
     case 'skySwordLand':

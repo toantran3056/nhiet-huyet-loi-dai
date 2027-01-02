@@ -114,6 +114,7 @@ function sanitize(raw: unknown, characterId: string, mode?: HotbarMode): HotbarL
       v === SUB_SKILL_1_ACTION ||
       v === 'xuyenVanTien' ||
       v === 'thienKiem' ||
+      v === 'thienLoi' ||
       v === 'longQuyen' ||
       v === 'cotTran';
     out[s] = typeof v === 'string' && (!isTamLoOnly || mode === 'tamLo') ? v : null;
@@ -136,6 +137,15 @@ function sanitize(raw: unknown, characterId: string, mode?: HotbarMode): HotbarL
       const target = out.f3 === null ? 'f3' : ALL_SLOTS.find((s) => out[s] === null);
       if (target) out[target] = 'cotTran';
     }
+  }
+  // 107: Đại Phu F4 Thiên Lôi Chưởng (Tam Lộ only); layouts saved before it existed get it in F4.
+  if (
+    mode === 'tamLo' &&
+    getCharacter(characterId, undefined, 'tamLo').skills.includes('thienLoi') &&
+    !ALL_SLOTS.some((s) => out[s] === 'thienLoi')
+  ) {
+    const target = out.f4 === null ? 'f4' : ALL_SLOTS.find((s) => out[s] === null);
+    if (target) out[target] = 'thienLoi';
   }
   // 91a: Quyền Sư F4 Cuồng Khí exists in all 3 modes.
   if (getCharacter(characterId).skills.includes('cuongKhi') && !ALL_SLOTS.some((s) => out[s] === 'cuongKhi')) {

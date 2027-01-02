@@ -309,10 +309,10 @@ describe('23a Tam Lộ character stats', () => {
     expect(ld.fighters[1]!.hoiXuanTicks).toBe(0);
   });
 
-  it('6. Đại phu: Suy Nhược / Giải Độc 6m (enemy / ally at 5m) in Tam Lộ, not in Lôi đài', () => {
+  it('6. Đại phu: Suy Nhược / Giải Độc 7m in every mode (107; enemy / ally at 5m)', () => {
     expect(getSkill('suyNhuoc', 'tamLo')!.range).toBe(7); // 26a: +1m
-    expect(getSkill('giaiDoc', 'tamLo')!.range).toBe(6);
-    expect(getSkill('suyNhuoc')!.range).toBe(4);
+    expect(getSkill('giaiDoc', 'tamLo')!.range).toBe(7);
+    expect(getSkill('suyNhuoc')!.range).toBe(7);
 
     const { w, by, at } = mkTamLo([
       { name: 'D', characterId: 'daiPhu', teamId: 0 },
@@ -346,10 +346,10 @@ describe('23a Tam Lộ character stats', () => {
       ],
     });
     run(ld, 100, (n) => (n === 0 ? [{ actor: 0, type: 'skill', skillId: 'suyNhuoc' }] : []));
-    expect(ld.fighters[2]!.suyNhuocTicks).toBe(0);
+    expect(ld.fighters[2]!.suyNhuocTicks).toBeGreaterThan(0);
     ld.fighters[1]!.poisonTicks = 300;
     run(ld, 100, (n) => (n === 0 ? [{ actor: 0, type: 'skill', skillId: 'giaiDoc' }] : []));
-    expect(ld.fighters[1]!.poisonTicks).toBeGreaterThan(0);
+    expect(ld.fighters[1]!.poisonTicks).toBe(0);
   });
 
   it('6. Thần Chưởng lasts 91 ticks in Tam Lộ (180 in Lôi đài), hit still at tick 36', () => {

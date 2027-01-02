@@ -670,6 +670,7 @@ export function tickTamLoJungleBuffs(world: World, f: FighterState, events: SimE
   if (inv.eye2 > 0) inv.eye2 -= 1;
   if (inv.burnIcd > 0) inv.burnIcd -= 1;
   if (inv.slowTicks > 0) inv.slowTicks -= 1;
+  if (inv.shockTicks > 0) inv.shockTicks -= 1;
   if (!isFighterActive(f) || !world.tamLo) return;
 
   if (inv.burnTicks > 0) {

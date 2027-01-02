@@ -112,6 +112,8 @@ export type SkillEffect =
       readonly maxHpRatio: number;
     }
   | { readonly type: 'giaiDoc'; readonly radius: number }
+  /** 107 Đại Phu F4: lightning on every living enemy hero. */
+  | { readonly type: 'thienLoi' }
   | { readonly type: 'kinhCong'; readonly durationTicks: number; readonly speedMult: number }
   | { readonly type: 'tangHinh'; readonly durationTicks: number; readonly speedMult: number }
   | { readonly type: 'cuongKhi'; readonly durationTicks: number; readonly hpRatio: number; readonly speedMult?: number }
@@ -359,6 +361,22 @@ export type SimEvent =
       readonly actor: number;
       readonly active: boolean;
       readonly reason: 'manual' | 'lowHp' | 'death';
+    }
+  | {
+      /** 107 Đại Phu F4 Thiên Lôi Chưởng started charging (strikes at `strikeTick` unless the caster dies). */
+      readonly type: 'thienLoiStart';
+      readonly tick: number;
+      readonly actor: number;
+      readonly strikeTick: number;
+    }
+  | {
+      /** 107 Đại Phu F4 lightning bolt on one enemy hero. */
+      readonly type: 'thienLoiStrike';
+      readonly tick: number;
+      readonly actor: number;
+      readonly targetId: number;
+      readonly x: number;
+      readonly z: number;
     }
   | {
       /** 92 Kiếm Khách F2 Thiên Kiếm Giáng cast started (sword appears above target). */
@@ -991,6 +1009,8 @@ export interface FighterItemState {
   burnSrc: number;
   burnIcd: number;
   slowTicks: number;
+  /** 107: Đại Phu F4 lightning slow (-15% move speed) remaining ticks. */
+  shockTicks: number;
   /** 24a Mắt canh wards carried (0..2), separate from the potions. */
   wards: number;
 }

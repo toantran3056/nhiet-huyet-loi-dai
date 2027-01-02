@@ -186,6 +186,7 @@ export function createFighterItems(tamLo: boolean): FighterItemState {
     burnSrc: 0,
     burnIcd: 0,
     slowTicks: 0,
+    shockTicks: 0,
     wards: 0,
   };
 }
@@ -215,6 +216,7 @@ export function clearTamLoItemTimers(f: Pick<FighterState, 'inv'>): void {
   it.burnSrc = 0;
   it.burnIcd = 0;
   it.slowTicks = 0;
+  it.shockTicks = 0;
 }
 
 export function cloneFighterItems(it: FighterItemState): FighterItemState {
@@ -263,6 +265,8 @@ export type TamLoInvWire = readonly [gold: number, goldEarned: number, slots: re
 
 export function encodeFighterItems(it: FighterItemState): TamLoInvWire {
   const rest = INV_NUM_KEYS.map((k) => it[k]);
+  // 107: sent and hashed only while it runs, so matches without it keep their old hash.
+  if (it.shockTicks > 0) rest.push(it.shockTicks);
   return [it.gold, it.goldEarned, it.slots.slice(), it.potions, ...rest];
 }
 
@@ -277,6 +281,8 @@ export function decodeFighterItems(w: TamLoInvWire | undefined, tamLo: boolean):
     const v = w[4 + i];
     if (typeof v === 'number') it[k] = v;
   });
+  const shock = w[4 + INV_NUM_KEYS.length];
+  if (typeof shock === 'number') it.shockTicks = shock;
   return it;
 }
 
@@ -355,11 +361,14 @@ export function tamLoItemSpeedMult(world: World, f: FighterState): number {
   return m * jungle * sub;
 }
 
-/** 23b: Buff Đỏ slow (x0.8) and Mắt soi sáng (+15% inside 18m of a lit Dã miêu camp). 1 when neither applies. */
+/** 107: Đại Phu F4 lightning slow (mirrors THIEN_LOI_SLOW in skills.ts). */
+export const TAM_LO_SHOCK_SLOW = 0.15;
+/** 23b: Buff Đỏ slow (x0.8), lightning slow (x0.85) and Mắt soi sáng (+15% inside 18m of a lit Dã miêu camp). 1 when neither applies. */
 export function tamLoJungleSpeedMult(f: Pick<FighterState, 'inv' | 'x' | 'z'>): number {
   const inv = f.inv;
   let m = 1;
   if (inv.slowTicks > 0) m *= 1 - BUFF_RED_SLOW;
+  if (inv.shockTicks > 0) m *= 1 - TAM_LO_SHOCK_SLOW;
   if (inv.eye1 > 0 || inv.eye2 > 0) {
     const r2 = BUFF_EYE_RADIUS * BUFF_EYE_RADIUS + 1e-9;
     for (const [ticks, idx] of [

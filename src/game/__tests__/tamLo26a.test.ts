@@ -213,7 +213,7 @@ describe('26a balance + jungle timing', () => {
   it('Suy Nhược (Tam Lộ): 7m radius, nothing at cast tick 13, applied at 14 (64: 0.5s earlier)', () => {
     expect(TAM_LO_SUY_NHUOC_RADIUS).toBe(7);
     expect(suyNhuocRadiusOf('tamLo')).toBe(7);
-    expect(suyNhuocRadiusOf(undefined)).toBe(4);
+    expect(suyNhuocRadiusOf(undefined)).toBe(7);
     const sk = getSkill('suyNhuoc', 'tamLo')!;
     expect(sk.effect?.type === 'suyNhuoc' ? sk.effect.radius : 0).toBe(7);
     expect(TAM_LO_SUY_NHUOC_EFFECT_TICK).toBe(14);

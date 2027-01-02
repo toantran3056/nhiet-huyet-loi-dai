@@ -60,6 +60,11 @@ import {
   THIEN_KIEM_MIN_LEVEL,
   THIEN_KIEM_RANGE,
   THIEN_KIEM_SKILL,
+  THIEN_LOI_MAX_PER_HERO,
+  THIEN_LOI_MIN_LEVEL,
+  THIEN_LOI_SKILL,
+  THIEN_LOI_TOTAL_MAX,
+  THIEN_LOI_TOTAL_MIN,
   THIEN_MA_PER_LEVEL_BONUS,
   THIEN_MA_QUANG_HUYET_SKILL,
   XUYEN_VAN_TIEN_CHARGE_TICKS,
@@ -3294,6 +3299,7 @@ const NON_DAMAGE_SKILLS: ReadonlySet<string> = new Set([
   'cotTran',
   'xuyenVanTien',
   'thienKiem',
+  'thienLoi',
 ]);
 
 function tamLoDamageFactorVsFighter(
@@ -4158,6 +4164,7 @@ const TAM_LO_LONG_ULT_BY_CHAR: Readonly<Record<string, string>> = {
   kiemKhach: THIEN_KIEM_SKILL.id,
   thietThuong: LONG_QUYEN_SKILL.id,
   quyenSu: CUONG_KHI_SKILL.id,
+  daiPhu: THIEN_LOI_SKILL.id,
 };
 /** 96: after holding a ready long-cooldown skill this long, a 2v2 is good enough (an unused skill is wasted too). */
 export const TAM_LO_ULT_HOLD_MAX_TICKS = 90 * TAM_LO_TICKS_PER_REAL_SEC;
@@ -15229,7 +15236,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             for (const sid of def.skills) {
               if (!sid || (self.cooldowns[sid] ?? 0) > 0) continue;
               const sk = getSkillFor(self, sid);
-              if (sk && sk.selfAoE && !sk.aimSkill && self.mp >= sk.mpCost && hypot2(rec.x - self.x, rec.z - self.z) <= sk.range) {
+              if (sk && sk.selfAoE && sid !== THIEN_LOI_SKILL.id && !sk.aimSkill && self.mp >= sk.mpCost && hypot2(rec.x - self.x, rec.z - self.z) <= sk.range) {
                 cmds.push({ actor: self.id, type: 'skill', skillId: sid });
                 return cmds;
               }
@@ -16902,6 +16909,61 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     ];
   };
 
+  /**
+   * 107: Đại Phu F4 Thiên Lôi Chưởng (level 5+, easy never). It hits every living enemy wherever they are, so a fight of 3v3 and up
+   * anywhere on the map counts, and outside one it is only for real kills. Needs 3s of standing still: never with a foe at arm's length.
+   */
+  let lastThienLoiCheckTick = -30;
+  const maybeThienLoiCommand = (world: World, me: FighterState, tier: TamLoDifficultyTier): Command | null => {
+    if (world.config.mode !== 'tamLo' || world.phase !== 'fighting' || !isFighterActive(me)) return null;
+    if (me.characterId !== 'daiPhu' || tier === 'easy' || me.level < THIEN_LOI_MIN_LEVEL) return null;
+    if (world.tick < lastThienLoiCheckTick) lastThienLoiCheckTick = -30;
+    if (world.tick - lastThienLoiCheckTick < 24) return null;
+    lastThienLoiCheckTick = world.tick;
+    if (
+      (me.cooldowns.thienLoi ?? 0) > 0 ||
+      me.cast?.skillId === THIEN_LOI_SKILL.id ||
+      me.queuedSkillId === THIEN_LOI_SKILL.id ||
+      me.inv.invulnTicks > 0 ||
+      me.recallTicks > 0 ||
+      (me.subSkills && (me.subSkills.tpChannelTicks > 0 || me.subSkills.tpFlying))
+    ) {
+      return null;
+    }
+    let alive = 0;
+    for (const f of world.fighters) if (f.teamId !== me.teamId && isFighterActive(f)) alive += 1;
+    if (alive === 0) return null;
+    // standing for 3s next to a foe or under a hostile tower gets the caster killed before the strike
+    const hpFrac = me.hp / Math.max(1, me.maxHp);
+    let closest = Infinity;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (isFighterActive(e)) closest = Math.min(closest, hypot2(e.x - me.x, e.z - me.z));
+    }
+    if (closest < (hpFrac < 0.45 ? 9 : hpFrac < 0.7 ? 5 : 3)) return null;
+    for (const s of world.structures) {
+      if (s.teamId !== me.teamId && s.attackRange > 0 && isStructureActive(s) && hypot2(s.x - me.x, s.z - me.z) <= s.attackRange + 1) return null;
+    }
+    const each = Math.min(THIEN_LOI_MAX_PER_HERO, tamLoUltDamage(THIEN_LOI_TOTAL_MIN, THIEN_LOI_TOTAL_MAX, me.level) / alive);
+    let kills = 0;
+    let bigFight = false;
+    for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+      const e = visibleEnemiesScratch[i]!;
+      if (!isFighterActive(e)) continue;
+      const estDmg = Math.round(each * tamLoUltFactorVsFighter(me, e));
+      const eff = fighterRawEffHp(e);
+      // a nearly dead hero is left to whoever is already on it
+      if (estDmg * 0.95 >= eff && eff >= estDmg * 0.3) kills += 1;
+      if (bigFight || eff > e.maxHp * 0.9) continue;
+      const n = countTamLoFightHeroes(world, me, e.x, e.z);
+      const near = hypot2(me.x - e.x, me.z - e.z) <= TAM_LO_GROUP_FIGHT_RADIUS_M;
+      if (Math.min(near ? n.allies : n.allies - 1, n.enemies) >= TAM_LO_ULT_BIG_FIGHT) bigFight = true;
+    }
+    const heldLong = ultReadySince >= 0 && world.tick - ultReadySince >= TAM_LO_ULT_HOLD_MAX_TICKS;
+    if (!bigFight && kills < (heldLong ? 1 : 2)) return null;
+    return { actor: me.id, type: 'skill', skillId: THIEN_LOI_SKILL.id };
+  };
+
   /** 93b: Thương Khách F2 Kim Long Quyển (Tam Lộ, level >= 5, hard/normal; easy never uses it). */
   const maybeLongQuyenCommand = (world: World, me: FighterState, tier: TamLoDifficultyTier): Command | null => {
     if (world.config.mode !== 'tamLo' || world.phase !== 'fighting' || !isFighterActive(me)) return null;
@@ -17168,7 +17230,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (tier === 'hard' || tier === 'superHard') {
       const stand = finalStand.plan(world, me, core);
       if (stand !== null) {
-        const buffs = [maybeLongQuyenCommand(world, me, tier), maybeCuongKhiCommand(world, me, tier), cotTranCmd].filter((c) => c !== null);
+        const buffs = [maybeLongQuyenCommand(world, me, tier), maybeCuongKhiCommand(world, me, tier), maybeThienLoiCommand(world, me, tier), cotTranCmd].filter((c) => c !== null);
         return [...shop, ...stand, ...buffs];
       }
       const avoidCot = cotTranReaction.plan(world, me, core);
@@ -17214,6 +17276,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (skySwordCmds !== null) {
       const cleaned = withSub.filter((c) => c.type !== 'move' && c.type !== 'target' && !(c.type === 'skill' && (c.skillId === 'kiemPhap' || c.skillId === 'normal')));
       return [...shop, ...cleaned, ...skySwordCmds];
+    }
+    const thienLoiCmd = maybeThienLoiCommand(world, me, tier);
+    if (thienLoiCmd !== null || me.queuedSkillId === THIEN_LOI_SKILL.id) {
+      // nothing may push the charge out of the queue while the current palm finishes
+      const cleaned = withSub.filter((c) => c.type !== 'move' && c.type !== 'target' && c.type !== 'skill');
+      return thienLoiCmd === null ? [...shop, ...cleaned] : [...shop, ...cleaned, thienLoiCmd];
     }
     const ward = maybeWardCommand(world, me);
     if (shop.length === 0 && ward === null && extraBuffs.length === 0) return core;

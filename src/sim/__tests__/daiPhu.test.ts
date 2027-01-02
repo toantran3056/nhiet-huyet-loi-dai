@@ -93,7 +93,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     const c = getCharacter('daiPhu');
     expect(c.id).toBe('daiPhu');
     expect(c.maxHp).toBe(900);
-    expect(c.attackRange).toBe(6);
+    expect(c.attackRange).toBe(7);
     expect(c.skills).toEqual(['thanChuong', 'suyNhuoc', 'giaiDoc', null, 'kinhCong']);
     expect(c.passives).toEqual(['hoiXuanTran']);
     expect(c.available).toBe(true);
@@ -114,7 +114,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(THAN_CHUONG_SKILL.canKep).toBe(true);
     expect(THAN_CHUONG_SKILL.hits[0]!.tick).toBeGreaterThanOrEqual(24);
     expect(THAN_CHUONG_SKILL.hits[0]!.damage).toBe(175);
-    expect(THAN_CHUONG_SKILL.range).toBe(6);
+    expect(THAN_CHUONG_SKILL.range).toBe(7);
 
     expect(SUY_NHUOC_SKILL.duration).toBe(90);
     expect(SUY_NHUOC_SKILL.commitTick).toBe(66);
@@ -126,7 +126,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(GIAI_DOC_SKILL.commitTick).toBe(18);
     expect(GIAI_DOC_SKILL.selfAoE).toBe(true);
     expect(GIAI_DOC_SKILL.uninterruptible).toBe(true);
-    expect(GIAI_DOC_SKILL.cooldown).toBe(720);
+    expect(GIAI_DOC_SKILL.cooldown).toBe(1200);
     expect(ANIM_TICK_LENGTHS.suyNhuoc).toBe(90);
     expect(ANIM_TICK_LENGTHS.giaiDoc).toBe(90);
     expect(HOI_XUAN_CHARGE_TICKS).toBe(60);
@@ -215,13 +215,13 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     setForcedProcs([]);
   });
 
-  it('F2 Suy Nhược: applies at tick 90 (1.5s), -10% dmg/def/maxHp in 4m, expires at 480 keeping hp, refresh does not stack, cd 900', () => {
+  it('F2 Suy Nhược: applies at tick 90 (1.5s), -10% dmg/def/maxHp in 7m, expires at 480 keeping hp, refresh does not stack, cd 900', () => {
     setForcedProcs([]);
     const w = mkCustom(5, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daiPhu' },
       { id: 1, teamId: 0, x: 1.5, z: 0, characterId: 'thietThuong' }, // ally inside 4m -> NOT debuffed
       { id: 2, teamId: 1, x: 2.5, z: 0, characterId: 'thietThuong' }, // enemy inside 4m -> debuffed!
-      { id: 3, teamId: 1, x: 4.4, z: 0, characterId: 'cungThu' }, // enemy outside 4m -> NOT debuffed
+      { id: 3, teamId: 1, x: 7.4, z: 0, characterId: 'cungThu' }, // enemy outside 7m -> NOT debuffed
     ]);
     // Run first 66 ticks (ticks 0..65 -> cast.tick reaches 65): NOT committed yet!
     const preEv = run(w, 66, (tick) =>
@@ -414,12 +414,12 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(wDead.fighters[1]!.suyNhuocTicks).toBe(0);
   });
 
-  it('F3 Giải Độc: cleanses poison, Suy Nhược, and root individually/together in 4m at tick 90, never removes buffs, cd 720 survives death', () => {
-    // 1. Cleanse all debuff types on self + ally within 4m; leave >4m ally & enemy untouched; preserve all buffs
+  it('F3 Giải Độc: cleanses poison, Suy Nhược, and root individually/together in 7m at tick 90, never removes buffs, cd 1200 survives death', () => {
+    // 1. Cleanse all debuff types on self + ally within 4m; leave >7m ally & enemy untouched; preserve all buffs
     const w = mkCustom(9, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daiPhu' },
       { id: 1, teamId: 0, x: 3.5, z: 0, characterId: 'thietThuong' }, // in 4m -> cleansed
-      { id: 2, teamId: 0, x: 4.5, z: 0, characterId: 'kiemKhach' }, // > 4m -> untouched
+      { id: 2, teamId: 0, x: 7.5, z: 0, characterId: 'kiemKhach' }, // > 7m -> untouched
       { id: 3, teamId: 1, x: 2.0, z: 0, characterId: 'ninja' }, // enemy in 4m -> untouched
     ]);
 
@@ -511,7 +511,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     run(w, 5, (t) => (t === 0 ? [{ actor: 1, type: 'move', x: 8, z: 0 }] : []));
     expect(ally1.x).toBeGreaterThan(allyXBefore);
 
-    // >4m ally & enemy still have their debuffs
+    // >7m ally & enemy still have their debuffs
     expect(w.fighters[2]!.poisonTicks).toBeGreaterThan(300);
     expect(w.fighters[2]!.suyNhuocTicks).toBeGreaterThan(200);
     expect(w.fighters[2]!.rootTicks).toBeGreaterThan(50);
@@ -519,7 +519,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(w.fighters[3]!.suyNhuocTicks).toBeGreaterThan(200);
     expect(w.fighters[3]!.rootTicks).toBeGreaterThan(50);
 
-    // Cooldown 720 ticks
+    // Cooldown 1200 ticks
     const cdAfterCast = w.fighters[0]!.cooldowns.giaiDoc ?? 0;
     expect(cdAfterCast).toBeGreaterThan(600);
     expect(cdAfterCast).toBeLessThanOrEqual(GIAI_DOC_COOLDOWN);
@@ -558,10 +558,10 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       ],
       'theLucChien'
     );
-    // Cast F3 (cd = 720), reach tick 90 commit, then get killed!
+    // Cast F3 (cd = 1200), reach tick 90 commit, then get killed!
     run(tlc, 91, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'giaiDoc' }] : []));
     const cdBeforeDeath = tlc.fighters[0]!.cooldowns.giaiDoc ?? 0;
-    expect(cdBeforeDeath).toBe(720 - 90);
+    expect(cdBeforeDeath).toBe(1200 - 90);
 
     // One-shot Đại Phu:
     tlc.fighters[0]!.hp = 10;
@@ -575,7 +575,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(tlc.fighters[0]!.state).toBe('idle');
     expect(tlc.fighters[0]!.hp).toBeGreaterThan(0);
     expect(tlc.fighters[0]!.cooldowns.giaiDoc).toBeGreaterThan(50);
-    expect(tlc.fighters[0]!.cooldowns.giaiDoc).toBeLessThan(150);
+    expect(tlc.fighters[0]!.cooldowns.giaiDoc).toBeLessThan(1200 - 570);
   });
 
   it('Passive Hồi Xuân Trận: requires 60 continuous ticks in 4m (exit resets counter), 240t linger, +8%/+8%/+50, non-stacking, turns off on death', () => {
@@ -1004,7 +1004,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(activeTexts.filter((x) => x === 'Giải Độc')).toHaveLength(1);
     expect(activeTexts).toContain('Suy Nhược');
     expect(HOI_XUAN_RADIUS).toBe(4);
-    expect(SUY_NHUOC_RADIUS).toBe(4);
-    expect(GIAI_DOC_RADIUS).toBe(4);
+    expect(SUY_NHUOC_RADIUS).toBe(7);
+    expect(GIAI_DOC_RADIUS).toBe(7);
   });
 });

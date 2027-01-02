@@ -252,6 +252,12 @@ import {
   THIEN_KIEM_DURATION,
   THIEN_KIEM_RANGE,
   THIEN_KIEM_SKILL,
+  THIEN_LOI_CHARGE_TICKS,
+  THIEN_LOI_MAX_PER_HERO,
+  THIEN_LOI_SKILL,
+  THIEN_LOI_SLOW_TICKS,
+  THIEN_LOI_TOTAL_MAX,
+  THIEN_LOI_TOTAL_MIN,
   XUYEN_VAN_TIEN_DMG_MAX,
   XUYEN_VAN_TIEN_DMG_MIN,
   XUYEN_VAN_TIEN_MIN_AIM_DIST,
@@ -1745,6 +1751,11 @@ export function triggerCommit(
     return;
   }
 
+  if (skill.effect?.type === 'thienLoi') {
+    resolveThienLoi(world, fighter, events);
+    return;
+  }
+
   const target = earlyTarget;
   if (!target || !isActorActive(target)) {
     return;
@@ -2296,6 +2307,10 @@ export function startCast(
     });
   }
 
+  if (skill.id === THIEN_LOI_SKILL.id) {
+    events.push({ type: 'thienLoiStart', tick: world.tick, actor: fighter.id, strikeTick: world.tick + THIEN_LOI_CHARGE_TICKS });
+  }
+
   // 82: Starting any targeted skill/attack against an enemy hero immediately counts as hostile for tower aggro
   // (covers cancelled casts, kẹp skills, dashes, and skills that later miss/evade).
   if (
@@ -2718,6 +2733,14 @@ export function handleSkillCommand(
     return;
   }
 
+  // 107: Đại Phu F4 is never queued on its long cooldown, nor wasted while no enemy hero is alive.
+  if (
+    skill.effect?.type === 'thienLoi' &&
+    (getSkillCooldown(fighter, skillId) > 0 || !world.fighters.some((f) => f.teamId !== fighter.teamId && isFighterActive(f)))
+  ) {
+    return;
+  }
+
   if (!skill.heroOnly) {
     cancelRecall(world, fighter, events);
   }
@@ -2786,6 +2809,7 @@ export function handleSkillCommand(
   if (fighter.queuedSkillId === 'tangHinh' && (skillId === 'nhatKich' || skillId === 'normal')) return;
   if (fighter.queuedSkillId === 'xuyenVanTien' && (skillId === 'lienTien' || skillId === 'normal')) return;
   if (fighter.queuedSkillId === 'thienKiem' && (skillId === 'kiemPhap' || skillId === 'normal')) return;
+  if (fighter.queuedSkillId === THIEN_LOI_SKILL.id && (skillId === 'thanChuong' || skillId === 'normal')) return;
   if (skill.heroOnly) {
     const heroTarget = isValidEnemyHeroTarget(world, fighter, fighter.targetId);
     if (!heroTarget) return;
@@ -4138,6 +4162,31 @@ function scheduleSkySword(world: World, fighter: FighterState, events: SimEvent[
   });
 }
 
+/** 107 Đại Phu F4: one bolt per living enemy hero, the level total split evenly (capped per hero), undodgeable. */
+function resolveThienLoi(world: World, fighter: FighterState, events: SimEvent[]): void {
+  const victims = world.fighters.filter((f) => f.teamId !== fighter.teamId && isFighterActive(f));
+  if (victims.length === 0) return;
+  const total = tamLoUltDamage(THIEN_LOI_TOTAL_MIN, THIEN_LOI_TOTAL_MAX, fighter.level);
+  const each = Math.min(THIEN_LOI_MAX_PER_HERO, total / victims.length) * ultAttackerWeakenMult(fighter);
+  for (const v of victims) {
+    events.push({ type: 'thienLoiStrike', tick: world.tick, actor: fighter.id, targetId: v.id, x: v.x, z: v.z });
+    world.pendingHits.push({
+      id: world.nextHitId++,
+      attackerId: fighter.id,
+      targetId: v.id,
+      skillId: THIEN_LOI_SKILL.id,
+      hitIndex: 0,
+      triggerTick: world.tick + 1,
+      baseDamage: each,
+      multiplier: 1,
+      bonus: 0,
+      procs: [],
+      noDodge: true,
+      preScaledAttacker: true,
+    });
+  }
+}
+
 export function cloneBigArrow(a: BigArrowState): BigArrowState {
   return {
     id: a.id,
@@ -4431,7 +4480,8 @@ function computeIncomingDamage(
       if (!hit.preScaledAttacker && target.phaTheTicks > 0) baseDamage *= PHA_THE_VULN_MULT;
     }
   }
-  return Math.round(baseDamage * hit.multiplier + hit.bonus);
+  const out = Math.round(baseDamage * hit.multiplier + hit.bonus);
+  return hit.skillId === THIEN_LOI_SKILL.id && !isReflected ? Math.min(THIEN_LOI_MAX_PER_HERO, out) : out;
 }
 
 export interface DealHitOutcome {
@@ -5072,6 +5122,10 @@ export function resolvePendingHits(world: World, events: SimEvent[]): void {
       const attacker = findFighter(world, hit.attackerId);
       const attackerWasActive = attacker !== undefined && isFighterActive(attacker);
       const outcome = dealHitOutcome(world, hit, events, hit.proc);
+      if (hit.skillId === THIEN_LOI_SKILL.id && outcome.landed) {
+        const struck = findFighter(world, hit.targetId);
+        if (struck && isFighterActive(struck)) struck.inv.shockTicks = ccTicksFor(struck, THIEN_LOI_SLOW_TICKS);
+      }
       // 86: Đao Pháp F1 remaining hits (e.g. hit 3) still deal splash damage to nearby enemies even if hit 1/2 killed the primary target.
       if (
         !isMatchEnded(world) &&

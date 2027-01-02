@@ -333,15 +333,16 @@ export const THIEN_MA_QUANG_HUYET_SKILL: SkillDef = {
 };
 
 export const THAN_CHUONG_BASE_DAMAGE = 175;
-export const SUY_NHUOC_RADIUS = 4;
+/** 107: Đại Phu F1 / F2 / F3 all reach 7m in every mode. */
+export const SUY_NHUOC_RADIUS = 7;
 export const SUY_NHUOC_DMG_MULT = 0.9;
 export const SUY_NHUOC_VULN_MULT = 1.1;
 export const SUY_NHUOC_MAX_HP_RATIO = 0.1;
 // 73: Suy Nhược duration increased from 8s to 10s.
 export const SUY_NHUOC_DURATION = T(10);
 export const SUY_NHUOC_COOLDOWN = T(15);
-export const GIAI_DOC_RADIUS = 4;
-export const GIAI_DOC_COOLDOWN = T(12);
+export const GIAI_DOC_RADIUS = 7;
+export const GIAI_DOC_COOLDOWN = T(20); // 107: 12s -> 20s
 export const HOI_XUAN_RADIUS = 4;
 /** Consecutive ticks an ally must stay inside the 4m zone before receiving Hồi Xuân Trận. */
 export const HOI_XUAN_CHARGE_TICKS = T(1);
@@ -351,13 +352,14 @@ export const HOI_XUAN_DMG_MULT = 1.08;
 export const HOI_XUAN_DEF_MULT = 0.92;
 export const HOI_XUAN_MAX_HP_BONUS = 50;
 export const HOI_XUAN_LINGER_TICKS = T(4);
-/** 23a Tam Lộ: Suy Nhược / Giải Độc / Hồi Xuân Trận radius 6m; Hồi Xuân lingers 8s real (384 ticks) after leaving. */
+/** 23a Tam Lộ: Hồi Xuân Trận radius 6m (107: Suy Nhược / Giải Độc 7m); Hồi Xuân lingers 8s real (384 ticks) after leaving. */
 export const TAM_LO_DAI_PHU_RADIUS = 6;
 export const TAM_LO_HOI_XUAN_LINGER_TICKS = 384;
 /** 23a/73 Tam Lộ: Thần Chưởng total cast reduced from 2.2s to 1.9s real (91 ticks); hit stays at tick 36. */
 export const TAM_LO_THAN_CHUONG_DURATION = Math.round(1.9 * TAM_LO_TICKS_PER_REAL_SEC);
-/** 26a Tam Lộ: Suy Nhược radius 7m (Giải Độc / Hồi Xuân stay 6m). */
+/** 26a/107 Tam Lộ: Suy Nhược and Giải Độc radius 7m (Hồi Xuân stays 6m). */
 export const TAM_LO_SUY_NHUOC_RADIUS = TAM_LO_DAI_PHU_RADIUS + 1;
+export const TAM_LO_GIAI_DOC_RADIUS = TAM_LO_DAI_PHU_RADIUS + 1;
 /** 26a/64 Tam Lộ: Suy Nhược debuff lands 0.5s real earlier (0.8s -> 0.3s real = 14 ticks). */
 export const TAM_LO_SUY_NHUOC_EFFECT_TICK = Math.floor(0.3 * TAM_LO_TICKS_PER_REAL_SEC);
 /** 73 Tam Lộ: Giải Độc lands at 0.3s real (14 ticks). */
@@ -366,7 +368,7 @@ export function suyNhuocRadiusOf(mode: SimMatchMode | undefined): number {
   return mode === 'tamLo' ? TAM_LO_SUY_NHUOC_RADIUS : SUY_NHUOC_RADIUS;
 }
 export function giaiDocRadiusOf(mode: SimMatchMode | undefined): number {
-  return mode === 'tamLo' ? TAM_LO_DAI_PHU_RADIUS : GIAI_DOC_RADIUS;
+  return mode === 'tamLo' ? TAM_LO_GIAI_DOC_RADIUS : GIAI_DOC_RADIUS;
 }
 export function hoiXuanRadiusOf(mode: SimMatchMode | undefined): number {
   return mode === 'tamLo' ? TAM_LO_DAI_PHU_RADIUS : HOI_XUAN_RADIUS;
@@ -375,12 +377,12 @@ export function hoiXuanLingerTicksOf(mode: SimMatchMode | undefined): number {
   return mode === 'tamLo' ? TAM_LO_HOI_XUAN_LINGER_TICKS : HOI_XUAN_LINGER_TICKS;
 }
 
-/** Đại phu F1: Thần Chưởng (ranged 6m double-palm energy blast matching CHUONG_SKILL.range, kẹp-capable). */
+/** Đại phu F1: Thần Chưởng (ranged 7m double-palm energy blast, kẹp-capable). */
 export const THAN_CHUONG_SKILL: SkillDef = {
   id: 'thanChuong',
   duration: T(3),
   commitTick: 36,
-  range: 6,
+  range: 7,
   mpCost: 0,
   cooldown: 0,
   canKep: true,
@@ -388,7 +390,7 @@ export const THAN_CHUONG_SKILL: SkillDef = {
   hits: [{ tick: 36, damage: THAN_CHUONG_BASE_DAMAGE }],
 };
 
-/** Đại phu F2: Suy Nhược (in-place uninterruptible AoE; debuffs all enemies within 4m at tick 90 for 8s; 15s cooldown). */
+/** Đại phu F2: Suy Nhược (in-place uninterruptible AoE; debuffs all enemies within 7m for 10s; 15s cooldown). */
 export const SUY_NHUOC_SKILL: SkillDef = {
   id: 'suyNhuoc',
   duration: 90,
@@ -412,7 +414,7 @@ export const SUY_NHUOC_SKILL: SkillDef = {
   },
 };
 
-/** Đại phu F3: Giải Độc (in-place uninterruptible AoE; cleanses all debuffs from allies incl. self within 4m at tick 90; 12s cd). */
+/** Đại phu F3: Giải Độc (in-place uninterruptible AoE; cleanses all debuffs from allies incl. self within 7m; 20s cd). */
 export const GIAI_DOC_SKILL: SkillDef = {
   id: 'giaiDoc',
   duration: 90,
@@ -427,6 +429,35 @@ export const GIAI_DOC_SKILL: SkillDef = {
   canKep: false,
   hits: [],
   effect: { type: 'giaiDoc', radius: GIAI_DOC_RADIUS },
+};
+
+/**
+ * 107 Đại Phu F4 Thiên Lôi Chưởng (Tam Lộ only, level 5+): stands charging for 3s real, then lightning strikes every living
+ * enemy hero anywhere on the map. The total is split evenly between them, one hero never takes more than the cap.
+ */
+export const THIEN_LOI_MIN_LEVEL = 5;
+export const THIEN_LOI_CHARGE_TICKS = 3 * TAM_LO_TICKS_PER_REAL_SEC;
+export const THIEN_LOI_RECOVERY_TICKS = Math.round(0.35 * TAM_LO_TICKS_PER_REAL_SEC);
+export const THIEN_LOI_COOLDOWN = T(150);
+export const THIEN_LOI_TOTAL_MIN = 2100;
+export const THIEN_LOI_TOTAL_MAX = 4000;
+export const THIEN_LOI_MAX_PER_HERO = 1000;
+export const THIEN_LOI_SLOW = 0.15;
+export const THIEN_LOI_SLOW_TICKS = 3 * TAM_LO_TICKS_PER_REAL_SEC;
+export const THIEN_LOI_SKILL: SkillDef = {
+  id: 'thienLoi',
+  duration: THIEN_LOI_CHARGE_TICKS + THIEN_LOI_RECOVERY_TICKS,
+  commitTick: THIEN_LOI_CHARGE_TICKS,
+  range: 200,
+  fixedRange: true,
+  selfAoE: true,
+  uninterruptible: true,
+  minLevel: THIEN_LOI_MIN_LEVEL,
+  mpCost: 0,
+  cooldown: THIEN_LOI_COOLDOWN,
+  canKep: false,
+  hits: [],
+  effect: { type: 'thienLoi' },
 };
 
 /** 16l Bách Phong: F1 = 300 + HP lost at commit; F2 pays 400 HP at commit (only when HP > 450) and deals 250 + HP lost afterwards. */
@@ -643,6 +674,7 @@ export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
   cotTran: COT_TRAN_SKILL,
   xuyenVanTien: XUYEN_VAN_TIEN_SKILL,
   thienKiem: THIEN_KIEM_SKILL,
+  thienLoi: THIEN_LOI_SKILL,
   thienMaQuangHuyet: {
     ...THIEN_MA_QUANG_HUYET_SKILL,
     minLevel: THIEN_MA_MIN_LEVEL,
@@ -665,8 +697,8 @@ export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
   giaiDoc: {
     ...GIAI_DOC_SKILL,
     commitTick: TAM_LO_GIAI_DOC_EFFECT_TICK,
-    range: TAM_LO_DAI_PHU_RADIUS,
-    effect: { type: 'giaiDoc', radius: TAM_LO_DAI_PHU_RADIUS },
+    range: TAM_LO_GIAI_DOC_RADIUS,
+    effect: { type: 'giaiDoc', radius: TAM_LO_GIAI_DOC_RADIUS },
   },
 };
 

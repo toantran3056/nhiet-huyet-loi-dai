@@ -7,6 +7,8 @@ import {
   DAO_PHAP_SPLASH_RADIUS,
   THIEN_KIEM_CHARGE_TICKS,
   THIEN_KIEM_DURATION,
+  THIEN_LOI_CHARGE_TICKS,
+  THIEN_LOI_RECOVERY_TICKS,
   XUYEN_VAN_TIEN_CHARGE_TICKS,
   XUYEN_VAN_TIEN_DURATION,
   getSkill,
@@ -56,6 +58,7 @@ import { createSkillFx } from '../render/vfx/skillFx';
 import { createBigArrowFx, type BigArrowAimRender } from '../render/vfx/bigArrowFx';
 import { createLongQuyenFx } from '../render/vfx/longQuyenFx';
 import { createSkySwordFx } from '../render/vfx/skySwordFx';
+import { createThienLoiFx } from '../render/vfx/thienLoiFx';
 import { createCotTranFx } from '../render/vfx/cotTranFx';
 import { createStealthGhost, STEALTH_GHOST_ALPHA } from '../render/character/stealthGhost';
 import { TAM_LO_HERO_VISION_RADIUS } from '../sim/tamLo/mapConfig';
@@ -265,6 +268,7 @@ export interface MatchPresenterHandle {
   warmupBigArrow?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
   preloadSkySword?(): Promise<void>;
   warmupSkySword?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
+  warmupThienLoi?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
   warmupLongQuyen?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
   warmupCotTran?(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void;
   applyPositionCorrection(fighterId: number, dx: number, dz: number, durationSec?: number): void;
@@ -473,6 +477,7 @@ const SKILL_ANIMS: Readonly<Record<string, CharacterAnimName>> = {
   daoPhap: 'daoPhap',
   thienMaQuangHuyet: 'thienMaQuangHuyet',
   thanChuong: 'thanChuong',
+  thienLoi: 'giaiDoc',
   suyNhuoc: 'suyNhuoc',
   giaiDoc: 'giaiDoc',
   bachPhongF1: 'bachPhongF1',
@@ -615,6 +620,7 @@ export function createMatchPresenter(
   const bigArrowFx = createBigArrowFx();
   const longQuyenFx = createLongQuyenFx();
   const skySwordFx = createSkySwordFx();
+  const thienLoiFx = createThienLoiFx();
   const cotTranFx = createCotTranFx();
   let arrowAimDir: { readonly dx: number; readonly dz: number } | null = null;
   const getCameraTarget = options.getCameraTarget ?? ((): ActorPos2D | null => null);
@@ -636,6 +642,7 @@ export function createMatchPresenter(
         targetParent.add(bigArrowFx.group);
         targetParent.add(longQuyenFx.group);
         targetParent.add(skySwordFx.group);
+        targetParent.add(thienLoiFx.group);
         targetParent.add(cotTranFx.group);
         sceneAttached = true;
       }
@@ -983,6 +990,7 @@ export function createMatchPresenter(
         const p = resolveTrackedActorPos(world, actorId);
         return p !== null && audibleAt(p.x, p.z, false);
       };
+      let thienLoiSfxTick = -1;
       let daoSplashKeys: Set<string> | null = null;
       let daoMainHitKeys: Set<string> | null = null;
 
@@ -993,6 +1001,7 @@ export function createMatchPresenter(
             skillFx.clearFx();
             longQuyenFx.clear();
             skySwordFx.clear();
+            thienLoiFx.clear();
             cotTranFx.clear();
             lastKnownActorPos.clear();
             phongLoiTargetByActor.clear();
@@ -1604,6 +1613,24 @@ export function createMatchPresenter(
             }
             break;
           }
+          case 'thienLoiStart': {
+            thienLoiFx.onStart(ev);
+            const involvesLocal = ev.actor === localPlayerId;
+            if (casterShown(ev.actor) && audibleActor(ev.actor, involvesLocal)) audio.playSfx('whoosh_heavy');
+            break;
+          }
+          case 'thienLoiStrike': {
+            thienLoiFx.onStrike(ev);
+            // heard once per cast (not once per bolt): by the caster, by whoever is struck, and near a visible bolt
+            const involvesLocal = ev.actor === localPlayerId || ev.targetId === localPlayerId;
+            const shown = !isTamLoMode || isTamLoPointVisibleToTeam(world, ev.x, ev.z, localTeam);
+            if (thienLoiSfxTick !== ev.tick && (involvesLocal || (shown && audibleAt(ev.x, ev.z, false)))) {
+              thienLoiSfxTick = ev.tick;
+              audio.playSfx('fx_lightning');
+              audio.playSfx('slam');
+            }
+            break;
+          }
           case 'skySwordStart': {
             skySwordFx.onStart(ev, world);
             const tPos = resolveTrackedActorPos(world, ev.targetId);
@@ -2121,6 +2148,10 @@ export function createMatchPresenter(
               ? skillTick <= XUYEN_VAN_TIEN_CHARGE_TICKS
                 ? (skillTick / Math.max(1, XUYEN_VAN_TIEN_CHARGE_TICKS)) * 30
                 : 30 + ((skillTick - XUYEN_VAN_TIEN_CHARGE_TICKS) / Math.max(1, XUYEN_VAN_TIEN_DURATION - XUYEN_VAN_TIEN_CHARGE_TICKS)) * 15
+              : f.cast.skillId === 'thienLoi'
+                ? skillTick <= THIEN_LOI_CHARGE_TICKS
+                  ? Math.min(1, skillTick / (THIEN_LOI_CHARGE_TICKS * 0.35)) * clipLen * 0.42 + Math.sin(skillTick * 0.55) * clipLen * 0.008
+                  : clipLen * (0.42 + 0.5 * Math.min(1, (skillTick - THIEN_LOI_CHARGE_TICKS) / THIEN_LOI_RECOVERY_TICKS))
               : f.cast.skillId === 'thienKiem'
                 ? skillTick <= THIEN_KIEM_CHARGE_TICKS
                   ? (skillTick / Math.max(1, THIEN_KIEM_CHARGE_TICKS)) * 24
@@ -2720,6 +2751,17 @@ export function createMatchPresenter(
         (id) => resolveTrackedActorPos(world, id),
         cullOffscreen ? _viewFrustum : null
       );
+      thienLoiFx.update(
+        world,
+        alpha,
+        dt,
+        isTamLoMode ? (x, z) => isTamLoPointVisibleToTeam(world, x, z, localTeamId) : null,
+        isTamLoMode ? tamLoGroundHeight : null,
+        (id) => {
+          const fv = findVisual(id);
+          return fv ? { x: fv.renderX, z: fv.renderZ } : null;
+        }
+      );
       skillFx.update(dt, (id) => {
         const v = findVisual(id);
         if (v) return _fxChest.set(v.renderX, v.renderY + 1.2 * v.model.group.scale.y, v.renderZ);
@@ -2886,6 +2928,10 @@ export function createMatchPresenter(
       skySwordFx.warmup(renderer, scene, camera);
     },
 
+    warmupThienLoi(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void {
+      thienLoiFx.warmup(renderer, scene, camera);
+    },
+
     warmupLongQuyen(renderer?: THREE.WebGLRenderer, scene?: THREE.Scene, camera?: THREE.Camera): void {
       longQuyenFx.warmup(renderer, scene, camera);
     },
@@ -2917,6 +2963,7 @@ export function createMatchPresenter(
       bigArrowFx.dispose();
       longQuyenFx.dispose();
       skySwordFx.dispose();
+      thienLoiFx.dispose();
       cotTranFx.dispose();
       stealthGhost.dispose();
       skillFx.dispose();

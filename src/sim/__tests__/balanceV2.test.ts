@@ -125,7 +125,7 @@ describe('16r balance v2', () => {
       expect(Object.keys(CHARACTERS_V2).sort()).toEqual(Object.keys(v2).sort());
       expect(getCharacter('thietThuong', 'v2').attackRange).toBe(2.2);
       expect(getCharacter('cungThu', 'v2').attackRange).toBe(11);
-      expect(getCharacter('daiPhu', 'v2').attackRange).toBe(6);
+      expect(getCharacter('daiPhu', 'v2').attackRange).toBe(7);
     });
 
     it('Cung thủ starts with a full 350 shield only in v2', () => {
