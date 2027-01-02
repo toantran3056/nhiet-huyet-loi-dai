@@ -59,7 +59,8 @@ describe('61: Hard AI squad fighting a boss reacts to an enemy hero harassing th
     const targetedEnemy = new Set<number>();
     const targetedBoss = new Set<number>();
 
-    for (let t = 0; t < 48; t += 1) {
+    // 100: 2s, the first answer is a skill now (Phong Lôi lands after 66 ticks), not a quick basic attack
+    for (let t = 0; t < 96; t += 1) {
       const cmds: Command[] = [
         { actor: harasser.id, type: 'target', targetId: blue[2]!.id, autoAttack: true },
       ];

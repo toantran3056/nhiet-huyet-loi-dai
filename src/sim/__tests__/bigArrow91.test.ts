@@ -217,7 +217,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
   });
 
   describe('Cung Thủ F2 Xuyên Vân Tiễn', () => {
-    it('fires with unit direction, speed 2x base moveSpeed (ignoring kinhCong), cooldown from charge start, and uninterruptible charge', () => {
+    it('fires with unit direction, speed 2.8x base moveSpeed (ignoring kinhCong), cooldown from charge start, and uninterruptible charge', () => {
       const w = mkTamLoClean(['cungThu'], ['thietThuong']);
       const shooter = w.fighters[0];
       shooter.level = 5;
@@ -249,14 +249,14 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       expect(Math.hypot(fire.dx, fire.dz)).toBeCloseTo(1, 9);
       const arrow = w.bigArrows[0]!;
       expect(arrow.speed).toBe(w.config.moveSpeed * XUYEN_VAN_TIEN_SPEED_MULT);
-      expect(arrow.speed).toBe(14);
+      expect(arrow.speed).toBeCloseTo(19.6, 6); // 100: +40%
       expect(arrow.x).toBeCloseTo(fire.x, 9);
       expect(arrow.z).toBeCloseTo(fire.z, 9);
 
-      // Step 15 ticks (0.25s): arrow advances exactly 14 * 15 / 60 = 3.5m.
+      // Step 15 ticks (0.25s): arrow advances exactly 19.6 * 15 / 60 = 4.9m.
       runTicks(w, 15);
-      expect(w.bigArrows[0]!.x).toBeCloseTo(fire.x + 0.6 * 3.5, 9);
-      expect(w.bigArrows[0]!.z).toBeCloseTo(fire.z + 0.8 * 3.5, 9);
+      expect(w.bigArrows[0]!.x).toBeCloseTo(fire.x + 0.6 * 4.9, 9);
+      expect(w.bigArrows[0]!.z).toBeCloseTo(fire.z + 0.8 * 4.9, 9);
       // Cast finishes after charge (21) + recovery (12) = 33 ticks.
       expect(shooter.cast).toBeNull();
     });

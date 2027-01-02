@@ -136,6 +136,7 @@ import { createMatchPresenter, type FighterPickBounds, type FighterPoseSample } 
 import { createScriptRunner, type DebugScriptMode } from './scripts';
 import { getBalanceSetting } from './balanceSettings';
 import { createSettingsStore, type SettingsStore } from './settings';
+import { createSituationRecorder } from './situationReport';
 import { createMatchStatsTracker } from './stats';
 
 export const FIXED_DT = 1 / SIM_TICK_RATE;
@@ -396,6 +397,8 @@ export interface MatchSessionHandle {
   startHud(): void;
   setPaused(paused: boolean): void;
   isPaused(): boolean;
+  /** 100: offline only: the paused moment + the bots' last 20s of decisions as text. */
+  readonly getSituation?: () => string;
   stepFrame(rawDt: number, fps: number, firstMatchElapsedSec: number): void;
   dispose(): void;
 }
@@ -1131,6 +1134,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     }
   }
 
+  const situation = online ? null : createSituationRecorder(aiControllers);
   const markers = createArenaMarkers(sceneHandle.scene);
   const overlaySize = new THREE.Vector2();
   const combatOverlay = createCombatOverlay(container, viewerId, {
@@ -1987,6 +1991,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       cmds.push(...computeOpponentCommands(world, 1, dummyMode));
     }
 
+    situation?.record(world, cmds);
     const events = step(world, cmds);
     for (const entry of aiControllers) {
       entry.ctrl.observeEvents?.(events);
@@ -2433,6 +2438,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     isPaused(): boolean {
       return paused;
     },
+    getSituation: situation ? () => situation.report(getWorld(), config.seed) : undefined,
     stepFrame(rawDt: number, fps: number, firstMatchElapsedSec: number): void {
       if (disposed) return;
       const frameStart = performance.now();

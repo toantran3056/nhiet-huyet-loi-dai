@@ -2684,7 +2684,7 @@ export function createMatchPresenter(
       const localVisNow = findVisual(localPlayerId);
       const arrowAimRender: BigArrowAimRender | null =
         isTamLoMode && arrowAimDir && localVisNow && localFighter && localFighter.state !== 'dead' && localFighter.state !== 'respawnHidden' && localFighter.hp > 0
-          ? { dx: arrowAimDir.dx, dz: arrowAimDir.dz, fromX: localVisNow.renderX, fromZ: localVisNow.renderZ }
+          ? { dx: arrowAimDir.dx, dz: arrowAimDir.dz, fromX: localVisNow.renderX, fromZ: localVisNow.renderZ, teamId: localTeamId }
           : null;
       bigArrowFx.update(
         world,
@@ -2694,7 +2694,7 @@ export function createMatchPresenter(
         isTamLoMode ? (x, z) => isTamLoPointVisibleToTeam(world, x, z, localTeamId) : null,
         isTamLoMode ? tamLoGroundHeight : null,
         arrowAimRender,
-        (tx, ty, tz, dx, dz) => vfx.triggerIceTrail?.(tx, ty, tz, dx, dz),
+        (tx, ty, tz, dx, dz, team) => vfx.triggerIceTrail?.(tx, ty, tz, dx, dz, team),
         cullOffscreen ? _viewFrustum : null
       );
       longQuyenFx.update(dt);

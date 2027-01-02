@@ -9,7 +9,19 @@ export interface PauseMenuOptions {
   readonly onResume: () => void;
   readonly onOpenSettings: () => void;
   readonly onRestart: () => void;
+  /** 100: text describing the paused moment for a bug report about the bots; no button when omitted. */
+  readonly getSituation?: () => string;
   readonly onExitToSelect: () => void;
+}
+
+/** Copies `text`; false when the browser refuses (the caller then shows it for copying by hand). */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export interface PauseMenuHandle {
@@ -105,7 +117,37 @@ export function createPauseMenu(opts: PauseMenuOptions): PauseMenuHandle {
       exitBtn.textContent = t('pause.exitSelect');
       bindBtn(exitBtn, () => askConfirm(t('pause.confirmExitSelect'), 'confirm-exit-modal', opts.onExitToSelect));
 
-      card.append(title, resumeBtn, settingsBtn, restartBtn, exitBtn);
+      card.append(title, resumeBtn, settingsBtn);
+      const getSituation = opts.getSituation;
+      if (getSituation) {
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = styles.btnSecondary ?? '';
+        copyBtn.dataset.testid = 'btn-pause-copy';
+        copyBtn.textContent = t('pause.copySituation');
+        let manual: HTMLTextAreaElement | null = null;
+        bindBtn(copyBtn, () => {
+          const text = getSituation();
+          void copyText(text).then((ok) => {
+            if (ok) {
+              copyBtn.textContent = t('pause.copyDone');
+              return;
+            }
+            copyBtn.textContent = t('pause.copyManual');
+            if (!manual) {
+              manual = document.createElement('textarea');
+              manual.readOnly = true;
+              manual.rows = 5;
+              manual.dataset.testid = 'pause-copy-text';
+              copyBtn.after(manual);
+            }
+            manual.value = text;
+            manual.select();
+          });
+        });
+        card.appendChild(copyBtn);
+      }
+      card.append(restartBtn, exitBtn);
       root.appendChild(card);
       container.appendChild(root);
     },

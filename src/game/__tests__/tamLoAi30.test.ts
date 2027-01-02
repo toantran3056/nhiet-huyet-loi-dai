@@ -41,7 +41,7 @@ describe('30 hard AI: skills over basic attacks', () => {
     }
   }, 60000);
 
-  it('pickTamLoNonHeroAttackSkill: last hit stays a basic attack, MP floor, area debuffs kept for a nearby hero', () => {
+  it('pickTamLoNonHeroAttackSkill: last hit stays a basic attack (not for a free F1), MP floor, area debuffs kept for a nearby hero', () => {
     // wave at the tower (scenario a): 7 red minions around (-26, -19)
     const tt = buildScenario('a', 'thietThuong', SEED).world;
     const t = tt.fighters.find((f) => f.teamId === 0 && f.hp > 0)!;
@@ -50,11 +50,14 @@ describe('30 hard AI: skills over basic attacks', () => {
     t.z = m.z;
     const opts = { lastStand: false, heroNear: false, aoeMin: 2 };
     expect(pickTamLoNonHeroAttackSkill(t, tt, m, opts)).toBe('phongLoi');
-    t.mp = t.maxMp * 0.2;
+    // 100: F1 costs 20 MP: kept in use down to two casts
+    t.mp = 39;
     expect(pickTamLoNonHeroAttackSkill(t, tt, m, opts)).toBeNull();
     expect(pickTamLoNonHeroAttackSkill(t, tt, m, { ...opts, lastStand: true })).toBe('phongLoi');
     t.mp = t.maxMp;
     m.hp = 30;
+    expect(pickTamLoNonHeroAttackSkill(t, tt, m, opts)).toBe('phongLoi');
+    t.cooldowns = { phongLoi: 40 };
     expect(pickTamLoNonHeroAttackSkill(t, tt, m, opts)).toBeNull();
 
     const dw = buildScenario('a', 'daiPhu', SEED).world;

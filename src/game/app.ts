@@ -551,6 +551,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
             flow.dispatch({ type: 'RESUME' });
           },
           onOpenSettings: openSettings,
+          getSituation: matchSession?.getSituation,
           onRestart: () => {
             if (!hasExplicitSeed) {
               flow.updateConfig({ seed: generateOfflineMatchSeed() });

@@ -108,7 +108,8 @@ export const XUYEN_VAN_TIEN_COOLDOWN = T(150);
 export const XUYEN_VAN_TIEN_MIN_AIM_DIST = 0.3;
 export const XUYEN_VAN_TIEN_DMG_MIN = 1000;
 export const XUYEN_VAN_TIEN_DMG_MAX = 2000;
-export const XUYEN_VAN_TIEN_SPEED_MULT = 2;
+/** 100: +40% (was 2): 19.6 m/s at the base run speed of 7 m/s. */
+export const XUYEN_VAN_TIEN_SPEED_MULT = 2.8;
 export const XUYEN_VAN_TIEN_HIT_RADIUS = 1.4;
 export const XUYEN_VAN_TIEN_SKILL: SkillDef = {
   id: 'xuyenVanTien',

@@ -8,7 +8,7 @@ import {
   BIG_ARROW_TIP_OFFSET_X,
   bigArrowScaleAtAge,
 } from '../../sim/skills';
-import type { World } from '../../sim/types';
+import type { TeamId, World } from '../../sim/types';
 
 /** Max concurrent piercing Xuyên Vân Tiễn arrow meshes kept in the pool. */
 export const BIG_ARROW_POOL_SIZE = 10;
@@ -29,6 +29,7 @@ export interface BigArrowAimRender {
   readonly dz: number;
   readonly fromX: number;
   readonly fromZ: number;
+  readonly teamId: TeamId;
 }
 
 export interface BigArrowFxHandle {
@@ -43,7 +44,7 @@ export interface BigArrowFxHandle {
     isPointVisible: ((x: number, z: number) => boolean) | null,
     groundHeight: ((x: number, z: number) => number) | null,
     aim: BigArrowAimRender | null,
-    onTrail?: (x: number, y: number, z: number, dirX: number, dirZ: number) => void,
+    onTrail?: (x: number, y: number, z: number, dirX: number, dirZ: number, teamId: TeamId) => void,
     frustum?: THREE.Frustum | null,
   ): void;
   clear(): void;
@@ -197,6 +198,29 @@ interface ArrowTrack {
   slotIdx: number;
 }
 
+/**
+ * 100: recolours the cyan arrow art by team without a second texture: the red channel is how white a texel is, so white
+ * highlights stay white while the cyan body turns blue (team 0) or red (team 1).
+ */
+function applyTeamTint(mat: THREE.MeshBasicMaterial, red: { value: number }): void {
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTeamRed = red;
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', 'uniform float uTeamRed;\nvoid main() {')
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec3 art = diffuseColor.rgb;
+        vec3 blueArt = vec3(art.r * 0.75, mix(art.r, art.g, 0.32), art.b);
+        vec3 redArt = vec3(max(art.g, art.b), art.r * 0.8, art.r * 0.7);
+        diffuseColor.rgb = mix(blueArt, redArt, uTeamRed);`
+      );
+  };
+  mat.customProgramCacheKey = () => 'bigArrowTeamTint';
+}
+
+const AIM_RING_COLOR: readonly [number, number] = [0x4f9dff, 0xff5a4a];
+
 export function createBigArrowFx(): BigArrowFxHandle {
   const group = new THREE.Group();
   group.name = 'vfx-big-arrows';
@@ -205,20 +229,25 @@ export function createBigArrowFx(): BigArrowFxHandle {
   arrowGeo.translate(BIG_ARROW_TIP_OFFSET_X, 0, 0);
   arrowGeo.computeBoundingSphere();
 
-  const arrowMat = new THREE.MeshBasicMaterial({
-    color: 0xffffff,
-    map: cachedArrowTex,
-    transparent: true,
-    opacity: cachedArrowTex ? 1 : 0,
-    depthWrite: false,
-    side: THREE.DoubleSide,
-    toneMapped: false,
-  });
+  const makeArrowMat = (team: TeamId): THREE.MeshBasicMaterial => {
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      map: cachedArrowTex,
+      transparent: true,
+      opacity: cachedArrowTex ? 1 : 0,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    });
+    applyTeamTint(mat, { value: team });
+    return mat;
+  };
+  const arrowMats = [makeArrowMat(0), makeArrowMat(1)] as const;
 
   const pool: THREE.Mesh[] = [];
   const slotUsed = new Array<boolean>(BIG_ARROW_POOL_SIZE).fill(false);
   for (let i = 0; i < BIG_ARROW_POOL_SIZE; i += 1) {
-    const mesh = new THREE.Mesh(arrowGeo, arrowMat);
+    const mesh = new THREE.Mesh(arrowGeo, arrowMats[0]);
     mesh.visible = false;
     mesh.castShadow = false;
     mesh.receiveShadow = false;
@@ -264,6 +293,8 @@ export function createBigArrowFx(): BigArrowFxHandle {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  const aimRed = { value: 0 };
+  applyTeamTint(aimArrowMat, aimRed);
   const aimArrow = new THREE.Mesh(aimArrowGeo, aimArrowMat);
   aimArrow.visible = false;
   aimArrow.castShadow = false;
@@ -289,10 +320,13 @@ export function createBigArrowFx(): BigArrowFxHandle {
     pool[idx]!.visible = false;
   };
   const applyTex = (tex: THREE.Texture | null): void => {
-    if (!tex || arrowMat.map === tex) return;
-    arrowMat.map = tex;
-    arrowMat.opacity = 1;
-    arrowMat.needsUpdate = true;
+    if (!tex) return;
+    for (const mat of arrowMats) {
+      if (mat.map === tex) continue;
+      mat.map = tex;
+      mat.opacity = 1;
+      mat.needsUpdate = true;
+    }
   };
   if (cachedArrowTex) applyTex(cachedArrowTex);
 
@@ -326,7 +360,7 @@ export function createBigArrowFx(): BigArrowFxHandle {
       if (!cachedArrowTex && !texKickoff) {
         texKickoff = true;
         void preloadBigArrowTexture().then(applyTex);
-      } else if (cachedArrowTex && arrowMat.map !== cachedArrowTex) {
+      } else if (cachedArrowTex && arrowMats[0].map !== cachedArrowTex) {
         applyTex(cachedArrowTex);
       }
 
@@ -343,6 +377,8 @@ export function createBigArrowFx(): BigArrowFxHandle {
         const footY = gy(aim.fromX, aim.fromZ) + BIG_ARROW_AIM_LIFT;
         aimRing.position.set(aim.fromX, footY, aim.fromZ);
         aimRing.visible = true;
+        aimRed.value = aim.teamId;
+        aimRingMat.color.setHex(AIM_RING_COLOR[aim.teamId]);
 
         const halfW = BIG_ARROW_AIM_WIDTH_M * 0.5;
         const cols = BIG_ARROW_AIM_SEGMENTS + 1;
@@ -412,6 +448,7 @@ export function createBigArrowFx(): BigArrowFxHandle {
         const iz = tr.prevZ + (tr.currZ - tr.prevZ) * clampedAlpha;
         const iy = gy(ix, iz) + BIG_ARROW_FLIGHT_Y;
         const mesh = pool[tr.slotIdx]!;
+        mesh.material = arrowMats[a.teamId];
 
         const seen = !isPointVisible || isPointVisible(ix, iz);
         if (!seen) {
@@ -433,7 +470,7 @@ export function createBigArrowFx(): BigArrowFxHandle {
             const tailX = ix - a.dx * 5.5;
             const tailZ = iz - a.dz * 5.5;
             const tailY = gy(tailX, tailZ) + BIG_ARROW_FLIGHT_Y;
-            onTrail(tailX, tailY, tailZ, a.dx, a.dz);
+            onTrail(tailX, tailY, tailZ, a.dx, a.dz, a.teamId);
           }
         }
       }
@@ -455,7 +492,7 @@ export function createBigArrowFx(): BigArrowFxHandle {
       tracks.clear();
       pool.length = 0;
       arrowGeo.dispose();
-      arrowMat.dispose();
+      for (const mat of arrowMats) mat.dispose();
       aimRingGeo.dispose();
       aimRingMat.dispose();
       aimArrowGeo.dispose();

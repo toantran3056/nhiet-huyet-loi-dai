@@ -272,7 +272,7 @@ export interface VfxSystemHandle {
   /** 90b: Short wispy grey smoke puff (<= 0.48s) on entering/leaving F4 Tàng Hình; reuses mist & particle pools. */
   triggerStealthSmoke?(x: number, z: number): void;
   /** 91b: Subtle ice particles behind a flying Xuyên Vân Tiễn arrow (reuses particle pool). */
-  triggerIceTrail?(x: number, y: number, z: number, dirX: number, dirZ: number): void;
+  triggerIceTrail?(x: number, y: number, z: number, dirX: number, dirZ: number, teamId: number): void;
   /** 92: Golden shockwave ring + short bright crack on Thiên Kiếm Giáng impact (reuses existing ring/crack pools). */
   triggerSkySwordImpact?(x: number, z: number): void;
   /** 91b: Short ice crystal burst (<= 0.52s) when Xuyên Vân Tiễn strikes an enemy hero (reuses ring & particle pools). */
@@ -2644,7 +2644,7 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
         });
       }
     },
-    triggerIceTrail(x: number, y: number, z: number, dirX: number, dirZ: number): void {
+    triggerIceTrail(x: number, y: number, z: number, dirX: number, dirZ: number, teamId: number): void {
       const count = secondaryFx ? 2 : 1;
       for (let i = 0; i < count; i += 1) {
         const px = -dirZ * (rand() - 0.5) * 0.55;
@@ -2661,9 +2661,9 @@ export function createVfxSystem(options: VfxSystemOptions = {}): VfxSystemHandle
           duration: 0.22 + rand() * 0.14,
           sizeStart: 0.22 + rand() * 0.1,
           sizeEnd: 0.04,
-          r: 0.45,
-          g: 1.55,
-          b: 2.35,
+          r: teamId === 1 ? 2.35 : 0.3,
+          g: teamId === 1 ? 0.45 : 0.9,
+          b: teamId === 1 ? 0.35 : 2.45,
           alphaMax: 0.55,
           kind: 1,
         });
