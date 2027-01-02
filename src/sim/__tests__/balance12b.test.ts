@@ -454,9 +454,9 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
       const statuses = ev.filter((e): e is Extract<SimEvent, { type: 'status' }> => e.type === 'status' && e.status === 'poison');
       expect(statuses.map((s) => s.targetId)).toEqual([1, 2]);
 
-      expect(w.fighters[1]!.poisonTicks).toBeGreaterThan(500);
+      expect(w.fighters[1]!.poisonTicks).toBeGreaterThan(400);
       expect(w.fighters[1]!.maxHp).toBe(750);
-      expect(w.fighters[2]!.poisonTicks).toBeGreaterThan(500);
+      expect(w.fighters[2]!.poisonTicks).toBeGreaterThan(400);
       expect(w.fighters[2]!.maxHp).toBe(600);
 
       expect(w.fighters[3]!.poisonTicks).toBe(0);
@@ -492,7 +492,7 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         return [];
       });
       expect(w.fighters[1]!.x).toBeGreaterThan(3.5);
-      expect(w.fighters[1]!.poisonTicks).toBeGreaterThan(500);
+      expect(w.fighters[1]!.poisonTicks).toBeGreaterThan(400);
       expect(w.fighters[2]!.poisonTicks).toBe(0);
       expect(ev.some((e) => e.type === 'status' && e.targetId === 1 && e.status === 'poison')).toBe(true);
       expect(ev.some((e) => e.type === 'status' && e.targetId === 2 && e.status === 'poison')).toBe(false);
@@ -513,17 +513,17 @@ describe('12b: Ngũ Tinh dodge, xả kẹp dodge carry, Bạo Độc 2m AoE', ()
         w.fighters[0]!.docTan = 1;
         const ev = run(w, 40, castSkill('baoDoc'));
         // Non-reflect enemy in 2m always poisoned
-        expect(w.fighters[1]!.poisonTicks).toBeGreaterThan(500);
+        expect(w.fighters[1]!.poisonTicks).toBeGreaterThan(400);
 
         const rf = reflects(ev);
         for (const id of [2, 3]) {
           if (rf.some((r) => r.actor === id && r.reflectedStatus === 'poison')) {
             daoReflected += 1;
             expect(w.fighters[id]!.poisonTicks).toBe(0);
-            expect(w.fighters[0]!.poisonTicks).toBeGreaterThan(500);
+            expect(w.fighters[0]!.poisonTicks).toBeGreaterThan(400);
           } else {
             daoPoisoned += 1;
-            expect(w.fighters[id]!.poisonTicks).toBeGreaterThan(500);
+            expect(w.fighters[id]!.poisonTicks).toBeGreaterThan(400);
           }
         }
         if ((w.fighters[2]!.poisonTicks > 0) !== (w.fighters[3]!.poisonTicks > 0)) {

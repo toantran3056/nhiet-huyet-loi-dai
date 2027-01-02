@@ -39,7 +39,7 @@ describe('95 Quyền Sư F4 / F1 and Thương Khách F2', () => {
     });
     step(ld, [{ actor: 0, type: 'skill', skillId: 'cuongKhi' }]);
     expect(ld.fighters[0]!.cuongKhiTicks).toBeGreaterThan(0);
-    expect(getSkill('luot')!.cooldown).toBe(120);
+    expect(getSkill('luot')!.cooldown).toBe(2 * 48);
     expect(LONG_QUYEN_COOLDOWN).toBe(6600);
   });
 

@@ -76,7 +76,7 @@ describe('load handshake before the countdown', () => {
     const start = a.last(MSG_S_MATCH_START)![1] as MatchStartPayload;
     expect(start.gate).toBe(1);
     expect(start.currentTick).toBe(0);
-    expect(room.getMatchConfig()!.warmupTicks).toBe(300);
+    expect(room.getMatchConfig()!.warmupTicks).toBe(240);
 
     advance(4_000);
     expect(room.world!.tick).toBe(0);

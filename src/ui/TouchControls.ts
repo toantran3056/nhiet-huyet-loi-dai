@@ -1,6 +1,6 @@
 import { screenBox } from './viewportGuard';
 import { t } from '../i18n';
-import { SIM_TICK_RATE, ticksPerShownSecond } from '../sim/config';
+import { TICKS_PER_REAL_SEC } from '../sim/config';
 import { getCharacter } from '../sim/characters';
 import { COT_TRAN_MIN_HP, getSkill } from '../sim/skills';
 import { TAM_LO_ACTIVE_ITEM_ID, TAM_LO_POTION_ID, TAM_LO_WARD_ID } from '../sim/tamLo/items';
@@ -669,7 +669,6 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
   const setText = (el: HTMLElement, v: string): void => {
     if (el.textContent !== v) el.textContent = v;
   };
-  let ticksPerSecond = SIM_TICK_RATE;
   const setCooldown = (b: CdButton, left: number, total: number): void => {
     if (left <= 0 || total <= 0) {
       if (b.cd.style.display !== 'none') b.cd.style.display = 'none';
@@ -678,7 +677,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
     const deg = Math.round(Math.min(1, left / total) * 360);
     b.cd.style.display = 'flex';
     b.cd.style.background = `conic-gradient(rgba(10,6,4,.8) ${deg}deg,rgba(10,6,4,.25) ${deg}deg)`;
-    const sec = left / ticksPerSecond;
+    const sec = left / TICKS_PER_REAL_SEC;
     setText(b.cd, sec >= 1 ? String(Math.ceil(sec)) : sec.toFixed(1));
   };
   const setSkill = (b: CdButton, skillId: string | null | undefined, me: World['fighters'][number], mode: World['config']['mode']): void => {
@@ -724,7 +723,6 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
       if (!active || opts.spectate) return;
       const me = world.fighters.find((f) => f.id === opts.localPlayerId);
       if (!me) return;
-      ticksPerSecond = ticksPerShownSecond(world.config.mode);
       const skills = getCharacter(me.characterId, world.config.balance, world.config.mode).skills;
       skillBtns.forEach((b, i) => setSkill(b, skills[i], me, world.config.mode));
       setSkill(runBtn, skills[4], me, world.config.mode);

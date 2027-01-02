@@ -206,7 +206,7 @@ describe('11a Đao khách: registry, F1 Đao Pháp, Nhiệt đan, F2 Thiên Mã 
     w.fighters[0].nhietDan = 4;
     const ev = run(w, 100, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'thienMaQuangHuyet' }] : []));
     expect(w.fighters[0].nhietDan).toBe(0);
-    expect(w.fighters[0].cooldowns.thienMaQuangHuyet).toBe(600 - 99);
+    expect(w.fighters[0].cooldowns.thienMaQuangHuyet).toBe(480 - 99);
     const h = hits(ev);
     expect(h).toHaveLength(1);
     expect(h[0]!.tick).toBe(58);

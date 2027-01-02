@@ -527,7 +527,7 @@ describe('91b UI: Xuyên Vân Tiễn minimap ray, Touch drag, Cương Khí virtu
     hud.update(ld, 0.016, 1, null, null);
     const badge = host.querySelector('[data-testid="hud-cuong-khi-buff"]')!;
     expect(badge.style.display).toBe('flex');
-    expect(badge.children[2]!.textContent).toBe('7');
+    expect(badge.children[2]!.textContent).toBe('9');
     hud.unmount();
   });
 });

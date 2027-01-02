@@ -35,7 +35,7 @@ import {
   RAGE_DAMAGE_DEALT_MULT,
   RAGE_DAMAGE_TAKEN_MULT,
   RAGE_DURATION_TICKS,
-  modeTicks,
+  realTicks,
   TOC_KICH_BASE_DMG_MULT,
   TOC_KICH_SPEED_MULT,
 } from '../sim/config';
@@ -248,9 +248,9 @@ export function buildTamLoStatusEffects(f: FighterState, ctx: TamLoStatusContext
   }
   if (f.camDuocTicks > 0) debuff('camDuoc', f.camDuocTicks, TAM_LO_CAM_DUOC_TICKS, { glyph: 'noPotion', color: '#9f1239' });
   if (f.phaKhiTicks > 0) debuff('phaKhi', f.phaKhiTicks, TAM_LO_PHA_KHI_TICKS, { glyph: 'brokenRing', color: '#475569' });
-  if (f.phaTheTicks > 0) debuff('phaThe', f.phaTheTicks, modeTicks('tamLo', PHA_THE_TICKS), { glyph: 'crack', color: '#b45309' }, { pct: multPct(PHA_THE_VULN_MULT) });
+  if (f.phaTheTicks > 0) debuff('phaThe', f.phaTheTicks, realTicks(PHA_THE_TICKS), { glyph: 'crack', color: '#b45309' }, { pct: multPct(PHA_THE_VULN_MULT) });
   if (f.bleedTicks > 0) {
-    debuff('bleed', f.bleedTicks, modeTicks('tamLo', CHAY_MAU_TICKS), { glyph: 'drop', color: '#b91c1c' }, { dmg: f.bleedDps, every: secs(modeTicks('tamLo', CHAY_MAU_INTERVAL)) });
+    debuff('bleed', f.bleedTicks, realTicks(CHAY_MAU_TICKS), { glyph: 'drop', color: '#b91c1c' }, { dmg: f.bleedDps, every: secs(realTicks(CHAY_MAU_INTERVAL)) });
   }
   if (inv.burnTicks > 0) {
     debuff('burn', inv.burnTicks, BUFF_RED_BURN_TICKS, { glyph: 'flame', color: '#ea580c' }, {
@@ -311,17 +311,17 @@ export function buildTamLoStatusEffects(f: FighterState, ctx: TamLoStatusContext
 
   // --- Hero / ally buffs -----------------------------------------------------------------------------------------------
   if (f.rageTicks > 0) {
-    buff('rage', f.rageTicks, modeTicks('tamLo', RAGE_DURATION_TICKS), { glyph: 'rage', color: '#dc2626' }, {
+    buff('rage', f.rageTicks, realTicks(RAGE_DURATION_TICKS), { glyph: 'rage', color: '#dc2626' }, {
       dealt: multPct(RAGE_DAMAGE_DEALT_MULT),
       taken: multPct(RAGE_DAMAGE_TAKEN_MULT),
       chance: pct(RAGE_CHANCE_BONUS),
     });
   }
   if (f.noTamTicks > 0) {
-    buff('noTam', f.noTamTicks, modeTicks('tamLo', NO_TAM_TICKS), { glyph: 'rage', color: '#f97316' }, { dealt: multPct(NO_TAM_DEALT_MULT), taken: multPct(NO_TAM_TAKEN_MULT) });
+    buff('noTam', f.noTamTicks, realTicks(NO_TAM_TICKS), { glyph: 'rage', color: '#f97316' }, { dealt: multPct(NO_TAM_DEALT_MULT), taken: multPct(NO_TAM_TAKEN_MULT) });
   }
   if (f.chienHonTicks > 0) {
-    buff('chienHon', f.chienHonTicks, modeTicks('tamLo', CHIEN_HON_TICKS), { glyph: 'banner', color: '#ca8a04' }, {
+    buff('chienHon', f.chienHonTicks, realTicks(CHIEN_HON_TICKS), { glyph: 'banner', color: '#ca8a04' }, {
       dealt: multPct(CHIEN_HON_DEALT_MULT),
       taken: multPct(CHIEN_HON_TAKEN_MULT),
     });
@@ -343,16 +343,16 @@ export function buildTamLoStatusEffects(f: FighterState, ctx: TamLoStatusContext
     });
   }
   if (f.kinhCongTicks > 0) {
-    buff('kinhCong', f.kinhCongTicks, kinhCongDurationOf(f, 'tamLo'), { skill: 'kinhCong', glyph: 'wing', color: '#0ea5e9' }, { mult: viNum(kinhCongSpeedMultOf(f)) });
+    buff('kinhCong', f.kinhCongTicks, kinhCongDurationOf(f), { skill: 'kinhCong', glyph: 'wing', color: '#0ea5e9' }, { mult: viNum(kinhCongSpeedMultOf(f)) });
   }
   if (f.tangHinhTicks > 0) {
-    buff('tangHinh', f.tangHinhTicks, modeTicks('tamLo', TANG_HINH_DURATION_TICKS), { skill: 'tangHinh', glyph: 'wing', color: '#475569' }, { pct: multPct(TANG_HINH_SPEED_MULT) });
+    buff('tangHinh', f.tangHinhTicks, realTicks(TANG_HINH_DURATION_TICKS), { skill: 'tangHinh', glyph: 'wing', color: '#475569' }, { pct: multPct(TANG_HINH_SPEED_MULT) });
   }
   if (f.cuongKhiTicks > 0) {
-    buff('cuongKhi', f.cuongKhiTicks, modeTicks('tamLo', CUONG_KHI_DURATION_TICKS), { skill: 'cuongKhi', glyph: 'shield', color: '#ca8a04' }, { amt: Math.round(f.cuongKhiAmount), spd: multPct(CUONG_KHI_SPEED_MULT) });
+    buff('cuongKhi', f.cuongKhiTicks, realTicks(CUONG_KHI_DURATION_TICKS), { skill: 'cuongKhi', glyph: 'shield', color: '#ca8a04' }, { amt: Math.round(f.cuongKhiAmount), spd: multPct(CUONG_KHI_SPEED_MULT) });
   }
   if (f.longQuyenTicks > 0) {
-    buff('longQuyen', f.longQuyenTicks, modeTicks('tamLo', LONG_QUYEN_DURATION_TICKS), { skill: 'longQuyen', glyph: 'rage', color: '#eab308' }, {
+    buff('longQuyen', f.longQuyenTicks, realTicks(LONG_QUYEN_DURATION_TICKS), { skill: 'longQuyen', glyph: 'rage', color: '#eab308' }, {
       range: LONG_QUYEN_RANGE_BONUS,
       dmg: multPct(LONG_QUYEN_DMG_MULT),
       hp: pct(LONG_QUYEN_HP_RATIO),
@@ -370,7 +370,7 @@ export function buildTamLoStatusEffects(f: FighterState, ctx: TamLoStatusContext
   if (f.tuLucTicks > 0) {
     // Tụ Lực only exists in the v2 Thương Khách proc table.
     const proc = charactersOf('v2', 'tamLo').thietThuong?.procs.find((p) => p.id === 'tuLuc')?.selfBuff;
-    buff('tuLuc', f.tuLucTicks, modeTicks('tamLo', proc?.ticks ?? 0), { glyph: 'fist', color: '#b45309' }, { pct: pct(proc?.dmgPct ?? 0) });
+    buff('tuLuc', f.tuLucTicks, realTicks(proc?.ticks ?? 0), { glyph: 'fist', color: '#b45309' }, { pct: pct(proc?.dmgPct ?? 0) });
   }
   if (f.tuKiemTicks > 0 && (f.tuKiem > 0 || f.tuKiemAmt > 0)) {
     buff('tuKiem', f.tuKiemTicks, TU_KIEM_TICKS, { glyph: 'swords', color: '#0891b2' }, {
@@ -392,7 +392,7 @@ export function buildTamLoStatusEffects(f: FighterState, ctx: TamLoStatusContext
     buff('combo', f.comboTicks, COMBO_EXPIRE_TICKS, { glyph: 'fist', color: '#ea580c' }, { n: f.combo, max: COMBO_MAX }, { stacks: f.combo });
   }
   if (f.storedBonusTicks > 0 && f.storedBonus > 0) {
-    buff('storedBonus', f.storedBonusTicks, modeTicks('tamLo', NINJA_STORED_TICKS), { glyph: 'mark', color: '#334155' }, { amt: Math.round(f.storedBonus) });
+    buff('storedBonus', f.storedBonusTicks, realTicks(NINJA_STORED_TICKS), { glyph: 'mark', color: '#334155' }, { amt: Math.round(f.storedBonus) });
   }
   if (f.tocKichActive || (f.characterId === 'ninja' && f.rageTicks > 0)) {
     buff('tocKich', 0, 0, { glyph: 'wing', color: '#16a34a' }, { spd: viNum(TOC_KICH_SPEED_MULT), dmg: multPct(TOC_KICH_BASE_DMG_MULT) });

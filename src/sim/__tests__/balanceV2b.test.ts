@@ -111,7 +111,7 @@ describe('16s balance v2 additions', () => {
       const victim = w.fighters[1]!;
       victim.hp = 300;
       hitNow(w, 0, 1, 1, ['camDuoc']);
-      expect(victim.camDuocTicks).toBe(90);
+      expect(victim.camDuocTicks).toBe(72);
       const hpAfterHit = victim.hp;
       const potion = (k: number): Command[] => (k === 0 ? [{ actor: 1, type: 'potion', kind: 'hp' }] : []);
       run(w, 1, potion);
@@ -131,7 +131,7 @@ describe('16s balance v2 additions', () => {
     });
 
     it('16aa: only humans and Hard / Super Hard bots can inflict it; Easy / Normal bots never do', () => {
-      for (const [tier, expected] of [['human', 90], ['superHard', 90], ['hard', 90], ['normal', 0], ['easy', 0]] as const) {
+      for (const [tier, expected] of [['human', 72], ['superHard', 72], ['hard', 72], ['normal', 0], ['easy', 0]] as const) {
         const w = mk('thietThuong', 'bachPhong', 'v2');
         w.fighters[0]!.tier = tier;
         hitNow(w, 0, 1, 1, ['camDuoc']);
@@ -181,13 +181,13 @@ describe('16s balance v2 additions', () => {
       }
     });
 
-    it('lasts 180 ticks and does not extend while active', () => {
+    it('lasts 144 ticks and does not extend while active', () => {
       const w = mk('daoKhach', 'bachPhong');
       hitNow(w, 0, 1, 1, ['phaKhi']);
-      expect(w.fighters[1]!.phaKhiTicks).toBe(180);
+      expect(w.fighters[1]!.phaKhiTicks).toBe(144);
       run(w, 100);
       hitNow(w, 0, 1, 1, ['phaKhi']);
-      expect(w.fighters[1]!.phaKhiTicks).toBe(80);
+      expect(w.fighters[1]!.phaKhiTicks).toBe(44);
       run(w, 80);
       expect(w.fighters[1]!.phaKhiTicks).toBe(0);
     });
@@ -291,11 +291,11 @@ describe('16s balance v2 additions', () => {
       const w = team();
       for (const id of [0, 1, 2, 3]) w.fighters[id]!.rageTicks = 1000;
       const ev = hitNow(w, 0, 5, 1, ['chienHon']);
-      expect(w.fighters.map((f) => f.chienHonTicks)).toEqual([0, 300, 300, 0, 0, 0]);
+      expect(w.fighters.map((f) => f.chienHonTicks)).toEqual([0, 240, 240, 0, 0, 0]);
       expect(procEvents(ev, 'chienHon')).toHaveLength(1);
       run(w, 100);
       hitNow(w, 0, 5, 1, ['chienHon']);
-      expect(w.fighters[1]!.chienHonTicks).toBe(300); // refreshed, not stacked
+      expect(w.fighters[1]!.chienHonTicks).toBe(240); // refreshed, not stacked
     });
     it('+10% damage dealt and -10% damage taken', () => {
       const w = team();
@@ -326,7 +326,7 @@ describe('16s balance v2 additions', () => {
       const w = squad();
       w.fighters[7]!.rageTicks = 1000;
       const ev = hitNow(w, 0, 9, 1, ['khichNo']);
-      expect(w.fighters.map((f) => f.noTamTicks)).toEqual([0, 300, 300, 300, 300, 300, 0, 0, 0, 0]);
+      expect(w.fighters.map((f) => f.noTamTicks)).toEqual([0, 240, 240, 240, 240, 240, 0, 0, 0, 0]);
       // nearest by distance: ids 1 (1.0), 7 skipped (Nộ), 2 (2.0), 3 (3.0), 4 (3.5), 5 (4.0); id 6 (4.5) is the 6th
       expect(w.fighters[6]!.noTamTicks).toBe(0);
       expect(w.fighters[7]!.noTamTicks).toBe(0);
@@ -360,13 +360,13 @@ describe('16s balance v2 additions', () => {
   });
 
   describe('Phá Thể', () => {
-    it('+15% damage taken for 300 ticks, refreshed and stacking with Suy Nhược', () => {
+    it('+15% damage taken for 240 ticks, refreshed and stacking with Suy Nhược', () => {
       const w = mk('cungThu', 'bachPhong');
       hitNow(w, 0, 1, 1, ['phaThe']);
-      expect(w.fighters[1]!.phaTheTicks).toBe(300);
+      expect(w.fighters[1]!.phaTheTicks).toBe(240);
       run(w, 50);
       hitNow(w, 0, 1, 1, ['phaThe']);
-      expect(w.fighters[1]!.phaTheTicks).toBe(300);
+      expect(w.fighters[1]!.phaTheTicks).toBe(240);
       expect(hitEvents(hitNow(w, 0, 1, 100))[0]!.dmg).toBe(115);
       w.fighters[1]!.suyNhuocTicks = 100;
       expect(hitEvents(hitNow(w, 0, 1, 100))[0]!.dmg).toBe(Math.round(100 * 1.15 * 1.15));
@@ -466,7 +466,7 @@ describe('16s balance v2 additions', () => {
       expect(ally.hoiXuanTicks).toBeGreaterThan(0);
       ally.hp = 300;
       const before = ally.hp;
-      run(w, 60);
+      run(w, 48);
       expect(ally.hp - before).toBe(25);
     });
   });
@@ -495,8 +495,8 @@ describe('16s balance v2 additions', () => {
       const ev = run(w, 200, cast('phongLoi'));
       expect(totalDmg(ev)).toBe(Math.round(80 * 1.15) * 2 + Math.round(120 * 1.15));
       const left = w.fighters[0]!.tuLucTicks;
-      expect(left).toBeGreaterThan(100);
-      expect(left).toBeLessThan(300);
+      expect(left).toBeGreaterThan(60);
+      expect(left).toBeLessThan(240);
       // the buff persists for later casts without the proc (a plain hit now deals +15%)
       setForcedProcs([]);
       expect(hitEvents(hitNow(w, 0, 1, 100))[0]!.dmg).toBe(115);
@@ -608,7 +608,7 @@ describe('16s balance v2 additions', () => {
       run(w, 60);
       expect(a.shield).toBe(420);
       a.shield = 0;
-      run(w, 60);
+      run(w, 48);
       expect(a.shield).toBeCloseTo(30, 6);
       a.shield = 420;
       a.rageTicks = 2;
@@ -696,8 +696,8 @@ describe('16s balance v2 additions', () => {
       // poison first cuts max HP (and HP) to 4750, then the burst lands
       expect(v.hp).toBe(4750 - 180);
       expect(v.bleedDps).toBe(70);
-      expect(v.bleedTicks).toBeGreaterThan(290);
-      run(w, 320);
+      expect(v.bleedTicks).toBeGreaterThan(230);
+      run(w, 260);
       expect(v.bleedTicks).toBe(0);
       expect(v.hp).toBe(4750 - 180 - 5 * 70);
     });
@@ -718,7 +718,7 @@ describe('16s balance v2 additions', () => {
       k.bleedDps = 55;
       k.bleedSrc = 0;
       rolls(0, 0); // Tái Sinh succeeds
-      run(w, 60);
+      run(w, 48);
       expect(k.hp).toBe(100);
       expect(k.state).not.toBe('dead');
       const w2 = mk('ninja', 'kiemKhach');

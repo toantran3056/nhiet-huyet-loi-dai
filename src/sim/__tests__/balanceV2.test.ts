@@ -403,11 +403,11 @@ describe('16r balance v2', () => {
       const w = mk('thietThuong', 'cungThu');
       const a = w.fighters[1]!;
       a.shield = 0;
-      run(w, 60);
+      run(w, 48);
       expect(a.shield).toBeCloseTo(25, 6);
       a.shield = 0;
       a.rageTicks = 600;
-      run(w, 60);
+      run(w, 48);
       expect(a.shield).toBeCloseTo(30, 6);
       a.rageTicks = 0;
       a.shield = 349.9;
@@ -696,7 +696,7 @@ describe('16r balance v2', () => {
       rolls(0); // dodge and Khóa Chân both succeed
       const e = hitNow(w, 0, 1, 100);
       expect(hitEvents(e)[0]!.evaded).toBe(true);
-      expect(w.fighters[1]!.rootTicks).toBe(120);
+      expect(w.fighters[1]!.rootTicks).toBe(96);
       expect(procEvents(e, 'khoaChan')).toHaveLength(1);
       const w2 = mk('quyenSu', 'kiemKhach');
       rolls(0, NEVER);

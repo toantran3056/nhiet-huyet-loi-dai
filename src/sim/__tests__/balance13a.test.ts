@@ -131,9 +131,9 @@ describe('13a balance & feedback', () => {
         .filter((e): e is Extract<SimEvent, { type: 'status' }> => e.type === 'status' && e.status === 'poison')
         .map((e) => e.targetId);
       expect(poisonedIds).toEqual([1, 2]);
-      expect(w.fighters[1]!.poisonTicks).toBe(600);
+      expect(w.fighters[1]!.poisonTicks).toBe(480);
       expect(w.fighters[1]!.maxHp).toBe(750);
-      expect(w.fighters[2]!.poisonTicks).toBe(600);
+      expect(w.fighters[2]!.poisonTicks).toBe(480);
       expect(w.fighters[2]!.maxHp).toBe(600);
       expect(w.fighters[3]!.poisonTicks).toBe(0);
       expect(w.fighters[3]!.maxHp).toBe(1000);
@@ -166,8 +166,8 @@ describe('13a balance & feedback', () => {
       expect(Math.hypot(w.fighters[2]!.x, w.fighters[2]!.z)).toBeGreaterThan(6.0);
       expect(Math.hypot(w.fighters[3]!.x, w.fighters[3]!.z)).toBeLessThan(2.0);
 
-      expect(w.fighters[1]!.poisonTicks).toBeGreaterThan(500);
-      expect(w.fighters[2]!.poisonTicks).toBeGreaterThan(500);
+      expect(w.fighters[1]!.poisonTicks).toBeGreaterThan(400);
+      expect(w.fighters[2]!.poisonTicks).toBeGreaterThan(400);
       expect(w.fighters[3]!.poisonTicks).toBe(0);
       expect(w.fighters[3]!.maxHp).toBe(1000);
 

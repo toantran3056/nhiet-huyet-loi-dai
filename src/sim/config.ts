@@ -31,20 +31,18 @@ export function getTickMs(): number {
   return SIM_TICK_MS / gameSpeed;
 }
 /**
- * 108: in Tam Lộ every stated time (cooldowns, effect durations) is real seconds. Constants written at 60 ticks per second go
- * through this; constants already built on TAM_LO_TICKS_PER_REAL_SEC must not. Other modes keep the constant as it is.
+ * 108/109: every stated time (cooldowns, effect durations, on-screen counters) is real seconds in every mode. Constants
+ * written at 60 ticks per second go through this; constants already built on TAM_LO_TICKS_PER_REAL_SEC must not.
  */
-export function modeTicks(mode: SimMatchMode | undefined, ticks: number): number {
-  return mode === 'tamLo' ? Math.round(ticks * DEFAULT_GAME_SPEED) : ticks;
+export function realTicks(ticks: number): number {
+  return Math.round(ticks * DEFAULT_GAME_SPEED);
 }
-/** 108: ticks per displayed second of a mode (Tam Lộ shows real seconds). */
-export function ticksPerShownSecond(mode: SimMatchMode | undefined): number {
-  return modeTicks(mode, SIM_TICK_RATE);
-}
+/** 109: sim ticks in one real second. */
+export const TICKS_PER_REAL_SEC = realTicks(SIM_TICK_RATE);
 export const MAX_FIGHTERS = 10;
 export const TLC_MAX_FIGHTERS = 36;
 export const TLC_TEAM_SIZE = 18;
-export const TLC_WAIT_TICKS = 600;
+export const TLC_WAIT_TICKS = 480; // 10s real (109)
 /** 16c: exactly 9 real minutes at the default 0.8 game speed (540 s × 60 ticks × 0.8 = 25920 base ticks). */
 export const TLC_MATCH_REAL_SECONDS = 9 * 60;
 export const TLC_MATCH_TICKS = Math.round(TLC_MATCH_REAL_SECONDS * SIM_TICK_RATE * DEFAULT_GAME_SPEED);
@@ -266,7 +264,7 @@ export const BOSS_RIGHT_SMALL_WALK_RECT: ArenaRect = {
 /** Radius (m) of the medallion circle painted on the courtyard floor (see render/arena/courtyard). */
 export const MEDALLION_RADIUS = 11.8;
 /** Online pre-round warm-up length: 5 seconds. */
-export const WARMUP_TICKS = 300;
+export const WARMUP_TICKS = 240; // 5s real (109)
 
 export interface WarmupZone {
   readonly minX: number;
@@ -318,7 +316,7 @@ export const ARENA_OBSTACLES: readonly ArenaObstacle[] = [
 ];
 
 /** Inter-round break length at 60Hz base tick rate: 3 seconds. */
-export const ROUND_END_WAIT_TICKS = 180;
+export const ROUND_END_WAIT_TICKS = 144; // 3s real (109)
 
 /** 13l / 14h / 34: Rage (Nộ) constants in 60Hz base ticks. */
 export const RAGE_HIT_THRESHOLD = 40;

@@ -106,7 +106,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(t('skilldesc.giaiDoc')).toContain('Suy Nhược');
     expect(t('charinfo.daiPhu.f1')).toContain('175');
     expect(t('charinfo.daiPhu.f2')).toContain('15%');
-    expect(t('charinfo.daiPhu.f3')).toContain('1,5 giây');
+    expect(t('charinfo.daiPhu.f3')).toContain('1,9 giây');
     expect(t('charinfo.daiPhu.pass')).toContain('1 giây');
 
     expect(THAN_CHUONG_BASE_DAMAGE).toBe(175);
@@ -237,7 +237,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     const commitEv = step(w, []);
     expect(commitEv.some((e) => e.type === 'commit' && e.skillId === 'suyNhuoc' && e.tick === 66)).toBe(true);
     expect(commitEv.some((e) => e.type === 'status' && e.status === 'suyNhuoc' && e.targetId === 2 && e.tick === 66)).toBe(true);
-    expect(w.fighters[0]!.cooldowns.suyNhuoc).toBe(SUY_NHUOC_COOLDOWN - 66);
+    expect(w.fighters[0]!.cooldowns.suyNhuoc).toBe(22 * 48 - 66);
     expect(w.fighters[1]!.suyNhuocTicks).toBe(0);
     expect(w.fighters[3]!.suyNhuocTicks).toBe(0);
 
@@ -246,7 +246,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(f2Target.maxHp).toBe(850);
     expect(f2Target.hp).toBe(850);
     expect(f2Target.suyNhuocHpCut).toBe(150);
-    expect(f2Target.suyNhuocTicks).toBe(SUY_NHUOC_DURATION);
+    expect(f2Target.suyNhuocTicks).toBe(15 * 48);
 
     // Check -15% defense (+15% incoming dmg) & -15% outgoing damage individually:
     const vulnWorld = mkCustom(7, [
@@ -285,11 +285,11 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     f2Target.hp = 700;
     w.fighters[0]!.cooldowns = {};
     run(w, 200);
-    expect(f2Target.suyNhuocTicks).toBe(SUY_NHUOC_DURATION - 200);
+    expect(f2Target.suyNhuocTicks).toBe(15 * 48 - 200);
     run(w, 95, (tick) => (tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'suyNhuoc' }] : []));
     expect(f2Target.maxHp).toBe(850);
     expect(f2Target.hp).toBe(700);
-    expect(f2Target.suyNhuocTicks).toBeGreaterThan(SUY_NHUOC_DURATION - 35);
+    expect(f2Target.suyNhuocTicks).toBeGreaterThan(15 * 48 - 35);
 
     // Run until expiry: maxHp returns to 1000, current hp stays at 700!
     run(w, SUY_NHUOC_DURATION + 5);
@@ -561,7 +561,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     // Cast F3 (cd = 1200), reach tick 90 commit, then get killed!
     run(tlc, 91, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'giaiDoc' }] : []));
     const cdBeforeDeath = tlc.fighters[0]!.cooldowns.giaiDoc ?? 0;
-    expect(cdBeforeDeath).toBe(1200 - 90);
+    expect(cdBeforeDeath).toBe(20 * 48 - 90);
 
     // One-shot Đại Phu:
     tlc.fighters[0]!.hp = 10;
@@ -591,9 +591,9 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     w.fighters[2]!.hp = 700; // below 900 max
 
     // First 59 ticks in zone -> counter builds 1..59, NO buff yet!
-    run(w, 59);
-    expect(w.fighters[0]!.hoiXuanZoneTicks).toBe(59);
-    expect(w.fighters[2]!.hoiXuanZoneTicks).toBe(59);
+    run(w, 47);
+    expect(w.fighters[0]!.hoiXuanZoneTicks).toBe(47);
+    expect(w.fighters[2]!.hoiXuanZoneTicks).toBe(47);
     expect(w.fighters[0]!.hoiXuanTicks).toBe(0);
     expect(w.fighters[2]!.hoiXuanTicks).toBe(0);
     expect(w.fighters[2]!.maxHp).toBe(900);
@@ -602,19 +602,19 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
 
     // Tick 60 -> reaches 60 continuous ticks: buffs activate (+50 maxHp/+50 hp once, NOT +100)!
     step(w, []);
-    expect(w.fighters[0]!.hoiXuanZoneTicks).toBe(60);
-    expect(w.fighters[2]!.hoiXuanZoneTicks).toBe(60);
+    expect(w.fighters[0]!.hoiXuanZoneTicks).toBe(48);
+    expect(w.fighters[2]!.hoiXuanZoneTicks).toBe(48);
     expect(w.fighters[0]!.maxHp).toBe(950);
     expect(w.fighters[0]!.hp).toBe(950);
     expect(w.fighters[2]!.maxHp).toBe(950);
     expect(w.fighters[2]!.hp).toBe(750);
-    expect(w.fighters[2]!.hoiXuanTicks).toBe(HOI_XUAN_LINGER_TICKS);
+    expect(w.fighters[2]!.hoiXuanTicks).toBe(4 * 48);
     expect(w.fighters[3]!.maxHp).toBe(850);
     expect(w.fighters[3]!.hoiXuanTicks).toBe(0);
 
     // Next tick still inside: zone counter stays capped at 60, refreshes timer without adding +50 again!
     step(w, []);
-    expect(w.fighters[2]!.hoiXuanZoneTicks).toBe(60);
+    expect(w.fighters[2]!.hoiXuanZoneTicks).toBe(48);
     expect(w.fighters[2]!.maxHp).toBe(950);
     expect(w.fighters[2]!.hp).toBe(750);
 
@@ -634,12 +634,12 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(wReset.fighters[1]!.hoiXuanTicks).toBe(0);
     // Move back inside and run 59 ticks -> still 59 (not 40+59), no buff yet; 60th tick buffs!
     wReset.fighters[1]!.x = 2.0;
-    run(wReset, 59);
-    expect(wReset.fighters[1]!.hoiXuanZoneTicks).toBe(59);
+    run(wReset, 47);
+    expect(wReset.fighters[1]!.hoiXuanZoneTicks).toBe(47);
     expect(wReset.fighters[1]!.hoiXuanTicks).toBe(0);
     step(wReset, []);
-    expect(wReset.fighters[1]!.hoiXuanZoneTicks).toBe(60);
-    expect(wReset.fighters[1]!.hoiXuanTicks).toBe(HOI_XUAN_LINGER_TICKS);
+    expect(wReset.fighters[1]!.hoiXuanZoneTicks).toBe(48);
+    expect(wReset.fighters[1]!.hoiXuanTicks).toBe(4 * 48);
 
     // Move ally 2 far outside (> 4m from both Dai Phu) AFTER buffed -> zone counter resets to 0, buff lingers 240 ticks!
     // Use x=8.5 so fighter reaches destination and returns to idle well within 100 ticks.
@@ -648,7 +648,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(w.fighters[2]!.x).toBeGreaterThan(6.5);
     expect(w.fighters[2]!.hoiXuanZoneTicks).toBe(0);
     const ticksLeftAfterLeave = w.fighters[2]!.hoiXuanTicks;
-    expect(ticksLeftAfterLeave).toBeGreaterThan(100);
+    expect(ticksLeftAfterLeave).toBeGreaterThan(60);
     expect(ticksLeftAfterLeave).toBeLessThan(240);
     // Re-enter for 20 ticks while still lingering: zone counter is 20 (<60), so linger keeps counting down without refreshing!
     w.fighters[2]!.x = 2.0;
@@ -674,14 +674,14 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       { id: 2, teamId: 1, x: 1.0, z: 0, characterId: 'quyenSu' },
     ]);
     run(wDeath, 60);
-    expect(wDeath.fighters[1]!.hoiXuanTicks).toBe(240);
+    expect(wDeath.fighters[1]!.hoiXuanTicks).toBe(4 * 48);
     wDeath.fighters[0]!.hp = 1;
     const deathEv = run(wDeath, 25, (t) => (t === 0 ? [{ actor: 2, type: 'skill', skillId: 'quyenLien' }] : []));
     expect(deathEv.some((e) => e.type === 'death' && e.actor === 0)).toBe(true);
     expect(wDeath.fighters[1]!.hoiXuanZoneTicks).toBe(0);
     const rem = wDeath.fighters[1]!.hoiXuanTicks;
-    expect(rem).toBeGreaterThan(215);
-    expect(rem).toBeLessThanOrEqual(240);
+    expect(rem).toBeGreaterThan(165);
+    expect(rem).toBeLessThanOrEqual(4 * 48);
     run(wDeath, rem - 1);
     expect(wDeath.fighters[1]!.maxHp).toBe(950);
     step(wDeath, []);
@@ -695,7 +695,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       { id: 2, teamId: 1, x: 10.0, z: 0, characterId: 'thietThuong' }, // outside range of Dai Phu
     ]);
     run(dmgWorld, 60);
-    expect(dmgWorld.fighters[1]!.hoiXuanTicks).toBe(240);
+    expect(dmgWorld.fighters[1]!.hoiXuanTicks).toBe(4 * 48);
     const hBuffedAtk = hits(
       run(dmgWorld, 50, (t) => (t === 0 ? [{ actor: 1, type: 'target', targetId: 2 }, { actor: 1, type: 'skill', skillId: 'normal' }] : []))
     );
@@ -707,7 +707,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       { id: 2, teamId: 0, x: 2.0, z: 0, characterId: 'thietThuong' }, // buffed ally target (+8% def)
     ]);
     run(defWorld, 60);
-    expect(defWorld.fighters[2]!.hoiXuanTicks).toBe(240);
+    expect(defWorld.fighters[2]!.hoiXuanTicks).toBe(4 * 48);
     const hBuffedDef = hits(
       run(defWorld, 50, (t) =>
         t === 0 ? [{ actor: 1, type: 'target', targetId: 2 }, { actor: 1, type: 'skill', skillId: 'normal' }] : []
@@ -737,7 +737,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
       'theLucChien'
     );
 
-    run(w, 59);
+    run(w, 47);
     expect(w.fighters.filter((f) => f.hoiXuanTicks > 0)).toHaveLength(0);
     step(w, []);
     expect(w.fighters[0]!.hoiXuanTicks).toBe(0); // never buffs itself
@@ -806,9 +806,9 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(hashWorld(wA)).toBe(hashWorld(wB));
     expect(wA.fighters[2]!.suyNhuocTicks).toBeGreaterThan(0);
     expect(wA.fighters[2]!.suyNhuocHpCut).toBe(120); // Ninja 800 * 0.15 = 120
-    expect(wA.fighters[1]!.hoiXuanTicks).toBe(240);
-    expect(wA.fighters[1]!.hoiXuanZoneTicks).toBe(60);
-    expect(wA.fighters[0]!.cooldowns.giaiDoc).toBeGreaterThan(600);
+    expect(wA.fighters[1]!.hoiXuanTicks).toBe(4 * 48);
+    expect(wA.fighters[1]!.hoiXuanZoneTicks).toBe(48);
+    expect(wA.fighters[0]!.cooldowns.giaiDoc).toBeGreaterThan(400);
 
     // Mid-charge hoiXuanZoneTicks (< 60) + mid-cast F2 must survive snapshot + wire round-trip!
     const wMid = mkCustom(43, [
@@ -838,7 +838,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     run(wMid, 65);
     run(back, 65);
     expect(hashWorld(back)).toBe(hashWorld(wMid));
-    expect(back.fighters[1]!.hoiXuanTicks).toBe(240);
+    expect(back.fighters[1]!.hoiXuanTicks).toBe(4 * 48);
     expect(back.fighters[2]!.suyNhuocTicks).toBeGreaterThan(400);
   });
 

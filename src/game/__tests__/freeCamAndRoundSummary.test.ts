@@ -387,8 +387,8 @@ describe('13i: Free Camera on Death & 3s Inter-Round Summary', () => {
     const env = installDomEnv();
     restoreDom = env.restore;
 
-    expect(DEFAULT_CONFIG.roundEndWaitTicks).toBe(180);
-    expect(ROUND_END_WAIT_TICKS).toBe(180);
+    expect(DEFAULT_CONFIG.roundEndWaitTicks).toBe(144);
+    expect(ROUND_END_WAIT_TICKS).toBe(144);
 
     const world = createWorld({
       seed: 7,
@@ -445,7 +445,7 @@ describe('13i: Free Camera on Death & 3s Inter-Round Summary', () => {
 
     // Round 1 ended (non-final): phase === 'roundEnd', phaseTicksLeft === 180, summary visible
     expect(world.phase).toBe('roundEnd');
-    expect(world.phaseTicksLeft).toBe(180);
+    expect(world.phaseTicksLeft).toBe(144);
     expect(world.scores).toEqual([1, 0]);
     expect(screenEl.dataset.visible).toBe('true');
 
@@ -477,8 +477,8 @@ describe('13i: Free Camera on Death & 3s Inter-Round Summary', () => {
     expect(row2.children[1]?.textContent).toBe('Cung Thủ');
     expect(row2.children[4]?.textContent).toBe(String(r1.participants.find((p) => p.id === 2)!.hpPotionsUsed));
 
-    // During 179 ticks of roundEnd: AI emits NO commands, summary stays visible
-    for (let i = 0; i < 179; i += 1) {
+    // During 143 ticks of roundEnd: AI emits NO commands, summary stays visible
+    for (let i = 0; i < 143; i += 1) {
       for (const ai of ais) {
         expect(ai.nextCommands(world)).toEqual([]);
       }
@@ -562,7 +562,7 @@ describe('13i: Free Camera on Death & 3s Inter-Round Summary', () => {
       tracker.record(evs, world);
     }
     expect(world.phase).toBe('roundEnd');
-    expect(world.phaseTicksLeft).toBe(180);
+    expect(world.phaseTicksLeft).toBe(144);
     expect(tracker.getLastRoundSummary()?.winnerTeam).toBeNull();
     expect(tracker.getLastRoundSummary()?.scores).toEqual([0, 0]);
   });

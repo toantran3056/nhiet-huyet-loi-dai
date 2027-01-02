@@ -401,11 +401,11 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
         ],
       });
       expect(w.phase).toBe('tlcWait');
-      expect(w.phaseTicksLeft).toBe(600);
+      expect(w.phaseTicksLeft).toBe(480);
 
-      // Try to walk straight through the closed gates at z=0 during first 599 ticks
+      // Try to walk straight through the closed gates at z=0 during first 479 ticks
       const waitEvents: SimEvent[] = [];
-      for (let t = 0; t < 599; t += 1) {
+      for (let t = 0; t < 479; t += 1) {
         waitEvents.push(
           ...step(w, t === 0 ? [
             { actor: 0, type: 'move', x: 0, z: 0 },
@@ -423,7 +423,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       expect(openEv.some((e) => e.type === 'gateOpen')).toBe(true);
       expect(w.phase).toBe('fighting');
       expect(w.phaseTicksLeft).toBe(TLC_MATCH_TICKS);
-      expect(w.tick).toBe(600);
+      expect(w.tick).toBe(480);
 
       // Now command both to cross their open gates into main area
       step(w, [
@@ -906,7 +906,7 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
 
       const gateEvs = run(wWin, TLC_WAIT_TICKS);
       expect(gateEvs.some((e) => e.type === 'gateOpen')).toBe(true);
-      expect(wWin.tick).toBe(600);
+      expect(wWin.tick).toBe(480);
       expect(wWin.phase).toBe('fighting');
 
       // Kill team 1 fighter -> team 0 scores 15, match MUST NOT end early even though team 1 has 0 alive
@@ -919,16 +919,16 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       const beforeEndEvs = run(wWin, almostEnd);
       expect(beforeEndEvs.some((e) => e.type === 'tlcEnd')).toBe(false);
       expect(wWin.phase).toBe('fighting');
-      expect(wWin.tick).toBe(26519);
+      expect(wWin.tick).toBe(26399);
 
       // Exact 600 + 25920th step emits tlcEnd
       const endEvs = step(wWin, []);
-      expect(wWin.tick).toBe(26520);
+      expect(wWin.tick).toBe(26400);
       expect(wWin.phase).toBe('matchEnd');
       expect(wWin.winner).toBe(0);
       expect(endEvs).toContainEqual({
         type: 'tlcEnd',
-        tick: 26519,
+        tick: 26399,
         winnerTeam: 0,
         scores: [15, 0],
       });
@@ -1161,8 +1161,8 @@ describe('14a: Thế Lực Chiến sim & roster', () => {
       expect(w.config.tlcWaitTicks).toBe(TLC_WAIT_TICKS);
       expect(w.config.tlcMatchTicks).toBe(TLC_MATCH_TICKS);
       expect(w.phase).toBe('tlcWait');
-      expect(w.phaseTicksLeft).toBe(600);
-      expect(TLC_WAIT_TICKS + TLC_MATCH_TICKS).toBe(26520);
+      expect(w.phaseTicksLeft).toBe(480);
+      expect(TLC_WAIT_TICKS + TLC_MATCH_TICKS).toBe(26400);
     });
 
     it('mọi kiểu di chuyển/lướt giữ khoảng cách >= nửa độ dày tường + bán kính nhân vật từ tâm tường', () => {

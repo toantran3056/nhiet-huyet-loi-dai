@@ -53,10 +53,10 @@ describe('Match Lifecycle, Determinism, and Sim Isolation', () => {
 
     expect(roundEndEvent).toMatchObject({ type: 'roundEnd', round: 1, winner: 0 });
     expect(world.phase).toBe('roundEnd');
-    expect(world.phaseTicksLeft).toBe(180);
+    expect(world.phaseTicksLeft).toBe(144);
 
-    // Step 179 ticks: still waiting in roundEnd
-    for (let i = 0; i < 179; i += 1) {
+    // Step 143 ticks: still waiting in roundEnd
+    for (let i = 0; i < 143; i += 1) {
       step(world, [{ actor: 0, type: 'move', x: 15, z: 15 }]);
     }
     expect(world.phase).toBe('roundEnd');

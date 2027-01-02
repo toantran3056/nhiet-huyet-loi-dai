@@ -168,7 +168,7 @@ describe('14h balance, Ninja Tốc Kích, Đao F1 0.9x, Nộ 30s, TLC roster', (
       ).find((e) => e.type === 'rageStart')!;
       expect(startEv).toBeDefined();
 
-      const untilOneLeft = startEv.tick + 1800 - w.tick;
+      const untilOneLeft = startEv.tick + 1440 - w.tick;
       const beforeEnd = run(w, untilOneLeft);
       expect(beforeEnd.some((e) => e.type === 'rageEnd')).toBe(false);
       expect(w.fighters[1]!.rageTicks).toBe(1);
@@ -176,7 +176,7 @@ describe('14h balance, Ninja Tốc Kích, Đao F1 0.9x, Nộ 30s, TLC roster', (
       const atEnd = run(w, 1);
       expect(atEnd.find((e) => e.type === 'rageEnd')).toEqual({
         type: 'rageEnd',
-        tick: startEv.tick + 1800,
+        tick: startEv.tick + 1440,
         actor: 1,
       });
       expect(w.fighters[1]!.rageTicks).toBe(0);
@@ -206,7 +206,7 @@ describe('14h balance, Ninja Tốc Kích, Đao F1 0.9x, Nộ 30s, TLC roster', (
           : []
       );
       expect(tlcEv.some((e) => e.type === 'rageStart' && e.actor === e1.id)).toBe(true);
-      expect(e1.rageTicks).toBeGreaterThan(1750);
+      expect(e1.rageTicks).toBeGreaterThan(1400);
     });
   });
 

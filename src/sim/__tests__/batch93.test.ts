@@ -1,4 +1,4 @@
-import { modeTicks } from '../config';
+import { realTicks } from '../config';
 import { describe, expect, it } from 'vitest';
 import {
   BIG_ARROW_GROW_BASE_SCALE,
@@ -240,7 +240,7 @@ describe('93a — Balance, Arrow Silhouette, Vision, Long Quyen, Ninja Rage, Dao
       { actor: 0, type: 'skill', skillId: 'cuongKhi' },
       { actor: 0, type: 'move', x: 15, z: 0 },
     ]);
-    expect(wCk.fighters[0]!.cuongKhiTicks).toBe(1200);
+    expect(wCk.fighters[0]!.cuongKhiTicks).toBe(20 * 48);
     expect(wCk.fighters[0]!.x).toBeCloseTo(baseDist * 0.9, 5);
 
     // Stacks multiplicatively with Khinh Công (1.6 * 0.9 = 1.44)
@@ -294,9 +294,9 @@ describe('93a — Balance, Arrow Silhouette, Vision, Long Quyen, Ninja Rage, Dao
       { actor: 0, type: 'skill', skillId: 'longQuyen' },
     ]);
     expect(evs.some((e) => e.type === 'longQuyenStart' && e.hpBonus === expectedBonus)).toBe(true);
-    expect(hero.longQuyenTicks).toBe(modeTicks('tamLo', LONG_QUYEN_DURATION_TICKS));
+    expect(hero.longQuyenTicks).toBe(realTicks(LONG_QUYEN_DURATION_TICKS));
     expect(hero.longQuyenHpBonus).toBe(expectedBonus);
-    expect(hero.cooldowns.longQuyen).toBe(modeTicks('tamLo', LONG_QUYEN_COOLDOWN));
+    expect(hero.cooldowns.longQuyen).toBe(realTicks(LONG_QUYEN_COOLDOWN));
     expect(hero.maxHp).toBe(preMax + expectedBonus);
     expect(hero.hp).toBe(800 + expectedBonus);
     expect(hero.x).toBeLessThan(0); // movement was not cancelled
@@ -430,9 +430,9 @@ describe('93a — Balance, Arrow Silhouette, Vision, Long Quyen, Ninja Rage, Dao
     // Khinh Công per-character helpers
     expect(DAO_KHACH_KINH_CONG_DURATION_TICKS).toBe(720);
     expect(DAO_KHACH_KINH_CONG_SPEED_MULT).toBe(1.65);
-    expect(kinhCongDurationOf('daoKhach')).toBe(720);
+    expect(kinhCongDurationOf('daoKhach')).toBe(12 * 48);
     expect(kinhCongSpeedMultOf('daoKhach')).toBe(1.65);
-    expect(kinhCongDurationOf('thietThuong')).toBe(KINH_CONG_DURATION_TICKS);
+    expect(kinhCongDurationOf('thietThuong')).toBe(realTicks(KINH_CONG_DURATION_TICKS));
     expect(kinhCongSpeedMultOf('thietThuong')).toBe(KINH_CONG_SPEED_MULT);
 
     setForcedProcs([]);
@@ -486,8 +486,8 @@ describe('93a — Balance, Arrow Silhouette, Vision, Long Quyen, Ninja Rage, Dao
       { actor: 1, type: 'skill', skillId: 'kinhCong' },
       { actor: 1, type: 'move', x: 3, z: 0 },
     ]);
-    expect(wKcDao.fighters[0]!.kinhCongTicks).toBe(720);
-    expect(wKcDao.fighters[1]!.kinhCongTicks).toBe(480);
+    expect(wKcDao.fighters[0]!.kinhCongTicks).toBe(12 * 48);
+    expect(wKcDao.fighters[1]!.kinhCongTicks).toBe(8 * 48);
     expect(wKcDao.fighters[0]!.x).toBeCloseTo((7 * 1.65) / 60, 5);
     expect(18 - wKcDao.fighters[1]!.x).toBeCloseTo((7 * 1.6) / 60, 5);
   });

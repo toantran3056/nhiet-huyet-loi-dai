@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { t, tMode } from '../../i18n';
+import { t, tBalance, tMode } from '../../i18n';
 import { formatStatusSeconds } from '../../ui/tamLoStatusEffects';
-import { modeTicks, ticksPerShownSecond } from '../config';
+import { realTicks, TICKS_PER_REAL_SEC } from '../config';
 import { SKILLS, SKILLS_TAM_LO, getSkill, getSkillFor } from '../skills';
 import { TAM_LO_TICKS_PER_REAL_SEC } from '../tamLo/mapConfig';
 
@@ -11,11 +11,11 @@ const statedCooldown = (text: string): number | null => {
   return m ? Number(m[1]) : null;
 };
 
-describe('108: Tam Lộ times are real seconds', () => {
-  it('one displayed second is one real second in Tam Lộ, other modes are unchanged', () => {
-    expect(ticksPerShownSecond('tamLo')).toBe(TAM_LO_TICKS_PER_REAL_SEC);
-    expect(ticksPerShownSecond('loiDai')).toBe(60);
-    expect(modeTicks('theLucChien', 900)).toBe(900);
+describe('108/109: times are real seconds', () => {
+  it('one displayed secondis one real second ', () => {
+    expect(TICKS_PER_REAL_SEC).toBe(TAM_LO_TICKS_PER_REAL_SEC);
+    expect(TICKS_PER_REAL_SEC).toBe(48);
+    expect(realTicks(900)).toBe(720);
   });
 
   it('every cooldown written in a Tam Lộ description is the real cooldown', () => {
@@ -27,6 +27,29 @@ describe('108: Tam Lộ times are real seconds', () => {
       checked += 1;
     }
     expect(checked).toBeGreaterThanOrEqual(12);
+  });
+
+  it('the same holds in Lôi Đài and Thế Lực Chiến, in both text versions', () => {
+    let checked = 0;
+    for (const [id, sk] of Object.entries(SKILLS)) {
+      for (const text of [t(`skilldesc.${id}`), tBalance(`skilldesc.${id}`, 'v2')]) {
+        const stated = statedCooldown(text);
+        if (stated === null) continue;
+        expect(sk.cooldown / TICKS_PER_REAL_SEC, id).toBe(stated);
+        checked += 1;
+      }
+      expect(sk.cooldown, id).toBe(SKILLS_TAM_LO[id]!.cooldown);
+    }
+    expect(checked).toBeGreaterThanOrEqual(18);
+  });
+
+  it('cast times written in the shared texts are the real ones', () => {
+    const shown = (ticks: number): string => `${(Math.round((ticks / TICKS_PER_REAL_SEC) * 10) / 10).toString().replace('.', ',')} giây`;
+    for (const id of ['nhatKich', 'thanChuong', 'suyNhuoc', 'giaiDoc', 'bachPhongF1', 'bachPhongF2']) {
+      for (const text of [t(`skilldesc.${id}`), tBalance(`skilldesc.${id}`, 'v2')]) {
+        expect(text, id).toContain(shown(SKILLS[id]!.duration));
+      }
+    }
   });
 
   it('cast times keep their pace', () => {

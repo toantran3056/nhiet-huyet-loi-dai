@@ -124,8 +124,8 @@ describe('23a Tam Lộ character stats', () => {
 
     const ld = mkLoiDai('thietThuong', 'thietThuong', 2);
     hitNow(ld, 0, 1, ['camDuoc', 'phaKhi']);
-    expect(ld.fighters[1]!.camDuocTicks).toBe(90);
-    expect(ld.fighters[1]!.phaKhiTicks).toBe(180);
+    expect(ld.fighters[1]!.camDuocTicks).toBe(72);
+    expect(ld.fighters[1]!.phaKhiTicks).toBe(144);
   });
 
   it('1. Cấm Dược pauses a running Bình Kim Sang, which resumes afterwards', () => {
@@ -220,7 +220,7 @@ describe('23a Tam Lộ character stats', () => {
     const luotChance = (mode?: 'tamLo') => getCharacter('quyenSu', 'v2', mode).procs.find((p) => p.id === 'khoaChan')!.chance;
     expect(luotChance('tamLo')).toBe(0.2);
     expect(luotChance()).toBe(0.15);
-    expect(getCharacter('quyenSu', 'v2', 'tamLo').dodgePunish).toEqual({ id: 'khoaChan', chance: 0.35, rootTicks: 120 });
+    expect(getCharacter('quyenSu', 'v2', 'tamLo').dodgePunish).toEqual({ id: 'khoaChan', chance: 0.35, rootTicks: 96 });
 
     const maxRoot = (w: World, caster: number, target: FighterState): number => {
       let m = 0;
@@ -246,7 +246,7 @@ describe('23a Tam Lộ character stats', () => {
 
     const ld = mkLoiDai('quyenSu', 'thietThuong', 6);
     noPassives(ld.fighters[1]!);
-    expect(maxRoot(ld, 0, ld.fighters[1]!)).toBe(60);
+    expect(maxRoot(ld, 0, ld.fighters[1]!)).toBe(48);
   });
 
   it('5. Thiên Mã Quang Huyết with 2 Nhiệt đan: 650 in Tam Lộ, 743 in Lôi đài', () => {

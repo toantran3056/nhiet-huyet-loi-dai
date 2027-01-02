@@ -49,7 +49,7 @@ describe('107 Đại Phu', () => {
       expect(suyNhuocRadiusOf(mode)).toBe(7);
       expect(giaiDocRadiusOf(mode)).toBe(7);
       expect(getSkill('giaiDoc', mode)!.range).toBe(7);
-      expect(getSkill('giaiDoc', mode)!.cooldown).toBe(mode === 'tamLo' ? 20 * 48 : 20 * 60);
+      expect(getSkill('giaiDoc', mode)!.cooldown).toBe(20 * 48);
       expect(getCharacter('daiPhu', 'v2', mode).skills.includes('thienLoi')).toBe(mode === 'tamLo');
     }
   });

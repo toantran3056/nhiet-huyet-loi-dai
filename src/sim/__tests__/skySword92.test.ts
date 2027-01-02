@@ -1,4 +1,4 @@
-import { modeTicks } from '../config';
+import { realTicks } from '../config';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   THIEN_KIEM_CHARGE_TICKS,
@@ -332,7 +332,7 @@ describe('92a — Level lock (lv5), Cung Thủ F2 curve (1000..2000), Kiếm Kh�
       ]);
       expect(ev5.some((e) => e.type === 'skySwordStart' && e.actor === 0 && e.targetId === 1 && e.landTick === startTick + THIEN_KIEM_DURATION)).toBe(true);
       expect(w5.fighters[0]!.cast?.skillId).toBe('thienKiem');
-      expect(w5.fighters[0]!.cooldowns.thienKiem).toBe(modeTicks('tamLo', THIEN_KIEM_COOLDOWN));
+      expect(w5.fighters[0]!.cooldowns.thienKiem).toBe(realTicks(THIEN_KIEM_COOLDOWN));
 
       // 8m -> chases without F1/normal, auto-casts once <= 5m
       const wChase = mkTamLo(['kiemKhach'], ['thietThuong']);

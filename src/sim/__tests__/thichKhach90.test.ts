@@ -1,4 +1,4 @@
-import { modeTicks } from '../config';
+import { realTicks } from '../config';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   BAO_DOC_MAX_TARGETS,
@@ -104,7 +104,7 @@ describe('90a Thích khách: Độc tán, giới hạn F2, tàng hình F4', () =
     expect(getCharacter('ninja', 'v2').skills).toEqual(['nhatKich', 'baoDoc', 'luotNinja', 'tangHinh', 'kinhCong']);
     const th = getSkill('tangHinh')!;
     expect(th.mpCost).toBe(0);
-    expect(th.cooldown).toBe(1800);
+    expect(th.cooldown).toBe(30 * 48);
     expect(th.instantBuff).toBe(true);
     expect(TANG_HINH_DURATION_TICKS).toBe(900);
     expect(TANG_HINH_SPEED_MULT).toBe(0.8);
@@ -376,8 +376,8 @@ describe('90a Thích khách: Độc tán, giới hạn F2, tàng hình F4', () =
       const evStart = step(w, [{ actor: 0, type: 'skill', skillId: 'tangHinh' }]);
       expect(evStart.some((e) => e.type === 'tangHinhStart' && e.actor === 0)).toBe(true);
       expect(evStart.some((e) => e.type === 'cancel' && e.actor === enemy.id && e.skillId === 'phongLoi')).toBe(true);
-      expect(ninja.tangHinhTicks).toBe(modeTicks(mode, 900)); // decremented next tick
-      expect(ninja.cooldowns.tangHinh).toBe(modeTicks(mode, 1800));
+      expect(ninja.tangHinhTicks).toBe(realTicks(900)); // decremented next tick
+      expect(ninja.cooldowns.tangHinh).toBe(realTicks(1800));
       expect(ninja.state).toBe('move');
       expect(ninja.targetId).toBeNull();
       expect(ninja.autoAttack).toBe(false);
@@ -401,11 +401,11 @@ describe('90a Thích khách: Độc tán, giới hạn F2, tàng hình F4', () =
       expect(isTamLoFighterBodyVisibleToTeam(w, ninja, enemy.teamId)).toBe(false);
 
       // Expire after T(15) ticks (already ran 0 ticks of timer)
-      const evExp = runTicks(w, modeTicks(mode, 900));
+      const evExp = runTicks(w, realTicks(900));
       expect(ninja.tangHinhTicks).toBe(0);
       expect(evExp.some((e) => e.type === 'tangHinhEnd' && e.actor === 0 && e.reason === 'expire')).toBe(true);
       expect(isActorVisibleToTeam(w, ninja, enemy.teamId)).toBe(true);
-      expect(ninja.cooldowns.tangHinh).toBe(modeTicks(mode, 900)); // half of the 30s remains
+      expect(ninja.cooldowns.tangHinh).toBe(realTicks(900)); // half of the 30s remains
 
       // matchEnd always shows stealthed ninja
       ninja.tangHinhTicks = 100;

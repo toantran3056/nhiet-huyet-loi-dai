@@ -294,7 +294,7 @@ export const QUYEN_SU_V2: CharacterDef = {
     pxv('chanVu', 'quyenLien', 0.3, 0.45, { needCombo: 1 }),
     pxv('chanVu', 'chuong', 0.35, 1.0),
   ],
-  dodgePunish: { id: 'khoaChan', chance: 0.35, rootTicks: 120 },
+  dodgePunish: { id: 'khoaChan', chance: 0.35, rootTicks: 96 },
   defenses: [
     { id: 'thietCot', chance: 0.15, mult: 0 },
     { id: 'kimThan', chance: 0.25, mult: 0.7, minDmgHpFrac: 0.5 },

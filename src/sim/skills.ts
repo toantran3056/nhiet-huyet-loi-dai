@@ -4,7 +4,7 @@ import {
   LONG_QUYEN_RANGE_BONUS,
   TOC_KICH_BASE_DMG_MULT,
   TOC_KICH_SPEED_MULT,
-  modeTicks,
+  realTicks,
 } from './config';
 import { TAM_LO_TICKS_PER_REAL_SEC } from './tamLo/mapConfig';
 import type { FighterState, SimConfig, SimMatchMode, SkillDef, SkillHitDef } from './types';
@@ -271,7 +271,7 @@ export const ROOT_TICKS = 60;
 export const TAM_LO_ROOT_TICKS = 96;
 /** Root ticks of the Lướt Khóa Chân proc in a mode. */
 export function rootTicksOf(mode: SimMatchMode | undefined): number {
-  return mode === 'tamLo' ? TAM_LO_ROOT_TICKS : ROOT_TICKS;
+  return mode === 'tamLo' ? TAM_LO_ROOT_TICKS : realTicks(ROOT_TICKS);
 }
 export const NINJA_STORED_TICKS = 300;
 
@@ -375,7 +375,7 @@ export function hoiXuanRadiusOf(mode: SimMatchMode | undefined): number {
   return mode === 'tamLo' ? TAM_LO_DAI_PHU_RADIUS : HOI_XUAN_RADIUS;
 }
 export function hoiXuanLingerTicksOf(mode: SimMatchMode | undefined): number {
-  return mode === 'tamLo' ? TAM_LO_HOI_XUAN_LINGER_TICKS : HOI_XUAN_LINGER_TICKS;
+  return mode === 'tamLo' ? TAM_LO_HOI_XUAN_LINGER_TICKS : realTicks(HOI_XUAN_LINGER_TICKS);
 }
 
 /** Đại phu F1: Thần Chưởng (ranged 7m double-palm energy blast, kẹp-capable). */
@@ -631,10 +631,9 @@ export const DAO_KHACH_KINH_CONG_SKILL: SkillDef = {
 /** Shared Khinh Công duration (ticks) for a fighter or characterId. */
 export function kinhCongDurationOf(
   who: string | { readonly characterId?: string | null } | null | undefined,
-  mode?: SimMatchMode,
 ): number {
   const cid = typeof who === 'string' ? who : who?.characterId;
-  return modeTicks(mode, cid === 'daoKhach' ? DAO_KHACH_KINH_CONG_DURATION_TICKS : KINH_CONG_DURATION_TICKS);
+  return realTicks(cid === 'daoKhach' ? DAO_KHACH_KINH_CONG_DURATION_TICKS : KINH_CONG_DURATION_TICKS);
 }
 
 /** Shared Khinh Công move-speed multiplier for a fighter or characterId. */
@@ -645,7 +644,7 @@ export function kinhCongSpeedMultOf(
   return cid === 'daoKhach' ? DAO_KHACH_KINH_CONG_SPEED_MULT : KINH_CONG_SPEED_MULT;
 }
 
-export const SKILLS: Readonly<Record<string, SkillDef>> = {
+const BASE_SKILL_DEFS: Readonly<Record<string, SkillDef>> = {
   normal: NORMAL_SKILL,
   phongLoi: PHONG_LOI_SKILL,
   kiemPhap: KIEM_PHAP_SKILL,
@@ -669,21 +668,22 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
 };
 
 /**
- * 108: cooldown and effect duration of a skill in Tam Lộ real seconds. Cast times keep their pace, and so do the short
+ * 108/109: cooldown and effect duration of a skill in real seconds. Cast times keep their pace, and so do the short
  * cooldowns under 2s (attack rhythm, Cốt Trận toggle guard).
  */
-function inTamLoRealTime(sk: SkillDef): SkillDef {
-  const cooldown = sk.cooldown >= T(2) ? modeTicks('tamLo', sk.cooldown) : sk.cooldown;
+function inRealTime(sk: SkillDef): SkillDef {
+  const cooldown = sk.cooldown >= T(2) ? realTicks(sk.cooldown) : sk.cooldown;
   const effect =
     sk.effect && 'durationTicks' in sk.effect
-      ? { ...sk.effect, durationTicks: modeTicks('tamLo', sk.effect.durationTicks) }
+      ? { ...sk.effect, durationTicks: realTicks(sk.effect.durationTicks) }
       : sk.effect;
+  if (cooldown === sk.cooldown && effect === sk.effect) return sk;
   return { ...sk, cooldown, ...(effect ? { effect } : {}) };
 }
 
 /** 23a: Tam Lộ skill overrides (same ids; looked up through `getSkill` / `getSkillFor` with mode 'tamLo'). */
 const TAM_LO_SKILL_DEFS: Readonly<Record<string, SkillDef>> = {
-  ...SKILLS,
+  ...BASE_SKILL_DEFS,
   longQuyen: LONG_QUYEN_SKILL,
   cuongKhi: { ...CUONG_KHI_SKILL, minLevel: CUONG_KHI_MIN_LEVEL },
   cotTran: COT_TRAN_SKILL,
@@ -716,10 +716,11 @@ const TAM_LO_SKILL_DEFS: Readonly<Record<string, SkillDef>> = {
     effect: { type: 'giaiDoc', radius: TAM_LO_GIAI_DOC_RADIUS },
   },
 };
-export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = Object.fromEntries(
-  Object.entries(TAM_LO_SKILL_DEFS).map(([id, sk]) => [id, inTamLoRealTime(sk)]),
-);
-const TAM_LO_DAO_KHACH_KINH_CONG_SKILL = inTamLoRealTime(DAO_KHACH_KINH_CONG_SKILL);
+const allInRealTime = (defs: Readonly<Record<string, SkillDef>>): Readonly<Record<string, SkillDef>> =>
+  Object.fromEntries(Object.entries(defs).map(([id, sk]) => [id, inRealTime(sk)]));
+export const SKILLS = allInRealTime(BASE_SKILL_DEFS);
+export const SKILLS_TAM_LO = allInRealTime(TAM_LO_SKILL_DEFS);
+const REAL_DAO_KHACH_KINH_CONG_SKILL = inRealTime(DAO_KHACH_KINH_CONG_SKILL);
 
 /** Effective commit tick / hits for a cast (applies the random variant if the skill has any). */
 export function skillTiming(skill: SkillDef, variant: number): { commitTick: number; hits: readonly SkillHitDef[] } {
@@ -765,7 +766,7 @@ export function getSkillFor(
 ): SkillDef | undefined {
   const base = getSkill(skillId, mode);
   if (skillId === 'kinhCong' && fighter.characterId === 'daoKhach') {
-    return mode === 'tamLo' ? TAM_LO_DAO_KHACH_KINH_CONG_SKILL : DAO_KHACH_KINH_CONG_SKILL;
+    return REAL_DAO_KHACH_KINH_CONG_SKILL;
   }
   if (
     skillId === NHAT_KICH_SKILL.id &&

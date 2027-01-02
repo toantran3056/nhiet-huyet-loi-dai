@@ -1,7 +1,7 @@
 import type { RoundFighterSummaryRow, RoundSummaryData } from '../game/roundStats';
 import { t } from '../i18n';
 import { getCharacter } from '../sim/characters';
-import { SIM_TICK_RATE } from '../sim/config';
+import { TICKS_PER_REAL_SEC } from '../sim/config';
 import { fitCard } from './fitCard';
 import styles from './styles/ui.module.css';
 import { attachCloudCorners } from './svgIcons';
@@ -216,7 +216,7 @@ export function createRoundSummaryScreen(
       }
 
       if (timerEl) {
-        const sec = Math.max(1, Math.ceil(Math.max(1, ticksLeft) / SIM_TICK_RATE));
+        const sec = Math.max(1, Math.ceil(Math.max(1, ticksLeft) / TICKS_PER_REAL_SEC));
         if (sec !== lastSec) {
           lastSec = sec;
           timerEl.textContent = t('roundSummary.nextIn', { sec });

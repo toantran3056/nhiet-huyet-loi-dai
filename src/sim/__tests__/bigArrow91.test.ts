@@ -1,4 +1,4 @@
-import { modeTicks } from '../config';
+import { realTicks } from '../config';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   ARROW_SPREAD_CHANCE,
@@ -179,7 +179,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
           expect(getCharacter('quyenSu', bal, mode).skills[3]).toBe('cuongKhi');
         }
       }
-      expect(getSkill('cuongKhi')).toBe(CUONG_KHI_SKILL);
+      expect(getSkill('cuongKhi')).toMatchObject({ id: CUONG_KHI_SKILL.id, cooldown: 150 * 48 });
       expect(XUYEN_VAN_TIEN_CHARGE_TICKS).toBe(21);
       expect(XUYEN_VAN_TIEN_RECOVERY_TICKS).toBe(12);
       expect(XUYEN_VAN_TIEN_DURATION).toBe(33);
@@ -232,7 +232,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       const startTick = w.tick;
       const startEvs = step(w, [{ actor: 0, type: 'aimSkill', skillId: 'xuyenVanTien', x: 3, z: 4 }]);
       expect(startEvs.some((e) => e.type === 'castStart' && e.skillId === 'xuyenVanTien')).toBe(true);
-      expect(shooter.cooldowns.xuyenVanTien).toBe(modeTicks('tamLo', XUYEN_VAN_TIEN_COOLDOWN));
+      expect(shooter.cooldowns.xuyenVanTien).toBe(realTicks(XUYEN_VAN_TIEN_COOLDOWN));
 
       // Move command during charge must NOT cancel the cast (consumes 1 tick).
       const moveEvs = step(w, [{ actor: 0, type: 'move', x: -10, z: -10 }]);
@@ -711,13 +711,13 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
         expect(qs.cast?.skillId).toBe('quyenLien'); // cast untouched
         expect(qs.targetId).toBe(1); // target untouched
         expect(qs.cuongKhiAmount).toBe(300); // round(750 * 0.4)
-        expect(qs.cuongKhiTicks).toBe(modeTicks(mode, CUONG_KHI_DURATION_TICKS));
+        expect(qs.cuongKhiTicks).toBe(realTicks(CUONG_KHI_DURATION_TICKS));
         expect(qs.hp).toBe(750);
         expect(qs.maxHp).toBe(1100);
-        expect(qs.cooldowns.cuongKhi).toBe(modeTicks(mode, CUONG_KHI_COOLDOWN));
+        expect(qs.cooldowns.cuongKhi).toBe(realTicks(CUONG_KHI_COOLDOWN));
         expect(startEvs.some((e) => e.type === 'cuongKhiStart' && e.amount === 300)).toBe(true);
 
-        const endEvs = runTicks(w, modeTicks(mode, CUONG_KHI_DURATION_TICKS));
+        const endEvs = runTicks(w, realTicks(CUONG_KHI_DURATION_TICKS));
         expect(qs.cuongKhiAmount).toBe(0);
         expect(qs.cuongKhiTicks).toBe(0);
         expect(endEvs.some((e) => e.type === 'cuongKhiEnd' && e.reason === 'expire')).toBe(true);
@@ -739,7 +739,7 @@ describe('91a — Cung Thủ F2 Xuyên Vân Tiễn, F1 Lan (Tam Lộ lv>=8), Quy
       expect(qs.cuongKhiAmount).toBe(400);
 
       // Apply Chảy Máu DoT = 120 dmg.
-      qs.bleedTicks = modeTicks('tamLo', CHAY_MAU_INTERVAL) + 1;
+      qs.bleedTicks = realTicks(CHAY_MAU_INTERVAL) + 1;
       qs.bleedDps = 120;
       qs.bleedSrc = 1;
       runTicks(w, 2);

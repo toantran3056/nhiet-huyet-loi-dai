@@ -26,7 +26,7 @@ describe('warm-up phase', () => {
   it('spawns every fighter inside own team zone, outside the circle, on opposite sides', () => {
     const w = mk();
     expect(w.phase).toBe('warmup');
-    expect(w.phaseTicksLeft).toBe(300);
+    expect(w.phaseTicksLeft).toBe(240);
     for (const f of w.fighters) {
       const z = WARMUP_ZONES[f.teamId];
       expect(f.x).toBeGreaterThanOrEqual(z.minX);
@@ -62,10 +62,10 @@ describe('warm-up phase', () => {
     expect(f.cooldowns).toEqual({});
   });
 
-  it('switches to fighting at exactly 300 ticks and is deterministic', () => {
+  it('switches to fighting at exactly 240 ticks and is deterministic', () => {
     const a = mk(2);
     const b = mk(2);
-    for (let i = 0; i < 299; i += 1) {
+    for (let i = 0; i < 239; i += 1) {
       step(a, i === 5 ? [{ actor: 0, type: 'move', x: -15, z: 3 }] : []);
       step(b, i === 5 ? [{ actor: 0, type: 'move', x: -15, z: 3 }] : []);
     }
@@ -73,7 +73,7 @@ describe('warm-up phase', () => {
     step(a, []);
     step(b, []);
     expect(a.phase).toBe('fighting');
-    expect(a.tick).toBe(300);
+    expect(a.tick).toBe(240);
     expect(hashWorld(a)).toBe(hashWorld(b));
     // skills work afterwards
     step(a, [{ actor: 0, type: 'target', targetId: 2 }]);
@@ -87,12 +87,12 @@ describe('warm-up phase', () => {
     w.fighters[1].state = 'dead';
     step(w, []);
     expect(w.phase).toBe('roundEnd');
-    expect(w.phaseTicksLeft).toBe(180);
-    for (let i = 0; i < 179; i += 1) step(w, []);
+    expect(w.phaseTicksLeft).toBe(144);
+    for (let i = 0; i < 143; i += 1) step(w, []);
     expect(w.phase).toBe('roundEnd');
     step(w, []);
     expect(w.phase).toBe('warmup');
-    expect(w.phaseTicksLeft).toBe(300);
+    expect(w.phaseTicksLeft).toBe(240);
     expect(Math.abs(w.fighters[0].x)).toBeGreaterThan(MEDALLION_RADIUS);
   });
 });

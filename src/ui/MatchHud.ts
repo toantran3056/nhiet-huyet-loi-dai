@@ -3,7 +3,7 @@ import { BUFF_EYE_RADIUS, BUFF_EYE_SPEED, BUFF_EYE_TICKS } from '../sim/tamLo/ju
 import { isActorVisibleToTeam } from '../sim/tamLo/vision';
 import type { AiDifficulty, MatchMode, OpponentKind, TeamSizeOption } from '../game/flow';
 import type { CharacterVariant } from '../render/character';
-import { RAGE_DURATION_TICKS, SIM_TICK_RATE, TLC_TIER_POINTS, getGameSpeed, modeTicks, rageHitThresholdOf, ticksPerShownSecond } from '../sim/config';
+import { RAGE_DURATION_TICKS, TLC_TIER_POINTS, getGameSpeed, realTicks, rageHitThresholdOf, TICKS_PER_REAL_SEC } from '../sim/config';
 import { getCharacter, maxShieldOf } from '../sim/characters';
 import { COT_TRAN_MIN_HP, CUONG_KHI_DURATION_TICKS, getSkill, NHIET_DAN_MAX, TAM_LO_NHIET_DAN_DECAY_TICKS, DOC_TAN_CHARGE_TICKS, DOC_TAN_MAX, TANG_HINH_DURATION_TICKS } from '../sim/skills';
 import { isTouchFirstDevice } from './TouchControls';
@@ -863,8 +863,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     if (card.rageWrap && card.rageMainFill && card.rageText) {
       const isRaging = f.rageTicks > 0;
       if (isRaging) {
-        const ragePct = Math.max(0, Math.min(100, (f.rageTicks / modeTicks(world.config.mode, RAGE_DURATION_TICKS)) * 100));
-        const sec = (Math.ceil((f.rageTicks / ticksPerShownSecond(world.config.mode)) * 10) / 10).toFixed(1);
+        const ragePct = Math.max(0, Math.min(100, (f.rageTicks / realTicks(RAGE_DURATION_TICKS)) * 100));
+        const sec = (Math.ceil((f.rageTicks / TICKS_PER_REAL_SEC) * 10) / 10).toFixed(1);
         setClass(card.rageWrap, `${styles.barWrap ?? ''} ${styles.barWrapRage ?? ''} ${styles.barWrapRageActive ?? ''}`);
         setClass(card.rageMainFill, `${styles.rageMainFill ?? ''} ${styles.rageMainFillActive ?? ''}`);
         setStyle(card.rageMainFill, 'width', `${ragePct.toFixed(1)}%`);
@@ -921,8 +921,6 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     }
   };
 
-  /** Sim ticks per displayed second of the running mode (108: real seconds in Tam Lộ). */
-  let cdTicksPerSecond = SIM_TICK_RATE;
   const updateCooldownOverlay = (
     sweepEl: HTMLDivElement | null,
     textEl: HTMLSpanElement | null,
@@ -933,7 +931,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     if (remainingTicks > 0 && totalTicks > 0) {
       const ratio = Math.max(0, Math.min(1, remainingTicks / totalTicks));
       const deg = (ratio * 360).toFixed(1);
-      const sec = (Math.ceil((remainingTicks / cdTicksPerSecond) * 10) / 10).toFixed(1);
+      const sec = (Math.ceil((remainingTicks / TICKS_PER_REAL_SEC) * 10) / 10).toFixed(1);
       setStyle(sweepEl, 'display', 'flex');
       setStyle(sweepEl, 'background', `conic-gradient(rgba(10, 6, 4, 0.82) ${deg}deg, rgba(10, 6, 4, 0.16) ${deg}deg 360deg)`);
       setText(textEl, `${sec}s`);
@@ -1089,7 +1087,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     if (world.tamLo && tlcTabTitleEl) setText(tlcTabTitleEl, t('tamLo.liveTitle'));
     const clock = formatTlcClock(world);
     if (world.phase === 'tlcWait') {
-      const waitSec = Math.max(1, Math.ceil(world.phaseTicksLeft / ticksPerShownSecond(world.config.mode)));
+      const waitSec = Math.max(1, Math.ceil(world.phaseTicksLeft / TICKS_PER_REAL_SEC));
       setText(tlcTabTimerEl, `${clock} · ${t('tlc.waitCountdown', { sec: waitSec })}`);
     } else {
       setText(tlcTabTimerEl, clock);
@@ -1654,7 +1652,6 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       const isTeam = opts.mode === 'team' || world.fighters.length > 2;
       const isTlc = world.config.mode === 'theLucChien' || opts.mode === 'theLucChien';
       const isTamLo = world.config.mode === 'tamLo' || opts.mode === 'tamLo';
-      cdTicksPerSecond = ticksPerShownSecond(world.config.mode);
       const isFactionHud = isTlc || isTamLo;
       if (isTamLo && !tamLoMinimap && root) {
         tamLoMinimap = createTamLoMinimap({
@@ -1760,9 +1757,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
             p1Hud.root.appendChild(tangHinhBuffEl);
           }
           if (tangHinhBuffEl && tangHinhSweepEl && tangHinhSecEl) {
-            const secVal = p0.tangHinhTicks / ticksPerShownSecond(world.config.mode);
+            const secVal = p0.tangHinhTicks / TICKS_PER_REAL_SEC;
             const secLabel = secVal < 3 ? (Math.ceil(secVal * 10) / 10).toFixed(1) : String(Math.ceil(secVal));
-            const elapsedDeg = Math.round((1 - Math.max(0, Math.min(1, p0.tangHinhTicks / modeTicks(world.config.mode, TANG_HINH_DURATION_TICKS)))) * 360);
+            const elapsedDeg = Math.round((1 - Math.max(0, Math.min(1, p0.tangHinhTicks / realTicks(TANG_HINH_DURATION_TICKS)))) * 360);
             setStyle(tangHinhBuffEl, 'display', 'flex');
             setStyle(tangHinhSweepEl, 'background', `conic-gradient(rgba(10,6,4,0.68) ${elapsedDeg}deg,transparent ${elapsedDeg}deg)`);
             setText(tangHinhSecEl, secLabel);
@@ -1796,9 +1793,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
             p1Hud.root.appendChild(cuongKhiBuffEl);
           }
           if (cuongKhiBuffEl && cuongKhiSweepEl && cuongKhiSecEl) {
-            const secVal = p0.cuongKhiTicks / ticksPerShownSecond(world.config.mode);
+            const secVal = p0.cuongKhiTicks / TICKS_PER_REAL_SEC;
             const secLabel = secVal < 3 ? (Math.ceil(secVal * 10) / 10).toFixed(1) : String(Math.ceil(secVal));
-            const elapsedDeg = Math.round((1 - Math.max(0, Math.min(1, p0.cuongKhiTicks / modeTicks(world.config.mode, CUONG_KHI_DURATION_TICKS)))) * 360);
+            const elapsedDeg = Math.round((1 - Math.max(0, Math.min(1, p0.cuongKhiTicks / realTicks(CUONG_KHI_DURATION_TICKS)))) * 360);
             setStyle(cuongKhiBuffEl, 'display', 'flex');
             setStyle(cuongKhiSweepEl, 'background', `conic-gradient(rgba(10,6,4,0.68) ${elapsedDeg}deg,transparent ${elapsedDeg}deg)`);
             setText(cuongKhiSecEl, secLabel);
@@ -1918,7 +1915,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           const dtCharge =
             dtCount >= DOC_TAN_MAX
               ? 0
-              : Math.floor(Math.max(0, Math.min(1, (p0.docTanTicks ?? 0) / modeTicks(world.config.mode, DOC_TAN_CHARGE_TICKS))) * 20);
+              : Math.floor(Math.max(0, Math.min(1, (p0.docTanTicks ?? 0) / realTicks(DOC_TAN_CHARGE_TICKS))) * 20);
           if (lastDocTanChar === 'ninja' && lastDocTanCount >= 0 && dtCount > lastDocTanCount) {
             docTanFlashTimer = 0.3;
             docTanFlashFrom = lastDocTanCount;
@@ -2094,8 +2091,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           p0.respawnTicks > 0 &&
           world.phase !== 'matchEnd';
         if (showTlcRespawn) {
-          const secRate = isTamLo ? TAM_LO_TICKS_PER_REAL_SEC : Math.max(1, world.config.tickRate);
-          const sec = Math.max(1, Math.ceil(p0.respawnTicks / secRate));
+          const sec = Math.max(1, Math.ceil(p0.respawnTicks / TICKS_PER_REAL_SEC));
           if (isTamLo) {
             // 16an: big centre countdown instead of the top banner.
             if (tamLoDeathEl && tamLoDeathSecEl) {
@@ -2182,7 +2178,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           setStyle(tlcCenterEl, 'display', 'flex');
           setText(tlcBlueScoreEl, String(world.scores[0]));
           setText(tlcRedScoreEl, String(world.scores[1]));
-          const tickRate = ticksPerShownSecond(world.config.mode);
+          const tickRate = TICKS_PER_REAL_SEC;
           if (world.phase === 'tlcWait') {
             const waitSec = Math.max(1, Math.ceil(world.phaseTicksLeft / tickRate));
             setText(tlcTimerEl, formatTlcClock(world));
@@ -2325,7 +2321,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       if (comboEl && comboTextEl && comboFillEl) {
         if (p0.combo > 0 && p0.state !== 'dead') {
           setStyle(comboEl, 'display', 'block');
-          setText(comboTextEl, t('combat.combo', { count: p0.combo }) + ` (${Math.ceil(p0.comboTicks / ticksPerShownSecond(world.config.mode))}s)`);
+          setText(comboTextEl, t('combat.combo', { count: p0.combo }) + ` (${Math.ceil(p0.comboTicks / TICKS_PER_REAL_SEC)}s)`);
           setStyle(comboFillEl, 'width', `${Math.min(100, (p0.comboTicks / 240) * 100).toFixed(1)}%`);
         } else {
           setStyle(comboEl, 'display', 'none');

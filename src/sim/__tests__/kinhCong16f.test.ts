@@ -28,7 +28,7 @@ describe('16f F5 Kinh Công', () => {
     }
     const sk = getSkill('kinhCong')!;
     expect(sk.mpCost).toBe(0);
-    expect(sk.cooldown).toBe(3600);
+    expect(sk.cooldown).toBe(60 * 48);
     expect(KINH_CONG_COOLDOWN).toBe(3600);
     expect(KINH_CONG_DURATION_TICKS).toBe(480);
   });
@@ -43,7 +43,7 @@ describe('16f F5 Kinh Công', () => {
       const stepsAfter: number[] = [];
       let prevX = f.x;
       let castTick = -1;
-      const expectedDur = charId === 'daoKhach' ? 720 : 480;
+      const expectedDur = charId === 'daoKhach' ? 576 : 384;
       const expectedMult = charId === 'daoKhach' ? 1.65 : 1.6;
       for (let t = 0; t < expectedDur + 220; t += 1) {
         const cmds: Command[] = [];
@@ -59,7 +59,7 @@ describe('16f F5 Kinh Công', () => {
         if (t === 0) {
           expect(f.state).toBe('move'); // not interrupted
           expect(f.cast).toBeNull();
-          expect(f.cooldowns.kinhCong).toBe(3600);
+          expect(f.cooldowns.kinhCong).toBe(60 * 48);
         }
         if (d > 0.05) (t < expectedDur ? stepsBuffed : stepsAfter).push(d);
       }
@@ -74,8 +74,8 @@ describe('16f F5 Kinh Công', () => {
   it('buff lasts 480 ticks and cooldown blocks recast until 3600 ticks elapsed', () => {
     const w = mk();
     step(w, [F5]);
-    expect(w.fighters[0]!.kinhCongTicks).toBe(480);
-    for (let i = 0; i < 479; i += 1) step(w, []);
+    expect(w.fighters[0]!.kinhCongTicks).toBe(384);
+    for (let i = 0; i < 383; i += 1) step(w, []);
     expect(w.fighters[0]!.kinhCongTicks).toBe(1);
     step(w, []);
     expect(w.fighters[0]!.kinhCongTicks).toBe(0);
@@ -83,9 +83,9 @@ describe('16f F5 Kinh Công', () => {
     expect(w.fighters[0]!.kinhCongTicks).toBe(0);
     expect(w.fighters[0]!.queuedSkillId).toBeNull();
     while ((w.fighters[0]!.cooldowns.kinhCong ?? 0) > 0) step(w, []);
-    expect(w.tick).toBe(3601);
+    expect(w.tick).toBe(60 * 48 + 1);
     step(w, [F5]);
-    expect(w.fighters[0]!.kinhCongTicks).toBe(480);
+    expect(w.fighters[0]!.kinhCongTicks).toBe(384);
   });
 
   it('TLC: normal/easy cannot use it, hard/superHard/human can; Lôi đài normal bot can', () => {
@@ -98,12 +98,12 @@ describe('16f F5 Kinh Công', () => {
     for (const tier of ['human', 'hard', 'superHard'] as const) {
       const w = mk({ mode: 'theLucChien', tierA: tier });
       step(w, [F5]);
-      expect(w.fighters[0]!.kinhCongTicks).toBe(480);
+      expect(w.fighters[0]!.kinhCongTicks).toBe(384);
     }
     for (const tier of ['normal', 'easy'] as const) {
       const w = mk({ tierA: tier });
       step(w, [F5]);
-      expect(w.fighters[0]!.kinhCongTicks).toBe(480);
+      expect(w.fighters[0]!.kinhCongTicks).toBe(384);
     }
   });
 
@@ -132,7 +132,7 @@ describe('16f F5 Kinh Công', () => {
   it('death clears the buff', () => {
     const w = mk();
     step(w, [F5]);
-    expect(w.fighters[0]!.kinhCongTicks).toBe(480);
+    expect(w.fighters[0]!.kinhCongTicks).toBe(384);
     w.fighters[0]!.hp = 1;
     // Opponent Phong Loi at point blank kills the buffed fighter.
     w.fighters[1]!.x = w.fighters[0]!.x + 1;
@@ -165,7 +165,7 @@ describe('16f F5 Kinh Công', () => {
   it('TLC respawn clears the buff and resets the Kinh Công cooldown to 0', () => {
     const w = mk({ mode: 'theLucChien' });
     step(w, [F5]);
-    expect(w.fighters[0]!.cooldowns.kinhCong).toBe(3600);
+    expect(w.fighters[0]!.cooldowns.kinhCong).toBe(60 * 48);
     w.fighters[0]!.hp = 1;
     w.fighters[1]!.x = w.fighters[0]!.x + 1;
     w.fighters[1]!.z = w.fighters[0]!.z;

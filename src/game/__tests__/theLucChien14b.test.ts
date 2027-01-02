@@ -478,11 +478,11 @@ describe('14b Thế Lực Chiến offline visual + UI flow', () => {
     hud.update(world, 0.016, 15);
     expect(body.querySelector('[data-testid="hud-freecam-hint"]')!.style.display).toBe('block');
     expect(body.querySelector('[data-testid="hud-tlc-respawn"]')!.style.display).toBe('block');
-    expect(body.querySelector('[data-testid="hud-tlc-respawn"]')!.textContent).toBe('Tái chiến sau 7s');
+    expect(body.querySelector('[data-testid="hud-tlc-respawn"]')!.textContent).toBe('Tái chiến sau 9s');
 
     // 4s vô hình (respawnHidden): ẩn freeCamHint (camera về người) nhưng vẫn giữ "Tái chiến sau Xs"
     p0.state = 'respawnHidden';
-    p0.respawnTicks = 180; // 3s
+    p0.respawnTicks = 144; // 3s
     hud.update(world, 0.016, 19);
     expect(body.querySelector('[data-testid="hud-freecam-hint"]')!.style.display).toBe('none');
     expect(body.querySelector('[data-testid="hud-tlc-respawn"]')!.textContent).toBe('Tái chiến sau 3s');

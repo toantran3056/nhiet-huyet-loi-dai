@@ -1,3 +1,4 @@
+import { realTicks } from '../../sim/config';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { t, tBalance } from '../../i18n';
@@ -263,7 +264,7 @@ describe('90b Thích Khách UI: Độc tán, Tàng Hình, mô tả & cảm ứng
     hud.mount(host as unknown as HTMLElement);
     const p0 = w.fighters[0]!;
     p0.docTan = 3;
-    p0.docTanTicks = Math.floor(DOC_TAN_CHARGE_TICKS * 0.55); // 11/20
+    p0.docTanTicks = Math.floor(realTicks(DOC_TAN_CHARGE_TICKS) * 0.55); // 11/20
     hud.update(w, 0.016, 0);
 
     const row = host.querySelector('[data-testid="hud-doc-tan"]')!;
@@ -280,7 +281,7 @@ describe('90b Thích Khách UI: Độc tán, Tàng Hình, mô tả & cảm ứng
 
     // Same quantized value (still 11/20): no extra DOM writes
     const writesBefore = orb(3).children[0]!.styleWrites;
-    p0.docTanTicks = Math.floor(DOC_TAN_CHARGE_TICKS * 0.58); // still 11/20
+    p0.docTanTicks = Math.floor(realTicks(DOC_TAN_CHARGE_TICKS) * 0.58); // still 11/20
     hud.update(w, 0.016, 0);
     expect(orb(3).children[0]!.styleWrites).toBe(writesBefore);
 
@@ -330,7 +331,7 @@ describe('90b Thích Khách UI: Độc tán, Tàng Hình, mô tả & cảm ứng
     hud.update(w, 0.016, 0);
     const buffEl = host.querySelector('[data-testid="hud-tang-hinh-buff"]')!;
     expect(buffEl.style.display).toBe('flex');
-    expect(buffEl.children[2]!.textContent).toBe('10');
+    expect(buffEl.children[2]!.textContent).toBe('13');
     p0.tangHinhTicks = 0;
     hud.update(w, 0.016, 0);
     expect(buffEl.style.display).toBe('none');

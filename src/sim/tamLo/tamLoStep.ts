@@ -9,7 +9,7 @@ import {
   POISON_CUT,
 } from '../combat';
 import { BAO_DOC_V2_VULN_MULT, CHAY_MAU_INTERVAL } from '../characters';
-import { BOSS_BUFF_MAX_HP, modeTicks } from '../config';
+import { BOSS_BUFF_MAX_HP, realTicks } from '../config';
 import {
   bossExtraRadius,
   clampToArena,
@@ -570,7 +570,7 @@ export function stepTamLoMinions(world: World, events: SimEvent[]): void {
         m.bleedDps = 0;
         m.bleedSrc = 0;
       }
-      if (m.bleedTicks % modeTicks('tamLo', CHAY_MAU_INTERVAL) === 0 && dps > 0) {
+      if (m.bleedTicks % realTicks(CHAY_MAU_INTERVAL) === 0 && dps > 0) {
         applyDamageToMinion(world, m, src, dps, events);
         events.push({
           type: 'hit',

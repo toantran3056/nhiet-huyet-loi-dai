@@ -305,13 +305,13 @@ describe('9k characters: status skills', () => {
     run(w, 40, skill('baoDoc'));
     expect(t.maxHp).toBe(600);
     expect(t.hp).toBe(600);
-    expect(t.poisonTicks).toBeGreaterThan(500);
+    expect(t.poisonTicks).toBeGreaterThan(400);
     w.fighters[0].cooldowns = {};
-    run(w, 400);
+    run(w, 300);
     w.fighters[0].cooldowns = {};
     run(w, 70, skill('baoDoc'));
     expect(t.maxHp).toBe(600);
-    expect(t.poisonTicks).toBeGreaterThan(500);
+    expect(t.poisonTicks).toBeGreaterThan(400);
     run(w, 600);
     expect(t.poisonTicks).toBe(0);
     expect(t.maxHp).toBe(850);
@@ -324,8 +324,8 @@ describe('9k characters: status skills', () => {
     const ev = run(w, 3, skill('luot'));
     expect(ev.some((e) => e.type === 'dash')).toBe(true);
     expect(Math.abs(w.fighters[1].x - w.fighters[0].x)).toBeCloseTo(0.7, 2);
-    expect(w.fighters[0].cooldowns.luot).toBeGreaterThan(50);
-    expect(w.fighters[1].rootTicks).toBeGreaterThan(50);
+    expect(w.fighters[0].cooldowns.luot).toBeGreaterThan(40);
+    expect(w.fighters[1].rootTicks).toBeGreaterThan(40);
     const x0 = w.fighters[1].x;
     run(w, 30, (t) => (t === 0 ? [{ actor: 1, type: 'move', x: 10, z: 0 }] : []));
     expect(w.fighters[1].x).toBe(x0);
@@ -518,7 +518,7 @@ describe('9p: multi-proc, Bạo Độc bonus, ninja normal/dash, combo event', (
     expect(ev.some((e) => e.type === 'dash')).toBe(true);
     expect(hits(ev).length).toBe(0);
     expect(Math.abs(w.fighters[1].x - w.fighters[0].x)).toBeCloseTo(1.2, 2);
-    expect(w.fighters[0].cooldowns.luotNinja).toBeGreaterThan(470);
+    expect(w.fighters[0].cooldowns.luotNinja).toBeGreaterThan(370);
     expect(w.fighters[1].rootTicks).toBe(0);
     expect(getCharacter('ninja').skills[2]).toBe('luotNinja');
   });

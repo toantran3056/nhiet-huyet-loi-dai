@@ -208,7 +208,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     const rageStartEv = ev40.find((e) => e.type === 'rageStart');
     expect(rageStartEv).toEqual({ type: 'rageStart', tick: hit40.tick, actor: 1 });
     expect(w.fighters[1]!.rageHits).toBe(0);
-    expect(w.fighters[1]!.rageTicks).toBeGreaterThan(1700);
+    expect(w.fighters[1]!.rageTicks).toBeGreaterThan(1350);
     expect(w.fighters[1]!.rageTicks).toBeLessThanOrEqual(RAGE_DURATION_TICKS);
   });
 
@@ -329,7 +329,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     // `landSingleNormalHit` advances to w.tick = 60; tickFighterTimers already ran on `startTick` before rageStart,
     // so (w.tick - startTick - 1) ticks of rageTicks have elapsed so far (e.g. ticks 25..59 = 35 ticks).
     const timerTicksElapsed = w.tick - startTick - 1;
-    expect(w.fighters[1]!.rageTicks).toBe(RAGE_DURATION_TICKS - timerTicksElapsed);
+    expect(w.fighters[1]!.rageTicks).toBe(30 * 48 - timerTicksElapsed);
     expect(w.fighters[1]!.rageHits).toBe(0);
 
     // Hit victim while in Rage -> rageHits stays 0, rageTicks unaffected (no re-trigger or extend)
@@ -340,7 +340,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     expect(w.fighters[1]!.rageTicks).toBe(beforeHitTicks - 60);
 
     // Step until w.tick === startTick + 900 (ticks startTick+1 .. startTick+899 executed -> 1 tick remaining)
-    const ticksUntilOneLeft = startTick + RAGE_DURATION_TICKS - w.tick;
+    const ticksUntilOneLeft = startTick + 30 * 48 - w.tick;
     const evBeforeEnd = run(w, ticksUntilOneLeft);
     expect(evBeforeEnd.some((e) => e.type === 'rageEnd')).toBe(false);
     expect(w.fighters[1]!.rageTicks).toBe(1);
@@ -348,7 +348,7 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
     // Next tick (tick = startTick + 900): rageTicks reaches 0 and rageEnd fires at exact tick startTick + 900
     const evAt900 = run(w, 1);
     const endEv = evAt900.find((e) => e.type === 'rageEnd');
-    expect(endEv).toEqual({ type: 'rageEnd', tick: startTick + RAGE_DURATION_TICKS, actor: 1 });
+    expect(endEv).toEqual({ type: 'rageEnd', tick: startTick + 30 * 48, actor: 1 });
     expect(w.fighters[1]!.rageTicks).toBe(0);
     expect(w.fighters[1]!.rageHits).toBe(0);
 
@@ -661,13 +661,13 @@ describe('13l: Thanh Nộ và trạng thái Nộ', () => {
 
       // Active Nộ: 1800 ticks (30.0s) -> 900 ticks (15.0s)
       w.fighters[0]!.rageHits = 0;
-      w.fighters[0]!.rageTicks = 1800;
+      w.fighters[0]!.rageTicks = 1440;
       hud.update(w, 0.016, 0);
       expect(rageWrap.dataset.raging).toBe('true');
       expect(rageFill.style.width).toBe('100.0%');
       expect(rageText.textContent).toBe('Nộ: 30.0s');
 
-      w.fighters[0]!.rageTicks = 900;
+      w.fighters[0]!.rageTicks = 720;
       hud.update(w, 0.016, 0);
       expect(rageFill.style.width).toBe('50.0%');
       expect(rageText.textContent).toBe('Nộ: 15.0s');
