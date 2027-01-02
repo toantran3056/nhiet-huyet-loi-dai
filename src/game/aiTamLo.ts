@@ -9830,6 +9830,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
           }
         }
       }
+      // 110 (hard): late, next to a group of allies: no walk to a camp across the map (the group rule turned the bot round
+      // 18m later, over and over); it goes on with the team plan instead.
+      let stayWithGroup = false;
       // 4. late: move with the largest ally group, clearing only camps near it / on the way
       if (jMode === 'none' && jLate) {
         const grp = largestAllyGroup(world, self);
@@ -9856,6 +9859,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             jGroupPt = { x: grp.x, z: grp.z };
           } else {
             const dGrp = hypot2(grp.x - self.x, grp.z - self.z);
+            stayWithGroup = grp.n >= 2;
             const wantGroup = grp.n >= 2 && (prevMode === 'group' ? dGrp > 10 : dGrp > 18);
             if (wantGroup) {
               jMode = 'group';
@@ -9865,7 +9869,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         }
       }
       // 5. clear the route (ends next to the gank lane)
-      if (jMode === 'none') {
+      if (jMode === 'none' && !stayWithGroup) {
         const cur = jRoute.length > 0 ? jRoute[0]! : -1;
         if (cur < 0 || campReadyInTicks(world, cur) > jc.campWaitSlackTicks + 2 * TAM_LO_TICKS_PER_REAL_SEC) {
           if (cur >= 0 && !isCampUp(world, cur)) jRoute.shift();
@@ -11413,6 +11417,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     // 93b: Keep lane destination strictly outside any unsafe enemy tower's exit ring (and any active hold zone),
     // so farm / lane / pullback all agree on one boundary and never tug-of-war across exitRadius.
     // While holding outside, sway tangentially every ~2.5s (0 radial reversal) so bots never appear frozen/AFK.
+    // 110 (hard): "already waiting outside" only holds next to the ring; a bot called from another lane walks there first.
+    const waitReachM = hardBrain ? 6 : Infinity;
     const tangentWaitMove = (cx: number, cz: number): Command[] => {
       if (world.tick - lastPatrolFlipTick < 120 || self.state === 'move') return [];
       lastPatrolFlipTick = world.tick;
@@ -11429,7 +11435,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const dDest = hypot2(destPt.x - hz.x, destPt.z - hz.z);
       if (dDest < hz.r + 0.65) {
         const dSelf = hypot2(self.x - hz.x, self.z - hz.z);
-        if (dSelf >= hz.r + 0.15) {
+        if (dSelf >= hz.r + 0.15 && dSelf <= hz.r + 0.9 + waitReachM) {
           return tangentWaitMove(hz.x, hz.z); // already holding safely outside the tower + enemy reach zone
         }
         const safeOut = hz.r + 0.9;
@@ -11449,7 +11455,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const dDest = hypot2(destPt.x - ts.x, destPt.z - ts.z);
       if (dDest < minR) {
         const dSelf = hypot2(self.x - ts.x, self.z - ts.z);
-        if (dSelf >= waitR) {
+        if (dSelf >= waitR && dSelf <= minR + waitReachM) {
           return tangentWaitMove(ts.x, ts.z); // stay put just outside exitRadius until minions hold the tower
         }
         const ox = dSelf > 0.1 ? (self.x - ts.x) / dSelf : (TAM_LO_HOMES[self.teamId].x - ts.x) / (hypot2(TAM_LO_HOMES[self.teamId].x - ts.x, TAM_LO_HOMES[self.teamId].z - ts.z) || 1);
