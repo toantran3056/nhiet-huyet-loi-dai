@@ -4,6 +4,7 @@ import {
   BIG_ARROW_GROW_SEC,
   BIG_ARROW_HEIGHT_M,
   BIG_ARROW_LENGTH_M,
+  BIG_ARROW_SIZE,
   BIG_ARROW_TIP_OFFSET_X,
   bigArrowScaleAtAge,
 } from '../../sim/skills';
@@ -17,7 +18,7 @@ const BIG_ARROW_FLIGHT_Y = 1.5;
 const BIG_ARROW_TRAIL_INTERVAL_SEC = 0.035;
 
 export const BIG_ARROW_AIM_LENGTH_M = 9.0;
-export const BIG_ARROW_AIM_WIDTH_M = 1.4;
+export const BIG_ARROW_AIM_WIDTH_M = 1.4 * BIG_ARROW_SIZE;
 const BIG_ARROW_AIM_SEGMENTS = 8;
 const BIG_ARROW_AIM_RING_INNER = 2.1;
 const BIG_ARROW_AIM_RING_OUTER = 2.24;

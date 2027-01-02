@@ -63,15 +63,18 @@ export const ARROW_SPREAD_MAX_TARGETS = 2;
 export const ARROW_SPREAD_DMG_MULT = 0.6;
 
 /** 93a Shared geometry/timing constants for Cung Thủ F2 Xuyên Vân Tiễn (used by both sim hitbox & bigArrowFx). */
-export const BIG_ARROW_LENGTH_M = 9.0;
+/** 97: one size factor for picture, hitbox and bot dodging alike (+20%). */
+export const BIG_ARROW_SIZE = 1.2;
+export const BIG_ARROW_LENGTH_M = 9.0 * BIG_ARROW_SIZE;
 export const BIG_ARROW_HEIGHT_M = (BIG_ARROW_LENGTH_M * 328) / 1024;
-/** Shift texture plane so the arrowhead tip sits near +1.35m and the tail sits at -7.65m relative to sim (x, z). */
-export const BIG_ARROW_TIP_OFFSET_X = -3.15;
+/** Shift texture plane so the arrowhead tip sits near +1.35m and the tail sits at -7.65m (x size) relative to sim (x, z). */
+export const BIG_ARROW_TIP_OFFSET_X = -3.15 * BIG_ARROW_SIZE;
 export const BIG_ARROW_GROW_SEC = 0.28;
 export const BIG_ARROW_GROW_BASE_SCALE = 0.25;
 export const BIG_ARROW_GROW_TICKS = BIG_ARROW_GROW_SEC * TAM_LO_TICKS_PER_REAL_SEC;
 /** Distance (m) from the plane's tail edge to max visible half-width (m), sampled from `bang-tien.webp` alpha (0..1.0m transparent). */
-export const BIG_ARROW_PROFILE: readonly (readonly [number, number])[] = [
+export const BIG_ARROW_PROFILE: readonly (readonly [number, number])[] = (
+  [
   [1.0, 0.9],
   [1.5, 0.8],
   [2.2, 0.6],
@@ -87,7 +90,8 @@ export const BIG_ARROW_PROFILE: readonly (readonly [number, number])[] = [
   [8.1, 0.4],
   [8.5, 0.2],
   [8.9, 0.0],
-];
+  ] as const
+).map(([along, half]) => [along * BIG_ARROW_SIZE, half * BIG_ARROW_SIZE] as const);
 
 /** Scale factor of a flying giant arrow at age `ageTicks` (0.25 -> 1.0 over 0.28s real). */
 export function bigArrowScaleAtAge(ageTicks: number): number {

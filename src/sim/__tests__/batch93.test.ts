@@ -5,6 +5,7 @@ import {
   BIG_ARROW_HEIGHT_M,
   BIG_ARROW_LENGTH_M,
   BIG_ARROW_PROFILE,
+  BIG_ARROW_SIZE,
   BIG_ARROW_TIP_OFFSET_X,
   CUONG_KHI_DURATION_TICKS,
   CUONG_KHI_SPEED_MULT,
@@ -116,34 +117,35 @@ describe('93a — Balance, Arrow Silhouette, Vision, Long Quyen, Ninja Rage, Dao
   });
 
   it('2a. BigArrow silhouette constants & hitbox: nose, mid-body, tail, edge miss, behind shooter, side walk-in, growth', () => {
-    expect(BIG_ARROW_LENGTH_M).toBe(9.0);
-    expect(BIG_ARROW_HEIGHT_M).toBeCloseTo((9.0 * 328) / 1024, 6);
-    expect(BIG_ARROW_TIP_OFFSET_X).toBe(-3.15);
+    expect(BIG_ARROW_SIZE).toBe(1.2); // 97: +20%
+    expect(BIG_ARROW_LENGTH_M).toBeCloseTo(10.8, 6);
+    expect(BIG_ARROW_HEIGHT_M).toBeCloseTo((10.8 * 328) / 1024, 6);
+    expect(BIG_ARROW_TIP_OFFSET_X).toBeCloseTo(-3.78, 6);
     expect(BIG_ARROW_GROW_SEC).toBe(0.28);
-    expect(BIG_ARROW_PROFILE[0]).toEqual([1.0, 0.9]);
-    expect(BIG_ARROW_PROFILE.at(-1)).toEqual([8.9, 0.0]);
+    expect(BIG_ARROW_PROFILE[0]).toEqual([1.0 * BIG_ARROW_SIZE, 0.9 * BIG_ARROW_SIZE]);
+    expect(BIG_ARROW_PROFILE.at(-1)).toEqual([8.9 * BIG_ARROW_SIZE, 0.0]);
     expect(bigArrowScaleAtAge(0)).toBeCloseTo(BIG_ARROW_GROW_BASE_SCALE, 6);
     expect(bigArrowScaleAtAge(100)).toBe(1);
 
     const arrow = mkArrow({ x: 20, z: 0, dx: 1, dz: 0, spawnX: 0, spawnZ: 0, ageTicks: 30 });
     // Nose tip (s=8.9 -> x = 20 - 7.65 + 8.9 = 21.25)
-    expect(bigArrowHitFraction(arrow, 0.2, 21.25 + TLC_FIGHTER_RADIUS - 0.05, 0)).toBe(0);
-    expect(bigArrowHitFraction(arrow, 0.2, 21.25 + TLC_FIGHTER_RADIUS + 0.5, 0)).toBeNull();
+    expect(bigArrowHitFraction(arrow, 0.2, 20 + 1.25 * BIG_ARROW_SIZE + TLC_FIGHTER_RADIUS - 0.05, 0)).toBe(0);
+    expect(bigArrowHitFraction(arrow, 0.2, 20 + 1.25 * BIG_ARROW_SIZE + TLC_FIGHTER_RADIUS + 0.5, 0)).toBeNull();
 
     // Wide mid-body (s=6.5 -> x = 18.85, hw = 0.9)
-    expect(bigArrowHitFraction(arrow, 0.2, 18.85, 0.9 + TLC_FIGHTER_RADIUS - 0.04)).toBe(0);
-    expect(bigArrowHitFraction(arrow, 0.2, 18.85, 0.9 + TLC_FIGHTER_RADIUS + 0.08)).toBeNull();
+    expect(bigArrowHitFraction(arrow, 0.2, 20 - 1.15 * BIG_ARROW_SIZE, 0.9 * BIG_ARROW_SIZE + TLC_FIGHTER_RADIUS - 0.04)).toBe(0);
+    expect(bigArrowHitFraction(arrow, 0.2, 20 - 1.15 * BIG_ARROW_SIZE, 0.9 * BIG_ARROW_SIZE + TLC_FIGHTER_RADIUS + 0.08)).toBeNull();
 
     // Narrow waist (s=4.4 -> x = 16.75, hw = 0.2; with stepDist=0 exact rim is 0.65)
-    expect(bigArrowHitFraction(arrow, 0, 16.75, 0.2 + TLC_FIGHTER_RADIUS - 0.04)).toBe(0);
-    expect(bigArrowHitFraction(arrow, 0, 16.75, 0.72)).toBeNull();
+    expect(bigArrowHitFraction(arrow, 0, 20 - 3.25 * BIG_ARROW_SIZE, 0.2 * BIG_ARROW_SIZE + TLC_FIGHTER_RADIUS - 0.04)).toBe(0);
+    expect(bigArrowHitFraction(arrow, 0, 20 - 3.25 * BIG_ARROW_SIZE, 0.2 * BIG_ARROW_SIZE + TLC_FIGHTER_RADIUS + 0.07)).toBeNull();
 
     // Tail visible edge (s=1.0 -> x = 13.35, hw = 0.9) vs transparent 0..1.0m
-    expect(bigArrowHitFraction(arrow, 0.2, 13.0, 0)).toBe(0);
-    expect(bigArrowHitFraction(arrow, 0.2, 12.6, 0)).toBeNull();
+    expect(bigArrowHitFraction(arrow, 0.2, 20 - 6.65 * BIG_ARROW_SIZE - 0.35, 0)).toBe(0);
+    expect(bigArrowHitFraction(arrow, 0.2, 20 - 6.65 * BIG_ARROW_SIZE - 0.75, 0)).toBeNull();
 
     // Walking sideways into tail/body hits immediately (u = 0)
-    expect(bigArrowHitFraction(arrow, 0, 14.0, 0.8 + TLC_FIGHTER_RADIUS - 0.05)).toBe(0);
+    expect(bigArrowHitFraction(arrow, 0, 20 - 6.0 * BIG_ARROW_SIZE, 0.8 * BIG_ARROW_SIZE + TLC_FIGHTER_RADIUS - 0.05)).toBe(0);
 
     // Never hits enemy behind shooter origin
     const freshArrow = mkArrow({ x: 0, z: 0, dx: 1, dz: 0, spawnX: 0, spawnZ: 0, ageTicks: 30 });

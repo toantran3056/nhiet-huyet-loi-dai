@@ -17,6 +17,7 @@ import {
   BACH_PHONG_F1_SKILL,
   BACH_PHONG_F2_SKILL,
   BIG_ARROW_LENGTH_M,
+  BIG_ARROW_SIZE,
   BIG_ARROW_TIP_OFFSET_X,
   CHUONG_COMBO_BONUS,
   CHUONG_SKILL,
@@ -296,6 +297,10 @@ export const TAM_LO_HOME_TOWER_HOLD_MARGIN_M = 4.0; // "inside own tower ring" =
 export const TAM_LO_HOME_TOWER_LEASH_M = 3.0; // holding the tower: engage heroes within ring + 3m (or hitting us)
 export const TAM_LO_HOME_TOWER_THREAT_M = 9.0; // ... when the threat is within ring + 9m (it has to come under the tower)
 export const TAM_LO_HOME_TOWER_RETREAT_HP = 0.25;
+/** 97: a bot that just ran to its tower (or is weak / outnumbered there) fights only from inside the ring for this long. */
+export const TAM_LO_HOME_LEASH_TICKS = 8 * TAM_LO_TICKS_PER_REAL_SEC;
+export const TAM_LO_HOME_LEASH_HP = 0.5;
+export const TAM_LO_HOME_LEASH_KEEP_TICKS = 4 * TAM_LO_TICKS_PER_REAL_SEC;
 export const TAM_LO_HOME_TOWER_BREAK_RETREAT_HP = 0.4; // a retreat already running ends at the own tower only >= 40% HP // inside own tower ring: retreat only at <= 25% HP (or adv <= -0.25)
 export const TAM_LO_PUSH_MIN_KILLS = 2; // push after >= 2 enemy hero kills in one fight ...
 export const TAM_LO_PUSH_KILL_WINDOW_TICKS = 12 * TAM_LO_TICKS_PER_REAL_SEC; // ... within 12s ...
@@ -4419,9 +4424,9 @@ export function planBigArrowDodge(world: World, me: FighterState): Command[] | n
   if (world.config.mode !== 'tamLo' || world.bigArrows.length === 0 || !isFighterActive(me)) return null;
   if (me.inv.invulnTicks > 0) return null;
   const halfLen = BIG_ARROW_LENGTH_M * 0.5;
-  const noseOff = BIG_ARROW_TIP_OFFSET_X + halfLen; // +1.35m from arrow (x, z)
-  const tailOff = BIG_ARROW_TIP_OFFSET_X - halfLen + 1.0; // -6.65m (transparent 0..1m excluded)
-  const maxHalfW = 0.9 + TLC_FIGHTER_RADIUS + 0.15; // 1.5m lateral danger radius
+  const noseOff = BIG_ARROW_TIP_OFFSET_X + halfLen; // nose ahead of arrow (x, z)
+  const tailOff = BIG_ARROW_TIP_OFFSET_X - halfLen + BIG_ARROW_SIZE; // transparent tail excluded
+  const maxHalfW = 0.9 * BIG_ARROW_SIZE + TLC_FIGHTER_RADIUS + 0.15; // lateral danger radius
   const mySpeed = estimateFighterMoveSpeed(world, me, false);
   const myEffHp = fighterRawEffHp(me);
   const myDef = tamLoLevelDefenseMult(me.level) * tamLoItemDefenseMult(me);
@@ -6809,6 +6814,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   // 21d: decisive group play
   let lastOutnumberHold = false;
   let lastHomeTowerHold = false;
+  /** 97: ring of the own tower this bot shelters in right now (null = free to leave it). */
+  let homeLeash: { x: number; z: number; r: number } | null = null;
+  /** 97: the shelter choice is kept until this tick, so one hero stepping over a counting radius never flips it. */
+  let homeLeashUntil = -1;
   let lastAllyEngagedCommit = false;
   let lastRetreatPokeTick = -1000;
   let lastPokeCastEndTick = -1000;
@@ -6979,6 +6988,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     lastRecallWasForShop = false;
     lastOutnumberHold = false;
     lastHomeTowerHold = false;
+    homeLeash = null;
     lastAllyEngagedCommit = false;
     lastRetreatPokeTick = -1000;
     lastPokeCastEndTick = -1000;
@@ -12761,11 +12771,65 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         }
       }
     }
+    // 97: sheltering at the own tower (just retreated, weak or outnumbered): heroes we can only reach by leaving the
+    // ring are not worth it. Without this the bot dashed out at the rim, felt unsafe, ran back in and dashed out again.
+    homeLeash = null;
+    let homeLeashRetreat = false;
+    if (!isEmergencyTower && nearestVisEnemy !== null) {
+      for (let i = 0; i < world.structures.length; i += 1) {
+        const st = world.structures[i]!;
+        if (st.teamId !== self.teamId || st.structureKind !== 'tower' || !isStructureActive(st) || st.attackRange <= 0) continue;
+        const ring = effectiveStructureAttackRadius(st);
+        if (hypot2(self.x - st.x, self.z - st.z) > ring + TAM_LO_HOME_TOWER_HOLD_MARGIN_M) continue;
+        const n = countTamLoFightHeroes(world, self, self.x, self.z);
+        const sheltering =
+          hardRegime === 'survive' ||
+          now - lastSurviveExitTick < TAM_LO_HOME_LEASH_TICKS ||
+          selfHpFrac < TAM_LO_HOME_LEASH_HP ||
+          n.enemies > n.allies;
+        if (homeLeashUntil > now + TAM_LO_HOME_LEASH_KEEP_TICKS) homeLeashUntil = -1;
+        if (sheltering && !(n.allies > n.enemies && selfHpFrac >= 0.35)) homeLeashUntil = now + TAM_LO_HOME_LEASH_KEEP_TICKS;
+        if (now < homeLeashUntil) homeLeash = { x: st.x, z: st.z, r: ring };
+        break;
+      }
+    }
+    if (homeLeash !== null) {
+      const selfReach = effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance, world.config.mode);
+      const fightR = homeLeash.r - 0.5 + selfReach;
+      let inReach: FighterState | null = null;
+      let inReachDist = Infinity;
+      let underFire = false;
+      for (let i = 0; i < visibleEnemiesScratch.length; i += 1) {
+        const e = visibleEnemiesScratch[i]!;
+        if (!isFighterActive(e)) continue;
+        const d = hypot2(e.x - self.x, e.z - self.z);
+        if (d <= enemyNavThreatRange(world, e) + 1.5 || isEnemyHittingSelf(e, self, now)) underFire = true;
+        // entry is 1.5m tighter than staying on the same target, so a hero standing on the line does not flip us
+        const reachR = lockedTargetId === e.id ? fightR + 0.5 : fightR - 1.0;
+        if (hypot2(e.x - homeLeash.x, e.z - homeLeash.z) <= reachR && d < inReachDist) {
+          inReach = e;
+          inReachDist = d;
+        }
+      }
+      if (
+        engageCandidate === null ||
+        hypot2(engageCandidate.x - homeLeash.x, engageCandidate.z - homeLeash.z) > (lockedTargetId === engageCandidate.id ? fightR + 0.5 : fightR - 1.0)
+      ) {
+        engageCandidate = inReach;
+        if (lockedTargetId !== null && lockedTargetId !== inReach?.id) lockedTargetId = null;
+      }
+      if (inReach === null) {
+        homeTowerHold = false;
+        homeLeashRetreat = underFire; // shot at from outside the ring: step back behind the tower instead of going out
+      }
+    }
     lastOutnumberHold = outnumberHold;
     lastHomeTowerHold = homeTowerHold;
 
     // 1. Priority: SỐNG CÒN ('survive')
-    const urgentSurviveTrigger = outnumberHold
+    const urgentSurviveTrigger = homeLeashRetreat
+      ? true
+      : outnumberHold
       ? false
       : homeTowerHold
         ? adv.advantage <= -0.25 && (attackerAdv === null || attackerAdv.advantage <= -0.25)
@@ -12808,7 +12872,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     }
 
     // (a running retreat is only broken by the group, or by the own tower when still >= 40% HP)
-    const breakSurvive = outnumberHold || (allyEngagedCommit && selfHpFrac >= 0.4) || (homeTowerHold && selfHpFrac >= TAM_LO_HOME_TOWER_BREAK_RETREAT_HP);
+    // 97: nor by numbers alone right after sheltering at the tower, or when weak with every enemy already far away
+    const leftShelter = now < homeLeashUntil && homeLeashUntil <= now + TAM_LO_HOME_LEASH_KEEP_TICKS;
+    const numbersBreak = outnumberHold && !leftShelter && (selfHpFrac >= 0.4 || nearestVisEnemyDist <= 10.0);
+    const breakSurvive = numbersBreak || (allyEngagedCommit && !leftShelter && selfHpFrac >= 0.4) || (homeTowerHold && selfHpFrac >= TAM_LO_HOME_TOWER_BREAK_RETREAT_HP);
     if (hardRegime === 'survive' && breakSurvive) {
       // 21d: a sticky retreat ends at once when the group / own tower makes the fight winnable
       surviveCommitUntil = now;
@@ -12885,7 +12952,11 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     // 20b: the target itself comes from the continuous scoring in nextCommandsHard (reviewHardTarget), which already
     // weighs who is hitting us; the attacker only fills in when nothing was scored (e.g. it stands beyond scan range).
     let defendBias = false;
-    if (attacker !== null && towers.unsafeTargetTower === null && engageCandidate === null) {
+    const outsideLeash = (e: FighterState): boolean =>
+      homeLeash !== null &&
+      hypot2(e.x - homeLeash.x, e.z - homeLeash.z) >
+        homeLeash.r - 0.5 + effectiveRange(self, getSkillFor(self, NORMAL_SKILL.id) ?? NORMAL_SKILL, world.config.balance, world.config.mode);
+    if (attacker !== null && towers.unsafeTargetTower === null && engageCandidate === null && !outsideLeash(attacker)) {
       engageCandidate = attacker;
     }
     // 69: If a nearby ally (within 28m, e.g. across the river) is actively fighting a visible enemy and we have no
@@ -12895,6 +12966,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       engageCandidate === null &&
       allyEngagedCommit &&
       allyFightEnemy !== null &&
+      !outsideLeash(allyFightEnemy) &&
       defendInfo === null &&
       !urgentBaseWaveHere &&
       !pointBlockedByUnsafeEnemyTower(world, self, allyFightEnemy.x, allyFightEnemy.z, towers)
@@ -12910,6 +12982,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (
       defendInfo !== null &&
       isFighterActive(defendInfo.attacker) &&
+      !outsideLeash(defendInfo.attacker) &&
       towers.unsafeTargetTower === null &&
       hypot2(defendInfo.attacker.x - self.x, defendInfo.attacker.z - self.z) <= 12.0
     ) {
@@ -14402,6 +14475,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             const endZ = self.z + dirZ * dashDist;
             const clampedEnd = clampSafeTamLoPoint(endX, endZ, world, self.teamId, clampOpts);
             if (hypot2(clampedEnd.x - endX, clampedEnd.z - endZ) > 0.65) return false;
+            // 97: sheltering at the own tower: never dash out of its ring
+            if (homeLeash !== null && hypot2(clampedEnd.x - homeLeash.x, clampedEnd.z - homeLeash.z) > homeLeash.r) return false;
             // 20b: never dash right past another (non-target) enemy
             for (let ei = 0; ei < visibleEnemiesScratch.length; ei += 1) {
               const e = visibleEnemiesScratch[ei]!;
