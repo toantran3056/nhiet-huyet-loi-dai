@@ -2989,7 +2989,7 @@ export function createTamLoShopper(opts: TamLoShopperOptions = {}): TamLoShopper
       }
       if (dead || world.phase !== 'fighting') return cmds;
       const hpFrac = self.hp / Math.max(1, self.maxHp);
-      if (!atHome && hpFrac < TAM_LO_AI_POTION_HP_FRAC && inv.potions > 0 && inv.potionHealTicks <= 0) {
+      if (!atHome && hpFrac < TAM_LO_AI_POTION_HP_FRAC && inv.potions > 0 && inv.potionHealTicks <= 0 && self.camDuocTicks <= 0) {
         cmds.push({ actor: self.id, type: 'useItem', kind: 'potion' });
       }
       if (hpFrac < TAM_LO_AI_ACTIVE_HP_FRAC && hasTamLoItem(self, TAM_LO_ACTIVE_ITEM_ID) && inv.activeCd <= 0) {
@@ -4229,6 +4229,87 @@ export function cotTranFightRatio(world: World, me: FighterState, owner: Fighter
   const fightSec = Math.max(1, Math.min(8, enemyEff / Math.max(1, allyDps)));
   if (owner.cotTranOn) enemyEff = Math.max(1, enemyEff - COT_TRAN_DRAIN_PER_SEC * fightSec);
   return (allyEff * allyDps) / Math.max(1, enemyEff * enemyDps);
+}
+
+/** 111: two or more enemies this close = no walking away from them. */
+const CORNERED_NEAR_M = 6;
+/** Running keeps a hero alive about this many times longer than standing (melee chasers keep missing swings). */
+const CORNERED_RUN_FACTOR = 2.5;
+const CORNERED_KEEP_TICKS = Math.round(1.5 * TAM_LO_TICKS_PER_REAL_SEC);
+
+/**
+ * 111: a hero that cannot get away hits back. Rooted: walking orders do nothing (and break the own windup), so strike whoever
+ * is in reach. Chased by two or more with no ally, no Tốc Biến and every shelter farther than it can live: same.
+ * Returns the commands that replace the plan, or `null` to keep it.
+ */
+export function createCorneredFight(): { plan(world: World, me: FighterState, core: readonly Command[], fleeing: boolean): Command[] | null } {
+  let keepUntil = -1;
+
+  const noShelterInTime = (world: World, me: FighterState): boolean => {
+    let near = 0;
+    let dps = 0;
+    for (let i = 0; i < world.fighters.length; i += 1) {
+      const f = world.fighters[i]!;
+      if (f.id === me.id || !isFighterActive(f)) continue;
+      const d = hypot2(f.x - me.x, f.z - me.z);
+      if (f.teamId === me.teamId) {
+        if (d <= 14) return false;
+      } else if (d <= CORNERED_NEAR_M && isActorVisibleToTeam(world, f, me.teamId)) {
+        near += 1;
+        dps += heroDpsPerSecNow(world, f);
+      }
+    }
+    if (near < 2) return false;
+    for (const slot of [0, 1] as const) {
+      if (me.subSkills?.slots[slot] === 'flash' && me.subSkills.cooldowns[slot] <= 0) return false;
+    }
+    const home = TAM_LO_FOUNTAINS[me.teamId]!;
+    let shelter = hypot2(home.x - me.x, home.z - me.z) - 8;
+    for (let i = 0; i < world.structures.length; i += 1) {
+      const s = world.structures[i]!;
+      if (s.teamId !== me.teamId || s.structureKind !== 'tower' || !isStructureActive(s)) continue;
+      shelter = Math.min(shelter, hypot2(s.x - me.x, s.z - me.z) - s.attackRange * 0.6);
+    }
+    const liveSec = heroEffHpNow(world, me) / Math.max(1, dps);
+    return shelter > liveSec * CORNERED_RUN_FACTOR * estimateFighterMoveSpeed(world, me, false);
+  };
+
+  return {
+    plan(world, me, core, fleeing) {
+      if (!isFighterActive(me) || me.inv.invulnTicks > 0 || me.recallTicks > 0 || (me.subSkills?.tpChannelTicks ?? 0) > 0) return null;
+      const rooted = me.rootTicks > 0;
+      if (!rooted) {
+        if (fleeing && me.hp < me.maxHp * 0.6 && noShelterInTime(world, me)) keepUntil = world.tick + CORNERED_KEEP_TICKS;
+        if (world.tick >= keepUntil || keepUntil - world.tick > CORNERED_KEEP_TICKS) return null;
+      }
+      const keep = core.filter((c) => c.type !== 'move' && c.type !== 'target' && c.type !== 'skill' && c.type !== 'recall');
+      if (me.cast !== null) return rooted ? core.filter((c) => c.type !== 'move') : keep;
+      if (rooted && core.some((c) => c.type === 'skill' || c.type === 'aimSkill')) return core.filter((c) => c.type !== 'move');
+      let best: FighterState | null = null;
+      let bestSkill = '';
+      let bestHp = Infinity;
+      for (let i = 0; i < world.fighters.length; i += 1) {
+        const e = world.fighters[i]!;
+        if (e.teamId === me.teamId || !isFighterActive(e) || e.inv.invulnTicks > 0 || !isActorVisibleToTeam(world, e, me.teamId)) continue;
+        const d = hypot2(e.x - me.x, e.z - me.z);
+        const pick = pickTamLoDamageSkill(me, world, d, {});
+        if (pick.skillId === null || d > pick.range + (rooted ? 0 : 1.5)) continue;
+        const hp = heroEffHpNow(world, e);
+        if (hp < bestHp) {
+          best = e;
+          bestSkill = pick.skillId;
+          bestHp = hp;
+        }
+      }
+      if (best === null) return null;
+      if (me.state === 'chase' && me.targetId === best.id && !rooted) return keep;
+      return [
+        ...keep,
+        { actor: me.id, type: 'target', targetId: best.id, autoAttack: false },
+        { actor: me.id, type: 'skill', skillId: bestSkill },
+      ];
+    },
+  };
 }
 
 /** 104: what decides the match: stand at our falling nexus, or finish theirs / a nearly dead barracks. */
@@ -17064,6 +17145,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
   const cotTranReaction = createCotTranReaction();
   const arrowDodger = createBigArrowDodger();
   const finalStand = createFinalStand();
+  const corneredFight = createCorneredFight();
   let arrowDodgeTick = -1;
   let lastCotTranToggleTick = -999;
   let cotTranEmptySince = -1;
@@ -17251,6 +17333,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (longQuyenCmd !== null) extraBuffs.push(longQuyenCmd);
     if (cuongKhiCmd !== null) extraBuffs.push(cuongKhiCmd);
     if (cotTranCmd !== null) extraBuffs.push(cotTranCmd);
+    if (tier === 'hard' || tier === 'superHard') {
+      const cornered = corneredFight.plan(world, me, core, hardRegime === 'survive');
+      if (cornered !== null) return [...shop, ...cornered, ...extraBuffs];
+    }
     const withSub = extraBuffs.length === 0 ? core : [...core, ...extraBuffs];
     // 31: a committed boss fight is not interrupted by the steal / ward-break overlays.
     if (bossCommitTick === world.tick) return [...shop, ...withSub];

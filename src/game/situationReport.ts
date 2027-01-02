@@ -73,11 +73,16 @@ function describeBrain(ctrl: AiController): string {
   return parts.join(' ');
 }
 
+/** 111: what keeps a hero from acting belongs next to its state. */
+function stateText(f: FighterState): string {
+  return f.state + (f.rootTicks > 0 ? '+khoachan' : '') + (f.inv.invulnTicks > 0 ? '+kimchungtrao' : '');
+}
+
 function describeHero(f: FighterState): string {
   const parts = [
     `#${f.id} ${team(f.teamId)} ${f.characterId} ${f.tier} cap${f.level} (${n1(f.x)},${n1(f.z)})`,
     `HP ${n0(f.hp)}/${n0(f.maxHp)} MP ${n0(f.mp)}/${n0(f.maxMp)}`,
-    f.state,
+    stateText(f),
   ];
   if (f.targetId !== null) parts.push(`muctieu=${f.targetId}`);
   if (f.cast) parts.push(`tung=${f.cast.skillId}`);
@@ -126,7 +131,7 @@ export function createSituationRecorder(
             x: f.x,
             z: f.z,
             hpPct: Math.round((100 * f.hp) / Math.max(1, f.maxHp)),
-            state: f.state,
+            state: stateText(f),
             why: ctrl && f.hp > 0 ? describeBrain(ctrl) : '',
             cmds: (pending.get(f.id) ?? []).join(' '),
           };
