@@ -102,10 +102,10 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(t('skill.thanChuong')).toBe('Thần Chưởng');
     expect(t('combat.giaiDoc')).toBe('Giải Độc');
     expect(t('skilldesc.thanChuong')).toContain('175');
-    expect(t('skilldesc.suyNhuoc')).toContain('10%');
+    expect(t('skilldesc.suyNhuoc')).toContain('15%');
     expect(t('skilldesc.giaiDoc')).toContain('Suy Nhược');
     expect(t('charinfo.daiPhu.f1')).toContain('175');
-    expect(t('charinfo.daiPhu.f2')).toContain('10%');
+    expect(t('charinfo.daiPhu.f2')).toContain('15%');
     expect(t('charinfo.daiPhu.f3')).toContain('1,5 giây');
     expect(t('charinfo.daiPhu.pass')).toContain('1 giây');
 
@@ -120,7 +120,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(SUY_NHUOC_SKILL.commitTick).toBe(66);
     expect(SUY_NHUOC_SKILL.selfAoE).toBe(true);
     expect(SUY_NHUOC_SKILL.uninterruptible).toBe(true);
-    expect(SUY_NHUOC_SKILL.cooldown).toBe(900);
+    expect(SUY_NHUOC_SKILL.cooldown).toBe(1320);
 
     expect(GIAI_DOC_SKILL.duration).toBe(90);
     expect(GIAI_DOC_SKILL.commitTick).toBe(18);
@@ -215,7 +215,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     setForcedProcs([]);
   });
 
-  it('F2 Suy Nhược: applies at tick 90 (1.5s), -10% dmg/def/maxHp in 7m, expires at 480 keeping hp, refresh does not stack, cd 900', () => {
+  it('F2 Suy Nhược: applies at tick 90 (1.5s), -15% dmg/def/maxHp in 7m, expires at 900 keeping hp, refresh does not stack, cd 1320', () => {
     setForcedProcs([]);
     const w = mkCustom(5, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'daiPhu' },
@@ -242,13 +242,13 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(w.fighters[3]!.suyNhuocTicks).toBe(0);
 
     const f2Target = w.fighters[2]!;
-    // Thương Khách maxHp = 1000 -> -10% = 900; hp clamped to 900!
-    expect(f2Target.maxHp).toBe(900);
-    expect(f2Target.hp).toBe(900);
-    expect(f2Target.suyNhuocHpCut).toBe(100);
+    // Thương Khách maxHp = 1000 -> -15% = 850; hp clamped to 850!
+    expect(f2Target.maxHp).toBe(850);
+    expect(f2Target.hp).toBe(850);
+    expect(f2Target.suyNhuocHpCut).toBe(150);
     expect(f2Target.suyNhuocTicks).toBe(SUY_NHUOC_DURATION);
 
-    // Check -10% defense (+10% incoming dmg) & -10% outgoing damage individually:
+    // Check -15% defense (+15% incoming dmg) & -15% outgoing damage individually:
     const vulnWorld = mkCustom(7, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'cungThu' },
       { id: 1, teamId: 1, x: 3.0, z: 0, characterId: 'thietThuong' },
@@ -257,7 +257,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     const hVuln = hits(
       run(vulnWorld, 50, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'normal' }] : []))
     );
-    expect(hVuln[0]!.dmg).toBe(Math.round(50 * 1.1)); // 55
+    expect(hVuln[0]!.dmg).toBe(Math.round(50 * 1.15));
 
     const weakWorld = mkCustom(8, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'cungThu' },
@@ -267,9 +267,9 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     const hWeak = hits(
       run(weakWorld, 50, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'normal' }] : []))
     );
-    expect(hWeak[0]!.dmg).toBe(Math.round(50 * 0.9)); // 45
+    expect(hWeak[0]!.dmg).toBe(Math.round(50 * 0.85));
 
-    // Combined -10% outgoing & +10% incoming -> 100 * 0.9 * 1.1 = 99
+    // Combined -15% outgoing & +15% incoming
     const bothWorld = mkCustom(18, [
       { id: 0, teamId: 0, x: 0, z: 0, characterId: 'cungThu' },
       { id: 1, teamId: 1, x: 3.0, z: 0, characterId: 'thietThuong' },
@@ -279,7 +279,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     const hBoth = hits(
       run(bothWorld, 50, (t) => (t === 0 ? [{ actor: 0, type: 'skill', skillId: 'normal' }] : []))
     );
-    expect(hBoth[0]!.dmg).toBe(Math.round(50 * 0.9 * 1.1)); // 50
+    expect(hBoth[0]!.dmg).toBe(Math.round(50 * 0.85 * 1.15));
 
     // Recast refresh: reset cd on daiPhu, reduce enemy hp to 700, run 200 ticks, recast F2 -> refreshes timer without stacking cut!
     f2Target.hp = 700;
@@ -287,11 +287,11 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     run(w, 200);
     expect(f2Target.suyNhuocTicks).toBe(SUY_NHUOC_DURATION - 200);
     run(w, 95, (tick) => (tick === 0 ? [{ actor: 0, type: 'skill', skillId: 'suyNhuoc' }] : []));
-    expect(f2Target.maxHp).toBe(900);
+    expect(f2Target.maxHp).toBe(850);
     expect(f2Target.hp).toBe(700);
-    expect(f2Target.suyNhuocTicks).toBeGreaterThan(445);
+    expect(f2Target.suyNhuocTicks).toBeGreaterThan(SUY_NHUOC_DURATION - 35);
 
-    // Run until expiry (480 ticks): maxHp returns to 1000, current hp stays at 700!
+    // Run until expiry: maxHp returns to 1000, current hp stays at 700!
     run(w, SUY_NHUOC_DURATION + 5);
     expect(f2Target.suyNhuocTicks).toBe(0);
     expect(f2Target.maxHp).toBe(1000);
@@ -805,7 +805,7 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     const wB = runMatch(42);
     expect(hashWorld(wA)).toBe(hashWorld(wB));
     expect(wA.fighters[2]!.suyNhuocTicks).toBeGreaterThan(0);
-    expect(wA.fighters[2]!.suyNhuocHpCut).toBe(80); // Ninja 800 * 0.10 = 80
+    expect(wA.fighters[2]!.suyNhuocHpCut).toBe(120); // Ninja 800 * 0.15 = 120
     expect(wA.fighters[1]!.hoiXuanTicks).toBe(240);
     expect(wA.fighters[1]!.hoiXuanZoneTicks).toBe(60);
     expect(wA.fighters[0]!.cooldowns.giaiDoc).toBeGreaterThan(600);

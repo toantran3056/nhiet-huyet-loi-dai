@@ -49,7 +49,7 @@ describe('107 Đại Phu', () => {
       expect(suyNhuocRadiusOf(mode)).toBe(7);
       expect(giaiDocRadiusOf(mode)).toBe(7);
       expect(getSkill('giaiDoc', mode)!.range).toBe(7);
-      expect(getSkill('giaiDoc', mode)!.cooldown).toBe(20 * 60);
+      expect(getSkill('giaiDoc', mode)!.cooldown).toBe(mode === 'tamLo' ? 20 * 48 : 20 * 60);
       expect(getCharacter('daiPhu', 'v2', mode).skills.includes('thienLoi')).toBe(mode === 'tamLo');
     }
   });
@@ -122,7 +122,7 @@ describe('107 Đại Phu', () => {
   it('pressing it on cooldown does nothing (never waits minutes in the queue)', () => {
     const w = mk(2, 5);
     run(w, THIEN_LOI_CHARGE_TICKS + 40, [CAST]);
-    expect(w.fighters[0]!.cooldowns.thienLoi).toBeGreaterThan(THIEN_LOI_COOLDOWN - 400);
+    expect(w.fighters[0]!.cooldowns.thienLoi).toBeGreaterThan(150 * 48 - 400);
     run(w, 3, [CAST]);
     expect(w.fighters[0]!.queuedSkillId).toBeNull();
     expect(w.fighters[0]!.cast).toBeNull();

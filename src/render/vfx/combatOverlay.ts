@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { t, tProc } from '../../i18n';
 import { maxShieldOf } from '../../sim/characters';
+import { modeTicks, ticksPerShownSecond } from '../../sim/config';
 import { DOC_TAN_CHARGE_TICKS, DOC_TAN_MAX } from '../../sim/skills';
 import { isActorVisibleToTeam } from '../../sim/tamLo/vision';
 import { isTamLoWardTargetId } from '../../sim/tamLo/wards';
@@ -734,7 +735,7 @@ export function syncNametagPoolState(
       const maxShield = maxShieldOf(world.config ?? {}, f.characterId, f.tier, f.rageTicks > 0);
       slot.shieldRatio = maxShield > 0 ? Math.max(0, Math.min(1, f.shield / maxShield)) : 0;
       slot.combo = f.combo;
-      slot.comboSeconds = f.comboTicks / 60;
+      slot.comboSeconds = f.comboTicks / ticksPerShownSecond(world.config?.mode);
       slot.level = world.config?.mode === 'tamLo' ? f.level : 0;
       slot.nhietDan = isTamLo && f.characterId === 'daoKhach' ? Math.max(0, Math.min(6, f.nhietDan)) : undefined;
       const isLocalNinja = f.id === playerId && f.characterId === 'ninja';
@@ -743,7 +744,7 @@ export function syncNametagPoolState(
       slot.docTanCharge = isLocalNinja
         ? clampedDocTan >= DOC_TAN_MAX
           ? 0
-          : Math.floor(Math.max(0, Math.min(1, (f.docTanTicks ?? 0) / DOC_TAN_CHARGE_TICKS)) * 20)
+          : Math.floor(Math.max(0, Math.min(1, (f.docTanTicks ?? 0) / modeTicks(world.config?.mode, DOC_TAN_CHARGE_TICKS))) * 20)
         : undefined;
       // Status badges only on self and the selected target, to keep crowded TLC fights readable.
       const showStatus = f.id === playerId || isSelected;

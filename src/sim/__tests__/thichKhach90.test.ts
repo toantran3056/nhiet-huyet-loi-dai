@@ -1,3 +1,4 @@
+import { modeTicks } from '../config';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   BAO_DOC_MAX_TARGETS,
@@ -173,7 +174,7 @@ describe('90a Thích khách: Độc tán, giới hạn F2, tàng hình F4', () =
 
     const evs = step(w, [{ actor: 0, type: 'skill', skillId: 'baoDoc' }]);
     expect(ninja.docTan).toBe(0);
-    expect(ninja.cooldowns.baoDoc).toBe(900);
+    expect(ninja.cooldowns.baoDoc).toBe(15 * 48);
 
     const poisonIds = evs
       .filter((e): e is Extract<SimEvent, { type: 'status' }> => e.type === 'status' && e.status === 'poison')
@@ -375,8 +376,8 @@ describe('90a Thích khách: Độc tán, giới hạn F2, tàng hình F4', () =
       const evStart = step(w, [{ actor: 0, type: 'skill', skillId: 'tangHinh' }]);
       expect(evStart.some((e) => e.type === 'tangHinhStart' && e.actor === 0)).toBe(true);
       expect(evStart.some((e) => e.type === 'cancel' && e.actor === enemy.id && e.skillId === 'phongLoi')).toBe(true);
-      expect(ninja.tangHinhTicks).toBe(899 + 1); // decremented next tick
-      expect(ninja.cooldowns.tangHinh).toBe(1800);
+      expect(ninja.tangHinhTicks).toBe(modeTicks(mode, 900)); // decremented next tick
+      expect(ninja.cooldowns.tangHinh).toBe(modeTicks(mode, 1800));
       expect(ninja.state).toBe('move');
       expect(ninja.targetId).toBeNull();
       expect(ninja.autoAttack).toBe(false);
@@ -399,12 +400,12 @@ describe('90a Thích khách: Độc tán, giới hạn F2, tàng hình F4', () =
       expect(isActorVisibleToTeam(w, ninja, enemy.teamId)).toBe(false);
       expect(isTamLoFighterBodyVisibleToTeam(w, ninja, enemy.teamId)).toBe(false);
 
-      // Expire after T(15) ticks (already ran 0 ticks of timer, run 900)
-      const evExp = runTicks(w, 900);
+      // Expire after T(15) ticks (already ran 0 ticks of timer)
+      const evExp = runTicks(w, modeTicks(mode, 900));
       expect(ninja.tangHinhTicks).toBe(0);
       expect(evExp.some((e) => e.type === 'tangHinhEnd' && e.actor === 0 && e.reason === 'expire')).toBe(true);
       expect(isActorVisibleToTeam(w, ninja, enemy.teamId)).toBe(true);
-      expect(ninja.cooldowns.tangHinh).toBe(900); // 1800 - 900 = 900 remaining
+      expect(ninja.cooldowns.tangHinh).toBe(modeTicks(mode, 900)); // half of the 30s remains
 
       // matchEnd always shows stealthed ninja
       ninja.tangHinhTicks = 100;
@@ -544,7 +545,7 @@ describe('90a Thích khách: Độc tán, giới hạn F2, tàng hình F4', () =
     recomputeTamLoVision(wDot);
     step(wDot, [{ actor: 0, type: 'skill', skillId: 'tangHinh' }]);
     runTicks(wDot, 65, (t) => (t === 10 ? [{ actor: 0, type: 'potion', kind: 'hp' }] : []));
-    expect(nd.tangHinhTicks).toBeGreaterThan(800);
+    expect(nd.tangHinhTicks).toBeGreaterThan(600);
 
     // 2b. Evaded hit does NOT break stealth
     const wEvade = mkLoiDai([

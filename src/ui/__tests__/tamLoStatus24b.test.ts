@@ -106,10 +106,10 @@ describe('24b Tam Lộ status icons', () => {
     expect(byKey.get('ice')!.tip).toContain('10m');
     expect(byKey.get('eye')!.tip).toContain('14.4m'); // 28: 18m -> 14.4m
     expect(byKey.get('suyNhuoc')!.tip).toContain('145');
-    expect(byKey.get('suyNhuoc')!.tip).toContain('10%');
+    expect(byKey.get('suyNhuoc')!.tip).toContain('15%');
     expect(byKey.get('poison')!.tip).toContain('250');
     expect(byKey.get('bleed')!.tip).toContain('55');
-    expect(byKey.get('bleed')!.tip).toContain('1,25 giây');
+    expect(byKey.get('bleed')!.tip).toContain('mỗi 1 giây');
     expect(byKey.get('burn')!.tip).toContain('87');
     expect(byKey.get('slow')!.tip).toContain('20%');
     expect(byKey.get('venom')!.tip).toContain('66');

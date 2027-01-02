@@ -1,12 +1,13 @@
-import { t, tBalance } from '../i18n';
+import { t, tMode } from '../i18n';
 import { DEFAULT_CHARACTER_ID, getCharacter } from '../sim/characters';
-import type { BalanceId } from '../sim/types';
+import type { BalanceId, SimMatchMode } from '../sim/types';
 import styles from './styles/ui.module.css';
 import { createPhongLoiSkillSvg, createSkillIcon } from './svgIcons';
 
 export interface CharacterInfoPanelHandle {
   readonly element: HTMLElement;
-  paint(id: string, balance: BalanceId): void;
+  /** `mode` (108): Tam Lộ shows its own real-second lines (`charinfo.tamLo.*`) where they differ. */
+  paint(id: string, balance: BalanceId, mode?: SimMatchMode): void;
   dispose(): void;
 }
 
@@ -93,7 +94,7 @@ export function createCharacterInfoPanel(): CharacterInfoPanelHandle {
 
   return {
     element,
-    paint(id: string, balance: BalanceId): void {
+    paint(id: string, balance: BalanceId, mode?: SimMatchMode): void {
       const resolvedId = getCharacter(id, balance).id;
       const spear = resolvedId === DEFAULT_CHARACTER_ID;
       kepGuide.style.display = spear && balance !== 'v2' ? '' : 'none';
@@ -111,7 +112,7 @@ export function createCharacterInfoPanel(): CharacterInfoPanelHandle {
           skDesc.replaceChildren();
           for (const key of ['f1', 'f2', 'pass']) {
             const line = document.createElement('div');
-            fillInfoLine(line, t(`charinfo.v2.thietThuong.${key}`));
+            fillInfoLine(line, tMode(`charinfo.thietThuong.${key}`, balance, mode));
             line.style.marginBottom = '4px';
             skDesc.appendChild(line);
           }
@@ -130,14 +131,14 @@ export function createCharacterInfoPanel(): CharacterInfoPanelHandle {
       const def = getCharacter(resolvedId, balance);
       charName.textContent = t(def.nameKey);
       weaponPill.textContent = `${t('select.weaponLabel')}: ${t(`charinfo.${resolvedId}.weapon`)}`;
-      charDesc.textContent = tBalance(`charinfo.${resolvedId}.desc`, balance);
+      charDesc.textContent = tMode(`charinfo.${resolvedId}.desc`, balance, mode);
       skTitle.textContent = `${t('select.skillLabel')}: ${def.skills.filter(Boolean).map((sk) => t(`skill.${sk}`)).join(' · ')}`;
       const firstSkill = def.skills.find(Boolean);
       const icon = firstSkill ? createSkillIcon(firstSkill) : null;
       if (icon) skIcon.appendChild(icon);
       skDesc.replaceChildren();
       for (const key of ['f1', 'f2', 'f3', 'f4', 'pass']) {
-        const text = tBalance(`charinfo.${resolvedId}.${key}`, balance);
+        const text = tMode(`charinfo.${resolvedId}.${key}`, balance, mode);
         if (text === `charinfo.${resolvedId}.${key}`) continue; // line not defined for this character
         const line = document.createElement('div');
         fillInfoLine(line, text);

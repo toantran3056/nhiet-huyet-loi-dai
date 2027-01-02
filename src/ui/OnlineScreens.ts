@@ -519,6 +519,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
   let lastPortraitKey: string | null = null;
   let lastSideChar: string | null = null;
   let lastSideBalance: BalanceId | null = null;
+  let lastSideTamLo = false;
   let titleEl: HTMLElement | null = null;
   let metaEl: HTMLElement | null = null;
   let modeLoiDaiBtn: HTMLButtonElement | null = null;
@@ -763,8 +764,9 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
         subSkillPicker.setSelected(normalizeTamLoSubSkills(me?.subSkills, myChar));
       }
     }
-    if (myChar !== lastSideChar || roomBalance !== lastSideBalance) {
-      charInfo?.paint(myChar, roomBalance);
+    if (myChar !== lastSideChar || roomBalance !== lastSideBalance || isTamLo !== lastSideTamLo) {
+      charInfo?.paint(myChar, roomBalance, isTamLo ? 'tamLo' : undefined);
+      lastSideTamLo = isTamLo;
       lastSideChar = myChar;
       lastSideBalance = roomBalance;
     }
@@ -845,7 +847,7 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
           if (current.stage === 'waiting') {
             lastSideChar = id;
             lastSideBalance = 'v2';
-            charInfo?.paint(id, 'v2');
+            charInfo?.paint(id, 'v2', current.mode === 'tamLo' ? 'tamLo' : undefined);
             const myVariant: CharacterVariant = current.slots[current.mySlot]?.team === 1 ? 'crimson' : 'azure';
             updatePortrait(id, myVariant, isNarrowViewport() && !isCompactRoom());
           } else {

@@ -1,3 +1,4 @@
+import { modeTicks } from '../config';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   THIEN_KIEM_CHARGE_TICKS,
@@ -102,7 +103,7 @@ describe('92a — Level lock (lv5), Cung Thủ F2 curve (1000..2000), Kiếm Kh�
       expect(getSkill('thienKiem')).toBeUndefined();
       expect(getSkill('thienKiem', 'loiDai')).toBeUndefined();
       expect(getSkill('thienKiem', 'theLucChien')).toBeUndefined();
-      expect(getSkill('thienKiem', 'tamLo')).toBe(THIEN_KIEM_SKILL);
+      expect(getSkill('thienKiem', 'tamLo')).toEqual({ ...THIEN_KIEM_SKILL, cooldown: 120 * 48 });
 
       expect(THIEN_KIEM_MIN_LEVEL).toBe(5);
       expect(XUYEN_VAN_TIEN_MIN_LEVEL).toBe(5);
@@ -297,7 +298,7 @@ describe('92a — Level lock (lv5), Cung Thủ F2 curve (1000..2000), Kiếm Kh�
         { actor: 0, type: 'skill', skillId: 'thienKiem' },
       ]);
       const hit3 = runTicks(w3, THIEN_KIEM_DURATION + 5).find((e) => e.type === 'hit' && e.skillId === 'thienKiem');
-      expect(hit3?.type === 'hit' && hit3.dmg).toBe(720);
+      expect(hit3?.type === 'hit' && hit3.dmg).toBe(680);
 
       // Đoạt Mệnh Đao's 12% critical never applies.
       for (let seed = 0; seed < 40; seed += 1) {
@@ -331,7 +332,7 @@ describe('92a — Level lock (lv5), Cung Thủ F2 curve (1000..2000), Kiếm Kh�
       ]);
       expect(ev5.some((e) => e.type === 'skySwordStart' && e.actor === 0 && e.targetId === 1 && e.landTick === startTick + THIEN_KIEM_DURATION)).toBe(true);
       expect(w5.fighters[0]!.cast?.skillId).toBe('thienKiem');
-      expect(w5.fighters[0]!.cooldowns.thienKiem).toBe(THIEN_KIEM_COOLDOWN);
+      expect(w5.fighters[0]!.cooldowns.thienKiem).toBe(modeTicks('tamLo', THIEN_KIEM_COOLDOWN));
 
       // 8m -> chases without F1/normal, auto-casts once <= 5m
       const wChase = mkTamLo(['kiemKhach'], ['thietThuong']);

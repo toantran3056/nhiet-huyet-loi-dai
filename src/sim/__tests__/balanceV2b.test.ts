@@ -369,7 +369,7 @@ describe('16s balance v2 additions', () => {
       expect(w.fighters[1]!.phaTheTicks).toBe(300);
       expect(hitEvents(hitNow(w, 0, 1, 100))[0]!.dmg).toBe(115);
       w.fighters[1]!.suyNhuocTicks = 100;
-      expect(hitEvents(hitNow(w, 0, 1, 100))[0]!.dmg).toBe(Math.round(100 * 1.1 * 1.15));
+      expect(hitEvents(hitNow(w, 0, 1, 100))[0]!.dmg).toBe(Math.round(100 * 1.15 * 1.15));
       run(w, 300);
       expect(w.fighters[1]!.phaTheTicks).toBe(0);
     });

@@ -250,7 +250,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       const charInfo = createCharacterInfoPanel();
       cleanups.push(() => charInfo.dispose());
       paintCharInfo = (id: string): void => {
-        charInfo.paint(id, getBalanceSetting());
+        charInfo.paint(id, getBalanceSetting(), currentConfig.mode === 'tamLo' ? 'tamLo' : undefined);
       };
       paintCharInfo(currentConfig.playerCharacter ?? DEFAULT_CHARACTER_ID);
 
@@ -600,6 +600,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         tamLoBtn.className = `${styles.modeBtn ?? ''} ${mode === 'tamLo' ? (styles.modeBtnActive ?? '') : ''}`;
         const isTeam = mode === 'team';
         if (root) root.dataset.mode = mode;
+        charInfo.paint(currentConfig.playerCharacter ?? DEFAULT_CHARACTER_ID, getBalanceSetting(), mode === 'tamLo' ? 'tamLo' : undefined);
         const isTlc = mode === 'theLucChien';
         const isTamLo = mode === 'tamLo';
         if (teamLobby) {
@@ -720,7 +721,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       );
       optionsPane.append(roleGroup, tlcGroup, roundsGroup, oppGroup, oppCharGroup, diffGroup, potRow);
       paintCharInfo = (id: string): void => {
-        charInfo.paint(id, getBalanceSetting());
+        charInfo.paint(id, getBalanceSetting(), currentConfig.mode === 'tamLo' ? 'tamLo' : undefined);
         showTab('info');
       };
       showTab('info');

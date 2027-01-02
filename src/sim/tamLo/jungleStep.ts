@@ -9,6 +9,7 @@ import {
 import { distanceBetween, facingToward, findFighter, isFighterActive } from '../entity';
 import { nextRandom } from '../rng';
 import { CHAY_MAU_INTERVAL } from '../characters';
+import { modeTicks } from '../config';
 import { SUY_NHUOC_DMG_MULT } from '../skills';
 import type { FighterState, MinionState, MonsterState, SimEvent, World } from '../types';
 import { awardTamLoGold } from './economy';
@@ -325,7 +326,7 @@ export function stepTamLoJungle(world: World, events: SimEvent[]): void {
         m.bleedDps = 0;
         m.bleedSrc = 0;
       }
-      if (m.bleedTicks % CHAY_MAU_INTERVAL === 0 && dps > 0) {
+      if (m.bleedTicks % modeTicks('tamLo', CHAY_MAU_INTERVAL) === 0 && dps > 0) {
         applyDamageToMonster(world, m, src, dps, events);
         events.push({
           type: 'hit',

@@ -748,6 +748,8 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     f0.hp = Math.floor(f0.maxHp * 0.5);
     f0.x = TAM_LO_FOUNTAINS[0].x;
     f0.z = TAM_LO_FOUNTAINS[0].z;
+    // 108: an allied Đại Phu standing here would add the Hồi Xuân Trận max HP within this second
+    for (const a of world.fighters) if (a.teamId === 0 && a.characterId === 'daiPhu') a.x = a.z = -40;
     const preHealHp = f0.hp;
     runTicks(world, TAM_LO_TICKS_PER_REAL_SEC);
     expect(f0.hp - preHealHp).toBeCloseTo(Math.round(f0.maxHp * 0.1), -1);

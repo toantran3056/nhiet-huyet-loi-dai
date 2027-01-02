@@ -2762,6 +2762,23 @@ export function createMatchPresenter(
           return fv ? { x: fv.renderX, z: fv.renderZ } : null;
         }
       );
+      // 108: violet ring under every unit weakened by Đại Phu F2 (heroes have theirs in setStatus).
+      skillFx.beginWeakened();
+      for (const m of world.minions) {
+        if (m.suyNhuocTicks <= 0 || m.hp <= 0 || !isActorVisibleToTeam(world, m, localTeamId)) continue;
+        const p = tamLoEntities?.getActorPos(m.id) ?? m;
+        skillFx.addWeakened(p.x, p.z, m.minionKind === 'siege' ? 1.25 : m.minionKind === 'brute' ? 1.1 : 0.85);
+      }
+      for (const m of world.tamLo?.monsters ?? []) {
+        if (m.suyNhuocTicks <= 0 || m.hp <= 0 || !isTamLoPointVisibleToTeam(world, m.x, m.z, localTeamId)) continue;
+        const p = tamLoEntities?.getActorPos(m.id) ?? m;
+        skillFx.addWeakened(p.x, p.z, m.radius + 0.4);
+      }
+      for (const b of world.bosses) {
+        if (b.suyNhuocTicks <= 0 || b.hp <= 0) continue;
+        const bv = findVisual(b.id);
+        skillFx.addWeakened(bv?.renderX ?? b.x, bv?.renderZ ?? b.z, 1.8);
+      }
       skillFx.update(dt, (id) => {
         const v = findVisual(id);
         if (v) return _fxChest.set(v.renderX, v.renderY + 1.2 * v.model.group.scale.y, v.renderZ);

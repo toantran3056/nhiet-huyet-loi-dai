@@ -44,6 +44,12 @@ export interface SkillFxHandle {
     cuongKhiScale?: number
   ): void;
   /**
+   * 108: faint violet ring under every minion, monster and boss weakened by Suy Nhược (one draw call for all of them).
+   * Call `beginWeakened()` once per frame, then `addWeakened` per visible unit.
+   */
+  beginWeakened(): void;
+  addWeakened(x: number, z: number, radius: number): void;
+  /**
    * 16l Bách Phong F1/F2 (call every frame per caster; `progress` = cast tick / hit tick, 1 = embers land):
    * aura around the caster + 6 embers rising from the ground around the feet, then shooting into the target's chest.
    * Green for F1, red for F2. Inactive calls hide the effect.
@@ -143,6 +149,9 @@ export function createSkillFx(): SkillFxHandle {
     opacityScale: number;
   }
   const rings = new Map<number, FighterRingSet>();
+  const WEAKENED_MAX = 64;
+  let weakened: THREE.InstancedMesh | null = null;
+  const _weakMat = new THREE.Matrix4();
   const auraRimGeo = new THREE.RingGeometry(HOI_XUAN_RADIUS - 0.14, HOI_XUAN_RADIUS, 64);
   auraRimGeo.rotateX(-Math.PI / 2);
   const auraFillGeo = new THREE.RingGeometry(0.35, HOI_XUAN_RADIUS - 0.14, 64);
@@ -153,12 +162,12 @@ export function createSkillFx(): SkillFxHandle {
   cuongKhiGeo.rotateX(-Math.PI / 2);
   const rootMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.8 * intensity, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
   const poisonMat = new THREE.MeshBasicMaterial({ color: 0x84cc16, transparent: true, opacity: 0.7 * intensity, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
-  const suyNhuocMat = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.72 * intensity, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
+  const suyNhuocMat = new THREE.MeshBasicMaterial({ color: 0xa855f7, transparent: true, opacity: 0.5 * intensity, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
   const hoiXuanBuffMat = new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.28 * intensity, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
   const hoiXuanAuraRimMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.45 * intensity, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
   const hoiXuanAuraFillMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, transparent: true, opacity: 0.1 * intensity, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
   const cuongKhiMat = new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.68 * intensity, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
-  const STATUS_BASE_OPACITY = [0.8, 0.7, 0.72, 0.28, 0.45, 0.1, 0.68] as const;
+  const STATUS_BASE_OPACITY = [0.8, 0.7, 0.5, 0.28, 0.45, 0.1, 0.68] as const;
   const syncRingOwnOpacities = (r: FighterRingSet): void => {
     if (!r.ownMats) return;
     for (let i = 0; i < r.ownMats.length; i += 1) {
@@ -171,7 +180,7 @@ export function createSkillFx(): SkillFxHandle {
     spreadArrowMat.opacity = 0.55 * next;
     rootMat.opacity = 0.8 * next;
     poisonMat.opacity = 0.7 * next;
-    suyNhuocMat.opacity = 0.72 * next;
+    suyNhuocMat.opacity = 0.5 * next;
     hoiXuanBuffMat.opacity = 0.28 * next;
     hoiXuanAuraRimMat.opacity = 0.45 * next;
     hoiXuanAuraFillMat.opacity = 0.1 * next;
@@ -400,6 +409,28 @@ export function createSkillFx(): SkillFxHandle {
       r.suyNhuoc.rotation.y = -clock * 1.2;
       r.hoiXuanBuff.rotation.y = clock * 0.9;
     },
+    beginWeakened(): void {
+      if (weakened) {
+        weakened.count = 0;
+        weakened.visible = false;
+      }
+    },
+    addWeakened(x, z, radius): void {
+      if (!weakened) {
+        weakened = new THREE.InstancedMesh(ringGeo, suyNhuocMat, WEAKENED_MAX);
+        weakened.name = 'weakened-rings';
+        weakened.frustumCulled = false;
+        weakened.count = 0;
+        group.add(weakened);
+      }
+      if (weakened.count >= WEAKENED_MAX) return;
+      const s = radius / 0.95;
+      _weakMat.makeScale(s, 1, s).setPosition(x, groundY(x, z) + 0.06, z);
+      weakened.setMatrixAt(weakened.count, _weakMat);
+      weakened.count += 1;
+      weakened.visible = true;
+      weakened.instanceMatrix.needsUpdate = true;
+    },
     update(dt, getTargetChest, isPointVisible): void {
       clock += dt;
       if (fancy) fireballs.update(dt, undefined, getTargetChest, (at, sc) => impactHandler?.(at, sc), isPointVisible);
@@ -488,6 +519,7 @@ export function createSkillFx(): SkillFxHandle {
       group.removeFromParent();
       unsubFx();
       unsubIntensity();
+      weakened?.dispose();
       fireballs.dispose();
       arrowGeo.dispose();
       arrowMat.dispose();

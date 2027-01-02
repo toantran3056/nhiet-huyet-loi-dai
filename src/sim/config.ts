@@ -30,6 +30,17 @@ export function setGameSpeed(v: number): void {
 export function getTickMs(): number {
   return SIM_TICK_MS / gameSpeed;
 }
+/**
+ * 108: in Tam Lộ every stated time (cooldowns, effect durations) is real seconds. Constants written at 60 ticks per second go
+ * through this; constants already built on TAM_LO_TICKS_PER_REAL_SEC must not. Other modes keep the constant as it is.
+ */
+export function modeTicks(mode: SimMatchMode | undefined, ticks: number): number {
+  return mode === 'tamLo' ? Math.round(ticks * DEFAULT_GAME_SPEED) : ticks;
+}
+/** 108: ticks per displayed second of a mode (Tam Lộ shows real seconds). */
+export function ticksPerShownSecond(mode: SimMatchMode | undefined): number {
+  return modeTicks(mode, SIM_TICK_RATE);
+}
 export const MAX_FIGHTERS = 10;
 export const TLC_MAX_FIGHTERS = 36;
 export const TLC_TEAM_SIZE = 18;

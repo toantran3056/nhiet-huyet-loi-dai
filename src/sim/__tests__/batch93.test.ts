@@ -1,3 +1,4 @@
+import { modeTicks } from '../config';
 import { describe, expect, it } from 'vitest';
 import {
   BIG_ARROW_GROW_BASE_SCALE,
@@ -293,9 +294,9 @@ describe('93a — Balance, Arrow Silhouette, Vision, Long Quyen, Ninja Rage, Dao
       { actor: 0, type: 'skill', skillId: 'longQuyen' },
     ]);
     expect(evs.some((e) => e.type === 'longQuyenStart' && e.hpBonus === expectedBonus)).toBe(true);
-    expect(hero.longQuyenTicks).toBe(LONG_QUYEN_DURATION_TICKS);
+    expect(hero.longQuyenTicks).toBe(modeTicks('tamLo', LONG_QUYEN_DURATION_TICKS));
     expect(hero.longQuyenHpBonus).toBe(expectedBonus);
-    expect(hero.cooldowns.longQuyen).toBe(LONG_QUYEN_COOLDOWN);
+    expect(hero.cooldowns.longQuyen).toBe(modeTicks('tamLo', LONG_QUYEN_COOLDOWN));
     expect(hero.maxHp).toBe(preMax + expectedBonus);
     expect(hero.hp).toBe(800 + expectedBonus);
     expect(hero.x).toBeLessThan(0); // movement was not cancelled

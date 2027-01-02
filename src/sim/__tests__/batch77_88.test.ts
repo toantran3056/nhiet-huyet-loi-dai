@@ -74,9 +74,9 @@ describe('Batch 77-88 rules & fixes', () => {
     expect(dao.rememberedMove).not.toBeNull();
   });
 
-  it('78: Dao Khach F2 cooldown is 10s (600 ticks) in both base and Tam Lo', () => {
+  it('78: Dao Khach F2 cooldown is 10s: 600 base ticks, 480 (real seconds, 108) in Tam Lo', () => {
     expect(THIEN_MA_QUANG_HUYET_SKILL.cooldown).toBe(600);
-    expect(SKILLS_TAM_LO.thienMaQuangHuyet!.cooldown).toBe(600);
+    expect(SKILLS_TAM_LO.thienMaQuangHuyet!.cooldown).toBe(480);
   });
 
   it('79: Dich Chuyen channels 3s then teleports instantly (no flight glide) and grants speed if upgraded', () => {

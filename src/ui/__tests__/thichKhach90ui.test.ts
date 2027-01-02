@@ -366,7 +366,7 @@ describe('90b Thích Khách UI: Độc tán, Tàng Hình, mô tả & cảm ứng
     const me = w.fighters.find((f) => f.id === 0)!;
     const ally = w.fighters.find((f) => f.teamId === 0 && f.id !== 0)!;
     const enemy = w.fighters.find((f) => f.teamId === 1)!;
-    me.x = 0; me.z = 0; me.docTan = 2; me.docTanTicks = 150; // 10/20
+    me.x = 0; me.z = 0; me.docTan = 2; me.docTanTicks = 120; // 10/20 (5 real seconds = 240 ticks)
     ally.x = 2; ally.z = 0; ally.docTan = 4; ally.docTanTicks = 200;
     enemy.x = 4; enemy.z = 0; enemy.docTan = 5; enemy.docTanTicks = 0;
     enemy.visibleMask = 3;
@@ -393,13 +393,13 @@ describe('90b Thích Khách UI: Độc tán, Tàng Hình, mô tả & cảm ứng
     // No redundant write when charge stays within same 1/20 bucket
     const dot2 = shown[0]!.children[2]!;
     const writes0 = dot2.styleWrites;
-    me.docTanTicks = 155; // still 10/20
+    me.docTanTicks = 125; // still 10/20
     overlay.syncNametags(w, posOf, 0, null);
     overlay.update(cam, 0.016, 1280, 720);
     expect(dot2.styleWrites).toBe(writes0);
 
     // Advances to 11/20 -> writes once
-    me.docTanTicks = 165;
+    me.docTanTicks = 135;
     overlay.syncNametags(w, posOf, 0, null);
     overlay.update(cam, 0.016, 1280, 720);
     expect(dot2.dataset.progress).toBe('11');

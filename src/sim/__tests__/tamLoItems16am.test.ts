@@ -606,14 +606,14 @@ describe('16am item effects', () => {
     expect(burnHits).toHaveLength(3);
     expect(burnHits.reduce((s, e) => s + (e.type === 'hit' ? e.dmg : 0), 0)).toBe(600);
 
-    // 3. Chảy Máu (Ninja v2 bleed, every 60 ticks)
+    // 3. Chảy Máu (Ninja v2 bleed, one pulse per real second = 48 ticks)
     world.config = { ...world.config, balance: 'v2' };
     v.hp = 10000;
-    v.bleedTicks = 180;
+    v.bleedTicks = 144;
     v.bleedDps = 45;
     v.bleedSrc = A0;
     const evBleed: SimEvent[] = [];
-    for (let i = 0; i < 180; i += 1) evBleed.push(...step(world, []));
+    for (let i = 0; i < 144; i += 1) evBleed.push(...step(world, []));
     const bleedHits = evBleed.filter((e) => e.type === 'hit' && e.proc === 'chayMau');
     expect(bleedHits).toHaveLength(3);
     expect(bleedHits.every((e) => e.type === 'hit' && e.dmg === 45)).toBe(true);

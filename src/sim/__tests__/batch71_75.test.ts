@@ -25,14 +25,15 @@ describe('71-75: sub-skill names, Dai Phu F1/F2/F3, Ninja poison on minions/mons
     }
   });
 
-  it('73: Dai Phu F1 is 1.9s, F2 lasts 10s and hits monsters, F3 lands at 0.3s, heals 500+30/lv and heals allied minions', () => {
+  it('73: Dai Phu F1 is 1.9s, F2 lasts 15s (real, 108) and hits monsters, F3 lands at 0.3s, heals 500+30/lv and heals allied minions', () => {
     const f1 = getSkill('thanChuong', 'tamLo')!;
     const f2 = getSkill('suyNhuoc', 'tamLo')!;
     const f3 = getSkill('giaiDoc', 'tamLo')!;
     expect(f1.duration).toBe(TAM_LO_THAN_CHUONG_DURATION);
     expect(f1.duration).toBe(91);
-    expect(f2.effect?.type === 'suyNhuoc' ? f2.effect.durationTicks : 0).toBe(SUY_NHUOC_DURATION);
-    expect(SUY_NHUOC_DURATION).toBe(600);
+    expect(f2.effect?.type === 'suyNhuoc' ? f2.effect.durationTicks : 0).toBe(15 * 48);
+    expect(f2.cooldown).toBe(22 * 48);
+    expect(SUY_NHUOC_DURATION).toBe(900);
     expect(f3.commitTick).toBe(TAM_LO_GIAI_DOC_EFFECT_TICK);
     expect(f3.commitTick).toBe(14);
 

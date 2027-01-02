@@ -144,6 +144,8 @@ import {
   RAGE_DAMAGE_DEALT_MULT,
   RAGE_DAMAGE_TAKEN_MULT,
   RAGE_DURATION_TICKS,
+  modeTicks,
+  ticksPerShownSecond,
   rageHitThresholdOf,
   TLC_FIGHTER_RADIUS,
   TLC_RESPAWN_DEAD_TICKS,
@@ -532,7 +534,7 @@ function recordNinjaTocKichStrike(
     return;
   }
   attacker.tocKichGapTicks = 0;
-  if (!attacker.tocKichActive && attacker.tocKichElapsedTicks > TOC_KICH_MIN_DURATION_TICKS) {
+  if (!attacker.tocKichActive && attacker.tocKichElapsedTicks > modeTicks(world.config.mode, TOC_KICH_MIN_DURATION_TICKS)) {
     attacker.tocKichActive = true;
     events.push({ type: 'tocKichStart', tick: world.tick, actor: attacker.id, targetId: target.id });
   }
@@ -567,7 +569,8 @@ export function tickV2Effects(world: World, events: SimEvent[]): void {
     if (!isFighterActive(f)) continue;
     if (f.hoiXuanTicks > 0 && f.hp < f.maxHp) {
       const n = world.tick;
-      const heal = Math.floor((HOI_XUAN_REGEN_PER_SEC_V2 * (n + 1)) / 60) - Math.floor((HOI_XUAN_REGEN_PER_SEC_V2 * n) / 60);
+      const perSec = ticksPerShownSecond(world.config.mode);
+      const heal = Math.floor((HOI_XUAN_REGEN_PER_SEC_V2 * (n + 1)) / perSec) - Math.floor((HOI_XUAN_REGEN_PER_SEC_V2 * n) / perSec);
       if (heal > 0) f.hp = Math.min(f.maxHp, f.hp + tamLoHealAmount(f, heal));
     }
     if (f.bleedTicks > 0) {
@@ -578,7 +581,7 @@ export function tickV2Effects(world: World, events: SimEvent[]): void {
         f.bleedDps = 0;
         f.bleedSrc = 0;
       }
-      if (f.bleedTicks % CHAY_MAU_INTERVAL === 0 && dps > 0) {
+      if (f.bleedTicks % modeTicks(world.config.mode, CHAY_MAU_INTERVAL) === 0 && dps > 0) {
         applyDamageAndCheckDeath(world, f, src, dps, events, true);
         events.push({
           type: 'hit',
@@ -602,7 +605,7 @@ export function tickFighterTimers(
   fighter: FighterState,
   tick = 0,
   events?: SimEvent[],
-  cfg?: { readonly balance?: BalanceId; readonly mode?: string },
+  cfg?: { readonly balance?: BalanceId; readonly mode?: World['config']['mode'] },
 ): void {
   for (const key of Object.keys(fighter.cooldowns)) {
     const val = fighter.cooldowns[key];
@@ -716,7 +719,7 @@ export function tickFighterTimers(
     if (sh) {
       const max = maxShieldOf(cfg, fighter.characterId, fighter.tier, fighter.rageTicks > 0);
       if (fighter.shield < max) {
-        const perTick = (sh.regenPerSec * (fighter.rageTicks > 0 ? sh.rageRegenMult : 1)) / 60;
+        const perTick = (sh.regenPerSec * (fighter.rageTicks > 0 ? sh.rageRegenMult : 1)) / ticksPerShownSecond(cfg.mode);
         fighter.shield = Math.min(max, fighter.shield + perTick);
       }
     }
@@ -953,8 +956,9 @@ function grantDocTan(
 function creditDocTanTicks(world: World, fighter: FighterState, delta: number, events: SimEvent[]): void {
   if (fighter.characterId !== 'ninja' || fighter.docTan >= DOC_TAN_MAX || delta <= 0) return;
   fighter.docTanTicks += delta;
-  while (fighter.docTanTicks >= DOC_TAN_CHARGE_TICKS && fighter.docTan < DOC_TAN_MAX) {
-    fighter.docTanTicks -= DOC_TAN_CHARGE_TICKS;
+  const charge = modeTicks(world.config.mode, DOC_TAN_CHARGE_TICKS);
+  while (fighter.docTanTicks >= charge && fighter.docTan < DOC_TAN_MAX) {
+    fighter.docTanTicks -= charge;
     fighter.docTan += 1;
     events.push({ type: 'docTan', tick: world.tick, actor: fighter.id, count: fighter.docTan, reason: 'attack' });
   }
@@ -1102,21 +1106,21 @@ function resolveBaoDoc(
         } else if (isMinionActor(victim)) {
           if (burst > 0) applyDamageToMinion(world, victim, caster.id, burst, events);
           if (isMinionActive(victim)) {
-            victim.bleedTicks = CHAY_MAU_TICKS;
+            victim.bleedTicks = modeTicks(world.config.mode, CHAY_MAU_TICKS);
             victim.bleedDps = bleedDps;
             victim.bleedSrc = caster.id;
           }
         } else if (isMonsterActor(victim)) {
           if (burst > 0) applyDamageToMonster(world, victim, caster.id, burst, events);
           if (isMonsterActive(victim)) {
-            victim.bleedTicks = CHAY_MAU_TICKS;
+            victim.bleedTicks = modeTicks(world.config.mode, CHAY_MAU_TICKS);
             victim.bleedDps = bleedDps;
             victim.bleedSrc = caster.id;
           }
         } else if (victimIsFighter && isFighterActive(victim)) {
           if (burst > 0) applyDamageAndCheckDeath(world, victim, caster.id, burst, events, true, false, true);
           if (isFighterActive(victim)) {
-            victim.bleedTicks = CHAY_MAU_TICKS;
+            victim.bleedTicks = modeTicks(world.config.mode, CHAY_MAU_TICKS);
             victim.bleedDps = bleedDps;
             victim.bleedSrc = caster.id;
             events.push({ type: 'proc', tick: world.tick, actor: caster.id, procId: 'chayMau', targetId: victim.id, dmg: burst });
@@ -1159,7 +1163,7 @@ function applyDodgeReward(
     }
   } else if (skillBaseDamage > 0) {
     target.storedBonus = d.storeMult === undefined ? skillBaseDamage : Math.round(skillBaseDamage * d.storeMult);
-    target.storedBonusTicks = NINJA_STORED_TICKS;
+    target.storedBonusTicks = modeTicks(world.config.mode, NINJA_STORED_TICKS);
   }
 }
 
@@ -1612,7 +1616,7 @@ export function updateHoiXuanAura(world: World): void {
       }
     }
     f.hoiXuanZoneTicks = inAnyZone
-      ? Math.min(HOI_XUAN_CHARGE_TICKS, f.hoiXuanZoneTicks + 1)
+      ? Math.min(modeTicks(world.config.mode, HOI_XUAN_CHARGE_TICKS), f.hoiXuanZoneTicks + 1)
       : 0;
   }
 
@@ -1625,7 +1629,7 @@ export function updateHoiXuanAura(world: World): void {
         ally.teamId !== em.teamId ||
         covered.has(ally.id) ||
         !isFighterActive(ally) ||
-        ally.hoiXuanZoneTicks < HOI_XUAN_CHARGE_TICKS
+        ally.hoiXuanZoneTicks < modeTicks(world.config.mode, HOI_XUAN_CHARGE_TICKS)
       ) {
         continue;
       }
@@ -1947,7 +1951,7 @@ export function triggerCommit(
     }
     for (const p of procDefs) {
       // 16s Tụ Lực: the proc itself only starts / refreshes a 300-tick damage buff on the caster.
-      if (p.selfBuff && procs.includes(p.id)) fighter.tuLucTicks = p.selfBuff.ticks;
+      if (p.selfBuff && procs.includes(p.id)) fighter.tuLucTicks = modeTicks(world.config.mode, p.selfBuff.ticks);
     }
     if (procDefs.some((p) => p.status === 'root' && procs.includes(p.id))) {
       if (targetFighter !== null && rollReflect(world, targetFighter)) {
@@ -3247,7 +3251,7 @@ export function updateFighterAction(
 /** Enter Nộ right away (hit counter reset, 30s timer). */
 function startRage(world: World, f: FighterState, events: SimEvent[]): void {
   f.rageHits = 0;
-  f.rageTicks = RAGE_DURATION_TICKS;
+  f.rageTicks = modeTicks(world.config.mode, RAGE_DURATION_TICKS);
   f.noTamTicks = 0; // 16s: real Nộ replaces the temporary one
   if (world.config.balance === 'v2') {
     // 16s Cung thủ: the shield cap rises x1.2 and +70 (x tier) is added right away.
@@ -3750,7 +3754,7 @@ function onCastLanded(
         break;
       case 'phaThe':
         if (victim) {
-          victim.phaTheTicks = PHA_THE_TICKS;
+          victim.phaTheTicks = modeTicks(world.config.mode, PHA_THE_TICKS);
           events.push({ type: 'proc', tick: world.tick, actor: attacker.id, procId: 'phaThe', targetId: tid });
           events.push({ type: 'status', tick: world.tick, actor: attacker.id, targetId: tid, status: 'phaThe' });
         }
@@ -3759,7 +3763,7 @@ function onCastLanded(
         let n = 0;
         for (const ally of alliesWithin(world, attacker, CHIEN_HON_RADIUS)) {
           if (ally.rageTicks <= 0) continue;
-          ally.chienHonTicks = CHIEN_HON_TICKS;
+          ally.chienHonTicks = modeTicks(world.config.mode, CHIEN_HON_TICKS);
           recordTamLoSupport(world, attacker, ally);
           n += 1;
         }
@@ -3771,7 +3775,7 @@ function onCastLanded(
         for (const ally of alliesWithin(world, attacker, NO_TAM_RADIUS)) {
           if (ally.rageTicks > 0) continue;
           if (n >= NO_TAM_MAX_ALLIES) break;
-          ally.noTamTicks = NO_TAM_TICKS;
+          ally.noTamTicks = modeTicks(world.config.mode, NO_TAM_TICKS);
           recordTamLoSupport(world, attacker, ally);
           n += 1;
         }

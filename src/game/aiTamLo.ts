@@ -54,7 +54,6 @@ import {
   SUY_NHUOC_VULN_MULT,
   THAN_CHUONG_SKILL,
   thienMaDamageOf,
-  THIEN_KIEM_COOLDOWN,
   THIEN_KIEM_DMG_MAX,
   THIEN_KIEM_DMG_MIN,
   THIEN_KIEM_MIN_LEVEL,
@@ -12414,7 +12413,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (world.config.mode !== 'tamLo' || e.characterId !== 'kiemKhach' || e.level < THIEN_KIEM_MIN_LEVEL) return false;
     if (fighterRawEffHp(self) > TAM_LO_THIEN_KIEM_AVOID_HP) return false;
     const seenAt = seenSkySwordCastTick.get(e.id);
-    if (seenAt !== undefined && world.tick - seenAt < Math.round(THIEN_KIEM_COOLDOWN * 0.9)) return false;
+    if (seenAt !== undefined && world.tick - seenAt < Math.round((getSkillForMode(e, 'thienKiem', undefined, undefined, 'tamLo')?.cooldown ?? 0) * 0.9)) return false;
     const d = hypot2(e.x - self.x, e.z - self.z);
     if (d > 8.5) return false;
     return (

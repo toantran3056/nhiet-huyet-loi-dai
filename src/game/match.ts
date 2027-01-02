@@ -39,7 +39,7 @@ import {
   type RoomInfoPayload,
   type WireFighterInit,
 } from '../net';
-import { DEFAULT_GAME_SPEED, SIM_TICK_RATE, TLC_TEAM_SIZE, WARMUP_TICKS, getGameSpeed, setGameSpeed } from '../sim/config';
+import { DEFAULT_GAME_SPEED, SIM_TICK_RATE, TLC_TEAM_SIZE, WARMUP_TICKS, getGameSpeed, setGameSpeed, ticksPerShownSecond } from '../sim/config';
 import { pAdd, pNow, perf } from './perfProbe';
 import { bossExtraRadius } from '../sim/entity';
 import { finalizeFighterDeath } from '../sim/combat';
@@ -1703,7 +1703,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       fightBannerTimer = 0;
       countdownOverlay.setState(false, w.round, '', false);
     } else if (w.phase === 'tlcWait') {
-      const sec = Math.max(1, Math.ceil(w.phaseTicksLeft / Math.max(1, w.config.tickRate)));
+      const sec = Math.max(1, Math.ceil(w.phaseTicksLeft / ticksPerShownSecond(w.config.mode)));
       if (sec <= 3) {
         const key = `tlc:${sec}`;
         if (lastCountdownKey !== key) {
@@ -1715,7 +1715,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         countdownOverlay.setState(false, 0, '', false);
       }
     } else if (w.phase === 'warmup') {
-      const sec = Math.max(1, Math.min(5, Math.ceil(w.phaseTicksLeft / SIM_TICK_RATE)));
+      const sec = Math.max(1, Math.min(5, Math.ceil(w.phaseTicksLeft / ticksPerShownSecond(w.config.mode))));
       const key = `${w.round}:w${sec}`;
       if (lastCountdownKey !== key) {
         lastCountdownKey = key;
@@ -1723,7 +1723,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       }
       countdownOverlay.setState(true, w.round, String(sec), false);
     } else if (w.phase === 'countdown') {
-      const sec = Math.max(1, Math.min(3, Math.ceil(w.phaseTicksLeft / SIM_TICK_RATE)));
+      const sec = Math.max(1, Math.min(3, Math.ceil(w.phaseTicksLeft / ticksPerShownSecond(w.config.mode))));
       const key = `${w.round}:${sec}`;
       if (lastCountdownKey !== key) {
         lastCountdownKey = key;

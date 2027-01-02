@@ -4,6 +4,7 @@ import {
   LONG_QUYEN_RANGE_BONUS,
   TOC_KICH_BASE_DMG_MULT,
   TOC_KICH_SPEED_MULT,
+  modeTicks,
 } from './config';
 import { TAM_LO_TICKS_PER_REAL_SEC } from './tamLo/mapConfig';
 import type { FighterState, SimConfig, SimMatchMode, SkillDef, SkillHitDef } from './types';
@@ -335,12 +336,12 @@ export const THIEN_MA_QUANG_HUYET_SKILL: SkillDef = {
 export const THAN_CHUONG_BASE_DAMAGE = 175;
 /** 107: Đại Phu F1 / F2 / F3 all reach 7m in every mode. */
 export const SUY_NHUOC_RADIUS = 7;
-export const SUY_NHUOC_DMG_MULT = 0.9;
-export const SUY_NHUOC_VULN_MULT = 1.1;
-export const SUY_NHUOC_MAX_HP_RATIO = 0.1;
-// 73: Suy Nhược duration increased from 8s to 10s.
-export const SUY_NHUOC_DURATION = T(10);
-export const SUY_NHUOC_COOLDOWN = T(15);
+export const SUY_NHUOC_DMG_MULT = 0.85;
+export const SUY_NHUOC_VULN_MULT = 1.15;
+export const SUY_NHUOC_MAX_HP_RATIO = 0.15;
+// 108: duration 10s -> 15s, cooldown 15s -> 22s, every 10% -> 15%.
+export const SUY_NHUOC_DURATION = T(15);
+export const SUY_NHUOC_COOLDOWN = T(22);
 export const GIAI_DOC_RADIUS = 7;
 export const GIAI_DOC_COOLDOWN = T(20); // 107: 12s -> 20s
 export const HOI_XUAN_RADIUS = 4;
@@ -390,7 +391,7 @@ export const THAN_CHUONG_SKILL: SkillDef = {
   hits: [{ tick: 36, damage: THAN_CHUONG_BASE_DAMAGE }],
 };
 
-/** Đại phu F2: Suy Nhược (in-place uninterruptible AoE; debuffs all enemies within 7m for 10s; 15s cooldown). */
+/** Đại phu F2: Suy Nhược (in-place uninterruptible AoE; debuffs all enemies within 7m for 15s; 22s cooldown). */
 export const SUY_NHUOC_SKILL: SkillDef = {
   id: 'suyNhuoc',
   duration: 90,
@@ -630,9 +631,10 @@ export const DAO_KHACH_KINH_CONG_SKILL: SkillDef = {
 /** Shared Khinh Công duration (ticks) for a fighter or characterId. */
 export function kinhCongDurationOf(
   who: string | { readonly characterId?: string | null } | null | undefined,
+  mode?: SimMatchMode,
 ): number {
   const cid = typeof who === 'string' ? who : who?.characterId;
-  return cid === 'daoKhach' ? DAO_KHACH_KINH_CONG_DURATION_TICKS : KINH_CONG_DURATION_TICKS;
+  return modeTicks(mode, cid === 'daoKhach' ? DAO_KHACH_KINH_CONG_DURATION_TICKS : KINH_CONG_DURATION_TICKS);
 }
 
 /** Shared Khinh Công move-speed multiplier for a fighter or characterId. */
@@ -666,8 +668,21 @@ export const SKILLS: Readonly<Record<string, SkillDef>> = {
   bachPhongF2: BACH_PHONG_F2_SKILL,
 };
 
+/**
+ * 108: cooldown and effect duration of a skill in Tam Lộ real seconds. Cast times keep their pace, and so do the short
+ * cooldowns under 2s (attack rhythm, Cốt Trận toggle guard).
+ */
+function inTamLoRealTime(sk: SkillDef): SkillDef {
+  const cooldown = sk.cooldown >= T(2) ? modeTicks('tamLo', sk.cooldown) : sk.cooldown;
+  const effect =
+    sk.effect && 'durationTicks' in sk.effect
+      ? { ...sk.effect, durationTicks: modeTicks('tamLo', sk.effect.durationTicks) }
+      : sk.effect;
+  return { ...sk, cooldown, ...(effect ? { effect } : {}) };
+}
+
 /** 23a: Tam Lộ skill overrides (same ids; looked up through `getSkill` / `getSkillFor` with mode 'tamLo'). */
-export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
+const TAM_LO_SKILL_DEFS: Readonly<Record<string, SkillDef>> = {
   ...SKILLS,
   longQuyen: LONG_QUYEN_SKILL,
   cuongKhi: { ...CUONG_KHI_SKILL, minLevel: CUONG_KHI_MIN_LEVEL },
@@ -701,6 +716,10 @@ export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = {
     effect: { type: 'giaiDoc', radius: TAM_LO_GIAI_DOC_RADIUS },
   },
 };
+export const SKILLS_TAM_LO: Readonly<Record<string, SkillDef>> = Object.fromEntries(
+  Object.entries(TAM_LO_SKILL_DEFS).map(([id, sk]) => [id, inTamLoRealTime(sk)]),
+);
+const TAM_LO_DAO_KHACH_KINH_CONG_SKILL = inTamLoRealTime(DAO_KHACH_KINH_CONG_SKILL);
 
 /** Effective commit tick / hits for a cast (applies the random variant if the skill has any). */
 export function skillTiming(skill: SkillDef, variant: number): { commitTick: number; hits: readonly SkillHitDef[] } {
@@ -746,7 +765,7 @@ export function getSkillFor(
 ): SkillDef | undefined {
   const base = getSkill(skillId, mode);
   if (skillId === 'kinhCong' && fighter.characterId === 'daoKhach') {
-    return DAO_KHACH_KINH_CONG_SKILL;
+    return mode === 'tamLo' ? TAM_LO_DAO_KHACH_KINH_CONG_SKILL : DAO_KHACH_KINH_CONG_SKILL;
   }
   if (
     skillId === NHAT_KICH_SKILL.id &&
