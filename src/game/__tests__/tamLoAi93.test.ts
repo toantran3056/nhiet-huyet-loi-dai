@@ -151,8 +151,8 @@ describe('93b — Tam Lộ Hard AI: group tower decision, gap-closer discipline,
 
         expect(me.hp).toBe(0);
         const times = [...entryTick.values()].sort((a, b) => a - b);
-        expect(times.length).toBeGreaterThanOrEqual(3);
-        expect(times[2]! - times[0]!).toBeLessThanOrEqual(Math.round(1.5 * TAM_LO_TICKS_PER_REAL_SEC));
+        expect(times.length).toBeGreaterThanOrEqual(2); // 98: the archer may fall before the third one has to step in
+        expect(times[Math.min(2, times.length - 1)]! - times[0]!).toBeLessThanOrEqual(Math.round(1.5 * TAM_LO_TICKS_PER_REAL_SEC));
         // Tank (quyenSu) enters first
         const qsId = reds.find((f) => f.characterId === 'quyenSu')!.id;
         expect(entryTick.get(qsId)).toBe(times[0]);

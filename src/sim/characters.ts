@@ -4,8 +4,8 @@ import type { BalanceId, CharacterDef, FighterTier, OnHitFxDef, ProcDef, SimMatc
 export const DEFAULT_CHARACTER_ID = 'thietThuong';
 /** 19a: flat starting max-HP bonus added to every Tam Lộ hero at level 1 (excluded from % level/item scaling). */
 export const TAM_LO_START_HP_BONUS = 500;
-/** 19a: Cung thủ attackRange override in Tam Lộ (-25% from 11m -> 8.25m). */
-export const TAM_LO_CUNG_THU_ATTACK_RANGE = 8.25;
+/** 19a: Cung thủ attackRange override in Tam Lộ (11m -> 8.25m, 98: -> 7.25m). */
+export const TAM_LO_CUNG_THU_ATTACK_RANGE = 7.25;
 
 /** Thương Khách procs, all rolled once per Phong Lôi cast (see rollProcs in procs.ts). */
 export const THIET_THUONG_PROCS: readonly ProcDef[] = [

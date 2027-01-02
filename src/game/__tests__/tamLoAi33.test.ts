@@ -150,7 +150,7 @@ describe('33b (2) ranged poke before engage', () => {
   }
 
   it('2a: cungThu outnumbered (neutral/space vs 2 melee) pokes >= 2 times in 6s without losing > 10% HP', () => {
-    const res = runPoke(3311, 'cungThu', 7.8, false, true);
+    const res = runPoke(3311, 'cungThu', 6.8, false, true); // 98: range 7.25m, start stays just inside it
     const tr = [...res.traces.values()][0]!;
     const bot = teamOf33(res.world, 0)[0] ?? res.world.fighters.find((f) => f.id === tr.id)!;
     const hpLost = 1 - bot.hp / bot.maxHp;

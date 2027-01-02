@@ -433,7 +433,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     expect(nearestPointOnLane(0, 0, 'mid').dist).toBeCloseTo(0, 5);
   }, 60000);
 
-  it('enforces tower targeting priority, guaranteed accuracy, +25%/shot heat up to +100%, heat reset, and Cung thủ 8.25m range', () => {
+  it('enforces tower targeting priority, guaranteed accuracy, +25%/shot heat up to +100%, heat reset, and Cung thủ 7.25m range', () => {
     const world = createTamLoWorld({
       seed: 404,
       players: [
@@ -478,7 +478,7 @@ describe('16af Tam Lộ Tranh Hùng simulation core', () => {
     const ninja = findFighter(world, 1)!;
     const defenderHero = findFighter(world, 5)!;
     // Tower center (30.54, 23.46), range = 11.5 + towerExtra(0.675) = 12.175m center-to-center (16ao: radius 1.125).
-    // Place Cung thủ inside tower range at distance 12.0m (within tower's 12.175m, outside Cung thủ 8.25 + 0.675 = 8.925m!).
+    // Place Cung thủ inside tower range at distance 12.0m (within tower's 12.175m, outside Cung thủ 7.25 + 0.675 = 7.925m!).
     cung.x = 30.54 - 12.0;
     cung.z = 23.46;
     ninja.x = 25.54;

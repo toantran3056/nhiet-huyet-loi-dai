@@ -2195,7 +2195,7 @@ export function isNinjaInRage(
   return f.characterId === 'ninja' && (f.rageTicks ?? 0) > 0;
 }
 
-/** Enemy normal attack range (respects Tam Lộ mode overrides such as Cung Thủ 8.25m & Long Quyển +2m). */
+/** Enemy normal attack range (respects Tam Lộ mode overrides such as Cung Thủ 7.25m & Long Quyển +2m). */
 export function enemyNavThreatRange(
   world: Pick<World, 'config'>,
   opp: Pick<FighterState, 'characterId'> & { readonly longQuyenTicks?: number },

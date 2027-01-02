@@ -51,7 +51,7 @@ function makeTamLoFightingWorld(seed = 1901, players?: { name: string; character
   return world;
 }
 
-describe('19a Tam Lộ hero HP, Cung thủ 8.25m range, wall LOS/projectile blocking, and near-tower bush removal', () => {
+describe('19a Tam Lộ hero HP, Cung thủ 7.25m range, wall LOS/projectile blocking, and near-tower bush removal', () => {
   it('1. adds +500 base HP and +15/level (on top of 6% initial base) only in Tam Lộ; keeps Lôi Đài and TLC unchanged', () => {
     // Example from spec: character baseMaxHp = 900 -> Lv1 = 1400, Lv18 = 1400 + 17*(54+15) = 2573.
     expect(TAM_LO_START_HP_BONUS).toBe(500);
@@ -110,20 +110,20 @@ describe('19a Tam Lộ hero HP, Cung thủ 8.25m range, wall LOS/projectile bloc
     expect(tlcP0.maxHp).toBe(CHARACTERS_V2.daiPhu!.maxHp);
   });
 
-  it('2. overrides Cung thủ attackRange to 8.25m in Tam Lộ while preserving 11m in Lôi Đài and TLC', () => {
-    expect(TAM_LO_CUNG_THU_ATTACK_RANGE).toBe(8.25);
+  it('2. overrides Cung thủ attackRange to 7.25m in Tam Lộ while preserving 11m in Lôi Đài and TLC', () => {
+    expect(TAM_LO_CUNG_THU_ATTACK_RANGE).toBe(7.25);
     expect(getCharacter('cungThu', 'v1').attackRange).toBe(11);
     expect(getCharacter('cungThu', 'v2').attackRange).toBe(11);
     expect(getCharacter('cungThu', 'v1', 'loiDai').attackRange).toBe(11);
     expect(getCharacter('cungThu', 'v2', 'theLucChien').attackRange).toBe(11);
-    expect(getCharacter('cungThu', 'v1', 'tamLo').attackRange).toBe(8.25);
-    expect(getCharacter('cungThu', 'v2', 'tamLo').attackRange).toBe(8.25);
+    expect(getCharacter('cungThu', 'v1', 'tamLo').attackRange).toBe(7.25);
+    expect(getCharacter('cungThu', 'v2', 'tamLo').attackRange).toBe(7.25);
 
-    expect(effectiveRange({ characterId: 'cungThu' }, NORMAL_SKILL, 'v2', 'tamLo')).toBe(8.25);
-    expect(effectiveRange({ characterId: 'cungThu' }, LIEN_TIEN_SKILL, 'v2', 'tamLo')).toBe(8.25);
+    expect(effectiveRange({ characterId: 'cungThu' }, NORMAL_SKILL, 'v2', 'tamLo')).toBe(7.25);
+    expect(effectiveRange({ characterId: 'cungThu' }, LIEN_TIEN_SKILL, 'v2', 'tamLo')).toBe(7.25);
     expect(effectiveRange({ characterId: 'cungThu' }, NORMAL_SKILL, 'v2', 'loiDai')).toBe(11);
 
-    // At 9.5m distance in Tam Lộ, Cung thủ must walk into 8.25m before firing; in Lôi Đài shoots immediately.
+    // At 9.5m distance in Tam Lộ, Cung thủ must walk into 7.25m before firing; in Lôi Đài shoots immediately.
     const tamLo = makeTamLoFightingWorld(1904, [
       { name: 'Cung0', characterId: 'cungThu', teamId: 0 },
       { name: 'Dummy', characterId: 'thietThuong', teamId: 1 },
@@ -135,7 +135,7 @@ describe('19a Tam Lộ hero HP, Cung thủ 8.25m range, wall LOS/projectile bloc
     cungT.z = -2;
     dummyT.x = 4.7;
     dummyT.z = 4.7;
-    expect(Math.hypot(dummyT.x - cungT.x, dummyT.z - cungT.z)).toBeGreaterThan(8.25);
+    expect(Math.hypot(dummyT.x - cungT.x, dummyT.z - cungT.z)).toBeGreaterThan(7.25);
     expect(Math.hypot(dummyT.x - cungT.x, dummyT.z - cungT.z)).toBeLessThan(11);
     expect(isTamLoSightClear(cungT.x, cungT.z, dummyT.x, dummyT.z)).toBe(true);
     recomputeTamLoVision(tamLo);
@@ -143,10 +143,10 @@ describe('19a Tam Lộ hero HP, Cung thủ 8.25m range, wall LOS/projectile bloc
     expect(cungT.state).toBe('chase');
     expect(cungT.cast).toBeNull();
 
-    // Step until cast starts and check distance shrunk into 8.25m.
+    // Step until cast starts and check distance shrunk into 7.25m.
     for (let t = 0; t < 60 && cungT.cast === null; t += 1) step(tamLo);
     expect(cungT.cast).not.toBeNull();
-    expect(Math.hypot(dummyT.x - cungT.x, dummyT.z - cungT.z)).toBeLessThanOrEqual(8.25 + 1e-6);
+    expect(Math.hypot(dummyT.x - cungT.x, dummyT.z - cungT.z)).toBeLessThanOrEqual(7.25 + 1e-6);
 
     const loiDai = createWorld({
       seed: 19040,
@@ -161,7 +161,7 @@ describe('19a Tam Lộ hero HP, Cung thủ 8.25m range, wall LOS/projectile bloc
     expect(loiDai.fighters[0].cast).not.toBeNull();
   });
 
-  it('3a. prevents Cung thủ / Đại phu / Bách Phong from shooting across forest strip even within 8.25m, forcing detour walk until LOS clears', () => {
+  it('3a. prevents Cung thủ / Đại phu / Bách Phong from shooting across forest strip even within 7.25m, forcing detour walk until LOS clears', () => {
     const world = makeTamLoFightingWorld(1905, [
       { name: 'Cung0', characterId: 'cungThu', teamId: 0 },
       { name: 'Dai1', characterId: 'daiPhu', teamId: 0 },
@@ -180,7 +180,7 @@ describe('19a Tam Lộ hero HP, Cung thủ 8.25m range, wall LOS/projectile bloc
     expect(isTamLoBodyClearAt(cung.x, cung.z)).toBe(true);
     expect(isTamLoBodyClearAt(target.x, target.z)).toBe(true);
     expect(isTamLoSightClear(cung.x, cung.z, target.x, target.z)).toBe(false);
-    expect(Math.hypot(target.x - cung.x, target.z - cung.z)).toBeLessThan(8.25);
+    expect(Math.hypot(target.x - cung.x, target.z - cung.z)).toBeLessThan(7.25);
 
     recomputeTamLoVision(world);
     const evs: SimEvent[] = [];
@@ -484,7 +484,7 @@ describe('19a Tam Lộ hero HP, Cung thủ 8.25m range, wall LOS/projectile bloc
     const heroB = findFighter(world, 5)!;
     heroA.x = bushCenter.x;
     heroA.z = bushCenter.z;
-    heroB.x = bushCenter.x + 6.0; // outside bush, within 8.25m & clear LOS
+    heroB.x = bushCenter.x + 6.0; // outside bush, within 7.25m & clear LOS
     heroB.z = bushCenter.z;
     heroB.hp = 5000;
     heroB.maxHp = 5000;
