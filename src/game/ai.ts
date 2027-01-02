@@ -1857,6 +1857,13 @@ export function createAiController(
     // Handle chase state: wait, unless a dash gap-closer or long-range finisher is immediately better
     if (self.state === 'chase') {
       if (managed) {
+        // 101: a shot just ordered at the edge of its reach: let the lock-on close the last steps instead of cancelling it
+        // with a spacing step every other tick
+        if (obs.mode === 'tamLo' && !managed.shouldHoldCastForSpacing(obs)) {
+          const normal = getSkillFor(self, 'normal', undefined, undefined, obs.mode);
+          const reach = normal ? effectiveRange(self, normal, balance, obs.mode) : 0;
+          if (reach >= 5 && dist <= reach + 0.8) return cmds;
+        }
         const mv = managed.pickSpacingMoveDest(obs);
         if (mv) cmds.push({ actor: self.id, type: 'move', x: mv.x, z: mv.z });
         return cmds;

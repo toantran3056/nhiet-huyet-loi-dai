@@ -1,4 +1,5 @@
 import { hypot2 } from '../sim/hypot';
+import { createMoveSettler, type SettleContext } from './tamLoSettle';
 import { aiBatchId } from './aiBatch';
 import {
   BAO_DOC_V2_VULN_MULT,
@@ -3104,6 +3105,8 @@ export interface TamLoHardDebug {
   readonly bossCommit?: string | null;
   /** 31: team-plan assignment declined for the local boss (`boss:camp>call`), null otherwise. */
   readonly planDecline?: string | null;
+  /** 101: true while an undecided bot is made to stick to one choice. */
+  readonly settling?: boolean;
 }
 
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
@@ -4223,6 +4226,11 @@ export interface CotTranReaction {
   plan(world: World, me: FighterState, core: readonly Command[]): Command[] | null;
 }
 
+/** 101: wait at the rim under fire, then fight inside / back off for this long. */
+const COT_TRAN_RIM_WAIT_TICKS = Math.round(1.2 * TAM_LO_TICKS_PER_REAL_SEC);
+const COT_TRAN_RIM_BRAVE_TICKS = 4 * TAM_LO_TICKS_PER_REAL_SEC;
+const COT_TRAN_RIM_BACK_TICKS = 3 * TAM_LO_TICKS_PER_REAL_SEC;
+
 /**
  * 94: How a hard bot treats an enemy U Minh Cốt Trận (one instance per bot; deterministic).
  * - Zone on a living Bách Phong: compare both groups, then either fight him normally (standing in the zone is fine) or
@@ -4238,6 +4246,13 @@ export function createCotTranReaction(): CotTranReaction {
   let lastHeroTick = -1;
   let lastTick = -1;
   let leaving = false;
+  // 101: waiting at the rim is only for when nothing happens to us there. A hero losing HP while it waits either walks in
+  // and fights (half HP or more) or backs right off; it used to stand on the line for 5s and take every hit.
+  let rimSince = -1;
+  let rimTick = -1;
+  let rimHp = 0;
+  let braveUntil = -1;
+  let backUntil = -1;
 
   const shouldFight = (world: World, me: FighterState, owner: FighterState, core: readonly Command[]): boolean => {
     const now = world.tick;
@@ -4303,6 +4318,7 @@ export function createCotTranReaction(): CotTranReaction {
         zoneD = d;
         zone = z;
       }
+      if (world.tick < braveUntil && braveUntil - world.tick <= COT_TRAN_RIM_BRAVE_TICKS) zone = null;
       if (zone === null) {
         leaving = false;
         return null;
@@ -4359,6 +4375,14 @@ export function createCotTranReaction(): CotTranReaction {
 
       // Outside: let everything through except orders that walk back in.
       const stop: Command = { actor: me.id, type: 'move', x: me.x, z: me.z };
+      if (world.tick < backUntil && backUntil - world.tick <= COT_TRAN_RIM_BACK_TICKS && d < COT_TRAN_RADIUS + 7 - 0.5) {
+        const k = (COT_TRAN_RADIUS + 7) / Math.max(0.5, d);
+        const p = nearestTamLoWalkablePoint(zx + (me.x - zx) * k, zz + (me.z - zz) * k);
+        return [
+          ...core.filter((c) => c.type === 'potion' || c.type === 'useItem' || c.type === 'buy' || c.type === 'sell'),
+          { actor: me.id, type: 'move', x: p.x, z: p.z },
+        ];
+      }
       const chaseEnters = (id: number | null): boolean => {
         const t = id === null ? null : findTamLoActorPos(world, id);
         if (t === null) return false;
@@ -4406,6 +4430,22 @@ export function createCotTranReaction(): CotTranReaction {
           changed = true;
         }
       }
+      if (out.includes(stop)) {
+        const now = world.tick;
+        if (rimSince < 0 || now < rimTick || now - rimTick > 24) {
+          rimSince = now;
+          rimHp = me.hp;
+        }
+        rimTick = now;
+        if (now - rimSince >= COT_TRAN_RIM_WAIT_TICKS && me.hp < rimHp - me.maxHp * 0.04) {
+          rimSince = -1;
+          if (me.hp >= me.maxHp * 0.5) {
+            braveUntil = now + COT_TRAN_RIM_BRAVE_TICKS;
+            return null;
+          }
+          backUntil = now + COT_TRAN_RIM_BACK_TICKS;
+        }
+      }
       return changed ? out : null;
     },
   };
@@ -4420,6 +4460,13 @@ function findTamLoActorPos(world: World, id: number): { x: number; z: number } |
     null
   );
 }
+
+/** 101: this long near one enemy hero without attacking = a stand-off; the fight that ends it is open for this long. */
+const TAM_LO_STANDOFF_TICKS = 3 * TAM_LO_TICKS_PER_REAL_SEC;
+const TAM_LO_STANDOFF_FIGHT_TICKS = 4 * TAM_LO_TICKS_PER_REAL_SEC;
+
+/** 101: longest time one sidestep is held. */
+const BIG_ARROW_DODGE_HOLD_TICKS = TAM_LO_TICKS_PER_REAL_SEC;
 
 /**
  * 93b: Pure geometric dodge planner for flying enemy Xuyên Vân Tiễn arrows (strictly team-visible arrows only).
@@ -4566,6 +4613,61 @@ export function planBigArrowDodge(world: World, me: FighterState): Command[] | n
     }
   }
   return null;
+}
+
+export interface BigArrowDodger {
+  /** Commands that replace `core` while an arrow is being dodged, or `null` when none concerns us. */
+  plan(world: World, me: FighterState, core: readonly Command[]): Command[] | null;
+}
+
+/**
+ * 101: dodges with a memory. One step out of the arrow's path the planner was satisfied, the normal plan walked back in, and
+ * the next tick it dodged again: the hero shook on the spot 20 times a second. Now the sidestep is finished, and until the
+ * arrow has gone by, orders that lead back into its path are dropped.
+ */
+export function createBigArrowDodger(): BigArrowDodger {
+  let goal: { x: number; z: number; until: number } | null = null;
+  return {
+    plan(world, me, core) {
+      const now = world.tick;
+      if (world.bigArrows.length === 0 || !isFighterActive(me)) {
+        goal = null;
+        return null;
+      }
+      if (goal !== null && (now >= goal.until || goal.until - now > BIG_ARROW_DODGE_HOLD_TICKS || me.rootTicks > 0)) goal = null;
+      const keep = core.filter((c) => c.type !== 'move' && c.type !== 'target' && c.type !== 'skill' && c.type !== 'aimSkill' && c.type !== 'recall');
+      if (goal !== null) {
+        if (hypot2(goal.x - me.x, goal.z - me.z) > 0.4) {
+          const going = me.state === 'move' && me.moveTarget !== null && hypot2(me.moveTarget.x - goal.x, me.moveTarget.z - goal.z) < 0.3;
+          return going ? keep : [...keep, { actor: me.id, type: 'move', x: goal.x, z: goal.z }];
+        }
+        goal = null;
+      }
+      const fresh = planBigArrowDodge(world, me);
+      if (fresh !== null) {
+        const m = fresh[0];
+        if (m?.type === 'move') goal = { x: m.x, z: m.z, until: now + BIG_ARROW_DODGE_HOLD_TICKS };
+        return [...keep, ...fresh];
+      }
+      // beside the path of an arrow about to come by: nothing that steps into it
+      const width = 0.9 * BIG_ARROW_SIZE + TLC_FIGHTER_RADIUS + 0.15;
+      for (let i = 0; i < world.bigArrows.length; i += 1) {
+        const a = world.bigArrows[i]!;
+        if (a.teamId === me.teamId || !isTamLoPointVisibleToTeam(world, a.x, a.z, me.teamId)) continue;
+        const along = (me.x - a.x) * a.dx + (me.z - a.z) * a.dz;
+        if (along < -BIG_ARROW_LENGTH_M || along / Math.max(1e-3, a.speed) > TAM_LO_BIG_ARROW_DODGE_HORIZON_SEC) continue;
+        const side = (x: number, z: number): number => (x - a.x) * -a.dz + (z - a.z) * a.dx;
+        const mine = side(me.x, me.z);
+        if (Math.abs(mine) <= width || Math.abs(mine) > width + 3) continue;
+        const entersPath = (x: number, z: number): boolean => side(x, z) * Math.sign(mine) < width;
+        const out = core.filter((c) => c.type !== 'move' || !entersPath(c.x, c.z));
+        const walkingIn = me.state === 'move' && me.moveTarget !== null && entersPath(me.moveTarget.x, me.moveTarget.z);
+        if (walkingIn && !out.some((c) => c.type === 'move')) return [...out, { actor: me.id, type: 'move', x: me.x, z: me.z }];
+        if (out.length !== core.length) return out;
+      }
+      return null;
+    },
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -4904,6 +5006,8 @@ export function pickTamLoNonHeroAttackSkill(
       if (!sid || (self.cooldowns[sid] ?? 0) > 0) continue;
       const sk = getSkillFor(self, sid);
       const eff = sk?.effect;
+      // 101: Bao Doc needs a Doc Tan stack, else the sim ignores the order and the bot stood there asking for it
+      if (sid === 'baoDoc' && self.docTan < 1) continue;
       if (!sk || self.mp < sk.mpCost || (eff?.type !== 'poison' && eff?.type !== 'suyNhuoc')) continue;
       if (!sk.selfAoE && dist > effectiveRange(self, sk, balance, world.config.mode) + ext + 0.5) continue;
       if (enemyUnitsNear(sk.selfAoE ? self.x : target.x, sk.selfAoE ? self.z : target.z, eff.radius) >= opts.aoeMin) return sid;
@@ -7054,6 +7158,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     engageCommitUntil = -1;
     lockedTargetId = null;
     avoidTowerHoldUntil.clear();
+    shotByTowerUntil.clear();
+    siegeDrivenOff.clear();
+    detourKeep = null;
     towerGroupHold = null;
     diveActiveThisTick = false;
     diveTargetIdThisTick = null;
@@ -7745,6 +7852,18 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
 
     if (wp === null) {
       wp = steerTamLoDestination(self, destX, destZ, world, opts);
+      // 101 (hard): two equally long ways round an obstacle: take one and walk it, instead of swapping sides every few ticks
+      if (hardBrain && hypot2(wp.x - destX, wp.z - destZ) > 2) {
+        const k = detourKeep;
+        if (k !== null && world.tick < k.until && hypot2(destX - k.destX, destZ - k.destZ) <= 2 && hypot2(k.x - self.x, k.z - self.z) > 1.2) {
+          const safe = clampSafeTamLoPoint(k.x, k.z, world, self.teamId, opts);
+          if (hypot2(safe.x - k.x, safe.z - k.z) <= 0.5) wp = safe;
+        } else {
+          detourKeep = { destX, destZ, x: wp.x, z: wp.z, until: world.tick + 72 };
+        }
+      } else {
+        detourKeep = null;
+      }
       if (applySep) {
         const sepLen = computeAllySeparation(self, world.fighters, sepScratch, TLC_ALLY_SEPARATION_RADIUS);
         if (sepLen > 0.05) {
@@ -9164,7 +9283,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (ms.length >= 2) {
       const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
       for (const sid of def.skills) {
-        if (!sid || (self.cooldowns[sid] ?? 0) > 0) continue;
+        if (!sid || (self.cooldowns[sid] ?? 0) > 0 || (sid === 'baoDoc' && self.docTan < 1)) continue;
         const sk = getSkillFor(self, sid);
         const eff = sk?.effect;
         if (!sk || self.mp < sk.mpCost || (eff?.type !== 'poison' && eff?.type !== 'suyNhuoc')) continue;
@@ -9732,6 +9851,25 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return campCmds;
   };
 
+  /** 100: a fallback before the enemy jungler lasts until this tick (no stepping forward again at the middle line). */
+  let jWarnHoldUntil = -1;
+  /** 101: how long we have been walking around one enemy hero without attacking anything (see `updateStandoff`). */
+  let standoffFoe = -1;
+  let standoffSince = -1;
+  let standoffDist = 0;
+  let standoffPath = 0;
+  let standoffX = 0;
+  let standoffZ = 0;
+  let standoffFightUntil = -1;
+  /** 101: the side chosen to walk round an obstacle. */
+  let detourKeep: { destX: number; destZ: number; x: number; z: number; until: number } | null = null;
+  /** 101: enemy towers that just shot at us: our wave does not make them safe to chase a hero into for a while. */
+  const shotByTowerUntil = new Map<number, number>();
+  /** 101: when danger last drove us off a tower we were hitting, and until when we stay away. */
+  const siegeDrivenOff = new Map<number, { readonly tick: number; readonly until: number }>();
+  /** 101: how long the camp next to the lane is kept, and when one may be chosen again after giving it up. */
+  let jLaneCampUntil = -1;
+  let jLaneCampSkipUntil = -1;
   /** Lane bots: objective helpers (hard), the enemy-jungler warning, and an own camp next to an empty lane. */
   const runLaneBotJungle = (
     world: World,
@@ -9747,10 +9885,28 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const due = now - jPlanTick >= cfg.recalcIntervalTicks || now < jPlanTick;
     if (due) {
       jPlanTick = now;
-      jMode = 'none';
+      // 101: a camp next to the lane, once chosen, is done (or given up) before anything else is weighed again
+      const keepCamp =
+        hardBrain &&
+        jMode === 'laneCamp' &&
+        jCamp >= 0 &&
+        isCampUp(world, jCamp) &&
+        now < jLaneCampUntil &&
+        nearestVisEnemyDist > 12 &&
+        self.hp >= self.maxHp * 0.4;
+      // 101: same for a helper already fighting the pit's monster: it used to walk off and come back twice a second
+      const keepHelper =
+        hardBrain &&
+        jMode === 'helper' &&
+        jCamp >= 0 &&
+        isCampUp(world, jCamp) &&
+        nearestVisEnemyDist > 12 &&
+        self.hp >= self.maxHp * 0.35 &&
+        (world.tamLo?.monsters.some((m) => m.camp === jCamp && m.hp > 0 && (m.targetId === self.id || self.targetId === m.id)) ?? false);
+      if (!keepCamp && !keepHelper) jMode = 'none';
       const jungler = intel.junglerId !== null ? findFighterFast(world.fighters, intel.junglerId) : undefined;
       // objective group-up (hard / superHard): nearest 1-2 allies not under pressure
-      if (jc.objectiveGroupAllies > 0 && jungler && isFighterActive(jungler)) {
+      if (!keepHelper && jc.objectiveGroupAllies > 0 && jungler && isFighterActive(jungler)) {
         const obj = pickObjectiveCamp(world, jc);
         // 31: the jungler (or this bot) gave the pit up: nobody waits there
         const gaveUp =
@@ -9790,7 +9946,20 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       jHelperCamp = jMode === 'helper' ? jCamp : -1;
       // enemy jungler likely near my lane: play safer (back behind the middle of the lane) for a while
       if (jMode === 'none' && jc.tracking && intel.warnLane === activeLane && now < intel.warnUntil && nearestVisEnemyDist > 10) {
-        if (!isOnTeamHalf(self.teamId, self.x, self.z)) jMode = 'warnBack';
+        // 100 (hard): only a hurt bot on its own falls back, and then it stays back until the warning is over. The old rule
+        // ended at the middle line, so the lane plan sent it forward again: back and forth 8 times a second on one spot.
+        const own = isOnTeamHalf(self.teamId, self.x, self.z);
+        if (!hardBrain) {
+          if (!own) jMode = 'warnBack';
+        } else if (self.hp < self.maxHp * 0.6 && (!own || now < jWarnHoldUntil)) {
+          const escorted =
+            world.fighters.some((a) => a.id !== self.id && a.teamId === self.teamId && isFighterActive(a) && hypot2(a.x - self.x, a.z - self.z) <= 14) ||
+            world.minions.some((o) => o.teamId === self.teamId && isMinionActive(o) && hypot2(o.x - self.x, o.z - self.z) <= 10);
+          if (!escorted) {
+            jMode = 'warnBack';
+            jWarnHoldUntil = intel.warnUntil;
+          }
+        }
       }
       // 33b: help a nearby ally (incl. human player) actively clearing a non-boss camp within 12m.
       if (jMode === 'none' && hardBrain && nearestVisEnemyDist > 12 && self.hp / Math.max(1, self.maxHp) >= 0.4 && world.tamLo) {
@@ -9813,9 +9982,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             helpCamp = m.camp;
           }
         }
-        if (helpCamp >= 0) {
+        if (helpCamp >= 0 && now >= jLaneCampSkipUntil) {
           jMode = 'laneCamp';
           jCamp = helpCamp;
+          jLaneCampUntil = now + 15 * TAM_LO_TICKS_PER_REAL_SEC;
         }
       }
       // an own camp next to the lane while the wave is gone (never the jungler's camp)
@@ -9832,9 +10002,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
               best = idx;
             }
           }
-          if (best >= 0) {
+          if (best >= 0 && now >= jLaneCampSkipUntil) {
             jMode = 'laneCamp';
             jCamp = best;
+            jLaneCampUntil = now + 15 * TAM_LO_TICKS_PER_REAL_SEC;
           }
         }
       }
@@ -9898,11 +10069,15 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (jMode === 'laneCamp') {
       if (!isCampUp(world, jCamp) || nearestVisEnemyDist <= 12) {
         jMode = 'none';
+        jLaneCampSkipUntil = now + 5 * TAM_LO_TICKS_PER_REAL_SEC;
         return null;
       }
       macroMode = 'lane';
       const campCmds = execCampFight(world, self, jCamp, jc, clampOpts, true);
-      if (campCmds === null) jMode = 'none'; // 28: not finishable now: back to the lane
+      if (campCmds === null) {
+        jMode = 'none'; // 28: not finishable now: back to the lane
+        jLaneCampSkipUntil = now + 10 * TAM_LO_TICKS_PER_REAL_SEC;
+      }
       return campCmds;
     }
     return null;
@@ -10940,7 +11115,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       // ~5s behind its tower for the wave to walk into 6.5m)
       const hitsOurs =
         hardBrain && m.targetId !== null && world.structures.some((st) => st.id === m.targetId && st.teamId === self.teamId);
-      if (d <= (hitsOurs ? searchCap : Math.max(normalRange + 3.0, 6.5)) && d < nearestSafeMinionDist) {
+      // 101 (hard): also when our own wave is fighting it: a melee hero used to stand 7m behind that fight and watch
+      if (d <= (hitsOurs || (hardBrain && nearAllyWave) ? searchCap : Math.max(normalRange + 3.0, 6.5)) && d < nearestSafeMinionDist) {
         nearestSafeMinion = m;
         nearestSafeMinionDist = d;
       }
@@ -10975,7 +11151,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       }
       // 30 (hard): within 1.5m of reach the sim's chase closes the gap; re-issuing "step" / "attack" on alternate ticks
       // (the step had a deadband) is gone, and a chase already running this skill is left alone
-      if (hardBrain && d <= minionRange + 1.5) {
+      // 101: a chase started from further out is left alone too (a step back toward the lane spot used to cancel it each time)
+      const chasingIt = self.state === 'chase' && self.targetId === chosenMinion.id;
+      if (hardBrain && (chasingIt || d <= minionRange + 1.5)) {
         if (!(self.state === 'chase' && self.targetId === chosenMinion.id && self.chaseSkillId === normalSkillIdOfTamLo(self, minionSkill))) {
           cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
         }
@@ -11002,7 +11180,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       );
       // 26a: the safe clamp left no step toward a minion just out of melee reach (bot froze ~14s next to the wave):
       // attack it anyway, the sim's chase covers the last metre.
-      if (cmds.length === before && d <= minionRange + 1.5) cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
+      // 101 (hard): from any distance, it was checked to be safe above.
+      if (cmds.length === before && self.state !== 'move' && (hardBrain || d <= minionRange + 1.5)) cmds.push({ actor: self.id, type: 'skill', skillId: minionSkill });
       // Target minion is outside attack reach and blocked by safety clamp: fall through to lane positioning instead of freezing.
       if (!(cmds.length === before && self.state === 'idle')) {
         return cmds;
@@ -11833,7 +12012,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
    * (or closing inside 0.85R); stop kiting only at 0.92R; approach above R - 0.2 and stop approaching at 0.9R.
    * Kiting is pointless without a speed edge once the opponent is already on top of us (< 0.45R): then we shoot.
    */
-  const updateRangedSpacingMode = (self: FighterState, target: FighterState, selfRange: number): 'kite' | 'approach' | 'hold' => {
+  const updateRangedSpacingMode = (world: World, self: FighterState, target: FighterState, selfRange: number): 'kite' | 'approach' | 'hold' => {
     const d = hypot2(target.x - self.x, target.z - self.z);
     const closing = enemyClosingSpeedVsSelf(self, target);
     const speedEdge =
@@ -11843,6 +12022,12 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const hopelessDist = Math.min(3.0, selfRange * 0.35);
     if (d < hopelessDist && !speedEdge) {
       combatMoveMode = 'hold';
+      return combatMoveMode;
+    }
+    // 101: stepping back from a hero that shoots as far as we do gains nothing: two archers did it to each other and went
+    // round in circles for 10s. Against ranged heroes: in reach = stand and shoot.
+    if ((getCharacter(target.characterId, world.config.balance, world.config.mode).attackRange ?? 2.2) >= 5.0) {
+      combatMoveMode = d > selfRange - (combatMoveMode === 'approach' ? 0.45 : 0.05) ? 'approach' : 'hold';
       return combatMoveMode;
     }
     if (combatMoveMode === 'kite') {
@@ -11931,7 +12116,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
 
     // 1. Ranged spacing: one hysteresis state machine (updateRangedSpacingMode) shared with the cast gates.
     if (selfRange >= 5.0) {
-      const mode = updateRangedSpacingMode(self, target, selfRange);
+      const mode = updateRangedSpacingMode(world, self, target, selfRange);
       if (mode === 'kite') {
         return smoothReturn(pickSmoothKiteDest(world, self, target, selfRange * 0.965, opts, activeLane));
       }
@@ -12168,8 +12353,10 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const holdingThis = towerGroupHold !== null && towerGroupHold.towerId === s.id;
 
       if (targetInTower || selfInDanger || holdingThis) {
-        const heldNow = isEnemyTowerSafeToEnter(world, s, self.teamId);
-        const retargetGrace = !heldNow && isTowerRetargetGrace(world, self, s);
+        if (s.targetId === self.id) shotByTowerUntil.set(s.id, now + 5 * TAM_LO_TICKS_PER_REAL_SEC);
+        const shotAt = hardBrain && candTarget !== null && targetInTower && now < (shotByTowerUntil.get(s.id) ?? -1);
+        const heldNow = !shotAt && isEnemyTowerSafeToEnter(world, s, self.teamId);
+        const retargetGrace = !heldNow && !shotAt && isTowerRetargetGrace(world, self, s);
         if (heldNow) recentMinionHeldTowers.add(s.id);
         else if (!retargetGrace) recentMinionHeldTowers.delete(s.id);
         if (heldNow || retargetGrace) {
@@ -12444,6 +12631,33 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     readonly bushIdx: number;
     readonly fromHit: boolean;
   }
+
+  /**
+   * 101: two heroes of equal strength both found the fight not worth starting, and both wanted to get past the other: they
+   * walked round each other for 10s and more. After 3s of walking near one enemy with nothing attacked, the fight is taken.
+   */
+  const updateStandoff = (world: World, self: FighterState, foe: FighterState | null, dist: number, selfHpFrac: number): boolean => {
+    const now = world.tick;
+    if (foe === null || dist > 16 || hardRegime !== 'objective' || self.cast !== null || selfHpFrac < 0.4) {
+      standoffFoe = -1;
+      return now < standoffFightUntil && standoffFightUntil - now <= TAM_LO_STANDOFF_FIGHT_TICKS;
+    }
+    if (foe.id !== standoffFoe || now < standoffSince || Math.abs(dist - standoffDist) > 5) {
+      standoffFoe = foe.id;
+      standoffSince = now;
+      standoffDist = dist;
+      standoffPath = 0;
+    } else {
+      standoffPath += hypot2(self.x - standoffX, self.z - standoffZ);
+    }
+    standoffX = self.x;
+    standoffZ = self.z;
+    if (now - standoffSince >= TAM_LO_STANDOFF_TICKS && standoffPath >= 6) {
+      standoffFoe = -1;
+      standoffFightUntil = now + TAM_LO_STANDOFF_FIGHT_TICKS;
+    }
+    return now < standoffFightUntil && standoffFightUntil - now <= TAM_LO_STANDOFF_FIGHT_TICKS;
+  };
 
   /**
    * ONE unified regime decision function for Hard / SuperHard:
@@ -13154,6 +13368,13 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       return { adv, defendInfo, surviveThreat: null };
     }
 
+    const standoffFight =
+      updateStandoff(world, self, nearestVisEnemy, nearestVisEnemyDist, selfHpFrac) &&
+      nearestVisEnemy !== null &&
+      towers.unsafeTargetTower === null &&
+      towers.exitTowerIds.size === 0 &&
+      !isEmergencyTower;
+    if (standoffFight && engageCandidate === null) engageCandidate = nearestVisEnemy;
     const ambushSpringMatch = ambushCtx?.springTargetId != null && engageCandidate?.id === ambushCtx.springTargetId;
     if (engageCandidate !== null) {
       const targetAdv =
@@ -13211,7 +13432,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         targetAdv.advantage >=
           (allyEngagedCommit
             ? -0.25
-            : defendBias || outnumberHold
+            : defendBias || outnumberHold || standoffFight
               ? -0.1
               : groupEngageReady && now - lastSurviveExitTick >= TAM_LO_REENGAGE_COOLDOWN_TICKS
                 ? 0.0
@@ -13304,6 +13525,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       siegeStructId = null;
       siegeExitTick = now;
       siegeExitStructId = s.id;
+      // 101: driven off: not back at that tower for 4s, 8s when it happens again soon (it went in and out every second)
+      const again = now - (siegeDrivenOff.get(s.id)?.tick ?? -1_000_000) < 12 * TAM_LO_TICKS_PER_REAL_SEC;
+      siegeDrivenOff.set(s.id, { tick: now, until: now + (again ? 8 : 4) * TAM_LO_TICKS_PER_REAL_SEC });
       return { mode: 'leave', s };
     }
     // just left: walk out of that ring and stay out for the hold
@@ -13320,6 +13544,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       const st = world.structures[i]!;
       if (st.teamId === self.teamId || st.structureKind !== 'tower' || !isStructureActive(st)) continue;
       if (now < (avoidTowerHoldUntil.get(st.id) ?? -1)) continue;
+      if (now < (siegeDrivenOff.get(st.id)?.until ?? -1)) continue;
       const d = hypot2(st.x - self.x, st.z - self.z);
       if (d >= bestD) continue;
       if (isInEnemyCore(st.x, st.z, self.teamId) && st.tier === 'inner') {
@@ -13834,7 +14059,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     if (threats.length >= 2 && !heroNear) {
       const def = getCharacter(self.characterId, world.config.balance, world.config.mode);
       for (const sid of def.skills) {
-        if (!sid || (self.cooldowns[sid] ?? 0) > 0) continue;
+        if (!sid || (self.cooldowns[sid] ?? 0) > 0 || (sid === 'baoDoc' && self.docTan < 1)) continue;
         const sk = getSkillFor(self, sid);
         const eff = sk?.effect;
         if (!sk || self.mp < sk.mpCost || (eff?.type !== 'poison' && eff?.type !== 'suyNhuoc')) continue;
@@ -14563,7 +14788,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             if (selfR < 5.0) return false;
             const oppHpFrac = curObs.opponent.hp / Math.max(1, curObs.opponent.maxHp);
             if (oppHpFrac <= 0.22) return false; // finishing shot beats spacing
-            const spacing = updateRangedSpacingMode(self, target, selfR);
+            const spacing = updateRangedSpacingMode(world, self, target, selfR);
             // 30: 'approach' only closes in on a target out of reach. Inside it the shot locks on: a ranged bot used to
             // follow a retreating hero at 8.2m (range 8.25) for seconds without ever shooting.
             if (spacing === 'approach') return hypot2(target.x - self.x, target.z - self.z) > selfR + 0.6;
@@ -14583,7 +14808,9 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             }
             if (selfR >= 5.0) {
               // Always abort cleanly at kẹp window when kiting (never pre-window whiff that loses banked stacks).
-              return updateRangedSpacingMode(self, target, selfR) === 'kite' && d < selfR * 0.93 ? 'kite' : 'none';
+              // 101: the same "finishing shot beats spacing" as above, else the shot is ordered and dropped by turns
+              if (curObs.opponent.hp / Math.max(1, curObs.opponent.maxHp) <= 0.22) return 'none';
+              return updateRangedSpacingMode(world, self, target, selfR) === 'kite' && d < selfR * 0.93 ? 'kite' : 'none';
             }
             if (self.characterId === 'thietThuong' && combatMoveMode === 'kite' && d < 2.9) return 'kite';
             return 'none';
@@ -14933,14 +15160,15 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             hypot2(a.x - pushableHere.x, a.z - pushableHere.z) <= 14.0 &&
             (a.targetId === pushableHere.id || a.cast?.targetId === pushableHere.id),
         );
-      const minStayHp = objBaseFinish.commitAssault ? 0.42 : 0.5;
+      const minStayHp = siegeStructId !== null ? TAM_LO_SIEGE_LEAVE_HP : objBaseFinish.commitAssault ? 0.42 : 0.5;
       const mayStay =
         selfHpFrac >= minStayHp &&
         now - chaseDropTick > 4 * TAM_LO_TICKS_PER_REAL_SEC &&
         towers.pullBackTower === null &&
         towers.mustEscapeTower === null &&
         !(inAssignedPlan && teamPlan?.mode === 'DEFEND_LANE') &&
-        (pushPlanned || pushableHere !== null || allyPushingHere || objBaseFinish.commitAssault);
+        // 101: also while hitting a tower our wave holds (its ring reaches outside the base: in and out every second before)
+        (pushPlanned || pushableHere !== null || allyPushingHere || objBaseFinish.commitAssault || siegeStructId !== null);
       if (!mayStay) {
         macroMode = 'lane';
         const cmds: Command[] = [];
@@ -15169,6 +15397,28 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
             ];
           }
         }
+        // 101: a long-range enemy already in our reach is shot at: the distance wanted below is out of reach for both, so two
+        // archers used to circle each other at the edge of it without a single shot
+        if (
+          awarenessReason !== 'avoid_kiem_f2' &&
+          awarenessReason !== 'enemy_long_quyen_stall' &&
+          towers.unsafeTargetTower === null &&
+          selfNormalRange >= 5.0 &&
+          oppAtkR >= 5.0 &&
+          selfHpFrac >= 0.45 &&
+          self.cast === null &&
+          nearestVisEnemyDist <= selfNormalRange + 0.35
+        ) {
+          const pokeSid = pickRangedPokeSkill(opp, false);
+          if (pokeSid !== null) {
+            pokeCastActive = true;
+            macroMode = 'lane';
+            return [
+              { actor: self.id, type: 'target', targetId: opp.id, autoAttack: false },
+              { actor: self.id, type: 'skill', skillId: pokeSid },
+            ];
+          }
+        }
         if (nearestVisEnemyDist < safeSpaceDist - 0.35) {
           macroMode = 'disengage';
           cachedTargetId = null;
@@ -15364,6 +15614,14 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
         macroMode = 'lane';
         cachedTargetId = null;
         cachedDest = null;
+        // 101: nothing to farm here: wait at the rally point itself. The lane plan below led back to our own lane, and 9.5m
+        // later the rally called again: to and fro until the team was complete.
+        if (findNearestVisibleEnemyMinionDist(self) > 11) {
+          const cmds: Command[] = [];
+          const spot = waitSpot(world, rally, ((self.id % 3) - 1) * 2);
+          if (hypot2(spot.x - self.x, spot.z - self.z) > 0.8) issueSafeMove(self, world, spot.x, spot.z, cmds, clampOpts);
+          return cmds;
+        }
         return executeObjectiveMode(world, self, cfg, activeLane, avoidBushes, clampOpts, clampPointFn, towers.exitTowerIds.size > 0);
       }
     }
@@ -16570,6 +16828,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
 
   /** 93c: Bách Phong F3 U Minh Cốt Trận toggle state (hold >= 1.5s real, no toggle on ambush/recall). */
   const cotTranReaction = createCotTranReaction();
+  const arrowDodger = createBigArrowDodger();
+  let arrowDodgeTick = -1;
   let lastCotTranToggleTick = -999;
   let cotTranEmptySince = -1;
   const COT_TRAN_HOLD_TICKS = Math.round(1.5 * TAM_LO_TICKS_PER_REAL_SEC); // 72 ticks
@@ -16670,12 +16930,52 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     return null;
   };
 
+  const settler = createMoveSettler();
+  /** 101: what an undecided bot should choose: fight the nearest enemy hero, or leave. */
+  const settleContext = (world: World, me: FighterState): SettleContext => {
+    let foe: FighterState | null = null;
+    let foeDist = Infinity;
+    for (const f of world.fighters) {
+      if (f.teamId === me.teamId || !isFighterActive(f) || !isActorVisibleToTeam(world, f, me.teamId)) continue;
+      const d = hypot2(f.x - me.x, f.z - me.z);
+      if (d < foeDist) {
+        foe = f;
+        foeDist = d;
+      }
+    }
+    const normal = getSkillFor(me, NORMAL_SKILL.id) ?? NORMAL_SKILL;
+    const reach = effectiveRange(me, normal, world.config.balance, world.config.mode);
+    if (foeDist > reach + 3) foe = null;
+    const near = countTamLoFightHeroes(world, me, me.x, me.z);
+    const hp = me.hp / Math.max(1, me.maxHp);
+    const underTower = (p: FighterState): boolean =>
+      world.structures.some(
+        (s) =>
+          s.teamId !== me.teamId &&
+          s.attackRange > 0 &&
+          isStructureActive(s) &&
+          hypot2(p.x - s.x, p.z - s.z) <= towerDangerRadius(s) + (p === me ? 0 : reach * -0.5) &&
+          !isEnemyTowerSafeToEnter(world, s, me.teamId),
+      );
+    const foeHp = foe === null ? 1 : foe.hp / Math.max(1, foe.maxHp);
+    const shouldLeave =
+      underTower(me) || (foe !== null && (near.enemies > near.allies || underTower(foe) || hp < 0.3 || (hp < 0.5 && hp < foeHp - 0.15)));
+    return {
+      foe,
+      skillId: foe === null ? null : pickTamLoDamageSkill(me, world, foeDist, {}).skillId,
+      reach,
+      home: TAM_LO_FOUNTAINS[me.teamId]!,
+      shouldLeave,
+    };
+  };
   const nextCommands = (world: World): Command[] => {
     const cmds = planCommands(world);
     if (world.config.mode !== 'tamLo' || difficulty !== 'hard' || cmds.length === 0) return cmds;
     const me = findFighterFast(world.fighters, actorId);
     if (!me) return cmds;
-    const steady = dropCastNudges(me, cmds);
+    // dodging a giant arrow goes first (only then: an arrow flying elsewhere on the map changes nothing here)
+    const settled = arrowDodgeTick === world.tick ? cmds : settler.apply(world, me, cmds, () => settleContext(world, me));
+    const steady = dropCastNudges(me, settled);
     return quickPokeTick !== world.tick ? preferTamLoSpamF1(me, steady) : steady;
   };
   const planCommands = (world: World): Command[] => {
@@ -16692,7 +16992,8 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
     const cotTranCmd = maybeCotTranCommand(world, me, tier);
     // 93b: Urgent big-arrow dodge (only for hard/superHard; only when visible arrow threatens us and is dodgeable).
     if ((tier === 'hard' || tier === 'superHard') && world.bigArrows.length > 0) {
-      const dodgeCmds = planBigArrowDodge(world, me);
+      const dodgeCmds = arrowDodger.plan(world, me, core);
+      if (dodgeCmds !== null) arrowDodgeTick = world.tick;
       if (dodgeCmds !== null) return [...shop, ...dodgeCmds];
     }
     // 94: Hard/superHard bots weigh the fight before they stand in or keep clear of an enemy U Minh Cốt Trận.
@@ -16783,6 +17084,7 @@ export function createTamLoAiBrain(params: TamLoBrainParams): TamLoAiBrain {
       defense: defStructId !== null ? `${defReason}:${defStructId}:${defSiteLatch.on ? 'site' : 'travel'}` : null,
       bossCommit: bossCommitLatch.on ? `${bossCommitCamp}:${bossCommitReason}` : null,
       planDecline: planDeclineLatch.on ? planDeclineReason : null,
+      settling: settler.holding,
     }),
     getIntent: () => {
       if (bossCommitTick === world0Tick) return 'OBJECTIVE';

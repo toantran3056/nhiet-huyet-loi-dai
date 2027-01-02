@@ -65,6 +65,7 @@ function describeBrain(ctrl: AiController): string {
     if (d.siege) parts.push(`siege=${d.siege}`);
     if (d.defense) parts.push(`def=${d.defense}`);
     if (d.bossCommit) parts.push(`boss=${d.bossCommit}`);
+    if (d.settling) parts.push('CHOT');
     if (d.planDecline) parts.push(`tuchoi=${d.planDecline}`);
   }
   if (jungle && jungle.mode !== 'none') parts.push(`rung=${jungle.mode}:${jungle.reason}`);

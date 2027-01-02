@@ -1500,6 +1500,13 @@ export function tamLoNextWaypoint(
         if (!navSegmentClear(origin.x, origin.z, wp.x, wp.z, thick)) break;
         best = wp;
       }
+      // 101: the next corner lies back against the route (its start cell is beside or behind us) and the corner after it
+      // is already in sight: skip it. Stepping back and forth between the two every tick froze heroes at tower rubble.
+      if (pass > 0 && best !== null && first + 1 < coarsePath.length) {
+        const after = coarsePath[first + 1]!;
+        const back = (best.x - origin.x) * (after.x - best.x) + (best.z - origin.z) * (after.z - best.z) < 0;
+        if (back && navSegmentClear(origin.x, origin.z, after.x, after.z, thick)) best = after;
+      }
       if (best !== null) {
         const target =
           best === coarsePath[coarsePath.length - 1] &&
