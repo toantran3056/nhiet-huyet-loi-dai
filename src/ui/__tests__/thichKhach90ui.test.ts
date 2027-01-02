@@ -478,7 +478,8 @@ describe('90b Thích Khách UI: Độc tán, Tàng Hình, mô tả & cảm ứng
 
     const panel = createCharacterInfoPanel();
     panel.paint('ninja', 'v1');
-    const panelText = (panel.element as unknown as StubEl).children.flatMap((c) => c.children).flatMap((c) => [c.textContent, ...c.children.map((x) => x.textContent)]).join(' ');
+    const allText = (el: StubEl): string => [el.textContent, ...el.children.map(allText)].join(' ');
+    const panelText = allText(panel.element as unknown as StubEl);
     expect(panelText).toContain('F4 Tàng Hình');
     expect(panelText).toContain('Độc tán');
     panel.dispose();

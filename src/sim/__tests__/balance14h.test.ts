@@ -149,8 +149,8 @@ describe('14h balance, Ninja Tốc Kích, Đao F1 0.9x, Nộ 30s, TLC roster', (
     it('Nộ tồn tại đúng 1800 nhịp trong Lôi đài và Thế Lực Chiến + chuỗi vi.ts 30s', () => {
       expect(RAGE_DURATION_TICKS).toBe(1800);
       expect(RAGE_HIT_THRESHOLD).toBe(40);
-      expect(t('select.procGuideBody')).toContain('30s');
-      expect(t('select.rageGuideBody')).toContain('30s');
+      expect(t('select.procGuideBody')).toContain('30 giây');
+      expect(t('select.rageGuideBody')).toContain('30 giây');
 
       // Lôi đài 1800 ticks exact
       const w = mk(5, [

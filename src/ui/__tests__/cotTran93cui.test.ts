@@ -139,13 +139,13 @@ describe('93c Bách Phong F3 U Minh Cốt Trận (UI)', () => {
   it('has Vietnamese name, description, skull SVG icon, character info lines, and hotbar migration', () => {
     expect(t('skill.cotTran')).toBe('U Minh Cốt Trận');
     expect(t('bachPhong.needHp300')).toBe('Cần ít nhất 300 máu');
-    expect(tMode('skilldesc.cotTran', 'v1', 'tamLo')).toContain('Tam Lộ, từ cấp 5');
+    expect(tMode('skilldesc.cotTran', 'v1', 'tamLo')).toContain('Tam Lộ, cấp 5');
     expect(createSkillIcon('cotTran')).not.toBeNull();
 
     for (const bal of ['v1', 'v2'] as const) {
       const panel = createCharacterInfoPanel();
       panel.paint('bachPhong', bal);
-      expect(panel.element.textContent).toContain('Tam Lộ, từ cấp 5');
+      expect(panel.element.textContent).toContain('Tam Lộ, cấp 5');
       expect(panel.element.textContent).toContain('U Minh Cốt Trận');
       panel.dispose();
     }

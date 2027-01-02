@@ -500,7 +500,7 @@ describe('Phase 6 Flow Machine, Settings, Stats, HUD, and 5-Rematch Cleanup', ()
     // Initial full HP & MP (with unlimitedMp=true default, MP bar stays visible & 100% full)
     hud.update(world, 0.016, 0);
     expect(host.querySelector('[data-testid="hud-opponent-frame"]')?.style.visibility).toBe('visible');
-    expect(host.querySelector('[data-testid="hud-p2-mp-text"]')?.textContent).toBe('MP: 300/300');
+    expect(host.querySelector('[data-testid="hud-p2-mp-text"]')?.textContent).toBe('Nội lực: 300/300');
     expect(host.querySelector('[data-testid="hud-p2-mp-fill"]')?.style.width).toBe('100.0%');
     // Drop opponent HP to 600 -> trail should stay at 1000 during 0.4s hold, then drain
     world.fighters[1].hp = 600;

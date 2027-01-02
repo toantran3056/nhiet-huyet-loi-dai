@@ -940,7 +940,7 @@ describe('16s balance v2 additions', () => {
       expect(tBalance('charinfo.cungThu.pass', 'v2')).toContain('Phá Thể');
       expect(tBalance('charinfo.ninja.pass', 'v2')).toContain('Ấn Sát');
       expect(tBalance('charinfo.daoKhach.pass', 'v2')).toContain('Long Nộ');
-      expect(tBalance('charinfo.daiPhu.f3', 'v2')).toContain('150');
+      expect(tBalance('charinfo.daiPhu.f3', 'v2')).toContain('500');
       expect(tBalance('charinfo.daiPhu.pass', 'v2')).toContain('25 máu/giây');
       expect(tBalance('skilldesc.giaiDoc', 'v2')).toContain('500');
       expect(tBalance('skilldesc.giaiDoc', 'v1')).not.toContain('500');

@@ -19,6 +19,7 @@ import {
   type LobbyRoomView,
   type LobbySlotView,
 } from '../net/protocol';
+import { fitPanel, keepPanelsFitted } from './fitPanel';
 import styles from './styles/ui.module.css';
 import { isTouchFirstDevice } from './TouchControls';
 import { attachCloudCorners, createLockSvg } from './svgIcons';
@@ -975,11 +976,14 @@ export function createOnlineRoomScreen(opts: OnlineRoomScreenOptions): OnlineRoo
         extraCleanups.push(() => mql?.removeEventListener?.('change', onMediaChange));
       }
 
+      extraCleanups.push(keepPanelsFitted(leftPanel, rightPanel, charInfo.element));
       render();
     },
     setRoom(room): void {
       current = room;
       render();
+      // The mode may have shown or hidden the sub-skill picker.
+      if (leftPanel) fitPanel(leftPanel);
     },
     setError(message): void {
       if (errEl) errEl.textContent = message ?? '';

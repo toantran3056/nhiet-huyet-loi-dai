@@ -10,6 +10,28 @@ export interface CharacterInfoPanelHandle {
   dispose(): void;
 }
 
+/** 106: writes `F1 Tên Chiêu: mô tả. Tên: mô tả.` with every name before a colon in bold. */
+function fillInfoLine(line: HTMLElement, text: string): void {
+  line.replaceChildren();
+  const add = (part: string, bold: boolean): void => {
+    if (!part) return;
+    const el = document.createElement(bold ? 'strong' : 'span');
+    if (bold) el.className = styles.infoName ?? '';
+    el.textContent = part;
+    line.appendChild(el);
+  };
+  const re = /(^|[.;:] )([^.;:]{2,48}:)/g;
+  let last = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    const at = m.index + (m[1] ?? '').length;
+    add(text.slice(last, at), false);
+    add(m[2] ?? '', true);
+    last = at + (m[2] ?? '').length;
+    re.lastIndex = last - 1;
+  }
+  add(text.slice(last), false);
+}
+
 /** Shared character detail + skill/passive info block used by offline SelectScreen and online RoomScreen. */
 export function createCharacterInfoPanel(): CharacterInfoPanelHandle {
   const element = document.createElement('div');
@@ -89,7 +111,7 @@ export function createCharacterInfoPanel(): CharacterInfoPanelHandle {
           skDesc.replaceChildren();
           for (const key of ['f1', 'f2', 'pass']) {
             const line = document.createElement('div');
-            line.textContent = t(`charinfo.v2.thietThuong.${key}`);
+            fillInfoLine(line, t(`charinfo.v2.thietThuong.${key}`));
             line.style.marginBottom = '4px';
             skDesc.appendChild(line);
           }
@@ -98,10 +120,10 @@ export function createCharacterInfoPanel(): CharacterInfoPanelHandle {
         charDesc.textContent = t('char.thuong.desc');
         skDesc.replaceChildren();
         const f1Line = document.createElement('div');
-        f1Line.textContent = t('char.thuong.skillDesc');
+        fillInfoLine(f1Line, t('char.thuong.skillDesc'));
         f1Line.style.marginBottom = '4px';
         const f2Line = document.createElement('div');
-        f2Line.textContent = t('charinfo.thietThuong.f2');
+        fillInfoLine(f2Line, t('charinfo.thietThuong.f2'));
         skDesc.append(f1Line, f2Line);
         return;
       }
@@ -118,7 +140,7 @@ export function createCharacterInfoPanel(): CharacterInfoPanelHandle {
         const text = tBalance(`charinfo.${resolvedId}.${key}`, balance);
         if (text === `charinfo.${resolvedId}.${key}`) continue; // line not defined for this character
         const line = document.createElement('div');
-        line.textContent = text;
+        fillInfoLine(line, text);
         line.style.marginBottom = '4px';
         skDesc.appendChild(line);
       }

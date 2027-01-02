@@ -231,18 +231,18 @@ describe('92c UI: level-5 lock overlay, Thiên Kiếm Giáng text/icon, updated 
 
     for (const key of ['skilldesc.xuyenVanTien', 'skilldesc.tamLo.xuyenVanTien'] as const) {
       const s = t(key);
-      expect(s).toContain('1000 ở cấp 5, tăng đều tới 2000 ở cấp 18');
+      expect(s).toContain('1000 đến 2000 sát thương cố định');
       expect(s).not.toContain('6×');
       expect(s).not.toContain('1800');
     }
-    expect(tMode('skilldesc.thienKiem', 'v1', 'tamLo')).toContain('800 ở cấp 5, tăng đều tới 1300 ở cấp 18');
+    expect(tMode('skilldesc.thienKiem', 'v1', 'tamLo')).toContain('800 đến 1300 sát thương cố định');
 
     for (const bal of ['v1', 'v2'] as const) {
       const kkF2 = tBalance(bal === 'v2' ? 'charinfo.v2.kiemKhach.f2' : 'charinfo.kiemKhach.f2', bal);
-      expect(kkF2).toContain('Tam Lộ, từ cấp 5');
+      expect(kkF2).toContain('Tam Lộ, cấp 5');
       expect(kkF2).toContain('Thiên Kiếm Giáng');
       const ctF2 = tBalance(bal === 'v2' ? 'charinfo.v2.cungThu.f2' : 'charinfo.cungThu.f2', bal);
-      expect(ctF2).toContain('1000 ở cấp 5, tăng đều tới 2000 ở cấp 18');
+      expect(ctF2).toContain('1000 đến 2000 sát thương cố định');
       expect(ctF2).not.toContain('6×');
       expect(ctF2).not.toContain('1800');
     }
@@ -251,7 +251,7 @@ describe('92c UI: level-5 lock overlay, Thiên Kiếm Giáng text/icon, updated 
     panel.paint('kiemKhach', 'v2');
     const txt = textOf(panel.element as unknown as StubEl);
     expect(txt).toContain('Thiên Kiếm Giáng');
-    expect(txt).toContain('Tam Lộ, từ cấp 5');
+    expect(txt).toContain('Tam Lộ, cấp 5');
     panel.dispose();
   });
 

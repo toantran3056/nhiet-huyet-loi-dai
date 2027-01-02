@@ -11,6 +11,7 @@ import { t } from '../i18n';
 import { getBalanceSetting } from '../game/balanceSettings';
 import { DEFAULT_CHARACTER_ID, isCharacterSelectable } from '../sim/characters';
 import { TLC_TEAM_SIZE } from '../sim/config';
+import { fitPanel, keepPanelsFitted } from './fitPanel';
 import { createCharacterInfoPanel } from './characterInfoPanel';
 import { createBotCharSelect, createCharacterPicker } from './CharacterPicker';
 import { createTamLoSubSkillPicker } from './TamLoSubSkillPicker';
@@ -59,6 +60,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
     redBotCharacters: [...opts.initialConfig.redBotCharacters],
   };
   const cleanups: Array<() => void> = [];
+  let refit: () => void = () => undefined;
 
   const updateCfg = (patch: Partial<MatchConfig>): void => {
     currentConfig = { ...currentConfig, ...patch };
@@ -271,11 +273,36 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       oppCharSel.className = `${oppCharSel.className} ${styles.botCharSelectWide ?? ''}`;
       oppCharGroup.append(oppCharHdr, oppCharSel);
 
-      // Match options title
-      const optionsTitle = document.createElement('h3');
-      optionsTitle.className = styles.sectionTitle ?? '';
-      optionsTitle.style.marginTop = '0.2rem';
-      optionsTitle.textContent = t('select.matchOptions');
+      // 106: the character's skills and the match options each get the whole panel, so neither needs a scrollbar.
+      const optionsPane = document.createElement('div');
+      optionsPane.className = styles.selectPane ?? '';
+      const tabRow = document.createElement('div');
+      tabRow.className = styles.selectTabs ?? '';
+      tabRow.dataset.nofit = '';
+      const tabBtns = (['info', 'options'] as const).map((tab) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.testid = `select-tab-${tab}`;
+        b.textContent = t(tab === 'info' ? 'select.skillLabel' : 'select.matchOptions');
+        const fn = () => {
+          opts.uiAudio.playClick();
+          showTab(tab);
+        };
+        b.addEventListener('click', fn);
+        cleanups.push(bindUiHoverAudio(b, opts.uiAudio), () => b.removeEventListener('click', fn));
+        tabRow.appendChild(b);
+        return b;
+      });
+      const showTab = (tab: 'info' | 'options'): void => {
+        tabBtns.forEach((b, i) => {
+          const isOn = (i === 0) === (tab === 'info');
+          b.className = `${styles.selectTab ?? ''} ${isOn ? (styles.selectTabActive ?? '') : ''}`;
+          b.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+        });
+        charInfo.element.style.display = tab === 'info' ? '' : 'none';
+        optionsPane.style.display = tab === 'info' ? 'none' : '';
+        refit();
+      };
 
       // Rounds 1 / 3 / 5
       const roundsGroup = document.createElement('div');
@@ -572,6 +599,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         tlcBtn.className = `${styles.modeBtn ?? ''} ${mode === 'theLucChien' ? (styles.modeBtnActive ?? '') : ''}`;
         tamLoBtn.className = `${styles.modeBtn ?? ''} ${mode === 'tamLo' ? (styles.modeBtnActive ?? '') : ''}`;
         const isTeam = mode === 'team';
+        if (root) root.dataset.mode = mode;
         const isTlc = mode === 'theLucChien';
         const isTamLo = mode === 'tamLo';
         if (teamLobby) {
@@ -638,6 +666,9 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
           syncModeUi('tamLo');
         }
       };
+      const onModeTab = () => showTab('options');
+      modeWrap.addEventListener('click', onModeTab);
+      cleanups.push(() => modeWrap.removeEventListener('click', onModeTab));
       soloBtn.addEventListener('click', onSoloMode);
       teamBtn.addEventListener('click', onTeamMode);
       tlcBtn.addEventListener('click', onTlcMode);
@@ -683,16 +714,16 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       );
 
       rightPanel.append(
+        tabRow,
         charInfo.element,
-        optionsTitle,
-        roleGroup,
-        tlcGroup,
-        roundsGroup,
-        oppGroup,
-        oppCharGroup,
-        diffGroup,
-        potRow
+        optionsPane
       );
+      optionsPane.append(roleGroup, tlcGroup, roundsGroup, oppGroup, oppCharGroup, diffGroup, potRow);
+      paintCharInfo = (id: string): void => {
+        charInfo.paint(id, getBalanceSetting());
+        showTab('info');
+      };
+      showTab('info');
 
       // Footer Left: Back
       const footerLeft = document.createElement('div');
@@ -732,6 +763,14 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
 
       root.append(header, leftPanel, centerStage, rightPanel, footerLeft, footerRight);
       container.appendChild(root);
+      const lobbyRoot = teamLobby.root;
+      cleanups.push(keepPanelsFitted(leftPanel, rightPanel, lobbyRoot));
+      refit = () => {
+        fitPanel(leftPanel);
+        fitPanel(rightPanel);
+        fitPanel(lobbyRoot);
+      };
+      refit();
     },
     setSkillPlaying(playing: boolean): void {
       if (!previewBtn) return;

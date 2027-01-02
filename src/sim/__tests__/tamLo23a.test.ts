@@ -453,7 +453,7 @@ describe('23a Tam Lộ character stats', () => {
     expect(t('skilldesc.chuong')).toContain('1,3m');
     expect(t('skilldesc.v2.chuong')).toContain('1,3m');
     expect(t('skilldesc.chuong')).not.toContain('5m');
-    expect(tMode('skilldesc.thanChuong', 'v2', 'tamLo')).toContain('1,9s');
+    expect(tMode('skilldesc.thanChuong', 'v2', 'tamLo')).toContain('1,9 giây');
     expect(tMode('skilldesc.thanChuong', 'v2', 'theLucChien')).toBe(t('skilldesc.v2.thanChuong'));
     expect(tMode('skilldesc.thienMaQuangHuyet', 'v2', 'tamLo')).toContain('500');
     expect(tMode('skilldesc.chuong', 'v2', 'tamLo')).toBe(t('skilldesc.v2.chuong'));

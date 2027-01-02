@@ -129,6 +129,7 @@ export function createTamLoSubSkillPicker(opts: TamLoSubSkillPickerOptions): Tam
 
   const grid = document.createElement('div');
   grid.style.display = 'grid';
+  grid.dataset.subskillGrid = '';
   grid.style.gridTemplateColumns = 'repeat(2, minmax(0, 1fr))';
   grid.style.gap = '4px';
 

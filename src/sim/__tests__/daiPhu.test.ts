@@ -106,8 +106,8 @@ describe('15b / 16b Đại Phu (daiPhu)', () => {
     expect(t('skilldesc.giaiDoc')).toContain('Suy Nhược');
     expect(t('charinfo.daiPhu.f1')).toContain('175');
     expect(t('charinfo.daiPhu.f2')).toContain('10%');
-    expect(t('charinfo.daiPhu.f3')).toContain('1,5s');
-    expect(t('charinfo.daiPhu.pass')).toContain('1s');
+    expect(t('charinfo.daiPhu.f3')).toContain('1,5 giây');
+    expect(t('charinfo.daiPhu.pass')).toContain('1 giây');
 
     expect(THAN_CHUONG_BASE_DAMAGE).toBe(175);
     expect(THAN_CHUONG_SKILL.duration).toBe(180);

@@ -214,7 +214,7 @@ describe('13i: Free Camera on Death & 3s Inter-Round Summary', () => {
     const hintEl = hudHost.querySelector('[data-testid="hud-freecam-hint"]')!;
     expect(hintEl.style.display).toBe('block');
     expect(hintEl.textContent).toBe(
-      'Camera tự do: WASD/mũi tên di chuyển, chuột phải xoay, lăn chuột zoom'
+      'Camera tự do: WASD/mũi tên di chuyển, chuột phải xoay, lăn chuột phóng to.'
     );
     expect(hudHost.querySelector('[data-testid="hud-spectating"]')?.style.display).toBe('none');
 

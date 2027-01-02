@@ -210,9 +210,9 @@ describe('13a balance & feedback', () => {
     });
 
     it('cập nhật mô tả vi.ts (2.8m, bắt đầu chiêu) và VFX bụi xanh 2.8m dùng pool + khớp thời lượng + tôn trọng secondaryFx', () => {
-      expect(t('skilldesc.baoDoc')).toContain('2.8m');
+      expect(t('skilldesc.baoDoc')).toContain('2,8m');
       expect(t('skilldesc.baoDoc')).toContain('bắt đầu chiêu');
-      expect(t('charinfo.ninja.f2')).toContain('2.8m');
+      expect(t('charinfo.ninja.f2')).toContain('2,8m');
       expect(t('charinfo.ninja.f2')).toContain('bắt đầu chiêu');
 
       setSecondaryFxEnabled(true);

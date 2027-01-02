@@ -109,7 +109,7 @@ describe('24b Tam Lộ status icons', () => {
     expect(byKey.get('suyNhuoc')!.tip).toContain('10%');
     expect(byKey.get('poison')!.tip).toContain('250');
     expect(byKey.get('bleed')!.tip).toContain('55');
-    expect(byKey.get('bleed')!.tip).toContain('1,25s');
+    expect(byKey.get('bleed')!.tip).toContain('1,25 giây');
     expect(byKey.get('burn')!.tip).toContain('87');
     expect(byKey.get('slow')!.tip).toContain('20%');
     expect(byKey.get('venom')!.tip).toContain('66');
@@ -121,9 +121,9 @@ describe('24b Tam Lộ status icons', () => {
     expect(byKey.get('kinhCong')!.tip).toMatch(/×\d/);
     expect(byKey.get('tuLuc')!.tip).toContain('15%');
     expect(byKey.get('hoiXuan')!.tip).toContain('8%');
-    expect(byKey.get('hoiXuan')!.tip).toContain('8s');
+    expect(byKey.get('hoiXuan')!.tip).toContain('8 giây');
     expect(byKey.get('potion')!.tip).toContain('30%');
-    expect(byKey.get('invuln')!.tip).toContain('2s');
+    expect(byKey.get('invuln')!.tip).toContain('2 giây');
     expect(byKey.get('recall')!.total).toBe(Math.round(288 * 0.5)); // Hàn Băng halves the channel
     // icons: item effects reuse item icons, skills reuse skill icons
     expect(byKey.get('venom')!.icon).toEqual({ item: 'docXaCham' });
