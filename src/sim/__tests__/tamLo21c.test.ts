@@ -18,11 +18,7 @@ import {
 } from '../index';
 import { TAM_LO_GRID, TAM_LO_GRID_CELL, TAM_LO_GRID_SIZE, isTamLoWallClass } from '../tamLo/mapGrid';
 import type { StructureState, World } from '../types';
-import {
-  TAM_LO_RUBBLE_GROUP_SCALE,
-  TAM_LO_RUBBLE_ROCK_RADIUS,
-  tamLoRubbleChunkLayout,
-} from '../../render/arena/tamLoEntities';
+import { buildTamLoRubbleGeometry } from '../../render/arena/tamLoRubble';
 
 const G = TAM_LO_GRID_SIZE;
 const CELL = TAM_LO_GRID_CELL;
@@ -182,30 +178,21 @@ describe('21c Tam Lộ pathing: clearance, structures, rubble, wall slide', () =
     expect(run.minCenterDist).toBeGreaterThanOrEqual(rb - 0.02);
   });
 
-  it('(b2) rubble collision matches the rubble mesh footprint within 0.3m', () => {
-    const geo = new THREE.DodecahedronGeometry(TAM_LO_RUBBLE_ROCK_RADIUS, 0);
-    const pos = geo.attributes.position!;
-    const v = new THREE.Vector3();
+  it('(b2) the solid part of the rubble mesh matches its collision circle', () => {
     for (const radius of [1.125, 2.25]) {
-      const group = new THREE.Group();
-      group.scale.setScalar(TAM_LO_RUBBLE_GROUP_SCALE);
-      for (const c of tamLoRubbleChunkLayout(radius)) {
-        const m = new THREE.Mesh(geo);
-        m.position.set(c.x, c.y, c.z);
-        m.scale.set(c.sx, c.sy, c.sz);
-        m.rotation.set(c.rx, c.ry, c.rz);
-        group.add(m);
-      }
-      group.updateMatrixWorld(true);
-      let footprint = 0;
-      for (const m of group.children) {
-        for (let i = 0; i < pos.count; i++) {
-          v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
-          footprint = Math.max(footprint, Math.hypot(v.x, v.z));
-        }
-      }
       const simR = tamLoStructureBlockRadius({ radius, hp: 0 });
-      expect(Math.abs(footprint - simR)).toBeLessThanOrEqual(0.3);
+      for (const seed of [201, 210, 218]) {
+        const geo = buildTamLoRubbleGeometry(simR, seed);
+        const pos = geo.attributes.position!;
+        let solidR = 0;
+        for (let i = 0; i < pos.count; i++) {
+          // dust and crumbs below 0.38m may lie further out
+          if (pos.getY(i) > 0.38) solidR = Math.max(solidR, Math.hypot(pos.getX(i), pos.getZ(i)));
+        }
+        expect(solidR).toBeLessThanOrEqual(simR + 0.3);
+        expect(solidR).toBeGreaterThanOrEqual(simR - 0.45);
+        expect(pos.count / 3).toBeLessThan(4500);
+      }
     }
   });
 

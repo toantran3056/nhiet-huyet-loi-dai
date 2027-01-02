@@ -36,6 +36,8 @@ import { createBuildQueue } from '../buildQueue';
 import { tamLoRecallProgress } from '../tamLoRecallChannel';
 import { SUB_TP_CHANNEL_TICKS } from '../../sim/tamLo/subSkills';
 import { createTamLoJungle, preloadTamLoJungleModels } from './tamLoJungle';
+import { tamLoStructureBlockRadius } from '../../sim/tamLo/nav';
+import { buildTamLoRubbleGeometry } from './tamLoRubble';
 import { createTamLoWardsRender, type TamLoWardAim } from './tamLoWards';
 import { pickTeamBarColor } from '../teamColors';
 
@@ -215,32 +217,8 @@ const MINION_DEATH_FADE_SEC = 0.42;
 /** 16ao: every tower / Tổng đàn / barracks is drawn and collides 25% smaller than in 16an. */
 const STRUCTURE_SCALE = 0.75;
 
-/** Rubble rock radius (DodecahedronGeometry) before the per-chunk and group scale. */
-export const TAM_LO_RUBBLE_ROCK_RADIUS = 0.55;
 /** Camera distance (m) from which phones and tablets draw a building with its fewest triangles. */
 const STRUCTURE_FAR_M = 34;
-/** Scale of the rubble group (same as the structure model scale). */
-export const TAM_LO_RUBBLE_GROUP_SCALE = STRUCTURE_SCALE;
-
-/**
- * 21c: rubble chunk transforms (group-local, group scaled by TAM_LO_RUBBLE_GROUP_SCALE). Its ground footprint
- * matches the sim collision of a destroyed structure, `tamLoStructureBlockRadius` (test: tamLo21c).
- */
-export function tamLoRubbleChunkLayout(radiusM: number): {
-  x: number; y: number; z: number; sx: number; sy: number; sz: number; rx: number; ry: number; rz: number;
-}[] {
-  const out = [];
-  for (let k = 0; k < 5; k += 1) {
-    const ang = (k / 5) * Math.PI * 2;
-    const dist = k === 0 ? 0 : (radiusM / STRUCTURE_SCALE) * 0.52;
-    out.push({
-      x: Math.cos(ang) * dist, y: 0.25, z: Math.sin(ang) * dist,
-      sx: 1.1 - k * 0.08, sy: 0.65 + (k % 2) * 0.25, sz: 1.0,
-      rx: k * 0.4, ry: ang, rz: k * 0.2,
-    });
-  }
-  return out;
-}
 const STRUCTURE_TOP_LIFT = 0.55 * STRUCTURE_SCALE;
 
 interface StructureVisual {
@@ -495,8 +473,8 @@ export function createTamLoEntities(
   towerRingGeo.rotateX(-Math.PI / 2);
   const nexusRingGeo = new THREE.RingGeometry(2.65, 3.1, 36);
   nexusRingGeo.rotateX(-Math.PI / 2);
-  const rubbleRockGeo = new THREE.DodecahedronGeometry(TAM_LO_RUBBLE_ROCK_RADIUS, 0);
-  const rubbleMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.9 });
+  // 105: built the first time a building falls
+  const rubbleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 });
   const projSphereGeo = new THREE.SphereGeometry(0.30, 10, 8);
   const dustGeo = new THREE.DodecahedronGeometry(0.35, 0);
 
@@ -544,7 +522,6 @@ export function createTamLoEntities(
     structCrystalGeo,
     towerRingGeo,
     nexusRingGeo,
-    rubbleRockGeo,
     rubbleMat,
     projSphereGeo,
     dustGeo,
@@ -669,17 +646,9 @@ export function createTamLoEntities(
     rangeRing.frustumCulled = false;
     rangeRing.visible = !isBarracks; // barracks never shoot -> no range ring
 
-    // Đống đổ nát đơn giản khi công trình bị phá
+    // 105: đống đổ nát (đá trắng, gỗ gãy, ngói), dựng khi công trình sập lần đầu
     const rubbleGroup = new THREE.Group();
-    rubbleGroup.scale.setScalar(STRUCTURE_SCALE);
     rubbleGroup.visible = s.hp <= 0;
-    for (const c of tamLoRubbleChunkLayout(radiusM)) {
-      const chunk = new THREE.Mesh(rubbleRockGeo, rubbleMat);
-      chunk.position.set(c.x, c.y, c.z);
-      chunk.scale.set(c.sx, c.sy, c.sz);
-      chunk.rotation.set(c.rx, c.ry, c.rz);
-      rubbleGroup.add(chunk);
-    }
 
     const hpBarW = (isNexus ? 3.6 : isBarracks ? 2.2 : 2.6) * STRUCTURE_SCALE;
     const { hpGroup, hpFill } = buildHpBar(
@@ -1405,6 +1374,13 @@ export function createTamLoEntities(
           sv.hpGroup.visible = false;
           sv.teamRing.visible = false;
           sv.rangeRing.visible = false;
+          if (sv.rubbleGroup.children.length === 0) {
+            const geo = buildTamLoRubbleGeometry(tamLoStructureBlockRadius({ radius: s.radius, hp: 0 }), s.id);
+            ownedDisposables.push(geo);
+            const mesh = new THREE.Mesh(geo, rubbleMat);
+            mesh.receiveShadow = true;
+            sv.rubbleGroup.add(mesh);
+          }
           sv.rubbleGroup.visible = true;
           if (sv.sinkProgress < 1) {
             sv.sinkProgress = Math.min(1, sv.sinkProgress + dt * 1.6);
