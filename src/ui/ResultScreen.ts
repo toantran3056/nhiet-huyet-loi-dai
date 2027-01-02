@@ -45,8 +45,13 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
 
       const isWin = isFactionMode ? summary.winnerTeam === 0 : summary.winner === 0;
       const isLose = isFactionMode ? summary.winnerTeam === 1 : summary.winner === 1;
+      const watched = summary.localFighterId !== undefined && summary.localFighterId < 0;
       const outcomeEl = document.createElement('h1');
-      if (isFactionMode) {
+      if (watched && !isFactionMode) {
+        outcomeEl.className = `${styles.resultOutcome ?? ''} ${isWin ? (styles.scoreBannerBlue ?? '') : isLose ? (styles.scoreBannerRed ?? '') : (styles.roundSummaryDraw ?? '')}`;
+        outcomeEl.dataset.testid = 'result-outcome';
+        outcomeEl.textContent = t(isWin ? 'score.winBlue' : isLose ? 'score.winRed' : 'score.tie');
+      } else if (isFactionMode) {
         const wt = summary.winnerTeam ?? null;
         outcomeEl.className = `${styles.resultOutcome ?? ''} ${wt === 0 ? (styles.scoreBannerBlue ?? '') : wt === 1 ? (styles.scoreBannerRed ?? '') : (styles.roundSummaryDraw ?? '')}`;
         outcomeEl.dataset.testid = 'result-outcome';
@@ -100,7 +105,7 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
               : diff === 'hard'
                 ? 'select.diffHard'
                 : 'select.diffNormal';
-          modeEl.textContent = t('result.opponentAi', { difficulty: t(diffKey) });
+          modeEl.textContent = t(watched ? 'result.watched' : 'result.opponentAi', { difficulty: t(diffKey) });
         } else {
           modeEl.textContent = t(
             summary.opponentPotions ? 'result.opponentDummyPot' : 'result.opponentDummy'
@@ -118,11 +123,11 @@ export function createResultScreen(opts: ResultScreenOptions): ResultScreenHandl
       thStat.style.textAlign = 'left';
       thStat.textContent = t('result.statCol');
       const thP1 = document.createElement('th');
-      thP1.textContent = isTeamMode
+      thP1.textContent = isTeamMode || watched
         ? t('result.teamBlueCol')
         : `${t('result.playerCol')} (${t(summary.playerVariant === 'azure' ? 'select.variantAzure' : 'select.variantCrimson')})`;
       const thP2 = document.createElement('th');
-      thP2.textContent = isTeamMode
+      thP2.textContent = isTeamMode || watched
         ? t('result.teamRedCol')
         : `${t('result.opponentCol')} (${t(summary.opponentVariant === 'azure' ? 'select.variantAzure' : 'select.variantCrimson')})`;
       headRow.append(thStat, thP1, thP2);

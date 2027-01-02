@@ -257,6 +257,9 @@ export interface OrbitCameraHandle {
   /** Touch: turn / tilt by a finger drag (px) and zoom by a pinch (factor > 1 = farther). */
   dragBy(dxPx: number, dyPx: number): void;
   zoomBy(factor: number): void;
+  /** 99 free camera: drag the ground along with the pointer (px), and a held joystick (x right, y down, length 0..1; null = released). */
+  panBy(dxPx: number, dyPx: number): void;
+  setFreeStick(v: { readonly x: number; readonly y: number } | null): void;
   triggerShake(durationSeconds?: number, amplitude?: number): void;
   getTarget(): THREE.Vector3;
   getPose(): OrbitCameraPose;
@@ -573,6 +576,8 @@ export function createOrbitCamera(
   let freeMode = false;
   const heldFreeKeys = new Map<string, FreeMoveDir>();
 
+  let freeStick: { readonly x: number; readonly y: number } | null = null;
+
   const computeCollisionLimit = (dist: number): number => {
     if (colliders.length === 0) return dist;
     const pitchRad = THREE.MathUtils.degToRad(currentPitchDeg);
@@ -813,6 +818,26 @@ export function createOrbitCamera(
     zoomBy(factor: number): void {
       if (Number.isFinite(factor) && factor > 0) targetDistance = clamp(targetDistance * factor, minDistance, maxDistance);
     },
+    panBy(dxPx: number, dyPx: number): void {
+      if (!freeMode) return;
+      const mPerPx =
+        (2 * currentDistance * Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5))) / Math.max(1, domElement.clientHeight);
+      const right = -dxPx * mPerPx;
+      const fwd = (dyPx * mPerPx) / Math.max(0.35, Math.sin(THREE.MathUtils.degToRad(currentPitchDeg)));
+      desiredBaseTarget.x = clamp(
+        desiredBaseTarget.x - Math.sin(currentYaw) * fwd + Math.cos(currentYaw) * right,
+        freeMinX,
+        freeMaxX
+      );
+      desiredBaseTarget.z = clamp(
+        desiredBaseTarget.z - Math.cos(currentYaw) * fwd - Math.sin(currentYaw) * right,
+        freeMinZ,
+        freeMaxZ
+      );
+    },
+    setFreeStick(v: { readonly x: number; readonly y: number } | null): void {
+      freeStick = v;
+    },
     triggerShake(durationSeconds: number = 0.15, amplitude: number = 0.16): void {
       shakeDuration = Math.max(0.01, durationSeconds);
       shakeTimer = shakeDuration;
@@ -835,7 +860,7 @@ export function createOrbitCamera(
     },
     update(deltaSeconds: number): void {
       const dt = Math.max(0, deltaSeconds);
-      if (freeMode && dt > 0 && heldFreeKeys.size > 0) {
+      if (freeMode && dt > 0 && (heldFreeKeys.size > 0 || freeStick)) {
         let fwd = 0;
         let right = 0;
         for (const dir of heldFreeKeys.values()) {
@@ -843,6 +868,12 @@ export function createOrbitCamera(
           else if (dir === 'back') fwd -= 1;
           else if (dir === 'right') right += 1;
           else if (dir === 'left') right -= 1;
+        }
+        // Keys always move at full speed; a stick pushed half way moves at half speed.
+        const pace = heldFreeKeys.size > 0 || !freeStick ? 1 : Math.min(1, Math.hypot(freeStick.x, freeStick.y));
+        if (freeStick) {
+          fwd -= freeStick.y;
+          right += freeStick.x;
         }
         if (fwd !== 0 || right !== 0) {
           const fx = -Math.sin(currentYaw);
@@ -853,7 +884,7 @@ export function createOrbitCamera(
           const vz = fz * fwd + rz * right;
           const len = Math.hypot(vx, vz);
           if (len > 1e-6) {
-            const step = (freeMoveSpeed * dt) / len;
+            const step = (freeMoveSpeed * pace * dt) / len;
             desiredBaseTarget.x = clamp(desiredBaseTarget.x + vx * step, freeMinX, freeMaxX);
             desiredBaseTarget.z = clamp(desiredBaseTarget.z + vz * step, freeMinZ, freeMaxZ);
           }

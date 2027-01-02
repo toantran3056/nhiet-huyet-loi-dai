@@ -206,6 +206,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         initialRedAiDifficulties: currentConfig.redAiDifficulties,
         initialBlueBotCharacters: currentConfig.blueBotCharacters,
         initialRedBotCharacters: currentConfig.redBotCharacters,
+        isSpectating: () => currentConfig.spectate === true,
         getPlayerCharacter: () => currentConfig.playerCharacter ?? DEFAULT_CHARACTER_ID,
         onBlueSlotCharacterChange: (slotIdx, id) => {
           const next = [...currentConfig.blueBotCharacters];
@@ -408,10 +409,58 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       );
       potRow.append(potLabel, potBtn);
 
+      // 99: play, or watch a match where bots control every fighter (all offline modes).
+      const roleGroup = document.createElement('div');
+      roleGroup.className = styles.optionGroup ?? '';
+      roleGroup.dataset.testid = 'role-group';
+      const roleHdr = document.createElement('div');
+      roleHdr.className = styles.optionLabelRow ?? '';
+      roleHdr.textContent = t('spectate.roleLabel');
+      const roleRow = document.createElement('div');
+      roleRow.className = styles.segmentedRow ?? '';
+      const roleBtns = ([false, true] as const).map((watching) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.testid = watching ? 'role-spectate' : 'role-play';
+        b.textContent = t(watching ? 'spectate.roleWatch' : 'spectate.rolePlay');
+        const fn = () => {
+          opts.uiAudio.playClick();
+          if ((currentConfig.spectate === true) === watching) return;
+          updateCfg({ spectate: watching });
+          teamLobby?.refreshCharacters();
+          syncModeUi(currentConfig.mode);
+        };
+        b.addEventListener('click', fn);
+        cleanups.push(bindUiHoverAudio(b, opts.uiAudio), () => b.removeEventListener('click', fn));
+        roleRow.appendChild(b);
+        return b;
+      });
+      const roleNote = document.createElement('div');
+      roleNote.className = styles.tlcInfoBox ?? '';
+      roleGroup.append(roleHdr, roleRow, roleNote);
+
+      const enterBtn = document.createElement('button');
+      const syncRoleUi = () => {
+        const watching = currentConfig.spectate === true;
+        roleBtns.forEach((b, i) => {
+          const isOn = (i === 1) === watching;
+          b.className = `${styles.segBtn ?? ''} ${isOn ? (styles.segBtnActive ?? '') : ''}`;
+          b.setAttribute('aria-pressed', isOn ? 'true' : 'false');
+        });
+        const arena = currentConfig.mode === 'solo' || currentConfig.mode === 'team';
+        roleNote.style.display = watching ? 'block' : 'none';
+        roleNote.textContent = t(arena ? 'spectate.noteArena' : 'spectate.noteFaction');
+        enterBtn.textContent = t(watching ? 'spectate.enter' : 'select.enterMatch');
+      };
+
       const syncOpponentUi = (kind: OpponentKind) => {
         oppAiBtn.className = `${styles.segBtn ?? ''} ${kind === 'ai' ? (styles.segBtnActive ?? '') : ''}`;
         oppDummyBtn.className = `${styles.segBtn ?? ''} ${kind === 'dummy' ? (styles.segBtnActive ?? '') : ''}`;
-        if (currentConfig.mode === 'solo') {
+        if (currentConfig.spectate) {
+          // Thế Lực Chiến mixes its own bot levels.
+          diffGroup.style.display = currentConfig.mode === 'theLucChien' ? 'none' : 'flex';
+          potRow.style.display = 'none';
+        } else if (currentConfig.mode === 'solo') {
           diffGroup.style.display = kind === 'ai' ? 'flex' : 'none';
           potRow.style.display = kind === 'dummy' ? 'flex' : 'none';
         } else if (currentConfig.mode === 'tamLo') {
@@ -533,11 +582,14 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
         centerStage.style.cursor = isTeam ? 'default' : 'grab';
         roundsGroup.style.display = isTlc || isTamLo ? 'none' : 'flex';
         oppCharGroup.style.display = isTeam || isTlc || isTamLo ? 'none' : 'flex';
-        oppGroup.style.display = isTeam || isTlc || isTamLo ? 'none' : 'flex';
+        const watching = currentConfig.spectate === true;
+        oppGroup.style.display = isTeam || isTlc || isTamLo || watching ? 'none' : 'flex';
         tlcGroup.style.display = isTlc || isTamLo ? 'flex' : 'none';
+        tlcTeamHdr.style.display = watching ? 'none' : '';
+        tlcTeamRow.style.display = watching ? 'none' : '';
         tlcSizeHdr.style.display = isTlc ? 'flex' : 'none';
         tlcSizeSelect.style.display = isTlc ? 'block' : 'none';
-        subSkillPicker.element.style.display = isTamLo ? 'flex' : 'none';
+        subSkillPicker.element.style.display = isTamLo && !watching ? 'flex' : 'none';
         if (isTlc) {
           syncTlcTeamUi(currentConfig.playerTeam);
           syncTlcSizeUi(currentConfig.tlcTeamSize ?? TLC_TEAM_SIZE);
@@ -548,9 +600,10 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
             updateCfg({ playerSubSkills: defSub });
             subSkillPicker.setSelected(defSub);
           }
-          tlcInfo.textContent = t('select.tamLoDesc');
+          tlcInfo.textContent = t(watching ? 'spectate.tamLoDesc' : 'select.tamLoDesc');
         }
         syncOpponentUi(currentConfig.opponentKind);
+        syncRoleUi();
       };
 
       const onSoloMode = () => {
@@ -632,6 +685,7 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       rightPanel.append(
         charInfo.element,
         optionsTitle,
+        roleGroup,
         tlcGroup,
         roundsGroup,
         oppGroup,
@@ -662,11 +716,9 @@ export function createSelectScreen(opts: SelectScreenOptions): SelectScreenHandl
       // Footer Right: Enter Match
       const footerRight = document.createElement('div');
       footerRight.className = `${styles.selectFooterRight ?? ''} ${styles.overlayInteractive ?? ''}`;
-      const enterBtn = document.createElement('button');
       enterBtn.type = 'button';
       enterBtn.className = `${styles.btnPrimary ?? ''} ${styles.enterMatchBtn ?? ''}`;
       enterBtn.dataset.testid = 'btn-enter-match';
-      enterBtn.textContent = t('select.enterMatch');
       const onEnterClick = () => {
         opts.uiAudio.playClick();
         opts.onEnterMatch(currentConfig);

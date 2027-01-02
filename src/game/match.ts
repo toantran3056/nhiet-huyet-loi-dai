@@ -57,6 +57,7 @@ import {
   snapshot,
   step,
 } from '../sim';
+import { SPECTATOR_VIEWER_ID, createFullSightView, cycleWatchedFighter } from './spectate';
 import { createTamLoMinion } from '../sim/tamLo/tamLo';
 import { setForcedProcs } from '../sim/procs';
 import { DEFAULT_CHARACTER_ID, getCharacter, isCharacterSelectable, listAllCharacters } from '../sim/characters';
@@ -76,7 +77,9 @@ import type {
 import {
   createCountdownOverlay,
   createMatchHud,
+  createSpectatorBar,
   createTouchControls,
+  type SpectatorBarHandle,
   type TouchControlsHandle,
   createRoundSummaryScreen,
   createUiAudioController,
@@ -419,20 +422,24 @@ export function buildMatchParticipants(
 ): MatchParticipantSpec[] {
   const pick = (id: string | undefined): string =>
     id !== undefined && isCharacterSelectable(id) ? id : DEFAULT_CHARACTER_ID;
+  // 99: watching: no human in any roster, and a bot takes the player's own place in the arena modes.
+  const spectate = config.spectate === true;
   const player = pick(config.playerCharacter);
   const botChar = (team: 0 | 1, slot: number): string =>
     pick(team === 0 ? config.blueBotCharacters[slot] : config.redBotCharacters[slot]);
   if (config.mode === 'tamLo') {
     const roster = buildTamLoMatchRoster(
-      [
-        {
-          id: 0,
-          teamId: config.playerTeam,
-          characterId: player,
-          name: playerDisplayName,
-          ...(config.playerSubSkills ? { subSkills: config.playerSubSkills } : {}),
-        },
-      ],
+      spectate
+        ? []
+        : [
+            {
+              id: 0,
+              teamId: config.playerTeam,
+              characterId: player,
+              name: playerDisplayName,
+              ...(config.playerSubSkills ? { subSkills: config.playerSubSkills } : {}),
+            },
+          ],
       config.seed,
       config.aiDifficulty
     );
@@ -455,7 +462,7 @@ export function buildMatchParticipants(
   if (config.mode === 'theLucChien') {
     const tlcSize = Math.max(1, Math.min(TLC_TEAM_SIZE, Math.round(config.tlcTeamSize ?? TLC_TEAM_SIZE)));
     const roster = buildTheLucChienRoster(
-      [{ id: 0, teamId: config.playerTeam, characterId: player, name: playerDisplayName }],
+      spectate ? [] : [{ id: 0, teamId: config.playerTeam, characterId: player, name: playerDisplayName }],
       config.seed,
       tlcSize
     );
@@ -477,9 +484,15 @@ export function buildMatchParticipants(
   if (config.mode !== 'team') {
     return [
       {
-        init: { id: 0, teamId: 0, name: playerDisplayName, characterId: player },
+        init: {
+          id: 0,
+          teamId: 0,
+          name: playerDisplayName,
+          characterId: player,
+          ...(spectate ? { tier: config.aiDifficulty } : {}),
+        },
         variant: playerVariant,
-        aiDifficulty: null,
+        aiDifficulty: spectate ? config.aiDifficulty : null,
       },
       {
         init: {
@@ -487,10 +500,10 @@ export function buildMatchParticipants(
           teamId: 1,
           name: opponentDisplayName,
           characterId: pick(config.opponentCharacter),
-          ...(config.opponentKind === 'ai' ? { tier: config.aiDifficulty } : {}),
+          ...(spectate || config.opponentKind === 'ai' ? { tier: config.aiDifficulty } : {}),
         },
         variant: opponentVariant,
-        aiDifficulty: config.opponentKind === 'ai' ? config.aiDifficulty : null,
+        aiDifficulty: spectate || config.opponentKind === 'ai' ? config.aiDifficulty : null,
       },
     ];
   }
@@ -500,9 +513,17 @@ export function buildMatchParticipants(
 
   // Team Blue (teamId = 0, player at id = 0)
   list.push({
-    init: { id: 0, teamId: 0, name: playerDisplayName, characterId: player },
+    init: spectate
+      ? {
+          id: 0,
+          teamId: 0,
+          name: formatTeamBotDisplayName(config.aiDifficulty, 1, 0),
+          characterId: player,
+          tier: config.aiDifficulty,
+        }
+      : { id: 0, teamId: 0, name: playerDisplayName, characterId: player },
     variant: 'azure',
-    aiDifficulty: null,
+    aiDifficulty: spectate ? config.aiDifficulty : null,
   });
   for (let i = 1; i < size; i += 1) {
     const diff = config.blueAiDifficulties[i - 1] ?? 'normal';
@@ -897,7 +918,12 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     online,
   } = opts;
 
+  /** 99: bots play every fighter; the camera is free or follows `watchedId`. */
+  const spectate = !online && config.spectate === true;
+  let watchedId: number | null = null;
   const localPlayerId = online ? online.localFighterId : 0;
+  /** Whose eyes the picture is drawn for: a spectator is nobody. */
+  const viewerId = spectate ? SPECTATOR_VIEWER_ID : localPlayerId;
   const rawMode: SimMatchMode = online
     ? online.config.mode
     : config.mode === 'theLucChien'
@@ -910,7 +936,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   const isLargeFactionMode = isTlcMode || isTamLoMode;
   const isTeamMode = online ? online.fighters.length > 2 || isLargeFactionMode : config.mode === 'team' || isLargeFactionMode;
   const localMeta = online?.fighters.find((f) => f.id === localPlayerId);
-  const localTeamId: TeamId = localMeta?.teamId ?? (isLargeFactionMode ? config.playerTeam : 0);
+  const localTeamId: TeamId = localMeta?.teamId ?? (isLargeFactionMode && !spectate ? config.playerTeam : 0);
 
   const arenaT0 = performance.now();
   sceneHandle.setArenaMode(isTamLoMode ? 'tamLo' : isTlcMode ? 'theLucChien' : 'loiDai');
@@ -921,7 +947,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       ? localTeamId === 0
         ? 'azure'
         : 'crimson'
-      : isTeamMode
+      : isTeamMode || spectate
         ? 'azure'
         : config.playerVariant;
   const opponentVariant: CharacterVariant =
@@ -932,19 +958,22 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       : isTeamMode
         ? 'crimson'
         : getOpponentVariant(playerVariant);
-  const opponentKind: OpponentKind = isTeamMode ? 'ai' : config.opponentKind;
+  const opponentKind: OpponentKind = isTeamMode || spectate ? 'ai' : config.opponentKind;
   const dummyMode: OpponentPolicyMode = config.opponentPotions ? 'dummy-pot' : 'dummy';
 
   const charLabel = (id: string | undefined): string =>
     t(getCharacter(isCharacterSelectable(id ?? '') ? id : DEFAULT_CHARACTER_ID).nameKey);
-  const playerDisplayName = localMeta?.name ?? charLabel(config.playerCharacter);
+  const withDifficulty = (name: string): string =>
+    `${name} (${t(
+      config.aiDifficulty === 'easy' ? 'select.diffEasy' : config.aiDifficulty === 'hard' ? 'select.diffHard' : 'select.diffNormal'
+    )})`;
+  const playerDisplayName =
+    localMeta?.name ?? (spectate ? withDifficulty(charLabel(config.playerCharacter)) : charLabel(config.playerCharacter));
   const opponentDisplayName = online
     ? (online.fighters.find((f) => f.teamId !== localTeamId)?.name ?? t('nametag.opponent'))
     : opponentKind === 'dummy'
       ? formatOpponentDisplayName(opponentVariant, opponentKind, config.aiDifficulty)
-      : `${charLabel(config.opponentCharacter)} (${t(
-          config.aiDifficulty === 'easy' ? 'select.diffEasy' : config.aiDifficulty === 'hard' ? 'select.diffHard' : 'select.diffNormal'
-        )})`;
+      : withDifficulty(charLabel(config.opponentCharacter));
 
   const participants: MatchParticipantSpec[] = online
     ? online.fighters.map((f) => ({
@@ -1062,6 +1091,10 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   const getConfirmedWorld = (): World =>
     online ? (online.client.confirmedWorld ?? getWorld()) : offlineWorld!;
 
+  const fullSightView = spectate ? createFullSightView(offlineWorld!) : null;
+  /** The world as the viewer may see it (drawing and HUD only, never the sim or the bots). */
+  const seenBy = (w: World): World => fullSightView ?? w;
+
   const initWorld = getWorld();
   /** 16j: gate swing + fade follow match time (same result after rollback, snapshots, late join). */
   const syncTlcGateVisual = (w: World): void => {
@@ -1100,7 +1133,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
   const markers = createArenaMarkers(sceneHandle.scene);
   const overlaySize = new THREE.Vector2();
-  const combatOverlay = createCombatOverlay(container, localPlayerId, {
+  const combatOverlay = createCombatOverlay(container, viewerId, {
     nametagPoolSize: Math.max(10, initWorld.fighters.length + initWorld.bosses.length),
     popupPoolSize: initWorld.fighters.length > 10 ? 72 : 40,
   });
@@ -1146,22 +1179,24 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   const WARMUP_DISTANCE = 12;
   const warmupYaw = localTeamId === 0 ? -Math.PI / 2 : Math.PI / 2;
   const orbitCamera = createOrbitCamera(sceneHandle.camera, sceneHandle.domElement, {
-    yaw: initWorld.config.warmupTicks > 0 ? warmupYaw : initialYaw,
+    yaw: !spectate && initWorld.config.warmupTicks > 0 ? warmupYaw : initialYaw,
     pitchDeg: isTamLoMode
       ? initialPitchDeg
-      : initWorld.config.warmupTicks > 0
+      : !spectate && initWorld.config.warmupTicks > 0
         ? WARMUP_PITCH_DEG
         : initWorld.config.countdownTicks > 0
           ? 46
           : initialPitchDeg,
     distance: isTamLoMode
       ? initialDistance
-      : initWorld.config.warmupTicks > 0
+      : !spectate && initWorld.config.warmupTicks > 0
         ? WARMUP_DISTANCE
         : initWorld.config.countdownTicks > 0
           ? 20.5
           : initialDistance,
-    target: { x: initLocalFighter.x, y: CAMERA_LIMITS.lowTargetY, z: initLocalFighter.z },
+    target: spectate
+      ? { x: 0, y: CAMERA_LIMITS.lowTargetY, z: 0 }
+      : { x: initLocalFighter.x, y: CAMERA_LIMITS.lowTargetY, z: initLocalFighter.z },
     minPitchDeg: isTamLoMode ? TAM_LO_CAMERA_LIMITS.minPitchDeg : CAMERA_LIMITS.minPitchDeg,
     maxPitchDeg: isTamLoMode ? TAM_LO_CAMERA_LIMITS.maxPitchDeg : CAMERA_LIMITS.maxPitchDeg,
     minDistance: isTamLoMode ? TAM_LO_CAMERA_LIMITS.minDistance : CAMERA_LIMITS.minDistance,
@@ -1182,6 +1217,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
   });
 
   const scriptRunner = scriptMode ? createScriptRunner(scriptMode) : null;
+  const inputLocked = scriptRunner !== null || spectate;
   const counters = createInitialCounters();
   const counterSnaps = new Map<number, SimEventCounters>();
   const statsTracker = createMatchStatsTracker(fighterTeams);
@@ -1296,8 +1332,95 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     onNotice: (msg) => {
       matchHud?.showNotice?.(msg);
     },
-    disabled: scriptRunner !== null || (initWorld.phase !== 'fighting' && initWorld.phase !== 'tlcWait'),
+    disabled: inputLocked || (initWorld.phase !== 'fighting' && initWorld.phase !== 'tlcWait'),
   });
+
+  // ---- 99: spectator camera: follow a hero, or move freely (WASD / left drag / stick, minimap) --------------------------
+  let spectatorBar: SpectatorBarHandle | null = null;
+  const watch = (id: number | null): void => {
+    const f = id === null ? undefined : getWorld().fighters.find((item) => item.id === id);
+    if (id !== null && !f) return;
+    if (watchedId === id) return;
+    watchedId = id;
+    orbitCamera.setFreeMode(id === null);
+    spectatorBar?.setWatched(f ? { name: f.name, teamId: f.teamId, portrait: fighterPortraitUrls.get(f.id) ?? null } : null);
+  };
+  const lookFreelyAt = (x: number, z: number): void => {
+    watch(null);
+    orbitCamera.setTarget(x, CAMERA_LIMITS.lowTargetY, z, true);
+  };
+  /** Follow the hero drawn nearest to a click / tap, when one is close enough. */
+  const watchFighterAt = (clientX: number, clientY: number, maxPx: number): void => {
+    const rect = sceneHandle.domElement.getBoundingClientRect();
+    const v = new THREE.Vector3();
+    let best: number | null = null;
+    let bestPx = maxPx;
+    for (const f of getWorld().fighters) {
+      if (f.state === 'dead' || f.state === 'respawnHidden') continue;
+      const p = getFighterPos(f.id);
+      v.set(p.x, (isTamLoMode ? tamLoGroundHeight(p.x, p.z) : 0) + 0.95, p.z).project(sceneHandle.camera);
+      if (v.z > 1) continue;
+      const d = Math.hypot(
+        rect.left + ((v.x + 1) / 2) * rect.width - clientX,
+        rect.top + ((1 - v.y) / 2) * rect.height - clientY
+      );
+      if (d < bestPx) {
+        bestPx = d;
+        best = f.id;
+      }
+    }
+    if (best !== null) watch(best);
+  };
+  const spectateAbort = new AbortController();
+  if (spectate) {
+    orbitCamera.setFreeMode(true);
+    const on = { signal: spectateAbort.signal } as const;
+    let drag: { id: number; x0: number; y0: number; x: number; y: number; moved: boolean } | null = null;
+    sceneHandle.domElement.addEventListener(
+      'pointerdown',
+      (e) => {
+        // Fingers go through the touch controls.
+        if (e.button !== 0 || e.pointerType === 'touch' || paused) return;
+        drag = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, moved: false };
+      },
+      on
+    );
+    window.addEventListener(
+      'pointermove',
+      (e) => {
+        if (!drag || e.pointerId !== drag.id) return;
+        if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) <= RIGHT_CLICK_MAX_MOVE_PX) return;
+        drag.moved = true;
+        watch(null);
+        orbitCamera.panBy(e.clientX - drag.x, e.clientY - drag.y);
+        drag.x = e.clientX;
+        drag.y = e.clientY;
+      },
+      on
+    );
+    window.addEventListener(
+      'pointerup',
+      (e) => {
+        if (!drag || e.pointerId !== drag.id || e.button !== 0) return;
+        if (!drag.moved) watchFighterAt(e.clientX, e.clientY, 44);
+        drag = null;
+      },
+      on
+    );
+    window.addEventListener('pointercancel', () => (drag = null), on);
+    // Capture phase: the free camera must already be on when its own key handler gets the same key press.
+    window.addEventListener(
+      'keydown',
+      (e) => {
+        if (paused || e.ctrlKey || e.metaKey || e.altKey) return;
+        if (/^(Key[WASD]|Arrow(Up|Down|Left|Right))$/.test(e.code)) watch(null);
+        else if (e.repeat) return;
+        else if (e.code === 'KeyQ') watch(cycleWatchedFighter(getWorld().fighters, watchedId, -1));
+        else if (e.code === 'KeyE') watch(cycleWatchedFighter(getWorld().fighters, watchedId, 1));
+      },
+      { capture: true, signal: spectateAbort.signal }
+    );
+  }
 
   const accumulator = createFixedStepAccumulator(FIXED_DT, MAX_STEPS_PER_FRAME);
   let hudFrame = 0;
@@ -1445,20 +1568,32 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       matchHud = createMatchHud({
         playerVariant,
         opponentVariant,
-        localPlayerId,
+        // 99: the cards and the skill bar show whoever is being followed (1v1 keeps both fighters on screen).
+        get localPlayerId() {
+          return spectate && isTeamMode ? (watchedId ?? 0) : localPlayerId;
+        },
+        spectate,
         playerName: playerDisplayName,
         opponentKind,
         aiDifficulty: config.aiDifficulty,
         opponentName: opponentDisplayName,
         mode: isTamLoMode ? 'tamLo' : isTlcMode ? 'theLucChien' : isTeamMode ? 'team' : config.mode,
         teamSize: config.teamSize,
-        showControlsHint: opts.showControlsHint,
+        showControlsHint: spectate ? false : opts.showControlsHint,
         onMinimapMove: (x, z) => {
+          if (spectate) {
+            lookFreelyAt(x, z);
+            return;
+          }
           input.issueMoveCommand(x, z);
           // 28: "+" on the minimap and the ground until arrival / another order (<= 6s)
           minimapDest = { x, z, sinceMs: performance.now() };
         },
         onMinimapCamera: (p) => {
+          if (spectate) {
+            if (p) lookFreelyAt(p.x, p.z);
+            return;
+          }
           // 68/79: In free camera mode (dead, matchEnd, or Dịch Chuyển aim), left-click minimap pans the free camera.
           if (orbitCamera.isFreeMode()) {
             minimapLook = null;
@@ -1469,7 +1604,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         },
         getMinimapMoveDest: () => minimapDest,
         onCommand: (cmd) => {
-          input.pushCommand(cmd);
+          if (!spectate) input.pushCommand(cmd);
         },
         onWardAim: () => {
           input.toggleWardAim();
@@ -1501,14 +1636,20 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         localPlayerId,
         tamLo: isTamLoMode,
         canPause: !online,
+        spectate,
         hasScoreboard: isLargeFactionMode,
         canvas: sceneHandle.domElement,
         onAction: (a) => input.runAction(a),
         onStick: (v) => {
+          if (spectate) {
+            if (v) watch(null);
+            orbitCamera.setFreeStick(v);
+            return;
+          }
           if (v) minimapDest = null;
           input.setStick(v);
         },
-        onTap: (x, y) => input.tapAt(x, y),
+        onTap: (x, y) => (spectate ? watchFighterAt(x, y, 64) : input.tapAt(x, y)),
         onCameraDrag: (dx, dy) => orbitCamera.dragBy(dx, dy),
         onCameraZoom: (f) => orbitCamera.zoomBy(f),
         onWardAim: (v) => input.aimWardBy(v),
@@ -1518,6 +1659,15 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         isArrowAiming: () => input.isArrowAiming(),
         isArrowReady: (skillId) => input.isArrowReady(skillId),
       });
+      if (spectate) {
+        spectatorBar = createSpectatorBar(container, {
+          solo: !isTeamMode,
+          tamLo: isTamLoMode,
+          onCycle: (dir) => watch(cycleWatchedFighter(getWorld().fighters, watchedId, dir)),
+          onPick: watch,
+          onFree: () => watch(null),
+        });
+      }
       if (isTamLoMode) {
         // 24a: Mắt canh targeting hint (shown while aiming with key J / the ward slot).
         wardAimHintEl = document.createElement('div');
@@ -1536,7 +1686,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       countdownOverlay = createCountdownOverlay();
       countdownOverlay.mount(container);
 
-      roundSummaryScreen = createRoundSummaryScreen({ localPlayerId });
+      roundSummaryScreen = createRoundSummaryScreen({ localPlayerId: viewerId });
       roundSummaryScreen.mount(container);
     }
   };
@@ -1602,7 +1752,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     }
     if (filtered.length === 0) return hadRoundStart;
 
-    if (hadRoundStart) {
+    if (hadRoundStart && !spectate) {
       const wasFree = orbitCamera.isFreeMode();
       orbitCamera.setFreeMode(false);
       const localF = w.fighters.find((f) => f.id === localPlayerId) ?? w.fighters[0];
@@ -1620,13 +1770,14 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       }
     }
 
-    presenter?.onTickEvents(filtered, w);
-    matchHud?.onTickEvents(filtered, w);
+    const seen = seenBy(w);
+    presenter?.onTickEvents(filtered, seen);
+    matchHud?.onTickEvents(filtered, seen);
     const showDmg = settingsStore ? settingsStore.get().showDamageNumbers : true;
     const overlayEvents = showDmg
       ? filtered
       : filtered.filter((ev) => ev.type !== 'hit' && ev.type !== 'potion');
-    combatOverlay.onTickEvents(overlayEvents, w, getFighterPos);
+    combatOverlay.onTickEvents(overlayEvents, seen, getFighterPos);
 
     for (const ev of filtered) {
       if (ev.type === 'gateOpen') {
@@ -1655,18 +1806,18 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
     if ((prevPhase === 'warmup' || prevPhase === 'tlcWait') && w.phase === 'fighting') {
       fightBannerTimer = prevPhase === 'tlcWait' ? 0.85 : 0.65;
       uiAudio?.playCountdownStep(true);
-      input.setDisabled(scriptRunner !== null || paused);
+      input.setDisabled(inputLocked || paused);
     } else if (prevPhase === 'countdown' && w.phase === 'fighting') {
       fightBannerTimer = 0.65;
       uiAudio?.playCountdownStep(true);
       orbitCamera.setDesiredPose(initialYaw, initialPitchDeg, initialDistance);
-      input.setDisabled(scriptRunner !== null || paused);
+      input.setDisabled(inputLocked || paused);
     } else if (w.phase === 'warmup' || w.phase === 'tlcWait') {
-      input.setDisabled(scriptRunner !== null || paused);
+      input.setDisabled(inputLocked || paused);
     } else if (w.phase !== 'fighting') {
       input.setDisabled(true);
     } else {
-      input.setDisabled(scriptRunner !== null || paused);
+      input.setDisabled(inputLocked || paused);
     }
 
     if (
@@ -2127,7 +2278,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         sceneHandle.scene.add(m.group);
       }
       if (isTamLoMode) {
-        tamLoEntities = createTamLoEntities(sceneHandle.scene, world, { localPlayerId });
+        tamLoEntities = createTamLoEntities(sceneHandle.scene, world, { localPlayerId: viewerId });
         await Promise.race([tamLoEntities.prewarm().catch(() => undefined), new Promise((res) => setTimeout(res, 12_000))]);
         if (disposed) return;
       }
@@ -2135,7 +2286,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         scene: sceneHandle.scene,
         vfx,
         audio: getSharedAudioEngine(),
-        localPlayerId,
+        localPlayerId: viewerId,
         getCameraTarget: () => {
           const ct = orbitCamera.getTarget();
           return { x: ct.x, z: ct.z };
@@ -2192,7 +2343,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         matchHud.setPortraits(portraitUrls[0], portraitUrls[1]);
         matchHud.setFighterPortraits(fighterPortraitUrls);
         matchHud.setObjectPortraits(objectPortraitUrls);
-        matchHud.update(liveWorld, FIXED_DT, 0);
+        matchHud.update(seenBy(liveWorld), FIXED_DT, 0);
       }
 
       // Fire every one-shot effect once (cleared by resetRound below) so first in-match use never compiles shaders.
@@ -2213,11 +2364,11 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       vfx.spawnDashStreak(0, 1, 0, 1, 0, 0);
       for (let i = 0; i < Math.min(models.length, 6); i += 1) vfx.spawnAfterimage(i, models[i]!, 0.3);
 
-      orbitCamera.setTarget(liveLocal.x, CAMERA_LIMITS.lowTargetY, liveLocal.z, true);
+      if (!spectate) orbitCamera.setTarget(liveLocal.x, CAMERA_LIMITS.lowTargetY, liveLocal.z, true);
       orbitCamera.update(0);
       if (isTamLoMode && tamLoEntities) {
         tamLoEntities.sync(
-          liveWorld,
+          seenBy(liveWorld),
           0,
           0,
           sceneHandle.camera,
@@ -2276,7 +2427,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       } else {
         accumulator.reset();
         const ph = getWorld().phase;
-        input.setDisabled(scriptRunner !== null || (ph !== 'fighting' && ph !== 'warmup' && ph !== 'tlcWait'));
+        input.setDisabled(inputLocked || (ph !== 'fighting' && ph !== 'warmup' && ph !== 'tlcWait'));
       }
     },
     isPaused(): boolean {
@@ -2343,7 +2494,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         }
 
         const _p1 = pNow();
-        presenter?.update(world, prevPoses, currPoses, alpha, gameDt, sceneHandle.camera, bossPrevPoses, bossCurrPoses);
+        presenter?.update(seenBy(world), prevPoses, currPoses, alpha, gameDt, sceneHandle.camera, bossPrevPoses, bossCurrPoses);
         pAdd('presenter.update(total)', _p1);
 
         if (matchEndWaitTimer > 0) {
@@ -2387,7 +2538,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
                 contribution: f.stats.contribution,
                 ...(isTamLoMode ? { level: f.level, items: [...f.inv.slots], goldEarned: f.inv.goldEarned, assists: f.stats.assists } : {}),
               })),
-              localFighterId: localPlayerId,
+              localFighterId: viewerId,
               winnerTeam: isTamLoMode
                 ? ((endWorld.winner as 0 | 1 | null) ?? null)
                 : isTlcMode
@@ -2401,27 +2552,34 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
 
       // 90: behind the result screen the match stands still but the free camera still moves: work out again who is in the picture.
       if (modelsReady && paused && !document.hidden && world.phase === 'matchEnd' && isLargeFactionMode) {
-        presenter?.update(world, prevPoses, currPoses, 1, 0, sceneHandle.camera, bossPrevPoses, bossCurrPoses);
+        presenter?.update(seenBy(world), prevPoses, currPoses, 1, 0, sceneHandle.camera, bossPrevPoses, bossCurrPoses);
       }
 
       // Camera target: follow local fighter when alive; enter free camera at death pose when dead.
-      const localPlayer = world.fighters.find((f) => f.id === localPlayerId) ?? world.fighters[0];
+      const localPlayer =
+        world.fighters.find((f) => f.id === (spectate ? (watchedId ?? 0) : localPlayerId)) ?? world.fighters[0];
       const roundChangedForCam =
         world.round !== lastCamRound ||
         (lastCamPhase === 'roundEnd' && world.phase !== 'roundEnd' && world.phase !== 'matchEnd');
-      const isFreeCam = syncMatchCamera(
-        orbitCamera,
-        world,
-        localPlayerId,
-        (id) => {
-          if (presenter) return presenter.getRenderPos(id);
-          const f = findAnyCombatTarget(world, id);
-          return f ? { x: f.x, z: f.z } : { x: 0, z: 0 };
-        },
-        roundChangedForCam ? getRoundResetPose(world) : undefined,
-        isTamLoMode ? minimapLook : null,
-        isTamLoMode && !paused && input.isTeleportAiming()
-      );
+      let isFreeCam = watchedId === null;
+      if (!spectate) {
+        isFreeCam = syncMatchCamera(
+          orbitCamera,
+          world,
+          localPlayerId,
+          (id) => {
+            if (presenter) return presenter.getRenderPos(id);
+            const f = findAnyCombatTarget(world, id);
+            return f ? { x: f.x, z: f.z } : { x: 0, z: 0 };
+          },
+          roundChangedForCam ? getRoundResetPose(world) : undefined,
+          isTamLoMode ? minimapLook : null,
+          isTamLoMode && !paused && input.isTeleportAiming()
+        );
+      } else if (watchedId !== null) {
+        const p = getFighterPos(watchedId);
+        orbitCamera.setTarget(p.x, CAMERA_LIMITS.lowTargetY, p.z);
+      }
       lastCamRound = world.round;
       // 28: minimap move destination "+" (ground): until arrival / another order / death, at most 6s
       if (minimapDest) {
@@ -2445,7 +2603,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         !isFreeCam && localPlayer.targetId !== null ? localPlayer.targetId : null;
       const targetActor =
         activeTargetId !== null ? findAnyCombatTarget(world, activeTargetId) : undefined;
-      if (targetActor && isActorActive(targetActor) && isTargetVisibleToFighter(world, localPlayer, targetActor)) {
+      if (targetActor && isActorActive(targetActor) && isTargetVisibleToFighter(seenBy(world), localPlayer, targetActor)) {
         const tPos = presenter
           ? presenter.getRenderPos(targetActor.id)
           : { x: targetActor.x, z: targetActor.z };
@@ -2531,7 +2689,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       sceneHandle.update(camDt, orbitCamera.getTarget());
       pAdd('sceneHandle.update(render)', _p2);
       const _p3 = pNow();
-      combatOverlay.syncNametags(world, getFighterPos, localPlayerId, hoveredId);
+      combatOverlay.syncNametags(seenBy(world), getFighterPos, viewerId, hoveredId);
       // The picture's own size, so names and HP bars stay on the heroes whatever the browser reports.
       sceneHandle.renderer.getSize(overlaySize);
       combatOverlay.update(sceneHandle.camera, paused ? 0 : gameDt, overlaySize.x, overlaySize.y);
@@ -2541,7 +2699,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       if (isTamLoMode) {
         // 16an: the 3D view goes black-and-white while the local hero is dead (HUD stays in colour).
         const lf = world.fighters.find((f) => f.id === localPlayerId);
-        const dead = !!lf && (lf.state === 'dead' || lf.state === 'respawnHidden') && world.phase !== 'matchEnd';
+        const dead = !spectate && !!lf && (lf.state === 'dead' || lf.state === 'respawnHidden') && world.phase !== 'matchEnd';
         const want = dead ? 'grayscale(1)' : '';
         if (sceneHandle.domElement.style.filter !== want) sceneHandle.domElement.style.filter = want;
       }
@@ -2566,7 +2724,7 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
         hudFrame += 1;
         hudPendingDt += paused ? 0 : gameDt;
         if (sceneHandle.getQuality() === 'high' || (hudFrame & 1) === 0) {
-          matchHud.update(world, hudPendingDt, firstMatchElapsedSec, null, null);
+          matchHud.update(seenBy(world), hudPendingDt, firstMatchElapsedSec, null, watchedId);
           touchControls?.update(world);
           hudPendingDt = 0;
         }
@@ -2601,6 +2759,8 @@ export function createMatchSession(opts: MatchSessionOptions): MatchSessionHandl
       perfProbe.dispose();
       debugHud?.dispose();
       touchControls?.dispose();
+      spectateAbort.abort();
+      spectatorBar?.dispose();
       matchHud?.unmount();
       countdownOverlay?.unmount();
       roundSummaryScreen?.unmount();

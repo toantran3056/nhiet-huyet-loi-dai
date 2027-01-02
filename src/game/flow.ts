@@ -36,6 +36,8 @@ export interface MatchConfig {
   /** Sim character per blue bot slot (slots 2..N, so 4 entries) and per red slot (5 entries). */
   readonly blueBotCharacters: readonly string[];
   readonly redBotCharacters: readonly string[];
+  /** 99 offline: bots play every fighter and the player only watches. */
+  readonly spectate?: boolean;
 }
 
 export interface FighterMatchStats {
@@ -81,6 +83,7 @@ export interface MatchResultSummary {
   readonly stats: readonly [FighterMatchStats, FighterMatchStats];
   /** All fighters (bots included) with whole-match sim counters. */
   readonly participants?: readonly ParticipantStat[];
+  /** -1: nobody (a watched bot match). */
   readonly localFighterId?: number;
   /** Team that won the match (by round score), null on a tie. */
   readonly winnerTeam?: 0 | 1 | null;
@@ -245,6 +248,7 @@ function mergeMatchConfig(base: MatchConfig, partial?: Partial<MatchConfig>): Ma
     redAiDifficulties: normalizeDifficultyList(partial.redAiDifficulties, base.redAiDifficulties, 5),
     blueBotCharacters: normalizeCharacterList(partial.blueBotCharacters, base.blueBotCharacters, 4),
     redBotCharacters: normalizeCharacterList(partial.redBotCharacters, base.redBotCharacters, 5),
+    spectate: partial.spectate ?? base.spectate ?? false,
   };
 }
 

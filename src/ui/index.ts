@@ -11,6 +11,7 @@ export {
   attachGlobalContextMenuGuard,
   type GlobalContextMenuGuardHandle,
 } from './contextMenuGuard';
+export { createSpectatorBar, type SpectatorBarHandle } from './SpectatorBar';
 export { createTouchControls, type TouchControlsHandle, type TouchControlsOptions } from './TouchControls';
 export { createCountdownOverlay, type CountdownOverlayHandle } from './CountdownOverlay';
 export { createLoadingScreen, type LoadingScreenHandle } from './LoadingScreen';

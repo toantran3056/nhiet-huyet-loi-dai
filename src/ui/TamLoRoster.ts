@@ -10,7 +10,8 @@ import styles from './styles/ui.module.css';
  */
 export interface TamLoRosterHandle {
   readonly element: HTMLDivElement;
-  update(world: World, localPlayerId: number, portraits: ReadonlyMap<number, string | null>): void;
+  /** `rowsTeam`: team of the top row (default: the local player's own team). */
+  update(world: World, localPlayerId: number, portraits: ReadonlyMap<number, string | null>, rowsTeam?: TeamId): void;
   dispose(): void;
 }
 
@@ -72,10 +73,10 @@ export function createTamLoRoster(): TamLoRosterHandle {
 
   return {
     element,
-    update(world: World, localPlayerId: number, portraits: ReadonlyMap<number, string | null>): void {
+    update(world: World, localPlayerId: number, portraits: ReadonlyMap<number, string | null>, rowsTeam?: TeamId): void {
       const local: FighterState | undefined = world.fighters.find((f) => f.id === localPlayerId) ?? world.fighters[0];
       if (!local) return;
-      const localTeam = local.teamId;
+      const localTeam = rowsTeam ?? local.teamId;
       const key = `${localTeam}:${world.fighters.map((f) => f.id).join(',')}`;
       if (key !== builtKey) {
         builtKey = key;

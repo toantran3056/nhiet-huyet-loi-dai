@@ -69,6 +69,14 @@ export function getTamLoBushIndex(x: number, z: number): number {
 }
 
 /**
+ * 99: a spectator's view of the world (see `createFullSightView`): fog, bushes and stealth hide nothing. Only rendering code holds
+ * such a view; the sim always works on the real world, where this is false.
+ */
+export function isFullSightView(world: object): boolean {
+  return (world as { readonly fullSight?: boolean }).fullSight === true;
+}
+
+/**
  * 90a: True when `actor` is an active fighter currently in F4 Tàng Hình stealth hidden from `viewerTeam`.
  * Works in all 3 modes (loiDai, theLucChien, tamLo). Allies and `phase === 'matchEnd'` always see the fighter.
  */
@@ -77,7 +85,7 @@ export function isStealthedFrom(
   actor: object,
   viewerTeam: TeamId,
 ): boolean {
-  if (world.phase === 'matchEnd') return false;
+  if (world.phase === 'matchEnd' || isFullSightView(world)) return false;
   if (!('tangHinhTicks' in actor)) return false;
   const f = actor as Pick<FighterState, 'teamId' | 'tangHinhTicks' | 'hp' | 'state'>;
   if (f.teamId === viewerTeam) return false;
@@ -90,7 +98,7 @@ export function isActorVisibleToTeam(
   actor: { readonly visibleMask?: number } & object,
   teamId: TeamId,
 ): boolean {
-  if (world.phase === 'matchEnd') return true; // 81: full-map vision when match ends
+  if (world.phase === 'matchEnd' || isFullSightView(world)) return true; // 81: full-map vision when match ends
   if (isStealthedFrom(world, actor, teamId)) return false;
   if (world.config?.mode !== 'tamLo') return true;
   if ('structureKind' in actor) return true;
@@ -239,7 +247,7 @@ function isPointInTeamOpenVision(world: World, x: number, z: number, viewerTeam:
  * same bush, otherwise it must lie inside the team's open vision (fountain / hero / minion / structure radii). Non-tamLo: always true.
  */
 export function isTamLoPointVisibleToTeam(world: World, x: number, z: number, viewerTeam: TeamId): boolean {
-  if (world.config.mode !== 'tamLo' || world.phase === 'matchEnd') return true;
+  if (world.config.mode !== 'tamLo' || world.phase === 'matchEnd' || isFullSightView(world)) return true;
   const bushIdx = getTamLoBushIndex(x, z);
   return bushIdx >= 0 ? teamHasUnitInBush(world, viewerTeam, bushIdx) : isPointInTeamOpenVision(world, x, z, viewerTeam);
 }
@@ -249,7 +257,7 @@ export function isTamLoPointVisibleToTeam(world: World, x: number, z: number, vi
  * stealthed ninja cannot pierce Tam Lộ fog-of-war or bushes).
  */
 export function isActorVisibleWithoutStealth(world: World, f: FighterState, viewerTeam: TeamId): boolean {
-  if (world.phase === 'matchEnd' || f.teamId === viewerTeam) return true;
+  if (world.phase === 'matchEnd' || f.teamId === viewerTeam || isFullSightView(world)) return true;
   if (!isUnitActive(f)) return false;
   if (world.config.mode !== 'tamLo') return true;
   if ((f.revealTicks?.[viewerTeam] ?? 0) > 0 || hasTeamTowerTargetingActor(world, viewerTeam, f.id)) return true;
@@ -287,7 +295,7 @@ export function isTargetVisibleToFighter(
  * (the sim clears it), so its corpse is shown while its position is inside the viewer team's vision.
  */
 export function isTamLoFighterBodyVisibleToTeam(world: World, f: FighterState, viewerTeam: TeamId): boolean {
-  if (world.phase === 'matchEnd' || f.teamId === viewerTeam) return true;
+  if (world.phase === 'matchEnd' || f.teamId === viewerTeam || isFullSightView(world)) return true;
   if (isStealthedFrom(world, f, viewerTeam)) return false;
   if (world.config.mode !== 'tamLo') return true;
   if (isUnitActive(f)) return ((f.visibleMask ?? 3) & (1 << viewerTeam)) !== 0;

@@ -352,7 +352,7 @@ export function buildScoreboardTable(summary: MatchResultSummary): HTMLTableElem
     head.dataset.testid = `score-team-${team}`;
     const th = document.createElement('th');
     th.colSpan = colKeys.length;
-    th.textContent = `${t(labelKey)} · ${t(team === 0 ? 'lobby.teamBlue' : 'lobby.teamRed')}`;
+    th.textContent = `${localId < 0 ? '' : `${t(labelKey)} · `}${t(team === 0 ? 'lobby.teamBlue' : 'lobby.teamRed')}`;
     head.appendChild(th);
     tbody.appendChild(head);
     for (const p of rows) {

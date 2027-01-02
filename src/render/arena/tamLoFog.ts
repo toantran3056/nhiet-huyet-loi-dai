@@ -10,7 +10,7 @@ import {
   TAM_LO_TOWER_VISION_RADIUS,
   TAM_LO_VISION_INTERVAL_TICKS,
 } from '../../sim/tamLo/mapConfig';
-import { getTamLoBushIndex } from '../../sim/tamLo/vision';
+import { getTamLoBushIndex, isFullSightView } from '../../sim/tamLo/vision';
 import { TAM_LO_WARD_VISION_RADIUS } from '../../sim/tamLo/items';
 import { BUFF_EYE_RADIUS, JUNGLE_CAMP_I1, JUNGLE_CAMP_I2, TAM_LO_JUNGLE_CAMPS } from '../../sim/tamLo/jungle';
 import type { TeamId, World } from '../../sim/types';
@@ -97,7 +97,7 @@ export function fillTamLoFogField(
   outerBytes?: Uint8Array,
 ): void {
   // 81: Lift all fog across the entire Tam Lộ map on matchEnd so the free camera can view everything.
-  if (world.phase === 'matchEnd') {
+  if (world.phase === 'matchEnd' || isFullSightView(world)) {
     outBytes.fill(255);
     if (outerBytes) outerBytes.fill(255);
     return;

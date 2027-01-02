@@ -83,6 +83,13 @@ function setData(el: HTMLElement, key: string, value: string): void {
   if (changed(el, `data.${key}`, value)) el.dataset[key] = value;
 }
 
+const SPECTATE_ANNOUNCE: Readonly<Record<string, string>> = {
+  'tamLo.announce.towerLost': 'spectate.blueTowerLost',
+  'tamLo.announce.towerTaken': 'spectate.redTowerLost',
+  'tamLo.announce.barracksLost': 'spectate.blueBarracksLost',
+  'tamLo.announce.barracksTaken': 'spectate.redBarracksLost',
+};
+
 const HP_TRAIL_HOLD_SECONDS = 0.4;
 const HP_TRAIL_DECAY_RATE = 0.72; // fraction of maxHp per second after hold
 const HINT_FADE_SECONDS = 10.0;
@@ -91,6 +98,8 @@ export interface MatchHudOptions {
   readonly playerVariant: CharacterVariant;
   readonly opponentVariant: CharacterVariant;
   readonly localPlayerId?: number;
+  /** 99: nobody plays; `localPlayerId` (read live) is the hero being followed. */
+  readonly spectate?: boolean;
   readonly playerName?: string;
   readonly opponentKind?: OpponentKind;
   readonly aiDifficulty?: AiDifficulty;
@@ -621,6 +630,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
   let redRosterRowsWrap: HTMLDivElement | null = null;
   let spectatingEl: HTMLDivElement | null = null;
   let freeCamHintEl: HTMLDivElement | null = null;
+  /** 99: hero the player card was last filled in for (spectator only). */
+  let shownWatchedId = -1;
 
   interface RosterRowEls {
     readonly root: HTMLDivElement;
@@ -1067,7 +1078,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
     const redScoreEl = tlcTabScoreEls[1];
     if (!blueTbody || !redTbody || !blueScoreEl || !redScoreEl || !tlcTabTimerEl || !tlcTabBackdrop) return;
 
-    const localId = opts.localPlayerId ?? 0;
+    const localId = opts.spectate ? -1 : (opts.localPlayerId ?? 0);
     const selectedTargetId = resolveTlcSelectedTargetId(world, localId);
     lastTlcTabTargetId = selectedTargetId;
 
@@ -1232,6 +1243,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       // Bottom Center Area: Controls hint + Skill Bar
       const bottomArea = document.createElement('div');
       setClass(bottomArea, styles.bottomHudArea ?? '');
+      setData(bottomArea, 'testid', 'hud-bottom-area');
 
       if (opts.showControlsHint !== false) {
         controlsHintEl = document.createElement('div');
@@ -1408,7 +1420,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
 
       if (opts.mode === 'tamLo') {
         tamLoMinimap = createTamLoMinimap({
-          localPlayerId: opts.localPlayerId,
+          localPlayerId: opts.spectate ? -1 : opts.localPlayerId,
           onMoveTo: opts.onMinimapMove,
           onCameraLook: opts.onMinimapCamera,
           getMoveDest: opts.getMinimapMoveDest,
@@ -1484,7 +1496,9 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       if (tamLoRecallEl) bottomArea.appendChild(tamLoRecallEl);
       if (opts.mode === 'tamLo' && opts.localPlayerId !== undefined) {
         tamLoShop = createTamLoShop({
-          localPlayerId: opts.localPlayerId,
+          get localPlayerId() {
+            return opts.localPlayerId ?? 0;
+          },
           onCommand: (cmd) => opts.onCommand?.(cmd),
           onWardAim: () => opts.onWardAim?.(),
         });
@@ -1533,7 +1547,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
         };
         const elapsedSec = (world.tamLo?.elapsedTicks ?? 0) / TAM_LO_TICKS_PER_REAL_SEC;
         // 16ak: rich kill feed lines + centre announcements (Khai Huyết, Song Sát, ...).
-        const localTeam = world.fighters.find((f) => f.id === (opts.localPlayerId ?? 0))?.teamId ?? 0;
+        const localTeam = opts.spectate ? 0 : (world.fighters.find((f) => f.id === (opts.localPlayerId ?? 0))?.teamId ?? 0);
         const upd = tamLoFeedTracker.process(events, world, localTeam);
         for (const row of upd.rows) {
           const rowTeam = row.kind === 'kill' ? row.killerTeam : row.teamId;
@@ -1542,7 +1556,8 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           killFeedDirty = true;
         }
         for (const a of upd.announcements) {
-          announceQueue.push(t(a.key));
+          // 99: for a spectator name the side instead of "ours" / "theirs".
+          announceQueue.push(t(opts.spectate ? (SPECTATE_ANNOUNCE[a.key] ?? a.key) : a.key));
           if (announceQueue.length > 3) announceQueue.shift();
         }
         for (const ev of events) {
@@ -1640,7 +1655,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
       const isFactionHud = isTlc || isTamLo;
       if (isTamLo && !tamLoMinimap && root) {
         tamLoMinimap = createTamLoMinimap({
-          localPlayerId: opts.localPlayerId,
+          localPlayerId: opts.spectate ? -1 : opts.localPlayerId,
           onMoveTo: opts.onMinimapMove,
           onCameraLook: opts.onMinimapCamera,
           getMoveDest: opts.getMinimapMoveDest,
@@ -1661,7 +1676,7 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           fighters: world.fighters,
         });
         tamLoMinimap?.update(world, fighterPortraits);
-        tamLoRoster?.update(world, localId, fighterPortraits);
+        tamLoRoster?.update(world, opts.spectate ? (spectatedFighterId ?? -1) : localId, fighterPortraits, opts.spectate ? 0 : undefined);
         tamLoShop?.update(world);
         if (tamLoAnnounceEl) {
           if (announceTimer > 0) announceTimer = Math.max(0, announceTimer - dt);
@@ -1972,6 +1987,11 @@ export function createMatchHud(opts: MatchHudOptions): MatchHudHandle {
           lastDocTanFlashOn = false;
           setStyle(p1Hud.docTanRow, 'display', 'none');
         }
+      }
+      if (opts.spectate && shownWatchedId !== p0.id && fighterPortraits.size > 0) {
+        shownWatchedId = p0.id;
+        setText(p1Hud.nameEl, p0.name);
+        applyPortraitToBox(p1Hud.portraitBox, fighterPortraits.get(p0.id) ?? null);
       }
       if (p1Hud.xpRow && p1Hud.levelBadge && p1Hud.xpFill) {
         if (isTamLo) {

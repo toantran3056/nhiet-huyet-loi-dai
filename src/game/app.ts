@@ -743,6 +743,7 @@ export function mountGameApp(searchParams: URLSearchParams): () => void {
         aiDifficulty,
         opponentPotions,
         seed,
+        spectate: searchParams.get('spectate') === '1',
         // Dev/test: ?char=cungThu&opp=ninja&blue=a,b,c,d&red=a,b,c,d,e (sim character ids).
         ...(searchParams.get('char') ? { playerCharacter: searchParams.get('char')! } : {}),
         ...(searchParams.get('opp') ? { opponentCharacter: searchParams.get('opp')! } : {}),

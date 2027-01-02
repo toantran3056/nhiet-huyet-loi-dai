@@ -624,7 +624,11 @@ function setRoundBanner(
   banner.age = 0;
   banner.duration = ROUND_BANNER_DURATION;
   banner.title = t('combat.ko');
-  if (winner === localTeamId) {
+  if (winner !== null && state.localPlayerId < 0) {
+    // 99: a spectator has no side.
+    banner.subtitle = t(winner === 0 ? 'score.winBlue' : 'score.winRed');
+    banner.accentColor = winner === 0 ? '#93c5fd' : '#fca5a5';
+  } else if (winner === localTeamId) {
     banner.subtitle = t('combat.roundWin');
     banner.accentColor = '#fde047';
   } else if (winner !== null) {

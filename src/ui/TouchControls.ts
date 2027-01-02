@@ -21,6 +21,8 @@ export interface TouchControlsOptions {
   readonly tamLo: boolean;
   /** Offline match: Esc opens the pause menu (online has its own leave button). */
   readonly canPause: boolean;
+  /** 99: watching bots: the stick moves the camera, the fight buttons are gone. */
+  readonly spectate?: boolean;
   /** Thế lực chiến / Tam Lộ have a scoreboard on Tab. */
   readonly hasScoreboard: boolean;
   readonly canvas: HTMLElement;
@@ -153,7 +155,7 @@ html.touch-ui [data-testid=hud-tlc-kill-feed]{transform:scale(calc(.62*var(--k))
 html.touch-ui [data-testid=hud-tamlo-alert]{top:calc(35*var(--h));font-size:max(12px,calc(3.6*var(--h)))}
 html.touch-ui [data-testid=hud-tamlo-announce]{font-size:calc(8*var(--h));top:42%}
 html.touch-ui [data-testid=hud-nhiet-dan],html.touch-ui [data-testid=hud-combo],html.touch-ui [data-testid=tamlo-recall-bar]{transform:scale(calc(.66*var(--k)));transform-origin:50% 100%}
-html.touch-ui [data-testid=hud-tamlo-ward-hint]{display:none!important}
+html.touch-ui [data-testid=hud-tamlo-ward-hint],.tc-root.watch .tc-btn{display:none!important}
 html.touch-ui [data-testid=tamlo-minimap]{left:var(--cl);top:var(--ct);right:auto;bottom:auto;width:calc(29*var(--h));height:calc(29*var(--h));box-sizing:border-box}
 html.touch-ui [data-testid=tamlo-minimap].tc-big{left:50%;top:50%;transform:translate(-50%,-50%);width:92vh;height:92vh;max-width:94vw;max-height:94vw;z-index:37}
 html.touch-ui [data-testid=hud-tamlo-shop]{top:2vh;width:calc(100vw - 24px - var(--sl) - var(--sr));max-width:900px;min-width:0;max-height:96vh;box-sizing:border-box;overflow-y:auto;touch-action:pan-y}
@@ -216,7 +218,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
   document.head.appendChild(style);
 
   const root = document.createElement('div');
-  root.className = 'tc-root off';
+  root.className = opts.spectate ? 'tc-root watch off' : 'tc-root off';
   root.dataset.testid = 'touch-controls';
   const rotate = document.createElement('div');
   rotate.className = 'tc-rotate';
@@ -718,7 +720,7 @@ export function createTouchControls(opts: TouchControlsOptions): TouchControlsHa
 
   return {
     update(world: World): void {
-      if (!active) return;
+      if (!active || opts.spectate) return;
       const me = world.fighters.find((f) => f.id === opts.localPlayerId);
       if (!me) return;
       const skills = getCharacter(me.characterId, world.config.balance, world.config.mode).skills;

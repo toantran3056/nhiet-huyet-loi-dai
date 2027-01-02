@@ -15,6 +15,8 @@ export interface TeamLobbyPanelOptions {
   readonly initialRedBotCharacters: readonly string[];
   /** The player's own character (blue slot 0); bots avoid it so each team stays distinct. */
   readonly getPlayerCharacter?: () => string;
+  /** 99: a bot takes the player's slot. */
+  readonly isSpectating?: () => boolean;
   readonly onBlueSlotCharacterChange: (slotIndex: number, characterId: string) => void;
   readonly onRedSlotCharacterChange: (slotIndex: number, characterId: string) => void;
   readonly onTeamSizeChange: (size: TeamSizeOption) => void;
@@ -214,11 +216,13 @@ export function createTeamLobbyPanel(opts: TeamLobbyPanelOptions): TeamLobbyPane
     pTop.className = styles.lobbySlotTop ?? '';
     const pName = document.createElement('div');
     pName.className = styles.lobbySlotName ?? '';
-    pName.textContent = t('lobby.playerSlot');
+    const watching = opts.isSpectating?.() === true;
+    pName.textContent = t(watching ? 'spectate.lobbySlot' : 'lobby.playerSlot');
     const pBadge = document.createElement('span');
     pBadge.className = styles.lobbyPlayerBadge ?? '';
     pBadge.textContent = t('lobby.you');
-    pTop.append(pName, pBadge);
+    pTop.append(pName);
+    if (!watching) pTop.append(pBadge);
     playerRow.appendChild(pTop);
     blueNodes.push(playerRow);
 

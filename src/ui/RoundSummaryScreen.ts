@@ -99,7 +99,7 @@ export function createRoundSummaryScreen(
       head.dataset.testid = `round-summary-team-${team}`;
       const th = document.createElement('th');
       th.colSpan = 5;
-      th.textContent = `${t(labelKey)} · ${t(team === 0 ? 'lobby.teamBlue' : 'lobby.teamRed')}`;
+      th.textContent = `${localId < 0 ? '' : `${t(labelKey)} · `}${t(team === 0 ? 'lobby.teamBlue' : 'lobby.teamRed')}`;
       head.appendChild(th);
       bodyNodes.push(head);
 

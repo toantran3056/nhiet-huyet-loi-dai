@@ -26,6 +26,7 @@ import { isFighterActor, isMinionActor, isStructureActor } from '../sim/tamLo/ta
 import {
   getTamLoBushIndex,
   isActorVisibleToTeam,
+  isFullSightView,
   isActorVisibleWithoutStealth,
   isStealthedFrom,
   isTamLoFighterBodyVisibleToTeam,
@@ -116,7 +117,7 @@ export function getTamLoAudioListenerPoint(
   cameraTarget?: ActorPos2D | null,
 ): ActorPos2D | null {
   if (world.config.mode !== 'tamLo') return null;
-  if (world.phase === 'matchEnd') {
+  if (world.phase === 'matchEnd' || isFullSightView(world)) {
     if (cameraTarget) return cameraTarget;
     const f = world.fighters.find((item) => item.id === localPlayerId) ?? world.fighters[0];
     return f ? { x: f.x, z: f.z } : null;
@@ -1759,7 +1760,7 @@ export function createMatchPresenter(
           case 'tlcEnd': {
             const winTeam = ev.winnerTeam;
             if (winTeam !== null) {
-              audio.playSfx(winTeam === localTeam ? 'round_win' : 'round_lose');
+              audio.playSfx(winTeam === localTeam || isFullSightView(world) ? 'round_win' : 'round_lose');
               for (const f of world.fighters) {
                 if (f.teamId === winTeam && f.state !== 'dead' && f.state !== 'respawnHidden') {
                   const winnerVis = findVisual(f.id);
@@ -1781,7 +1782,7 @@ export function createMatchPresenter(
                     (ev.winner === 0 || ev.winner === 1 ? ev.winner : null))
                   : null;
             if (winTeam !== null) {
-              audio.playSfx(winTeam === localTeam ? 'round_win' : 'round_lose');
+              audio.playSfx(winTeam === localTeam || isFullSightView(world) ? 'round_win' : 'round_lose');
               for (const f of world.fighters) {
                 if (f.teamId === winTeam && f.state !== 'dead') {
                   const winnerVis = findVisual(f.id);
@@ -1963,7 +1964,7 @@ export function createMatchPresenter(
         // 16ah Tam Lộ / 90b stealth (all modes): hide fogged or stealthed enemies completely; make visible allies in a bush or stealth translucent.
         const isRespawnHidden = f.state === 'respawnHidden';
         const isAllyToLocal = f.teamId === localTeamId;
-        const isSelfOrAllyStealthed = isAllyToLocal && f.tangHinhTicks > 0 && world.phase !== 'matchEnd';
+        const isSelfOrAllyStealthed = (isAllyToLocal || isFullSightView(world)) && f.tangHinhTicks > 0 && world.phase !== 'matchEnd';
         // 16ak: a dead enemy has no vision mask (the sim clears it), so test its corpse position instead of the mask.
         const fogHidden = !isAllyToLocal && !isTamLoFighterBodyVisibleToTeam(world, f, localTeamId);
         {
@@ -2484,7 +2485,7 @@ export function createMatchPresenter(
           const isRespawnHidden = f.state === 'respawnHidden';
           const fogHidden = f.teamId !== localTeamId && !isTamLoFighterBodyVisibleToTeam(world, f, localTeamId);
           const aliveVis = f.state !== 'dead' && !isRespawnHidden && !fogHidden;
-          const isSelfOrAllyStealthed = f.teamId === localTeamId && f.tangHinhTicks > 0 && world.phase !== 'matchEnd';
+          const isSelfOrAllyStealthed = (f.teamId === localTeamId || isFullSightView(world)) && f.tangHinhTicks > 0 && world.phase !== 'matchEnd';
           const bushVfxAlpha = isTamLoMode || isSelfOrAllyStealthed ? v.deadAlpha : 1;
           if (f.characterId === 'bachPhong') {
             const bpSkill = f.cast !== null && aliveVis ? getSkillFor(f, f.cast.skillId) : undefined;
